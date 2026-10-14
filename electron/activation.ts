@@ -78,6 +78,11 @@ export function runActivation(license: LicenseService, title: string): Promise<b
     win.once('ready-to-show', () => win.show());
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     win.webContents.on('will-navigate', (e) => e.preventDefault());
-    void win.loadFile(path.join(__dirname, 'activation.html'));
+    // NOTE: do NOT use win.loadFile() here. package.json turns the fuse grantFileProtocolExtraPrivileges OFF, and with it off
+    // Chromium refuses file:// pages inside app.asar -> the window shows chrome-error://chromewebdata (blank white page).
+    // The main window avoids this by using the app:// protocol; for this tiny static page a data: URL is enough
+    // (fs in the main process can read inside the asar). Programmatic loadURL does not trigger 'will-navigate'.
+    const html = require('node:fs').readFileSync(path.join(__dirname, 'activation.html'), 'utf8') as string;
+    void win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
   });
 }
