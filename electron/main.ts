@@ -50,7 +50,9 @@ function log(level: string, message: string, extra?: unknown): void {
   } catch { /* logging must never crash the app */ }
 }
 
-/** First launch asks once; the answer is stored. Demo and real data live in separate folders and never mix. */
+/** Real data is the default and nobody is asked. A previously saved profile.json is still honoured, so an install that
+ *  already chose demo keeps its data; to try the demo set {"profile":"demo"} in that file. Demo and real data live in
+ *  separate folders and never mix. */
 function resolveProfile(): Profile {
   const file = path.join(app.getPath('userData'), 'profile.json');
   try {
@@ -58,16 +60,7 @@ function resolveProfile(): Profile {
     if (p === 'real' || p === 'demo') return p;
   } catch { /* first run */ }
 
-  const choice = dialog.showMessageBoxSync({
-    type: 'question', title: TITLE, noLink: true, defaultId: 1, cancelId: 1,
-    message: 'اختر طريقة التشغيل',
-    detail:
-      'تجربة ببيانات تجريبية: قطع وعمليات جاهزة لتجربة البرنامج. لا تُستخدم للعمل الفعلي.\n\n' +
-      'بداية فارغة: قاعدة بيانات نظيفة للعمل الفعلي، ابدأ منها بإضافة المخزون ورأس المال.\n\n' +
-      'الاختيار يُحفظ، والبيانات في مجلدين منفصلين.',
-    buttons: ['بداية فارغة', 'تجربة ببيانات تجريبية'],
-  });
-  const profile: Profile = choice === 0 ? 'real' : 'demo';
+  const profile: Profile = 'real';
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify({ profile }));
   return profile;
