@@ -1,0 +1,186 @@
+import { AppError } from '../../core/errors';
+import type { TransactionManager } from '../../core/database/transaction';
+import type { Piastres } from '../../core/utils/money';
+import type { TreasuryService } from '../treasury/treasury.service';
+import type { CategoryRepository, DeviceModelRepository, ItemRepository, StockMovementRepository } from './inventory.repository';
+import type {
+  Category, CreateItemInput, DeviceModel, Item, ItemListParams, ItemSearchParams, ItemSearchResult,
+  StockAlert, StockMovement, StockStats, UpdateItemInput,
+} from './types';
+
+/** Item fields as the API receives them: compatible models arrive as NAMES (created on the fly), not ids. */
+export type ItemApiInput = Omit<CreateItemInput, 'compatibleModelIds'> & { compatibleModels?: string[]; openingQuantity?: number };
+export type ItemApiPatch = Omit<UpdateItemInput, 'compatibleModelIds'> & { compatibleModels?: string[] };
+
+const NOT_FOUND = () => new AppError('NOT_FOUND', 'الصنف غير موجود', 404);
+
+export class InventoryService {
+  constructor(
+    private readonly items: ItemRepository,
+    private readonly stock: StockMovementRepository,
+    private readonly categories: CategoryRepository,
+    private readonly tx: TransactionManager,
+    private readonly treasury: Pick<TreasuryService, 'postStockPurchase'>,
+    private readonly models: DeviceModelRepository,
+  ) {}
+
+  // ---- used by the part picker (GET /inventory/items/search, /categories) -------------------------
+  search(p: ItemSearchParams): ItemSearchResult[] { return this.items.search(p); }
+  listCategories(): Category[] { return this.categories.listActive(); }
+
+  // ---- items ---------------------------------------------------------------------------------------
+  list(p: ItemListParams): { rows: Item[]; total: number } { return this.items.list(p); }
+
+  getItem(id: number): Item {
+    const it = this.items.getById(id);
+    if (!it) throw NOT_FOUND();
+    return it;
+  }
+
+  create(input: ItemApiInput): Item {
+    const id = this.tx.run(() => {
+      this.assertCategory(input.categoryId);
+      this.assertCodeFree(input.internalCode);
+      const { compatibleModels, openingQuantity, ...rest } = input;
+      const itemId = this.items.create({ ...rest, compatibleModelIds: this.models.resolveMany(compatibleModels ?? []) });
+      if (openingQuantity && openingQuantity > 0) {
+        this.stock.append({ itemId, changeQty: openingQuantity, reason: 'opening_balance', priceAtTime: input.purchasePrice, refType: null, refId: null, note: null });
+      }
+      return itemId;
+    });
+    return this.getItem(id);
+  }
+
+  update(id: number, patch: ItemApiPatch): Item {
+    this.tx.run(() => {
+      if (!this.items.getById(id, false)) throw NOT_FOUND();
+      if (patch.categoryId !== undefined) this.assertCategory(patch.categoryId);
+      if (patch.internalCode) this.assertCodeFree(patch.internalCode, id);
+      const { compatibleModels, ...rest } = patch;
+      this.items.update(id, { ...rest, ...(compatibleModels ? { compatibleModelIds: this.models.resolveMany(compatibleModels) } : {}) });
+    });
+    return this.getItem(id);
+  }
+
+  remove(id: number): void {
+    this.tx.run(() => {
+      if (!this.items.softDelete(id)) throw NOT_FOUND();
+    });
+  }
+
+  /** Stocktaking: the user types the REAL quantity; the service books the difference as an 'adjustment' movement. */
+  adjust(id: number, a: { newQuantity: number; note?: string | null }): Item {
+    this.tx.run(() => {
+      const it = this.items.getById(id, false);
+      if (!it) throw NOT_FOUND();
+      const diff = a.newQuantity - it.quantity;
+      if (diff === 0) throw new AppError('VALIDATION_ERROR', 'الكمية الجديدة مساوية للكمية الحالية', 422);
+      this.stock.append({ itemId: id, changeQty: diff, reason: 'adjustment', priceAtTime: it.purchasePrice, refType: null, refId: null, note: a.note ?? null });
+    });
+    return this.getItem(id);
+  }
+
+  /** Rule 2a: stock bought straight from capital (no supplier). One transaction: stock movement + capital row. */
+  purchaseFromCapital(id: number, a: { quantity: number; unitCost: Piastres; updatePurchasePrice: boolean; note?: string | null }): Item {
+    this.tx.run(() => {
+      if (!this.items.getById(id, false)) throw NOT_FOUND();
+      const movementId = this.stock.append({
+        itemId: id, changeQty: a.quantity, reason: 'purchase_receipt', priceAtTime: a.unitCost, refType: null, refId: null, note: a.note ?? null,
+      });
+      const total = a.quantity * a.unitCost;
+      if (total > 0) this.treasury.postStockPurchase({ stockMovementId: movementId, amount: total, note: a.note ?? null });
+      if (a.updatePurchasePrice) this.items.update(id, { purchasePrice: a.unitCost });
+    });
+    return this.getItem(id);
+  }
+
+  movements(id: number, page: number, pageSize: number): { rows: StockMovement[]; total: number } {
+    if (!this.items.getById(id, false)) throw NOT_FOUND();
+    return { rows: this.stock.listByItem(id, pageSize, (page - 1) * pageSize), total: this.stock.countByItem(id) };
+  }
+
+  stats(): StockStats { return this.items.getStockStats(); }
+  alerts(): StockAlert[] { return this.items.getStockAlerts(); }
+  brands(): string[] { return this.items.distinctBrands(); }
+  suggestModels(q: string, limit: number): DeviceModel[] { return this.models.suggest(q, limit); }
+
+  // ---- categories ----------------------------------------------------------------------------------
+  createCategory(name: string, isScreen: boolean): Category {
+    return this.tx.run(() => {
+      if (this.categories.existsByName(name)) throw new AppError('CONFLICT', 'يوجد تصنيف بهذا الاسم', 409);
+      return this.categories.getById(this.categories.create(name, isScreen))!;
+    });
+  }
+
+  renameCategory(id: number, name: string): Category {
+    return this.tx.run(() => {
+      if (!this.categories.getById(id)) throw new AppError('NOT_FOUND', 'التصنيف غير موجود', 404);
+      if (this.categories.existsByName(name, id)) throw new AppError('CONFLICT', 'يوجد تصنيف بهذا الاسم', 409);
+      this.categories.rename(id, name);
+      this.items.rebuildAllSearchText();   // the category name is part of every item's search text
+      return this.categories.getById(id)!;
+    });
+  }
+
+  removeCategory(id: number): void {
+    this.tx.run(() => {
+      const c = this.categories.getById(id);
+      if (!c) throw new AppError('NOT_FOUND', 'التصنيف غير موجود', 404);
+      if (c.isSystem) throw new AppError('CONFLICT', 'لا يمكن حذف تصنيف أساسي', 409);
+      const n = this.categories.countLiveItems(id);
+      if (n > 0) throw new AppError('CONFLICT', `لا يمكن حذف تصنيف يحتوي على ${n} صنف`, 409);
+      this.categories.deactivate(id);
+    });
+  }
+
+  // ---- helpers -------------------------------------------------------------------------------------
+  private assertCategory(id: number): void {
+    const c = this.categories.getById(id);
+    if (!c || !c.isActive) throw new AppError('VALIDATION_ERROR', 'التصنيف غير موجود', 422);
+  }
+  private assertCodeFree(code: string | null | undefined, exceptId?: number): void {
+    if (code && this.items.codeTaken(code, exceptId)) throw new AppError('CONFLICT', 'الكود الداخلي مستخدم لصنف آخر', 409);
+  }
+
+  // ---- used by the repairs workflow (through DevicesService ports) --------------------------------
+
+  getPartsForRepair(itemIds: number[]): Array<{ id: number; name: string; quantity: number; sellPrice: Piastres; purchasePrice: Piastres }> {
+    const out = [];
+    for (const id of itemIds) {
+      const it = this.items.getById(id, false);            // live items only
+      if (it) out.push({ id: it.id, name: it.name, quantity: it.quantity, sellPrice: it.sellPrice, purchasePrice: it.purchasePrice });
+    }
+    return out;
+  }
+
+  /** price_at_time on the movement = wholesale cost at that moment (the same snapshot stored on the repair line). */
+  consumeForRepair(repairId: number, lines: Array<{ itemId: number; quantity: number; costAtTime: Piastres }>): void {
+    for (const l of lines) {
+      this.stock.append({ itemId: l.itemId, changeQty: -l.quantity, reason: 'repair_usage', priceAtTime: l.costAtTime, refType: 'repair', refId: repairId, note: null });
+    }
+  }
+
+  returnFromRepair(repairId: number, lines: Array<{ itemId: number; quantity: number; costAtTime: Piastres }>, note?: string): void {
+    for (const l of lines) {
+      this.stock.append({ itemId: l.itemId, changeQty: l.quantity, reason: 'repair_return', priceAtTime: l.costAtTime, refType: 'repair', refId: repairId, note: note ?? null });
+    }
+  }
+
+  /** Undo the stock of a deleted supplier invoice (negative 'adjustment' tied to the purchase). Fails with INSUFFICIENT_STOCK if it was already used. */
+  reversePurchase(a: { itemId: number; quantity: number; unitCost: Piastres; purchaseId: number }): number {
+    return this.stock.append({
+      itemId: a.itemId, changeQty: -a.quantity, reason: 'adjustment', priceAtTime: a.unitCost,
+      refType: 'supplier_purchase', refId: a.purchaseId, note: 'إلغاء فاتورة مورد',
+    });
+  }
+
+  // ---- FROZEN CONTRACT (used by the suppliers section; keep this signature) ----
+
+  /** Stock arriving from a supplier purchase line. Must run inside a transaction. Returns the stock_movement id. */
+  receivePurchase(a: { itemId: number; quantity: number; unitCost: Piastres; purchaseId: number; note?: string | null }): number {
+    return this.stock.append({
+      itemId: a.itemId, changeQty: a.quantity, reason: 'purchase_receipt', priceAtTime: a.unitCost,
+      refType: 'supplier_purchase', refId: a.purchaseId, note: a.note ?? null,
+    });
+  }
+}

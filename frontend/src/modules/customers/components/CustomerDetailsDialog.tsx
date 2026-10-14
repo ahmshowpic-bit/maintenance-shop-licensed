@@ -1,0 +1,59 @@
+import type { CustomerRow } from '@shared/types/parties';
+import { Pencil } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { StatusBadge } from '@/components/StatusBadge';
+import { Button } from '@/components/ui/button';
+import { DialogShell } from '@/components/ui/dialog';
+import { formatDate } from '@/lib/dates';
+import { formatEgp } from '@/lib/money';
+import { useCustomerRepairs } from '../hooks/useCustomers';
+
+const th = 'whitespace-nowrap px-3 py-2 text-start text-xs font-bold text-muted';
+
+/** The customer's file: contact data, money, and every repair (click one to open it in the repairs page). */
+export function CustomerDetailsDialog({ customer, onClose, onEdit }: { customer: CustomerRow | null; onClose: () => void; onEdit: (c: CustomerRow) => void }) {
+  const navigate = useNavigate();
+  const repairs = useCustomerRepairs(customer?.id ?? null);
+  const rows = repairs.data?.rows ?? [];
+
+  return (
+    <DialogShell open={customer !== null} onOpenChange={(o) => !o && onClose()} size="lg" title={customer?.name ?? ''} description={customer?.phone ?? 'بدون رقم هاتف'}
+      footer={customer && <Button variant="outline" onClick={() => onEdit(customer)}><Pencil size={16} />تعديل البيانات</Button>}
+    >
+      {customer && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-3 gap-3">
+            <div className="rounded-lg border border-border p-3"><div className="text-xs text-muted">الإجمالي</div><div className="font-extrabold">{formatEgp(customer.totalBilled)}</div></div>
+            <div className="rounded-lg border border-border p-3"><div className="text-xs text-muted">المدفوع</div><div className="font-extrabold text-success">{formatEgp(customer.totalPaid)}</div></div>
+            <div className="rounded-lg border border-border p-3"><div className="text-xs text-muted">المتبقي</div><div className={`font-extrabold ${customer.remaining > 0 ? 'text-warning' : ''}`}>{formatEgp(customer.remaining)}</div></div>
+          </div>
+          {customer.notes && <p className="rounded-lg bg-background p-3 text-sm text-muted">{customer.notes}</p>}
+
+          <h3 className="font-bold">عمليات الصيانة ({customer.repairsCount})</h3>
+          {repairs.isPending ? <p className="p-6 text-center text-muted">جارٍ التحميل…</p>
+            : repairs.isError ? <p role="alert" className="p-6 text-center text-danger">{repairs.error.message}</p>
+            : rows.length === 0 ? <p className="p-6 text-center text-muted">لا توجد عمليات صيانة لهذا العميل</p>
+            : (
+              <div className="overflow-x-auto rounded-lg border border-border">
+                <table className="w-full min-w-[560px] text-sm">
+                  <thead className="border-b border-border bg-background/70"><tr><th className={th}>الكود</th><th className={th}>الجهاز</th><th className={th}>الحالة</th><th className={th}>الإجمالي</th><th className={th}>المتبقي</th><th className={th}>الاستلام</th></tr></thead>
+                  <tbody className="divide-y divide-border">
+                    {rows.map((r) => (
+                      <tr key={r.id} className="cursor-pointer hover:bg-primary-soft/40" onClick={() => { onClose(); navigate(`/repairs?open=${r.id}`); }}>
+                        <td className="px-3 py-2.5 font-bold text-primary ltr">{r.deviceCode}</td>
+                        <td className="px-3 py-2.5">{r.deviceModel || r.deviceType}</td>
+                        <td className="px-3 py-2.5"><StatusBadge status={r.status} /></td>
+                        <td className="px-3 py-2.5">{formatEgp(r.total)}</td>
+                        <td className={`px-3 py-2.5 font-bold ${r.remaining > 0 ? 'text-warning' : 'text-muted'}`}>{formatEgp(r.remaining)}</td>
+                        <td className="whitespace-nowrap px-3 py-2.5 text-xs text-muted">{formatDate(r.receivedAt)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+        </div>
+      )}
+    </DialogShell>
+  );
+}

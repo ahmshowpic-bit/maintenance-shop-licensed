@@ -1,0 +1,32 @@
+@import "tailwindcss";
+
+/* Offline app: the font is bundled (@fontsource-variable/cairo imported in main.tsx), never loaded from the internet. */
+@theme {
+  --font-sans: "Cairo Variable", "Segoe UI", Tahoma, sans-serif;
+
+  --color-background: #f4f6fb;
+  --color-card: #ffffff;
+  --color-foreground: #1b2236;
+  --color-muted: #667085;
+  --color-border: #e0e4ee;
+  --color-primary: #2f55d4;
+  --color-primary-hover: #2446b6;
+  --color-primary-soft: #e9eefc;
+  --color-danger: #d6403a;
+  --color-danger-soft: #fdecea;
+  --color-success: #168a52;
+  --color-success-soft: #e3f6ec;
+  --color-warning: #c97d00;
+  --color-warning-soft: #fff4dc;
+  --color-info: #1f6fb2;
+  --color-info-soft: #e4f1fb;
+  --color-sidebar: #1c2541;
+  --color-sidebar-hover: #2a3560;
+}
+
+html, body, #root { height: 100%; }
+body { background: var(--color-background); color: var(--color-foreground); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+/* numbers, phone numbers and codes stay left-to-right inside RTL text */
+.ltr { direction: ltr; unicode-bidi: isolate; display: inline-block; }
+input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }

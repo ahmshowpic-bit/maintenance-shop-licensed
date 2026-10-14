@@ -1,0 +1,342 @@
+import { AppError } from '../../core/errors';
+import type { TransactionManager } from '../../core/database/transaction';
+import { nowIso } from '../../core/utils/dates';
+import { formatEgp, type Piastres } from '../../core/utils/money';
+import type { RepairStatus } from '../../../../shared/types/enums';
+import type { CustomerPort, InventoryPort, PartLine, TreasuryPort } from './devices.ports';
+import type { CreateRepairBody, PartLineBody, UpdateInfoBody, UpdatePricingBody } from './devices.schema';
+import type {
+  RemoveRepairResult, RepairDetails, RepairItem, RepairItemLine, RepairListParams, RepairListRow, RepairSummary, Result, Warning,
+} from './types';
+import type {
+  RepairItemRepository, RepairPaymentRepository, RepairRepository, RepairStatusHistoryRepository,
+} from './devices.repository';
+
+export interface DevicesDeps {
+  tx: TransactionManager;
+  repairs: RepairRepository; repairItems: RepairItemRepository;
+  payments: RepairPaymentRepository; history: RepairStatusHistoryRepository;
+  inventory: InventoryPort; treasury: TreasuryPort; customers: CustomerPort;
+}
+
+interface PreparedPart { itemId: number; itemName: string; quantity: number; priceAtTime: Piastres; costAtTime: Piastres }
+
+/** "12", "dv12", "DV-12", "١٢" → "DV-0012" (so the owner can type a short number). Anything else is returned upper-cased. */
+export function normalizeDeviceCode(raw: string): string {
+  const s = raw.trim().toUpperCase().replace(/\s+/g, '').replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+  const m = /^(?:DV-?)?(\d{1,9})$/.exec(s);
+  return m ? `DV-${(m[1] as string).padStart(4, '0')}` : s;
+}
+
+/**
+ * Business logic of the repair workshop. Every public method that writes runs inside ONE transaction, so a repair,
+ * its parts, the stock movements, the payments and the capital/profit rows either all exist or none do.
+ * Other modules are reached only through ports (see devices.ports.ts).
+ */
+export class DevicesService {
+  constructor(private readonly d: DevicesDeps) {}
+
+  // =========================================================== reads
+  list(p: RepairListParams): { rows: RepairListRow[]; total: number } {
+    const q = (p.q ?? '').trim();
+    const customerIds = q ? this.d.customers.searchIds(q, 200) : undefined;
+    const { rows, total } = this.d.repairs.list({ ...p, q, customerIds });
+    const names = this.d.customers.getMany([...new Set(rows.map((r) => r.customerId))]);
+    return { rows: rows.map((r) => ({ ...r, customer: names.get(r.customerId) ?? null })), total };
+  }
+
+  summary(): RepairSummary {
+    return { ...this.d.repairs.getStats(), byStatus: this.d.repairs.countByStatus() };
+  }
+
+  getDetails(id: number): RepairDetails { return this.loadDetails(id); }
+
+  getByCode(code: string): RepairDetails {
+    const r = this.d.repairs.getByDeviceCode(normalizeDeviceCode(code));
+    if (!r) throw new AppError('NOT_FOUND', 'لا توجد عملية بهذا الكود', 404);
+    return this.loadDetails(r.id);
+  }
+
+  // =========================================================== create
+  create(input: CreateRepairBody): Result<RepairDetails> {
+    return this.d.tx.run(() => {
+      const warnings: Warning[] = [];
+      const customer = this.d.customers.resolve(input.customer);
+      const parts = this.prepareParts(input.parts);
+      const partsTotal = parts.reduce((s, p) => s + p.priceAtTime * p.quantity, 0);
+
+      // repairs.create validates discount <= parts + labor and allocates repair_number / DV code from sequences
+      const { id } = this.d.repairs.create({
+        customerId: customer.id, deviceType: input.deviceType, deviceModel: input.deviceModel ?? null,
+        problem: input.problem ?? null, partsTotal, laborCost: input.laborCost, discount: input.discount,
+        notes: input.notes ?? null, receivedAt: input.receivedAt,
+      });
+      const total = partsTotal + input.laborCost - input.discount;
+      if (input.paidNow > total) {
+        throw new AppError('OVERPAYMENT', 'المدفوع الآن أكبر من السعر النهائي', 409, { total, paidNow: input.paidNow });
+      }
+
+      this.d.history.append(id, null, 'in_repair', 'استلام الجهاز');
+      this.persistParts(id, parts);
+      if (input.paidNow > 0) this.d.payments.add(id, input.paidNow, 'دفعة عند الاستلام', input.receivedAt ?? nowIso());
+      this.syncLedger(id, warnings);
+      if (input.status !== 'in_repair') this.applyStatus(id, input.status, null, warnings);
+      return { data: this.loadDetails(id), warnings };
+    });
+  }
+
+  // =========================================================== edit
+  updateInfo(id: number, patch: UpdateInfoBody): Result<RepairDetails> {
+    return this.d.tx.run(() => {
+      this.mustGet(id);
+      const customerId = patch.customer ? this.d.customers.resolve(patch.customer).id : undefined;
+      this.d.repairs.updateInfo(id, {
+        customerId, deviceType: patch.deviceType, deviceModel: patch.deviceModel, problem: patch.problem, notes: patch.notes,
+      });
+      return { data: this.loadDetails(id), warnings: [] };
+    });
+  }
+
+  /** Labor / discount / "final price agreed with the customer". Never lets total drop below what was already paid. */
+  updatePricing(id: number, patch: UpdatePricingBody): Result<RepairDetails> {
+    return this.d.tx.run(() => {
+      const r = this.mustGet(id);
+      const laborCost = patch.laborCost ?? r.laborCost;
+      let discount = patch.discount ?? r.discount;
+      if (patch.finalPrice !== undefined) {
+        const base = r.partsTotal + laborCost;
+        if (patch.finalPrice > base) {
+          throw new AppError('VALIDATION_ERROR', 'السعر النهائي أكبر من (القطع + الأجرة)؛ ارفع أجرة اليد بدلاً من ذلك', 422, { max: base });
+        }
+        discount = base - patch.finalPrice;
+      }
+      this.d.repairs.updateAmounts(id, { partsTotal: r.partsTotal, laborCost, discount });
+      this.assertNotOverpaid(id);   // ledger targets don't depend on price, so no resync is needed
+      return { data: this.loadDetails(id), warnings: [] };
+    });
+  }
+
+  /** in_repair / ready / delivered, any direction (the owner may reopen a repair). delivered_at is stamped once by the DB. */
+  changeStatus(id: number, to: RepairStatus, note: string | null | undefined): Result<RepairDetails> {
+    return this.d.tx.run(() => {
+      const warnings: Warning[] = [];
+      this.applyStatus(id, to, note ?? null, warnings);
+      return { data: this.loadDetails(id), warnings };
+    });
+  }
+
+  // =========================================================== parts on an existing repair
+  addParts(id: number, lines: PartLineBody[]): Result<RepairDetails> {
+    return this.d.tx.run(() => {
+      const warnings: Warning[] = [];
+      this.mustGet(id);
+      this.persistParts(id, this.prepareParts(lines));
+      this.recomputeAmounts(id);
+      this.syncLedger(id, warnings);
+      return { data: this.loadDetails(id), warnings };
+    });
+  }
+
+  /** The part was not used after all → by default it goes back to stock. Pass restoreStock=false if it was consumed. */
+  removePart(id: number, lineId: number, restoreStock: boolean): Result<RepairDetails> {
+    return this.d.tx.run(() => {
+      const warnings: Warning[] = [];
+      const r = this.mustGet(id);
+      const line = this.d.repairItems.listByRepair(id).find((l) => l.id === lineId);
+      if (!line) throw new AppError('NOT_FOUND', 'القطعة غير موجودة في هذه العملية', 404);
+      this.d.repairItems.remove(lineId);
+      if (restoreStock) this.d.inventory.returnFromRepair(id, [this.toPartLine(line)], `إزالة قطعة من العملية ${r.deviceCode}`);
+      this.recomputeAmounts(id);
+      this.syncLedger(id, warnings);
+      this.assertNotOverpaid(id);
+      return { data: this.loadDetails(id), warnings };
+    });
+  }
+
+  // =========================================================== customer payments (rule 1)
+  addPayment(id: number, a: { amount: Piastres; note?: string | null; paidAt?: string }): Result<RepairDetails> {
+    return this.d.tx.run(() => {
+      const warnings: Warning[] = [];
+      const r = this.mustGet(id);
+      if (a.amount > r.remaining) {
+        throw new AppError('OVERPAYMENT', r.remaining === 0 ? 'العملية مسدّدة بالكامل' : 'المبلغ أكبر من المتبقي على العميل', 409, { remaining: r.remaining });
+      }
+      this.d.payments.add(id, a.amount, a.note ?? null, a.paidAt ?? nowIso());
+      this.syncLedger(id, warnings);
+      this.assertNotOverpaid(id);
+      return { data: this.loadDetails(id), warnings };
+    });
+  }
+
+  updatePayment(id: number, paymentId: number, patch: { amount?: Piastres; note?: string | null; paidAt?: string }): Result<RepairDetails> {
+    return this.d.tx.run(() => {
+      const warnings: Warning[] = [];
+      const r = this.mustGet(id);
+      const pay = this.mustGetPayment(id, paymentId);
+      if (patch.amount !== undefined && r.paidTotal - pay.amount + patch.amount > r.total) {
+        throw new AppError('OVERPAYMENT', 'المبلغ الجديد يجعل المدفوع أكبر من السعر النهائي', 409, { maxAmount: r.total - (r.paidTotal - pay.amount) });
+      }
+      this.d.payments.update(paymentId, patch);
+      this.syncLedger(id, warnings);
+      this.assertNotOverpaid(id);
+      return { data: this.loadDetails(id), warnings };
+    });
+  }
+
+  deletePayment(id: number, paymentId: number): Result<RepairDetails> {
+    return this.d.tx.run(() => {
+      const warnings: Warning[] = [];
+      this.mustGet(id);
+      this.mustGetPayment(id, paymentId);
+      this.d.payments.softDelete(paymentId);
+      this.syncLedger(id, warnings);
+      return { data: this.loadDetails(id), warnings };
+    });
+  }
+
+  // =========================================================== delete (two independent options)
+  /**
+   * restoreStock: every part line goes back to stock ('repair_return').
+   * reverseMoney: capital/profit rows equal to −(what this repair posted) are appended ('repair_reversal').
+   * With neither, only the record disappears from lists (money and stock stay as they are).
+   */
+  remove(id: number, opts: { restoreStock: boolean; reverseMoney: boolean }): Result<RemoveRepairResult> {
+    return this.d.tx.run(() => {
+      const warnings: Warning[] = [];
+      const r = this.mustGet(id);
+      const lines = this.d.repairItems.listByRepair(id);
+
+      if (opts.restoreStock && lines.length) {
+        this.d.inventory.returnFromRepair(id, lines.map((l) => this.toPartLine(l)), `إرجاع من عملية محذوفة ${r.deviceCode}`);
+      }
+
+      let reversed: RemoveRepairResult['reversed'] = null;
+      if (opts.reverseMoney) {
+        const posted = this.d.treasury.postedForRepair(id);
+        if (posted.capital !== 0 || posted.profit !== 0) {
+          this.d.treasury.postRepairDelta({ repairId: id, capital: -posted.capital, profit: -posted.profit, mode: 'reversal', note: `عكس عملية محذوفة ${r.deviceCode}` });
+          reversed = { capital: -posted.capital, profit: -posted.profit };
+          this.pushNegativeBalanceWarnings(warnings, -posted.capital, -posted.profit);
+        }
+      }
+
+      this.d.repairs.softDelete(id);
+      return {
+        data: {
+          deleted: true as const, repairId: id, deviceCode: r.deviceCode, reversed,
+          restoredStock: opts.restoreStock ? lines.map((l) => ({ itemId: l.itemId, itemName: l.itemName, quantity: l.quantity })) : [],
+        },
+        warnings,
+      };
+    });
+  }
+
+  // =========================================================== internals
+  private mustGet(id: number) {
+    const r = this.d.repairs.getById(id);
+    if (!r) throw new AppError('NOT_FOUND', 'عملية الصيانة غير موجودة', 404);
+    return r;
+  }
+  private mustGetPayment(repairId: number, paymentId: number) {
+    const p = this.d.payments.getById(paymentId);
+    if (!p || p.repairId !== repairId) throw new AppError('NOT_FOUND', 'الدفعة غير موجودة', 404);
+    return p;
+  }
+  private toPartLine(l: RepairItem): PartLine { return { itemId: l.itemId, quantity: l.quantity, costAtTime: l.costAtTime }; }
+
+  /** Resolves items, checks stock for the AGGREGATE per item (the same part may appear on two lines), snapshots price/cost. */
+  private prepareParts(lines: PartLineBody[]): PreparedPart[] {
+    if (!lines.length) return [];
+    const ids = [...new Set(lines.map((l) => l.itemId))];
+    const found = new Map(this.d.inventory.getPartsForRepair(ids).map((p) => [p.id, p]));
+    const missing = ids.filter((i) => !found.has(i));
+    if (missing.length) throw new AppError('NOT_FOUND', 'قطعة غير موجودة أو محذوفة', 404, { itemIds: missing });
+
+    const need = new Map<number, number>();
+    for (const l of lines) need.set(l.itemId, (need.get(l.itemId) ?? 0) + l.quantity);
+    const short = [...need]
+      .map(([itemId, requested]) => ({ itemId, name: found.get(itemId)!.name, requested, available: found.get(itemId)!.quantity }))
+      .filter((x) => x.requested > x.available);
+    if (short.length) {
+      const first = short[0]!;
+      throw new AppError('INSUFFICIENT_STOCK',
+        short.length === 1 ? `المتاح من "${first.name}" ${first.available} فقط (المطلوب ${first.requested})` : 'كمية بعض القطع غير كافية',
+        409, { items: short });
+    }
+    return lines.map((l) => {
+      const p = found.get(l.itemId)!;
+      return { itemId: p.id, itemName: p.name, quantity: l.quantity, priceAtTime: l.unitPrice ?? p.sellPrice, costAtTime: p.purchasePrice };
+    });
+  }
+
+  private persistParts(repairId: number, parts: PreparedPart[]): void {
+    if (!parts.length) return;
+    for (const p of parts) this.d.repairItems.add({ repairId, ...p });
+    this.d.inventory.consumeForRepair(repairId, parts.map((p) => ({ itemId: p.itemId, quantity: p.quantity, costAtTime: p.costAtTime })));
+  }
+
+  /** parts_total follows the part lines; total = parts + labor − discount is recomputed (and re-validated) by the repository. */
+  private recomputeAmounts(id: number): void {
+    const r = this.mustGet(id);
+    this.d.repairs.updateAmounts(id, { partsTotal: this.d.repairItems.sumTotals(id).partsTotal, laborCost: r.laborCost, discount: r.discount });
+  }
+
+  private assertNotOverpaid(id: number): void {
+    const r = this.mustGet(id);
+    if (r.paidTotal > r.total) {
+      throw new AppError('OVERPAYMENT', 'المدفوع أكبر من السعر النهائي؛ عدّل الدفعات أولاً', 409, { total: r.total, paidTotal: r.paidTotal });
+    }
+  }
+
+  private applyStatus(id: number, to: RepairStatus, note: string | null, warnings: Warning[]): void {
+    const change = this.d.repairs.changeStatus(id, to);      // null = already in that status; 404 if missing
+    if (!change) return;
+    this.d.history.append(id, change.from, change.to, note);
+    if (to === 'delivered') {
+      const r = this.mustGet(id);
+      if (r.remaining > 0) {
+        warnings.push({ code: 'DELIVERED_WITH_BALANCE', message: `تم التسليم ويتبقى على العميل ${formatEgp(r.remaining)}`, amount: r.remaining });
+      }
+    }
+  }
+
+  /**
+   * Rule 1, "target − existing": compare what the ledgers SHOULD hold for this repair (from the repairs view) with what they
+   * DO hold (sum by ref) and append only the difference. Old rows are never touched. Must run inside the caller's transaction.
+   */
+  private syncLedger(repairId: number, warnings: Warning[]): void {
+    const target = this.d.repairs.getLedgerTarget(repairId);
+    if (!target) throw new AppError('NOT_FOUND', 'عملية الصيانة غير موجودة', 404);
+    const posted = this.d.treasury.postedForRepair(repairId);
+    const capital = target.targetCapital - posted.capital;
+    const profit = target.targetProfit - posted.profit;
+    if (capital === 0 && profit === 0) return;
+    this.d.treasury.postRepairDelta({ repairId, capital, profit, mode: 'sync', note: `عملية صيانة ${this.mustGet(repairId).deviceCode}` });
+    this.pushNegativeBalanceWarnings(warnings, capital, profit);
+  }
+
+  /** Corrections that LOWER a balance may leave it negative (e.g. profit already withdrawn). Allowed, but the owner is told. */
+  private pushNegativeBalanceWarnings(warnings: Warning[], capitalDelta: Piastres, profitDelta: Piastres): void {
+    const bal = this.d.treasury.balances();
+    if (profitDelta < 0 && bal.profit < 0) {
+      warnings.push({ code: 'PROFIT_NEGATIVE', message: `رصيد الأرباح أصبح سالباً (${formatEgp(bal.profit)}) لأن جزءاً منه سُحب سابقاً`, amount: bal.profit });
+    }
+    if (capitalDelta < 0 && bal.capital < 0) {
+      warnings.push({ code: 'CAPITAL_NEGATIVE', message: `رأس المال أصبح سالباً (${formatEgp(bal.capital)})`, amount: bal.capital });
+    }
+  }
+
+  private loadDetails(id: number): RepairDetails {
+    const repair = this.mustGet(id);
+    const items: RepairItemLine[] = this.d.repairItems.listByRepair(id)
+      .map((i) => ({ ...i, lineTotal: i.priceAtTime * i.quantity, lineCost: i.costAtTime * i.quantity }));
+    return {
+      repair,
+      customer: this.d.customers.getMany([repair.customerId]).get(repair.customerId) ?? null,
+      items,
+      payments: this.d.payments.listByRepair(id),
+      statusHistory: this.d.history.listByRepair(id),
+      ledger: this.d.treasury.postedForRepair(id),
+    };
+  }
+}

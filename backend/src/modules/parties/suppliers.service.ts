@@ -1,0 +1,177 @@
+import { AppError } from '../../core/errors';
+import type { Db } from '../../core/database/connection';
+import type { TransactionManager } from '../../core/database/transaction';
+import { nowIso } from '../../core/utils/dates';
+import type { InventoryService } from '../inventory/inventory.service';
+import type { TreasuryService } from '../treasury/treasury.service';
+import { SupplierPaymentRepository, SupplierPurchaseRepository, SupplierRepository } from './parties.repository';
+import type { PartyInput, Supplier, SupplierBalance, SupplierPayment, SupplierPurchase, SupplierWithBalance } from './types';
+
+export interface SupplierServiceDeps { db: Db; tx: TransactionManager; inventory: InventoryService; treasury: TreasuryService }
+
+export interface SupplierStatement { supplier: SupplierWithBalance; purchases: SupplierPurchase[]; payments: SupplierPayment[] }
+export interface PurchaseInput {
+  itemId?: number | null; itemName?: string; quantity: number; unitCost: number; paidNow: number; purchasedAt?: string; note?: string | null;
+}
+export interface InvoiceLineInput {
+  itemId?: number | null; itemName?: string; quantity: number; unitCost: number;
+  newItem?: { name: string; categoryId: number; brand?: string | null; sellPrice: number; minQuantity?: number };
+}
+export interface InvoiceInput { lines: InvoiceLineInput[]; paidNow: number; purchasedAt?: string; note?: string | null }
+export interface PaymentResult { payment: SupplierPayment; allocations: Array<{ purchaseId: number; itemName: string; amount: number }>; outstanding: number }
+
+const egp = (piastres: number): string => (piastres / 100).toLocaleString('en-US', { maximumFractionDigits: 2 });
+const NOT_FOUND = () => new AppError('NOT_FOUND', 'المورد غير موجود', 404);
+
+/** Suppliers, their invoices (one row = one invoice line) and payments. Every write is ONE transaction (rules 2b and 3). */
+export class SupplierService {
+  private readonly suppliers: SupplierRepository;
+  private readonly purchases: SupplierPurchaseRepository;
+  private readonly payments: SupplierPaymentRepository;
+
+  constructor(protected readonly deps: SupplierServiceDeps) {
+    this.suppliers = new SupplierRepository(deps.db);
+    this.purchases = new SupplierPurchaseRepository(deps.db);
+    this.payments = new SupplierPaymentRepository(deps.db);
+  }
+
+  // ---- suppliers --------------------------------------------------------------------------------------
+  list(q: string, owingOnly: boolean): SupplierWithBalance[] { return this.suppliers.listWithBalances(q, owingOnly); }
+  summary() { return this.suppliers.summary(); }
+  totalOutstanding(): number { return this.suppliers.getTotalOutstanding(); }
+
+  get(id: number): SupplierWithBalance {
+    const s = this.suppliers.getWithBalance(id);
+    if (!s) throw NOT_FOUND();
+    return s;
+  }
+
+  create(input: PartyInput): SupplierWithBalance {
+    const id = this.deps.tx.run(() => this.suppliers.create(input));
+    return this.get(id);
+  }
+
+  update(id: number, patch: Partial<PartyInput>): SupplierWithBalance {
+    this.deps.tx.run(() => {
+      if (!this.suppliers.getById(id)) throw NOT_FOUND();
+      this.suppliers.update(id, patch);
+    });
+    return this.get(id);
+  }
+
+  remove(id: number): void {
+    this.deps.tx.run(() => {
+      if (!this.suppliers.getById(id)) throw NOT_FOUND();
+      this.suppliers.assertDeletable(id);
+      this.suppliers.softDelete(id);
+    });
+  }
+
+  statement(id: number): SupplierStatement {
+    return { supplier: this.get(id), purchases: this.purchases.listBySupplier(id), payments: this.payments.listBySupplier(id) };
+  }
+
+  // ---- invoices (rule 2b) -------------------------------------------------------------------------------
+  /**
+   * One supplier invoice = one or more lines; each line is a row in supplier_purchases booked for its FULL value (a debt).
+   * A line can be an existing inventory item, a NEW item (created in the inventory here, with zero stock, then it receives
+   * the quantity), or — legacy — a free-text name that never touches the inventory.
+   * If `paidNow` > 0 it is paid at once: ONE payment, spread over the lines in order, and the money leaves capital.
+   * Everything is one transaction: any failing line leaves nothing behind.
+   */
+  addInvoice(supplierId: number, input: InvoiceInput): { purchases: SupplierPurchase[]; payment: SupplierPayment | null } {
+    return this.deps.tx.run(() => {
+      if (!this.suppliers.getById(supplierId)) throw NOT_FOUND();
+      const total = input.lines.reduce((sum, l) => sum + l.quantity * l.unitCost, 0);
+      if (input.paidNow > total) throw new AppError('OVERPAYMENT', `المدفوع (${egp(input.paidNow)}) أكبر من قيمة الفاتورة (${egp(total)})`, 422);
+
+      const created = new Map<string, number>();                       // the same new item typed on two lines is created once
+      const rows: Array<{ id: number; total: number; itemName: string }> = [];
+      for (const line of input.lines) {
+        let itemId = line.itemId ?? null;
+        let itemName = line.itemName?.trim() ?? '';
+        if (line.newItem) {
+          const key = `${line.newItem.categoryId}|${line.newItem.name.trim().toLowerCase()}`;
+          itemId = created.get(key) ?? null;
+          if (itemId === null) {
+            itemId = this.deps.inventory.create({
+              name: line.newItem.name, categoryId: line.newItem.categoryId, brand: line.newItem.brand ?? null,
+              purchasePrice: line.unitCost, sellPrice: line.newItem.sellPrice, minQuantity: line.newItem.minQuantity ?? 1, condition: 'new',
+            } as Parameters<InventoryService['create']>[0]).id;
+            created.set(key, itemId);
+          }
+        }
+        if (itemId !== null) itemName = this.deps.inventory.getItem(itemId).name;       // 404 if the item doesn't exist
+        if (!itemName) throw new AppError('VALIDATION_ERROR', 'اسم الصنف مطلوب', 422);
+
+        const purchaseId = this.purchases.create({
+          supplierId, itemId, itemName, quantity: line.quantity, unitCost: line.unitCost,
+          ...(input.purchasedAt ? { purchasedAt: input.purchasedAt } : {}), note: input.note ?? null,
+        });
+        if (itemId !== null) this.deps.inventory.receivePurchase({ itemId, quantity: line.quantity, unitCost: line.unitCost, purchaseId, note: input.note ?? null });
+        rows.push({ id: purchaseId, total: line.quantity * line.unitCost, itemName });
+      }
+
+      let payment: SupplierPayment | null = null;
+      if (input.paidNow > 0) {
+        const paymentId = this.payments.create(supplierId, input.paidNow, input.note ?? null, input.purchasedAt ?? nowIso());
+        let left = input.paidNow;
+        for (const r of rows) {
+          const take = Math.min(left, r.total);
+          if (take > 0) { this.payments.allocate(paymentId, r.id, take); left -= take; }
+          if (left === 0) break;
+        }
+        this.deps.treasury.postSupplierPayment({ paymentId, amount: input.paidNow, note: rows.length === 1 ? `دفعة فاتورة: ${rows[0]!.itemName}` : `دفعة فاتورة (${rows.length} أصناف)` });
+        payment = this.payments.listBySupplier(supplierId).find((p) => p.id === paymentId) ?? null;
+      }
+      return { purchases: rows.map((r) => this.purchases.getById(r.id)!), payment };
+    });
+  }
+
+  /** Single-line invoice (kept for the older endpoint). */
+  addPurchase(supplierId: number, input: PurchaseInput): { purchase: SupplierPurchase; payment: SupplierPayment | null } {
+    const r = this.addInvoice(supplierId, {
+      lines: [{ ...(input.itemId != null ? { itemId: input.itemId } : {}), ...(input.itemName ? { itemName: input.itemName } : {}), quantity: input.quantity, unitCost: input.unitCost }],
+      paidNow: input.paidNow, ...(input.purchasedAt ? { purchasedAt: input.purchasedAt } : {}), note: input.note ?? null,
+    });
+    return { purchase: r.purchases[0]!, payment: r.payment };
+  }
+
+  /** Only an UNPAID invoice can be deleted (a paid one already moved capital). Stock it received is taken back. */
+  removePurchase(supplierId: number, purchaseId: number): void {
+    this.deps.tx.run(() => {
+      const p = this.purchases.getById(purchaseId);
+      if (!p || p.supplierId !== supplierId) throw new AppError('NOT_FOUND', 'الفاتورة غير موجودة', 404);
+      if (p.paidAmount > 0) throw new AppError('CONFLICT', 'لا يمكن حذف فاتورة سُدِّد منها مبلغ', 409);
+      if (!this.purchases.softDelete(purchaseId)) throw new AppError('CONFLICT', 'تعذّر حذف الفاتورة', 409);
+      if (p.itemId != null) this.deps.inventory.reversePurchase({ itemId: p.itemId, quantity: p.quantity, unitCost: p.unitCost, purchaseId });
+    });
+  }
+
+  // ---- payments (rule 3) --------------------------------------------------------------------------------
+  /** One amount spread over the unpaid invoices, OLDEST FIRST; more than the debt is refused. The money leaves capital. */
+  pay(supplierId: number, a: { amount: number; note?: string | null; paidAt?: string }): PaymentResult {
+    return this.deps.tx.run(() => {
+      if (!this.suppliers.getById(supplierId)) throw NOT_FOUND();
+      const debt = this.suppliers.getBalance(supplierId).outstanding;
+      if (debt === 0) throw new AppError('VALIDATION_ERROR', 'لا توجد مديونية على هذا المورد', 422);
+      if (a.amount > debt) throw new AppError('OVERPAYMENT', `المبلغ (${egp(a.amount)}) أكبر من المديونية (${egp(debt)})`, 422);
+
+      const paymentId = this.payments.create(supplierId, a.amount, a.note ?? null, a.paidAt ?? nowIso());
+      const allocations: PaymentResult['allocations'] = [];
+      let left = a.amount;
+      for (const inv of this.purchases.listOpenOldestFirst(supplierId)) {
+        if (left === 0) break;
+        const take = Math.min(left, inv.remaining);
+        this.payments.allocate(paymentId, inv.id, take);
+        allocations.push({ purchaseId: inv.id, itemName: inv.itemName, amount: take });
+        left -= take;
+      }
+      this.deps.treasury.postSupplierPayment({ paymentId, amount: a.amount, note: a.note ?? 'سداد مورد' });
+      const payment = this.payments.listBySupplier(supplierId).find((p) => p.id === paymentId)!;
+      return { payment, allocations, outstanding: this.suppliers.getBalance(supplierId).outstanding };
+    });
+  }
+}
+
+export type { Supplier, SupplierBalance };

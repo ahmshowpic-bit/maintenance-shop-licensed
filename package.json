@@ -1,0 +1,83 @@
+{
+  "name": "maintenance-shop",
+  "private": true,
+  "type": "module",
+  "version": "0.4.0",
+  "scripts": {
+    "install:all": "npm install && npm --prefix frontend install",
+    "dev:api": "tsx backend/src/dev/dev-server.ts",
+    "dev:ui": "npm --prefix frontend run dev",
+    "typecheck": "tsc -p backend/tsconfig.check.json && npm --prefix frontend run typecheck",
+    "test": "node scripts/run-smoke.mjs && python3 tests/schema_smoke.py && npm --prefix frontend test",
+    "e2e": "bash frontend/e2e/run.sh",
+    "build:ui": "npm --prefix frontend run build",
+    "build:main": "node scripts/build-main.mjs",
+    "typecheck:electron": "tsc -p electron/tsconfig.json",
+    "build": "npm run build:ui && npm run build:main",
+    "start": "npm run build && electron .",
+    "dist": "npm run build && electron-builder --win --x64 --publish never"
+  },
+  "dependencies": {
+    "express": "^5.2.1",
+    "zod": "^4.6.5",
+    "pino": "^10.4.0",
+    "better-sqlite3-multiple-ciphers": "^13.0.3"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2",
+    "tsx": "^4.23.15",
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.3",
+    "electron": "^43.0.0",
+    "electron-builder": "^26.8.1",
+    "esbuild": "^0.28.0"
+  },
+  "productName": "MaintenanceShop",
+  "description": "Maintenance shop manager",
+  "author": "Shop",
+  "main": "out/main.cjs",
+  "build": {
+    "appId": "com.shop.maintenance",
+    "productName": "MaintenanceShop",
+    "directories": {
+      "buildResources": "assets",
+      "output": "release"
+    },
+    "files": [
+      "out/**",
+      "frontend/dist/**",
+      "assets/icon.png",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "**/node_modules/better-sqlite3-multiple-ciphers/**"
+    ],
+    "npmRebuild": true,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false,
+      "artifactName": "${productName}-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "${productName}-Portable-${version}.${ext}"
+    }
+  }
+}

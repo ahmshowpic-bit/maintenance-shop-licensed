@@ -1,0 +1,75 @@
+import { useState } from 'react';
+import { toast } from 'sonner';
+import { treasuryApi } from '@/api/treasury';
+import { MoneyInput } from '@/components/MoneyInput';
+import { Button } from '@/components/ui/button';
+import { DialogShell } from '@/components/ui/dialog';
+import { Field, Input } from '@/components/ui/input';
+import { formatEgp, type Piastres } from '@/lib/money';
+import { useTreasuryWrite } from '../hooks/useTreasury';
+
+export type MoneyAction = 'deposit' | 'withdraw' | 'adjustCapital' | 'withdrawProfit' | 'transferProfit' | 'adjustProfit';
+
+const CFG: Record<MoneyAction, { title: string; desc: string; confirm: string; label: string; adjust: boolean; sign: 1 | -1 | 0; balanceOf: 'capital' | 'profit'; ok: string }> = {
+  deposit: { title: 'إيداع في رأس المال', desc: 'مبلغ يضيفه صاحب المحل إلى رأس المال.', confirm: 'تأكيد الإيداع', label: 'مبلغ الإيداع (ج.م)', adjust: false, sign: 1, balanceOf: 'capital', ok: 'تم الإيداع' },
+  withdraw: { title: 'سحب من رأس المال', desc: 'لا يمكن سحب أكثر من رصيد رأس المال.', confirm: 'تأكيد السحب', label: 'مبلغ السحب (ج.م)', adjust: false, sign: -1, balanceOf: 'capital', ok: 'تم السحب' },
+  adjustCapital: { title: 'ضبط رصيد رأس المال', desc: 'اكتب الرصيد الفعلي، ويُسجَّل الفرق كحركة تصحيح.', confirm: 'تأكيد الضبط', label: 'الرصيد الفعلي (ج.م)', adjust: true, sign: 0, balanceOf: 'capital', ok: 'تم ضبط الرصيد' },
+  withdrawProfit: { title: 'سحب أرباح', desc: 'لا يمكن سحب أكثر من رصيد الأرباح.', confirm: 'تأكيد السحب', label: 'مبلغ السحب (ج.م)', adjust: false, sign: -1, balanceOf: 'profit', ok: 'تم سحب الأرباح' },
+  transferProfit: { title: 'تحويل أرباح إلى رأس المال', desc: 'يُخصم من الأرباح ويُضاف لرأس المال في عملية واحدة.', confirm: 'تأكيد التحويل', label: 'المبلغ المحوَّل (ج.م)', adjust: false, sign: -1, balanceOf: 'profit', ok: 'تم التحويل إلى رأس المال' },
+  adjustProfit: { title: 'ضبط رصيد الأرباح', desc: 'اكتب الرصيد الفعلي، ويُسجَّل الفرق كحركة تصحيح.', confirm: 'تأكيد الضبط', label: 'الرصيد الفعلي (ج.م)', adjust: true, sign: 0, balanceOf: 'profit', ok: 'تم ضبط الرصيد' },
+};
+
+const call = (a: MoneyAction, amount: Piastres, note: string | null) => {
+  switch (a) {
+    case 'deposit': return treasuryApi.deposit({ amount, note });
+    case 'withdraw': return treasuryApi.withdrawCapital({ amount, note });
+    case 'adjustCapital': return treasuryApi.adjustCapital({ newBalance: amount, note });
+    case 'withdrawProfit': return treasuryApi.withdrawProfit({ amount, note });
+    case 'transferProfit': return treasuryApi.transferProfit({ amount, note });
+    case 'adjustProfit': return treasuryApi.adjustProfit({ newBalance: amount, note });
+  }
+};
+
+/** One dialog for every manual money movement. It shows the balance before and after so nothing is a surprise. */
+export function MoneyActionDialog({ action, balance, onClose }: { action: MoneyAction | null; balance: Piastres; onClose: () => void }) {
+  return action ? <Inner key={action} action={action} balance={balance} onClose={onClose} /> : null;
+}
+
+function Inner({ action, balance, onClose }: { action: MoneyAction; balance: Piastres; onClose: () => void }) {
+  const c = CFG[action];
+  const [amount, setAmount] = useState<Piastres | null>(null);
+  const [note, setNote] = useState('');
+  const [error, setError] = useState('');
+
+  const run = useTreasuryWrite((a: Piastres) => call(action, a, note.trim() || null), () => { toast.success(c.ok); onClose(); });
+  const after = amount === null ? null : c.adjust ? amount : balance + c.sign * amount;
+
+  const submit = () => {
+    if (amount === null) return setError('أدخل المبلغ');
+    if (!c.adjust && amount <= 0) return setError('المبلغ يجب أن يكون أكبر من صفر');
+    if (c.sign === -1 && amount > balance) return setError(`المبلغ أكبر من الرصيد المتاح (${formatEgp(Math.max(balance, 0))})`);
+    if (c.adjust && amount === balance) return setError('الرصيد الجديد مساوٍ للرصيد الحالي');
+    run.mutate(amount);
+  };
+
+  return (
+    <DialogShell
+      open onOpenChange={(o) => !o && onClose()} size="md" title={c.title} description={c.desc}
+      footer={<>
+        <Button variant={action === 'withdraw' || action === 'withdrawProfit' ? 'danger' : 'primary'} disabled={run.isPending} onClick={submit}>{run.isPending ? 'جارٍ الحفظ…' : c.confirm}</Button>
+        <Button variant="outline" onClick={onClose}>إلغاء</Button>
+      </>}
+    >
+      <div className="space-y-4">
+        <div className="flex items-center justify-between rounded-lg border border-border p-3 text-sm"><span className="text-muted">الرصيد الحالي</span><span className="text-lg font-extrabold">{formatEgp(balance)}</span></div>
+        <Field label={c.label} htmlFor="ma-amount" required error={error || undefined}>
+          <MoneyInput id="ma-amount" autoFocus value={amount} onChange={(v) => { setAmount(v); setError(''); }} />
+        </Field>
+        <Field label="ملاحظة" htmlFor="ma-note"><Input id="ma-note" value={note} onChange={(e) => setNote(e.target.value)} placeholder="اختياري" /></Field>
+        {after !== null && !error && (
+          <p className="rounded-lg bg-primary-soft p-3 text-sm font-semibold text-primary">الرصيد بعد العملية: {formatEgp(after)}</p>
+        )}
+      </div>
+    </DialogShell>
+  );
+}

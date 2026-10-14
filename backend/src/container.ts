@@ -1,0 +1,53 @@
+import type { Router } from 'express';
+import type { Db, DbCapabilities } from './core/database/connection';
+import { SequenceRepository } from './core/database/coreRepositories';
+import { TransactionManager } from './core/database/transaction';
+import { createDevicesModule } from './modules/devices/devices.module';
+import { InventoryController } from './modules/inventory/inventory.controller';
+import { CategoryRepository, DeviceModelRepository, ItemRepository, StockMovementRepository } from './modules/inventory/inventory.repository';
+import { createInventoryRouter } from './modules/inventory/inventory.routes';
+import { InventoryService } from './modules/inventory/inventory.service';
+import { createCustomersRouter } from './modules/parties/customers.routes';
+import { CustomerRepository } from './modules/parties/parties.repository';
+import { CustomerService } from './modules/parties/parties.service';
+import { createSuppliersModule } from './modules/parties/suppliers.module';
+import { CapitalRepository, ProfitRepository } from './modules/treasury/treasury.repository';
+import { createSettingsModule } from './modules/settings/settings.module';
+import type { BackupOptions } from './modules/settings/backup.service';
+import { createReportsModule } from './modules/reports/reports.module';
+import { createTreasuryRouter } from './modules/treasury/treasury.routes';
+import { TreasuryService } from './modules/treasury/treasury.service';
+
+/**
+ * Composition root: the ONLY place that knows how modules are wired together. server.ts will call buildContainer()
+ * once after the database is opened and migrated, then mount `routers` under /api (behind the session-token middleware).
+ * Later sections (inventory, parties, treasury, backup) add their module here the same way devices did.
+ */
+export function buildContainer(args: { db: Db; capabilities: Pick<DbCapabilities, 'fts5Trigram'>; backup?: BackupOptions }) {
+  const { db, capabilities } = args;
+  const tx = new TransactionManager(db);
+  const sequences = new SequenceRepository(db);
+
+  const treasury = new TreasuryService(new CapitalRepository(db), new ProfitRepository(db), tx);
+  const inventory = new InventoryService(new ItemRepository(db, capabilities), new StockMovementRepository(db), new CategoryRepository(db), tx, treasury, new DeviceModelRepository(db));
+  const customers = new CustomerService(new CustomerRepository(db), tx);
+  const devices = createDevicesModule({ db, tx, sequences, inventory, treasury, customers });
+
+  const suppliers = createSuppliersModule({ db, tx, inventory, treasury });
+  const reports = createReportsModule({ db });
+  const settings = createSettingsModule({ db, ...(args.backup ? { backup: args.backup } : {}) });
+
+  // FROZEN FILE: every section's router is already mounted here. Sections change only their own module files.
+  const routers: Record<string, Router> = {
+    '/repairs': devices.router,
+    '/inventory': createInventoryRouter(new InventoryController(inventory)),
+    '/customers': createCustomersRouter(customers),
+    '/suppliers': suppliers.router,
+    '/treasury': createTreasuryRouter(treasury),
+    '/dashboard': reports.dashboardRouter,
+    '/reports': reports.reportsRouter,
+    '/settings': settings.router,
+  };
+  return { tx, services: { inventory, treasury, customers, suppliers: suppliers.service, devices: devices.service }, routers };
+}
+export type Container = ReturnType<typeof buildContainer>;

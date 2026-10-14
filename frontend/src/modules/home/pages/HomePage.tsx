@@ -1,0 +1,146 @@
+import { itemLabel } from '@/lib/itemName';
+import { AlertTriangle, Boxes, Coins, PiggyBank, Truck, Users } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { Link } from 'react-router-dom';
+import { StatusBadge } from '@/components/StatusBadge';
+import { Card } from '@/components/ui/card';
+import { cn } from '@/lib/cn';
+import { formatDate } from '@/lib/dates';
+import { formatEgp } from '@/lib/money';
+import { backupIsStale, daysSince } from '@/modules/settings/lib/backupForm';
+import { useDashboard } from '../hooks/useDashboard';
+
+const tile = 'flex flex-col gap-1 rounded-xl border border-border bg-card px-4 py-3 text-start shadow-[0_1px_2px_rgba(16,24,40,0.04)] transition-colors hover:border-primary/60';
+
+function Tile({ to, icon, title, value, tone, sub }: { to: string; icon: ReactNode; title: string; value: string; tone?: string; sub?: string }) {
+  return (
+    <Link to={to} className={tile} aria-label={`${title}: ${value}`}>
+      <span className="flex items-center gap-2 text-xs text-muted">{icon}{title}</span>
+      <span className={cn('text-xl font-extrabold', tone)}>{value}</span>
+      {sub && <span className="text-xs text-muted">{sub}</span>}
+    </Link>
+  );
+}
+
+function Section({ title, to, linkLabel, children }: { title: string; to?: string; linkLabel?: string; children: ReactNode }) {
+  return (
+    <Card className="overflow-hidden">
+      <div className="flex items-center justify-between border-b border-border px-4 py-3">
+        <h2 className="font-bold">{title}</h2>
+        {to && <Link to={to} className="text-sm font-semibold text-primary hover:underline">{linkLabel ?? 'عرض الكل'}</Link>}
+      </div>
+      {children}
+    </Card>
+  );
+}
+
+export function HomePage() {
+  const q = useDashboard();
+  const d = q.data;
+
+  if (q.isError) return <p role="alert" className="p-10 text-center text-danger">تعذّر تحميل اللوحة: {q.error.message}</p>;
+  if (!d) return <p className="p-10 text-center text-muted">جارٍ التحميل…</p>;
+
+  const r = d.repairs;
+  const empty = d.stock.distinctItems === 0 && r.inRepair + r.ready + r.delivered === 0;
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h1 className="text-2xl font-extrabold">الرئيسية</h1>
+        <span className="text-sm text-muted">{formatDate(d.generatedAt)}</span>
+      </div>
+
+      {!empty && backupIsStale(d.lastBackupAt) && (
+        <Link to="/settings" role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning/50 bg-warning-soft px-4 py-3 text-sm font-semibold text-warning hover:border-warning">
+          <span>{d.lastBackupAt === null ? 'لم تأخذ أي نسخة احتياطية لبياناتك بعد.' : `آخر نسخة احتياطية كانت منذ ${daysSince(d.lastBackupAt)} يوم.`}</span>
+          <span className="underline">خد نسخة الآن</span>
+        </Link>
+      )}
+
+      {empty && (
+        <Card className="border-primary/40 bg-primary-soft/40 p-5 text-sm">
+          <p className="font-bold text-primary">أهلاً بك! لسه ما فيش بيانات.</p>
+          <p className="mt-1 text-muted">ابدأ بإيداع رأس المال من <Link to="/capital" className="font-semibold text-primary underline">رأس المال</Link>، وأضف أصناف <Link to="/inventory" className="font-semibold text-primary underline">المخزون</Link>، وبعدها سجّل أول عملية <Link to="/repairs" className="font-semibold text-primary underline">صيانة</Link>.</p>
+        </Card>
+      )}
+
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+        <Tile to="/capital" icon={<PiggyBank size={14} />} title="رأس المال" value={formatEgp(d.treasury.capital)} tone={d.treasury.capital < 0 ? 'text-danger' : undefined} />
+        <Tile to="/profits" icon={<Coins size={14} />} title="الأرباح" value={formatEgp(d.treasury.profit)} tone="text-success" sub={`هذا الشهر ${formatEgp(d.treasury.monthProfit)}`} />
+        <Tile to="/inventory" icon={<Boxes size={14} />} title="قيمة المخزون" value={formatEgp(d.stock.inventoryValue)} sub={`${d.stock.totalPieces} قطعة · ${d.stock.distinctItems} صنف`} />
+        <Tile to="/customers?owing=1" icon={<Users size={14} />} title="متبقي عند العملاء" value={formatEgp(r.outstanding)} tone={r.outstanding > 0 ? 'text-warning' : undefined} />
+        <Tile to="/suppliers?owing=1" icon={<Truck size={14} />} title="مستحقات الموردين" value={formatEgp(d.suppliers.outstanding)} tone={d.suppliers.outstanding > 0 ? 'text-warning' : undefined} sub={d.suppliers.owingCount ? `${d.suppliers.owingCount} مورد` : undefined} />
+      </div>
+
+      <Section title="الصيانة" to="/repairs">
+        <div className="grid grid-cols-3 divide-x divide-x-reverse divide-border">
+          {([['in_repair', r.inRepair], ['ready', r.ready], ['delivered', r.delivered]] as const).map(([st, n]) => (
+            <Link key={st} to={`/repairs?status=${st}`} className="flex flex-col items-center gap-2 px-3 py-4 hover:bg-primary-soft/40" aria-label={`عمليات ${st}: ${n}`}>
+              <span className="text-3xl font-extrabold">{n}</span><StatusBadge status={st} />
+            </Link>
+          ))}
+        </div>
+        <div className="flex flex-wrap gap-x-6 gap-y-1 border-t border-border px-4 py-3 text-sm text-muted">
+          <span>اليوم: استلمت <strong className="text-foreground">{r.receivedToday}</strong></span>
+          <span>سلّمت <strong className="text-foreground">{r.deliveredToday}</strong></span>
+          <span>حصّلت <strong className="text-success">{formatEgp(r.collectedToday)}</strong></span>
+        </div>
+      </Section>
+
+      <div className="grid gap-5 lg:grid-cols-2">
+        <Section title="تنبيهات المخزون" to="/inventory?status=low" linkLabel="فتح المخزون">
+          {d.alerts.length === 0 ? <p className="p-6 text-center text-sm text-muted">لا توجد نواقص 👍</p> : (
+            <ul className="divide-y divide-border">
+              {d.alerts.map((a) => (
+                <li key={a.itemId}>
+                  <Link to={`/inventory?q=${encodeURIComponent(itemLabel(a.name, a.brand))}`} className="flex items-center justify-between gap-3 px-4 py-2.5 hover:bg-primary-soft/40">
+                    <span className="flex items-center gap-2 font-semibold"><AlertTriangle size={15} className={a.stockStatus === 'out' ? 'text-danger' : 'text-warning'} />{itemLabel(a.name, a.brand)}</span>
+                    <span className={cn('text-sm font-bold', a.stockStatus === 'out' ? 'text-danger' : 'text-warning')}>{a.stockStatus === 'out' ? 'نافد' : `باقي ${a.quantity}`}</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Section>
+
+        <Section title="عملاء عليهم مبالغ" to="/customers?owing=1">
+          {d.debtors.length === 0 ? <p className="p-6 text-center text-sm text-muted">لا توجد مبالغ متبقية عند العملاء</p> : (
+            <ul className="divide-y divide-border">
+              {d.debtors.map((c) => (
+                <li key={c.customerId}>
+                  <Link to={`/customers?q=${encodeURIComponent(c.name)}`} className="flex items-center justify-between gap-3 px-4 py-2.5 hover:bg-primary-soft/40">
+                    <span className="font-semibold">{c.name}<span className="ms-2 text-xs font-normal text-muted">{c.repairsCount} عملية</span></span>
+                    <span className="text-sm font-bold text-warning">{formatEgp(c.outstanding)}</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Section>
+      </div>
+
+      <Section title="آخر العمليات" to="/repairs">
+        {d.recent.length === 0 ? <p className="p-6 text-center text-sm text-muted">لا توجد عمليات صيانة بعد</p> : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[620px] text-sm">
+              <tbody className="divide-y divide-border">
+                {d.recent.map((x) => (
+                  <tr key={x.id} className="hover:bg-primary-soft/40">
+                    <td className="px-4 py-2.5"><Link to={`/repairs?open=${x.id}`} className="font-bold text-primary ltr hover:underline">{x.deviceCode}</Link></td>
+                    <td className="px-3 py-2.5">{x.device}</td>
+                    <td className="px-3 py-2.5 text-muted">{x.customerName ?? '—'}</td>
+                    <td className="px-3 py-2.5"><StatusBadge status={x.status} /></td>
+                    <td className="px-3 py-2.5 font-semibold">{formatEgp(x.total)}</td>
+                    <td className={cn('px-3 py-2.5 font-bold', x.remaining > 0 ? 'text-warning' : 'text-muted')}>{x.remaining > 0 ? `متبقي ${formatEgp(x.remaining)}` : 'مدفوع'}</td>
+                    <td className="whitespace-nowrap px-4 py-2.5 text-xs text-muted">{formatDate(x.receivedAt)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Section>
+    </div>
+  );
+}

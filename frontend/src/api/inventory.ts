@@ -1,0 +1,36 @@
+import type {
+  AdjustStockBody, Category, CreateInventoryItem, DeviceModel, InventoryItem, ItemListQuery, ItemSearchQuery, ItemSearchResult,
+  PurchaseFromCapitalBody, StockAlert, StockMovementRow, StockStats, UpdateInventoryItem,
+} from '@shared/types/inventory';
+import { request } from './client';
+
+const items = '/inventory/items';
+export const inventoryApi = {
+  // used by the repairs part picker — keep these two signatures
+  searchItems: async (q: ItemSearchQuery) => (await request<ItemSearchResult[]>({ method: 'GET', url: `${items}/search`, params: q })).data,
+  categories: async () => (await request<Category[]>({ method: 'GET', url: '/inventory/categories' })).data,
+
+  async list(q: ItemListQuery) {
+    const r = await request<InventoryItem[]>({ method: 'GET', url: items, params: q });
+    return { rows: r.data, total: r.meta.total ?? 0, page: r.meta.page ?? 1, pageSize: r.meta.pageSize ?? q.pageSize ?? 25 };
+  },
+  get: async (id: number) => (await request<InventoryItem>({ method: 'GET', url: `${items}/${id}` })).data,
+  create: async (body: CreateInventoryItem) => (await request<InventoryItem>({ method: 'POST', url: items, data: body })).data,
+  update: async (id: number, body: UpdateInventoryItem) => (await request<InventoryItem>({ method: 'PATCH', url: `${items}/${id}`, data: body })).data,
+  remove: async (id: number) => { await request({ method: 'DELETE', url: `${items}/${id}` }); },
+  adjust: async (id: number, body: AdjustStockBody) => (await request<InventoryItem>({ method: 'POST', url: `${items}/${id}/adjust`, data: body })).data,
+  purchase: async (id: number, body: PurchaseFromCapitalBody) => (await request<InventoryItem>({ method: 'POST', url: `${items}/${id}/purchase`, data: body })).data,
+  async movements(id: number, page: number, pageSize = 20) {
+    const r = await request<StockMovementRow[]>({ method: 'GET', url: `${items}/${id}/movements`, params: { page, pageSize } });
+    return { rows: r.data, total: r.meta.total ?? 0 };
+  },
+
+  stats: async () => (await request<StockStats>({ method: 'GET', url: '/inventory/stats' })).data,
+  alerts: async () => (await request<StockAlert[]>({ method: 'GET', url: '/inventory/alerts' })).data,
+  brands: async () => (await request<string[]>({ method: 'GET', url: '/inventory/brands' })).data,
+  models: async (q: string) => (await request<DeviceModel[]>({ method: 'GET', url: '/inventory/models', params: { q, limit: 12 } })).data,
+
+  createCategory: async (name: string, isScreen: boolean) => (await request<Category>({ method: 'POST', url: '/inventory/categories', data: { name, isScreen } })).data,
+  renameCategory: async (id: number, name: string) => (await request<Category>({ method: 'PATCH', url: `/inventory/categories/${id}`, data: { name } })).data,
+  removeCategory: async (id: number) => { await request({ method: 'DELETE', url: `/inventory/categories/${id}` }); },
+};

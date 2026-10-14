@@ -1,0 +1,196 @@
+import { AppError } from '../../core/errors';
+import { BaseRepository, mapRow, mapRows } from '../../core/database/baseRepository';
+import type { Db } from '../../core/database/connection';
+import type { SequenceRepository } from '../../core/database/coreRepositories';
+import { nowIso } from '../../core/utils/dates';
+import { assertPiastres } from '../../core/utils/money';
+import { REPAIR_STATUSES, type RepairStatus } from '../../../../shared/types/enums';
+import type {
+  CustomerOutstanding, NewRepair, NewRepairItem, RepairAmountsPatch, RepairItem, RepairLedgerTarget,
+  RepairListParams, RepairPayment, RepairStats, RepairStatusHistoryRow, RepairWithFinancials,
+} from './types';
+
+const FIN_SELECT = `SELECT r.*, f.paid_total, f.remaining, f.parts_cost, f.operation_profit
+                    FROM repairs r JOIN v_repair_financials f ON f.repair_id = r.id`;
+
+export class RepairRepository extends BaseRepository {
+  constructor(db: Db, private readonly sequences: SequenceRepository) { super(db); }
+
+  private computeTotal(a: RepairAmountsPatch): number {
+    assertPiastres(a.partsTotal, 'partsTotal'); assertPiastres(a.laborCost, 'laborCost'); assertPiastres(a.discount, 'discount');
+    const total = a.partsTotal + a.laborCost - a.discount;
+    if (total < 0 || a.discount < 0) throw new AppError('VALIDATION_ERROR', 'الخصم أكبر من إجمالي الفاتورة', 422);
+    return total;
+  }
+
+  /** Allocates repair_number + device_code (DV-0001…) from sequences: never reused, even after deletion. */
+  create(input: NewRepair): { id: number; repairNumber: number; deviceCode: string } {
+    this.requireTx('repairs.create');
+    const repairNumber = this.sequences.next('repair_number');
+    const deviceCode = `DV-${String(this.sequences.next('device_code')).padStart(4, '0')}`;
+    const total = this.computeTotal(input);
+    const id = Number(this.stmt(`
+      INSERT INTO repairs (repair_number, device_code, customer_id, device_type, device_model, problem,
+                           parts_total, labor_cost, discount, total, status, received_at, notes)
+      VALUES (@repairNumber, @deviceCode, @customerId, @deviceType, @deviceModel, @problem,
+              @partsTotal, @laborCost, @discount, @total, 'in_repair', @receivedAt, @notes)`).run({
+      repairNumber, deviceCode, customerId: input.customerId, deviceType: input.deviceType ?? 'موبايل',
+      deviceModel: input.deviceModel ?? null, problem: input.problem ?? null, partsTotal: input.partsTotal,
+      laborCost: input.laborCost, discount: input.discount, total, receivedAt: input.receivedAt ?? nowIso(), notes: input.notes ?? null,
+    }).lastInsertRowid);
+    return { id, repairNumber, deviceCode };
+  }
+
+  updateInfo(id: number, patch: { customerId?: number; deviceType?: string; deviceModel?: string | null; problem?: string | null; notes?: string | null }): boolean {
+    return this.patchRow('repairs', id, patch, {
+      customerId: 'customer_id', deviceType: 'device_type', deviceModel: 'device_model', problem: 'problem', notes: 'notes',
+    });
+  }
+
+  updateAmounts(id: number, a: RepairAmountsPatch): boolean {
+    this.requireTx('repairs.updateAmounts');
+    return this.stmt(`UPDATE repairs SET parts_total = ?, labor_cost = ?, discount = ?, total = ?, updated_at = ?
+                      WHERE id = ? AND deleted_at IS NULL`).run(a.partsTotal, a.laborCost, a.discount, this.computeTotal(a), nowIso(), id).changes > 0;
+  }
+
+  /** Returns null when unchanged. delivered_at is stamped by the DB trigger on the first 'delivered'. */
+  changeStatus(id: number, to: RepairStatus): { from: RepairStatus; to: RepairStatus } | null {
+    this.requireTx('repairs.changeStatus');
+    if (!REPAIR_STATUSES.includes(to)) throw new AppError('VALIDATION_ERROR', 'حالة غير صالحة', 422);
+    const cur = this.stmt('SELECT status FROM repairs WHERE id = ? AND deleted_at IS NULL').get(id) as { status: RepairStatus } | undefined;
+    if (!cur) throw new AppError('NOT_FOUND', 'عملية الصيانة غير موجودة', 404);
+    if (cur.status === to) return null;
+    this.stmt('UPDATE repairs SET status = ?, updated_at = ? WHERE id = ?').run(to, nowIso(), id);
+    return { from: cur.status, to };
+  }
+
+  softDelete(id: number): boolean {
+    this.requireTx('repairs.softDelete');
+    return this.stmt('UPDATE repairs SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL').run(nowIso(), nowIso(), id).changes > 0;
+  }
+
+  getById(id: number): RepairWithFinancials | undefined {
+    const r = this.stmt(`${FIN_SELECT} WHERE r.id = ? AND r.deleted_at IS NULL`).get(id);
+    return r ? mapRow<RepairWithFinancials>(r) : undefined;
+  }
+  getByDeviceCode(code: string): RepairWithFinancials | undefined {
+    const r = this.stmt(`${FIN_SELECT} WHERE r.device_code = ? AND r.deleted_at IS NULL`).get(code.trim().toUpperCase());
+    return r ? mapRow<RepairWithFinancials>(r) : undefined;
+  }
+
+  /**
+   * Filters: status, customer, free text (device code / repair number / model / problem / matching customers),
+   * owingOnly (remaining > 0) and a received_at range [from, to). The model match ignores spaces/dashes/case
+   * ("a12" finds "A 12"). COUNT and rows use the same WHERE (both join v_repair_financials).
+   */
+  list(p: RepairListParams): { rows: RepairWithFinancials[]; total: number } {
+    const q = (p.q ?? '').trim();
+    const esc = (v: string): string => v.replace(/[\\%_]/g, (c) => `\\${c}`);
+    const where = `r.deleted_at IS NULL
+      AND (@status IS NULL OR r.status = @status)
+      AND (@customerId IS NULL OR r.customer_id = @customerId)
+      AND (@owingOnly = 0 OR f.remaining > 0)
+      AND (@from IS NULL OR r.received_at >= @from)
+      AND (@to IS NULL OR r.received_at < @to)
+      AND (@q = '' OR r.device_code LIKE '%' || @qLike || '%' ESCAPE '\\'
+           OR CAST(r.repair_number AS TEXT) = @q
+           OR REPLACE(REPLACE(r.device_model, ' ', ''), '-', '') LIKE '%' || @qCompactLike || '%' ESCAPE '\\'
+           OR r.problem LIKE '%' || @qLike || '%' ESCAPE '\\'
+           OR r.customer_id IN (SELECT value FROM json_each(@customerIdsJson)))`;
+    const named = {
+      status: p.status ?? null, customerId: p.customerId ?? null, owingOnly: p.owingOnly ? 1 : 0,
+      from: p.receivedFrom ?? null, to: p.receivedTo ?? null,
+      q, qLike: esc(q), qCompactLike: esc(q.replace(/[\s-]+/g, '') || q), customerIdsJson: JSON.stringify(p.customerIds ?? []),
+    };
+    const total = (this.stmt(`SELECT COUNT(*) AS n FROM repairs r JOIN v_repair_financials f ON f.repair_id = r.id WHERE ${where}`).get(named) as { n: number }).n;
+    const rows = this.stmt(`${FIN_SELECT} WHERE ${where} ORDER BY r.received_at DESC, r.id DESC LIMIT @limit OFFSET @offset`)
+      .all({ ...named, limit: Math.min(p.limit ?? 50, 500), offset: p.offset ?? 0 });
+    return { rows: mapRows<RepairWithFinancials>(rows), total };
+  }
+
+  /** Rule 1 targets. The service diffs these against treasury sums for ref ('repair', id) and posts the difference. */
+  getLedgerTarget(id: number): RepairLedgerTarget | undefined {
+    const r = this.stmt(`SELECT repair_id, paid_total, parts_cost, target_capital, target_profit FROM v_repair_financials WHERE repair_id = ?`).get(id);
+    return r ? mapRow<RepairLedgerTarget>(r) : undefined;
+  }
+
+  // ---- dashboard numbers (devices part) ------------------------------------------------------
+  getStats(): RepairStats {
+    return mapRow<RepairStats>(this.stmt(`
+      SELECT COUNT(*)                          AS repairs_count,
+             COALESCE(SUM(total), 0)           AS total_sales,
+             COALESCE(SUM(operation_profit),0) AS operations_profit,
+             COALESCE(SUM(remaining), 0)       AS outstanding_total
+      FROM v_repair_financials WHERE deleted_at IS NULL`).get());
+  }
+  countByStatus(): Record<RepairStatus, number> {
+    const out: Record<RepairStatus, number> = { in_repair: 0, ready: 0, delivered: 0 };
+    for (const r of this.stmt('SELECT status, COUNT(*) AS n FROM repairs WHERE deleted_at IS NULL GROUP BY status').all() as Array<{ status: RepairStatus; n: number }>) out[r.status] = r.n;
+    return out;
+  }
+  /** متبقي عند كل عميل (names are joined by the parties service, not here). */
+  outstandingByCustomer(onlyOwing = true): CustomerOutstanding[] {
+    return mapRows<CustomerOutstanding>(this.stmt(`
+      SELECT customer_id, SUM(remaining) AS outstanding, COUNT(*) AS repairs_count
+      FROM v_repair_financials WHERE deleted_at IS NULL
+      GROUP BY customer_id HAVING (@onlyOwing = 0 OR SUM(remaining) > 0) ORDER BY outstanding DESC`).all({ onlyOwing: onlyOwing ? 1 : 0 }));
+  }
+}
+
+export class RepairItemRepository extends BaseRepository {
+  add(i: NewRepairItem): number {
+    this.requireTx('repairItems.add');
+    assertPiastres(i.priceAtTime, 'priceAtTime'); assertPiastres(i.costAtTime, 'costAtTime');
+    return Number(this.stmt(`INSERT INTO repair_items (repair_id, item_id, item_name, quantity, price_at_time, cost_at_time)
+                             VALUES (@repairId, @itemId, @itemName, @quantity, @priceAtTime, @costAtTime)`).run({ ...i }).lastInsertRowid);
+  }
+  remove(id: number): boolean {
+    this.requireTx('repairItems.remove');
+    return this.stmt('DELETE FROM repair_items WHERE id = ?').run(id).changes > 0;
+  }
+  listByRepair(repairId: number): RepairItem[] {
+    return mapRows<RepairItem>(this.stmt(`SELECT ri.*, it.brand AS item_brand FROM repair_items ri LEFT JOIN items it ON it.id = ri.item_id
+                                   WHERE ri.repair_id = ? ORDER BY ri.id`).all(repairId));
+  }
+  sumTotals(repairId: number): { partsTotal: number; partsCost: number } {
+    return mapRow(this.stmt(`SELECT COALESCE(SUM(quantity*price_at_time),0) AS parts_total, COALESCE(SUM(quantity*cost_at_time),0) AS parts_cost
+                             FROM repair_items WHERE repair_id = ?`).get(repairId));
+  }
+}
+
+export class RepairPaymentRepository extends BaseRepository {
+  add(repairId: number, amount: number, note: string | null = null, paidAt: string = nowIso()): number {
+    this.requireTx('repairPayments.add');
+    assertPiastres(amount, 'amount');
+    return Number(this.stmt('INSERT INTO repair_payments (repair_id, amount, paid_at, note) VALUES (?, ?, ?, ?)').run(repairId, amount, paidAt, note).lastInsertRowid);
+  }
+  update(id: number, patch: { amount?: number; paidAt?: string; note?: string | null }): boolean {
+    this.requireTx('repairPayments.update');
+    if (patch.amount !== undefined) assertPiastres(patch.amount, 'amount');
+    return this.patchRow('repair_payments', id, patch, { amount: 'amount', paidAt: 'paid_at', note: 'note' });
+  }
+  softDelete(id: number): boolean {
+    this.requireTx('repairPayments.softDelete');
+    return this.stmt('UPDATE repair_payments SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL').run(nowIso(), nowIso(), id).changes > 0;
+  }
+  getById(id: number): RepairPayment | undefined {
+    const r = this.stmt('SELECT * FROM repair_payments WHERE id = ? AND deleted_at IS NULL').get(id);
+    return r ? mapRow<RepairPayment>(r) : undefined;
+  }
+  listByRepair(repairId: number): RepairPayment[] {
+    return mapRows<RepairPayment>(this.stmt('SELECT * FROM repair_payments WHERE repair_id = ? AND deleted_at IS NULL ORDER BY paid_at, id').all(repairId));
+  }
+  sumByRepair(repairId: number): number {
+    return (this.stmt('SELECT COALESCE(SUM(amount),0) AS n FROM repair_payments WHERE repair_id = ? AND deleted_at IS NULL').get(repairId) as { n: number }).n;
+  }
+}
+
+export class RepairStatusHistoryRepository extends BaseRepository {
+  append(repairId: number, from: RepairStatus | null, to: RepairStatus, note: string | null = null): void {
+    this.requireTx('repairStatusHistory.append');
+    this.stmt('INSERT INTO repair_status_history (repair_id, from_status, to_status, note) VALUES (?, ?, ?, ?)').run(repairId, from, to, note);
+  }
+  listByRepair(repairId: number): RepairStatusHistoryRow[] {
+    return mapRows<RepairStatusHistoryRow>(this.stmt('SELECT * FROM repair_status_history WHERE repair_id = ? ORDER BY id').all(repairId));
+  }
+}

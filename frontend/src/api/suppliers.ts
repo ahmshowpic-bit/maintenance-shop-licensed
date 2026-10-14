@@ -1,0 +1,20 @@
+import type {
+  InvoiceResult, NewInvoiceBody, NewPurchaseBody, PaymentBody, PaymentResult, PurchaseResult, SupplierBody, SupplierListQuery, SupplierRow, SupplierStatement, SupplierSummary,
+} from '@shared/types/parties';
+import { request } from './client';
+
+export const suppliersApi = {
+  async list(q: SupplierListQuery) {
+    const r = await request<SupplierRow[]>({ method: 'GET', url: '/suppliers', params: q });
+    return r.data;
+  },
+  summary: async () => (await request<SupplierSummary>({ method: 'GET', url: '/suppliers/summary' })).data,
+  statement: async (id: number) => (await request<SupplierStatement>({ method: 'GET', url: `/suppliers/${id}/statement` })).data,
+  create: async (body: SupplierBody) => (await request<SupplierRow>({ method: 'POST', url: '/suppliers', data: body })).data,
+  update: async (id: number, body: Partial<SupplierBody>) => (await request<SupplierRow>({ method: 'PATCH', url: `/suppliers/${id}`, data: body })).data,
+  remove: async (id: number) => { await request({ method: 'DELETE', url: `/suppliers/${id}` }); },
+  addPurchase: async (id: number, body: NewPurchaseBody) => (await request<PurchaseResult>({ method: 'POST', url: `/suppliers/${id}/purchases`, data: body })).data,
+  addInvoice: async (id: number, body: NewInvoiceBody) => (await request<InvoiceResult>({ method: 'POST', url: `/suppliers/${id}/invoices`, data: body })).data,
+  removePurchase: async (id: number, purchaseId: number) => { await request({ method: 'DELETE', url: `/suppliers/${id}/purchases/${purchaseId}` }); },
+  pay: async (id: number, body: PaymentBody) => (await request<PaymentResult>({ method: 'POST', url: `/suppliers/${id}/payments`, data: body })).data,
+};

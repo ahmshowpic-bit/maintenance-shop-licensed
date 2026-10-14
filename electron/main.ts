@@ -1,0 +1,205 @@
+/**
+ * Electron main process (production entry point).
+ *
+ * Boot order: single-instance lock -> pick data profile -> DPAPI-sealed key -> encrypted DB + migrations
+ *   -> local API on 127.0.0.1:<random port> guarded by a random session token -> app://shop protocol (serves frontend/dist)
+ *   -> sandboxed window whose preload receives { apiBaseUrl, apiToken }.
+ */
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, safeStorage, session } from 'electron';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import type { Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { createApp } from '../backend/src/app';
+import { buildContainer } from '../backend/src/container';
+import { openDatabase, type AppDatabase } from '../backend/src/core/database/connection';
+import { FileKeyringStore, KeyManager, SafeStorageKeyProvider } from '../backend/src/core/database/keyManager';
+import { applyPendingRestore } from '../backend/src/core/database/restore';
+import { migrate } from '../backend/src/core/database/migrator';
+import { sessionTokenGuard } from '../backend/src/core/middleware/auth';
+import { seedItems, seedRepairs } from '../backend/src/dev/seed';
+
+type Profile = 'real' | 'demo';
+
+const APP_ORIGIN = 'app://shop';
+const TITLE = 'مدير صيانة المتخصص';
+
+// must run before app is ready
+protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
+
+let mainWindow: BrowserWindow | null = null;
+let server: Server | null = null;
+let database: AppDatabase | null = null;
+let runtime: { apiBaseUrl: string; apiToken: string } | null = null;
+let logFile = '';
+
+function log(level: string, message: string, extra?: unknown): void {
+  try {
+    const line = `${new Date().toISOString()} ${level} ${message}${extra ? ' ' + JSON.stringify(extra, Object.getOwnPropertyNames(extra as object)) : ''}\n`;
+    fs.appendFileSync(logFile, line);
+  } catch { /* logging must never crash the app */ }
+}
+
+/** First launch asks once; the answer is stored. Demo and real data live in separate folders and never mix. */
+function resolveProfile(): Profile {
+  const file = path.join(app.getPath('userData'), 'profile.json');
+  try {
+    const p = (JSON.parse(fs.readFileSync(file, 'utf8')) as { profile?: string }).profile;
+    if (p === 'real' || p === 'demo') return p;
+  } catch { /* first run */ }
+
+  const choice = dialog.showMessageBoxSync({
+    type: 'question', title: TITLE, noLink: true, defaultId: 1, cancelId: 1,
+    message: 'اختر طريقة التشغيل',
+    detail:
+      'تجربة ببيانات تجريبية: قطع وعمليات جاهزة لتجربة البرنامج. لا تُستخدم للعمل الفعلي.\n\n' +
+      'بداية فارغة: قاعدة بيانات نظيفة للعمل الفعلي، ابدأ منها بإضافة المخزون ورأس المال.\n\n' +
+      'الاختيار يُحفظ، والبيانات في مجلدين منفصلين.',
+    buttons: ['بداية فارغة', 'تجربة ببيانات تجريبية'],
+  });
+  const profile: Profile = choice === 0 ? 'real' : 'demo';
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ profile }));
+  return profile;
+}
+
+function startBackend(profile: Profile): Promise<{ port: number; token: string }> {
+  const dataDir = path.join(app.getPath('userData'), profile === 'demo' ? 'data-demo' : 'data');
+  fs.mkdirSync(dataDir, { recursive: true });
+  const dbPath = path.join(dataDir, 'shop.db');
+
+  const store = new FileKeyringStore(path.join(dataDir, 'config.json'));
+  // a backup restore staged in the previous run is applied NOW, before the keyring is read and the database opened
+  const restored = applyPendingRestore({ dataDir, store });
+  if (restored.applied) log('INFO', 'restored from backup', { previous: restored.preRestoreDb });
+  else if (restored.error) log('ERROR', 'backup restore failed; the previous data was kept', { error: restored.error });
+  const keys = new KeyManager(store, [new SafeStorageKeyProvider(safeStorage)]);
+  const { key } = keys.resolveForDatabase(fs.existsSync(dbPath));
+
+  database = openDatabase({ path: dbPath, key });
+  const db = database;
+  migrate({
+    db: db.db, dir: path.join(__dirname, 'migrations'), capabilities: db.capabilities,
+    beforeMigrate: () => {
+      // safety copy before touching an existing database
+      db.db.pragma('wal_checkpoint(TRUNCATE)');
+      const dir = path.join(dataDir, 'backups');
+      fs.mkdirSync(dir, { recursive: true });
+      fs.copyFileSync(dbPath, path.join(dir, `pre-migrate-${new Date().toISOString().replace(/[:.]/g, '-')}.db`));
+    },
+  });
+
+  // portable backups need the database key (to wrap it with the owner's password) and the folder next to the data
+  const c = buildContainer({ db: db.db, capabilities: db.capabilities, backup: {
+      dbPath, dir: path.join(dataDir, 'backups'), key,
+      sealKey: (k) => keys.sealExisting(k),
+      onRestoreStaged: () => { setTimeout(() => { app.relaunch(); app.quit(); }, 800); },   // restart: the swap happens before the database opens
+    },
+  });
+  if (profile === 'demo' && (db.db.prepare('SELECT COUNT(*) n FROM items').get() as { n: number }).n === 0) {
+    seedItems(c, db.db, db.capabilities);
+    seedRepairs(c);
+  }
+
+  const token = crypto.randomBytes(32).toString('hex');
+  const api = createApp({
+    routers: c.routers, corsOrigins: [APP_ORIGIN], guards: [sessionTokenGuard(token)],
+    logger: { error: (o, m) => log('ERROR', String(m ?? 'api error'), o) },
+  });
+
+  return new Promise((resolve, reject) => {
+    const s = api.listen(0, '127.0.0.1', () => { server = s; resolve({ port: (s.address() as AddressInfo).port, token }); });
+    s.on('error', reject);
+  });
+}
+
+function registerProtocol(port: number): void {
+  const root = path.join(app.getAppPath(), 'frontend', 'dist');
+  const csp = [
+    `default-src 'self'`, `script-src 'self'`, `style-src 'self' 'unsafe-inline'`, `img-src 'self' data:`,
+    `font-src 'self' data:`, `connect-src http://127.0.0.1:${port}`, `object-src 'none'`, `base-uri 'none'`,
+    `form-action 'none'`, `frame-ancestors 'none'`,
+  ].join('; ');
+
+  protocol.handle('app', async (request) => {
+    const url = new URL(request.url);
+    if (url.host !== 'shop') return new Response('Not found', { status: 404 });
+    let rel = decodeURIComponent(url.pathname);
+    if (rel === '/' || rel === '') rel = '/index.html';
+    const full = path.normalize(path.join(root, rel));
+    if (!full.startsWith(root + path.sep)) return new Response('Forbidden', { status: 403 });   // path traversal
+    try {
+      const res = await net.fetch(pathToFileURL(full).toString());
+      const headers = new Headers(res.headers);
+      headers.set('Content-Security-Policy', csp);
+      return new Response(res.body, { status: res.status, headers });
+    } catch {
+      return new Response('Not found', { status: 404 });
+    }
+  });
+}
+
+function createWindow(profile: Profile): void {
+  const title = profile === 'demo' ? `${TITLE} — نسخة تجريبية` : TITLE;
+  const win = new BrowserWindow({
+    width: 1280, height: 800, minWidth: 1024, minHeight: 640, show: false, title,
+    backgroundColor: '#f4f6fb', autoHideMenuBar: true, icon: path.join(app.getAppPath(), 'assets', 'icon.png'),
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true,
+      devTools: !app.isPackaged, spellcheck: false,
+    },
+  });
+  mainWindow = win;
+  win.on('closed', () => { mainWindow = null; });
+  win.on('page-title-updated', (e) => e.preventDefault());       // keep our title (demo marker)
+  win.once('ready-to-show', () => win.show());
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(`${APP_ORIGIN}/`)) e.preventDefault(); });
+  void win.loadURL(`${APP_ORIGIN}/index.html`);
+}
+
+function fatal(message: string, err: unknown): void {
+  log('FATAL', message, err);
+  dialog.showErrorBox(TITLE, `${message}\n\n${err instanceof Error ? err.message : String(err)}\n\nسجل الأخطاء:\n${logFile}`);
+  app.exit(1);
+}
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();                                                     // two instances would fight over one SQLite file
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow) { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.focus(); }
+  });
+
+  app.whenReady().then(async () => {
+    logFile = path.join(app.getPath('userData'), 'app.log');
+    Menu.setApplicationMenu(null);
+    session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
+
+    let profile: Profile;
+    try { profile = resolveProfile(); } catch (e) { return fatal('تعذّر تحديد وضع التشغيل.', e); }
+
+    try {
+      const { port, token } = await startBackend(profile);
+      runtime = { apiBaseUrl: `http://127.0.0.1:${port}/api`, apiToken: token };
+      registerProtocol(port);
+    } catch (e) {
+      return fatal('تعذّر تشغيل قاعدة البيانات أو الخادم المحلي.', e);
+    }
+
+    // the preload asks synchronously; only our own page may receive the token
+    ipcMain.on('shop:runtime', (event) => {
+      event.returnValue = event.senderFrame?.url.startsWith(`${APP_ORIGIN}/`) ? runtime : null;
+    });
+    createWindow(profile);
+  }).catch((e) => fatal('خطأ غير متوقع أثناء التشغيل.', e));
+
+  app.on('window-all-closed', () => app.quit());
+  app.on('will-quit', () => {
+    try { server?.close(); } catch { /* ignore */ }
+    try { database?.db.pragma('wal_checkpoint(TRUNCATE)'); database?.close(); } catch { /* ignore */ }
+  });
+}

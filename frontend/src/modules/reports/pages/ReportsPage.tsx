@@ -1,0 +1,132 @@
+import { itemLabel } from '@/lib/itemName';
+import { PERIOD_LABEL, type PeriodKind, PERIOD_KINDS } from '@shared/types/reports';
+import { Download, Printer } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { cn } from '@/lib/cn';
+import { formatEgp } from '@/lib/money';
+import { ChoiceChips } from '@/modules/inventory/components/ChoiceChips';
+import { DailyChart } from '../components/DailyChart';
+import { useReport } from '../hooks/useReport';
+import { buildReportCsv, downloadCsv } from '../lib/reportCsv';
+
+const isDay = (s: string | null): s is string => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s));
+const th = 'whitespace-nowrap px-3 py-2 text-start text-xs font-bold text-muted';
+
+function Stat({ title, value, tone }: { title: string; value: string; tone?: string }) {
+  return (
+    <div className="flex flex-col gap-1 rounded-xl border border-border bg-card px-4 py-3 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
+      <span className="text-xs text-muted">{title}</span><span className={cn('text-xl font-extrabold', tone)}>{value}</span>
+    </div>
+  );
+}
+function Panel({ title, children, className }: { title: string; children: ReactNode; className?: string }) {
+  return <Card className={cn('overflow-hidden break-inside-avoid', className)}><h2 className="border-b border-border px-4 py-3 font-bold">{title}</h2>{children}</Card>;
+}
+const Empty = ({ text }: { text: string }) => <p className="p-6 text-center text-sm text-muted">{text}</p>;
+
+/** Period in the URL (?period=month|today|… &from=&to= for custom). Everything below is for THAT period, except stock / debts which are "now". */
+export function ReportsPage() {
+  const [params, setParams] = useSearchParams();
+  const raw = params.get('period');
+  const period = (PERIOD_KINDS as readonly string[]).includes(raw ?? '') ? (raw as PeriodKind) : 'month';
+  const from = isDay(params.get('from')) ? params.get('from') : null;
+  const to = isDay(params.get('to')) ? params.get('to') : null;
+  const set = (changes: Record<string, string | null>) => setParams((p) => { const n = new URLSearchParams(p); for (const [k, v] of Object.entries(changes)) (v ? n.set(k, v) : n.delete(k)); return n; }, { replace: true });
+
+  const q = useReport(period, from, to);
+  const s = q.data;
+  const customIncomplete = period === 'custom' && (!from || !to || to < from);
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-extrabold">التقارير</h1>
+        <div className="flex gap-2 print:hidden">
+          <Button variant="outline" disabled={!s} onClick={() => s && downloadCsv(`تقرير-${PERIOD_LABEL[s.period.kind]}.csv`, buildReportCsv(s))}><Download size={16} />تصدير Excel</Button>
+          <Button variant="outline" onClick={() => window.print()}><Printer size={16} />طباعة</Button>
+        </div>
+      </div>
+
+      <Card className="space-y-3 p-4 print:hidden">
+        <ChoiceChips label="الفترة" value={period} onChange={(v) => v && set({ period: v === 'month' ? null : v })} options={PERIOD_KINDS.map((k) => ({ value: k, label: PERIOD_LABEL[k] }))} />
+        {period === 'custom' && (
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="text-xs text-muted">من تاريخ<Input type="date" aria-label="من تاريخ" className="mt-1 w-44" value={from ?? ''} onChange={(e) => set({ from: e.target.value || null })} /></label>
+            <label className="text-xs text-muted">إلى تاريخ<Input type="date" aria-label="إلى تاريخ" className="mt-1 w-44" value={to ?? ''} onChange={(e) => set({ to: e.target.value || null })} /></label>
+            {customIncomplete && <span className="text-sm text-warning">اختر تاريخ بداية ونهاية صحيحين</span>}
+          </div>
+        )}
+      </Card>
+
+      {q.isError ? <p role="alert" className="p-10 text-center text-danger">تعذّر تحميل التقرير: {q.error.message}</p>
+        : !s ? <p className="p-10 text-center text-muted">{customIncomplete ? 'اختر الفترة لعرض التقرير' : 'جارٍ التحميل…'}</p>
+        : (
+          <>
+            <p className="hidden text-sm text-muted print:block">{PERIOD_LABEL[s.period.kind]}</p>
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
+              <Stat title="عمليات مستلمة" value={String(s.repairs.received)} />
+              <Stat title="عمليات مسلّمة" value={String(s.repairs.delivered)} />
+              <Stat title="مبيعات الصيانة" value={formatEgp(s.repairs.sales)} />
+              <Stat title="ربح العمليات (على الفواتير)" value={formatEgp(s.repairs.operationProfit)} tone="text-success" />
+              <Stat title="المحصَّل فعلاً" value={formatEgp(s.repairs.collected)} />
+              <Stat title="الأرباح المسجَّلة في الدفتر" value={formatEgp(s.treasury.profit.earned)} tone="text-success" />
+            </div>
+
+            <Panel title="يوم بيوم">{s.daily.length === 0 ? <Empty text="لا توجد أيام" /> : <div className="p-4"><DailyChart daily={s.daily} /></div>}</Panel>
+
+            <div className="grid gap-5 lg:grid-cols-2">
+              <Panel title="حركة رأس المال">
+                <dl className="divide-y divide-border text-sm">
+                  <div className="flex justify-between px-4 py-2.5"><dt>إيداعات</dt><dd className="font-bold text-success">{formatEgp(s.treasury.capital.deposits)}</dd></div>
+                  <div className="flex justify-between px-4 py-2.5"><dt>سحوبات</dt><dd className="font-bold">{formatEgp(s.treasury.capital.withdrawals)}</dd></div>
+                  <div className="flex justify-between px-4 py-2.5"><dt>مشتريات ودفعات موردين</dt><dd className="font-bold">{formatEgp(s.treasury.capital.stockSpend)}</dd></div>
+                </dl>
+              </Panel>
+              <Panel title="حركة الأرباح">
+                <dl className="divide-y divide-border text-sm">
+                  <div className="flex justify-between px-4 py-2.5"><dt>أرباح محصَّلة</dt><dd className="font-bold text-success">{formatEgp(s.treasury.profit.earned)}</dd></div>
+                  <div className="flex justify-between px-4 py-2.5"><dt>سحوبات أرباح</dt><dd className="font-bold">{formatEgp(s.treasury.profit.withdrawn)}</dd></div>
+                  <div className="flex justify-between px-4 py-2.5"><dt>محوَّل لرأس المال</dt><dd className="font-bold">{formatEgp(s.treasury.profit.transferred)}</dd></div>
+                </dl>
+              </Panel>
+            </div>
+
+            <Panel title="أكثر القطع استخداماً في الصيانة">
+              {s.topItems.length === 0 ? <Empty text="لم تُستخدم قطع في هذه الفترة" /> : (
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[480px] text-sm">
+                    <thead className="border-b border-border bg-background/70"><tr><th className={th}>القطعة</th><th className={th}>الكمية</th><th className={th}>المبيعات</th><th className={th}>الربح</th></tr></thead>
+                    <tbody className="divide-y divide-border">
+                      {s.topItems.map((i) => <tr key={i.itemId}><td className="px-3 py-2.5 font-semibold">{itemLabel(i.name, i.brand)}</td><td className="px-3 py-2.5">{i.quantity}</td><td className="px-3 py-2.5">{formatEgp(i.revenue)}</td><td className="px-3 py-2.5 font-bold text-success">{formatEgp(i.profit)}</td></tr>)}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </Panel>
+
+            <p className="text-xs text-muted">الأقسام التالية حالتها «الآن» وليست خاصة بالفترة.</p>
+            <div className="grid gap-5 lg:grid-cols-3">
+              <Panel title="عملاء عليهم مبالغ">
+                {s.debtors.length === 0 ? <Empty text="لا توجد مبالغ متبقية" /> : <ul className="divide-y divide-border text-sm">{s.debtors.map((c) => <li key={c.customerId} className="flex justify-between px-4 py-2.5"><span className="font-semibold">{c.name}</span><span className="font-bold text-warning">{formatEgp(c.outstanding)}</span></li>)}</ul>}
+              </Panel>
+              <Panel title="مستحقات الموردين">
+                {s.supplierDebts.length === 0 ? <Empty text="لا توجد مستحقات" /> : <ul className="divide-y divide-border text-sm">{s.supplierDebts.map((x) => <li key={x.supplierId} className="flex justify-between px-4 py-2.5"><span className="font-semibold">{x.name}</span><span className="font-bold text-warning">{formatEgp(x.outstanding)}</span></li>)}</ul>}
+              </Panel>
+              <Panel title={`نواقص المخزون (${s.stock.outOfStock} نافد · ${s.stock.lowStock} منخفض)`}>
+                {s.lowStock.length === 0 ? <Empty text="لا توجد نواقص" /> : (
+                  <ul className="divide-y divide-border text-sm">
+                    {s.lowStock.slice(0, 12).map((a) => <li key={a.itemId} className="flex justify-between px-4 py-2.5"><span className="font-semibold">{itemLabel(a.name, a.brand)}</span><span className={cn('font-bold', a.stockStatus === 'out' ? 'text-danger' : 'text-warning')}>{a.stockStatus === 'out' ? 'نافد' : `باقي ${a.quantity}`}</span></li>)}
+                  </ul>
+                )}
+                {s.lowStock.length > 12 && <Link to="/inventory?status=low" className="block border-t border-border px-4 py-2.5 text-sm font-semibold text-primary print:hidden">عرض كل النواقص في المخزون</Link>}
+              </Panel>
+            </div>
+          </>
+        )}
+    </div>
+  );
+}

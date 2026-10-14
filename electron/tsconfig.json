@@ -1,0 +1,6 @@
+{
+  "extends": "../backend/tsconfig.check.json",
+  "compilerOptions": { "rootDir": "..", "types": ["node"], "paths": {
+    "better-sqlite3-multiple-ciphers": ["../node_modules/better-sqlite3-multiple-ciphers/index.d.ts"] } },
+  "include": ["./*.ts", "../backend/src/**/*.ts", "../shared/**/*.ts"]
+}
