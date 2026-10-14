@@ -21,13 +21,22 @@ await build({
   bundle: true, platform: 'node', format: 'cjs', target: 'node22', sourcemap: false, external, logLevel: 'info',
 });
 
-// Obfuscate the Node-context bundles only (main process + preloads). These run outside the renderer's
-// CSP, so selfDefending/debugProtection (which rely on eval/new Function) would be *safe* to use here,
-// but are still left off on purpose: they are mainly anti-debugging theater, they make Electron's own
-// crash/error reporting much harder to read, and they are known to misbehave inside some CI sandboxes
+// Obfuscate main.cjs ONLY — not the preloads. Two reasons:
+//  1. All the real value (license verification, device id, DB keying, the API itself) lives in main.cjs,
+//     which bundles the whole backend. The two preloads are a few lines each that just forward fixed IPC
+//     calls (contextBridge.exposeInMainWorld) — there is no secret logic in them worth protecting.
+//  2. In practice, obfuscating those tiny preload bundles broke them at runtime inside Electron's sandboxed
+//     preload context (confirmed on a real Windows build: the activation window loaded completely blank,
+//     because window.activation was never exposed). Preload scripts are tiny and run in a more restricted
+//     V8 context than the main process, so transforms like control-flow flattening and dead-code injection
+//     — safe and well-tested on larger files like main.cjs — produced broken output on these few-line files.
+//     `node --check` only validates syntax, not runtime behavior under Electron's sandbox, which is exactly
+//     the gap that let this slip through; see docs/HARDENING.md for the full note on this.
+// selfDefending/debugProtection stay off regardless: they rely on eval/new Function, they make Electron's
+// own crash/error reporting much harder to read, and they are known to misbehave inside some CI sandboxes
 // (GitHub Actions' windows-latest runner included) in ways that are hard to diagnose remotely. Control
-// flow flattening + dead code injection + an encoded string array already give real deterrence.
-const OBFUSCATED_FILES = ['main.cjs', 'preload.cjs', 'activation-preload.cjs'];
+// flow flattening + dead code injection + an encoded string array already give real deterrence on main.cjs.
+const OBFUSCATED_FILES = ['main.cjs'];
 const obfuscatorOptions = {
   compact: true,
   controlFlowFlattening: true,
