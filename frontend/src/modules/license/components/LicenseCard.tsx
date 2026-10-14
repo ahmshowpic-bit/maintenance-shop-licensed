@@ -10,6 +10,18 @@ import { cn } from '@/lib/cn';
 import { useActivate, useLicense } from '../hooks/useLicense';
 import { stateLabel } from '../lib/licenseNotice';
 
+/**
+ * Inside Electron the app denies every browser permission on purpose, which includes navigator.clipboard.
+ * So: try the modern API, and fall back to a hidden textarea + execCommand('copy'), which needs no permission.
+ */
+async function copyText(text: string): Promise<boolean> {
+  try { await navigator.clipboard.writeText(text); return true; } catch { /* denied: use the fallback */ }
+  const ta = document.createElement('textarea');
+  ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
+  document.body.appendChild(ta); ta.select();
+  try { return document.execCommand('copy'); } catch { return false; } finally { ta.remove(); }
+}
+
 const TONE = { ok: 'bg-success-soft text-success', warn: 'bg-warning-soft text-warning', bad: 'bg-danger-soft text-danger' } as const;
 
 /** Settings → license: who it belongs to, when it ends, this PC's device code, and a box to paste a renewal code. */
@@ -22,8 +34,8 @@ export function LicenseCard() {
 
   const copyId = async () => {
     if (!s) return;
-    try { await navigator.clipboard.writeText(s.deviceId); toast.success('تم نسخ كود الجهاز'); }
-    catch { toast.error('تعذّر النسخ، انسخ الكود يدويًا'); }
+    if (await copyText(s.deviceId)) toast.success('تم نسخ كود الجهاز');
+    else toast.error('تعذّر النسخ، انسخ الكود يدويًا');
   };
   const submit = () => {
     setError('');
