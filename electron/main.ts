@@ -20,6 +20,13 @@ import { applyPendingRestore } from '../backend/src/core/database/restore';
 import { migrate } from '../backend/src/core/database/migrator';
 import { sessionTokenGuard } from '../backend/src/core/middleware/auth';
 import { seedItems, seedRepairs } from '../backend/src/dev/seed';
+import { LICENSE_PUBLIC_KEY } from '../backend/src/core/license/publicKey';
+import { hasUsableLicense, LicenseService } from '../backend/src/core/license/licenseService';
+import { licenseGuard } from '../backend/src/core/middleware/licenseGuard';
+import { createLicenseRouter } from '../backend/src/modules/license/license.routes';
+import { runActivation } from './activation';
+import { FileLicenseStorage } from './license-storage';
+import { readDeviceId } from './machine-id';
 
 type Profile = 'real' | 'demo';
 
@@ -34,6 +41,7 @@ let server: Server | null = null;
 let database: AppDatabase | null = null;
 let runtime: { apiBaseUrl: string; apiToken: string } | null = null;
 let logFile = '';
+let booting = true;     // true until the main window exists: closing the activation window must not quit the app
 
 function log(level: string, message: string, extra?: unknown): void {
   try {
@@ -65,7 +73,7 @@ function resolveProfile(): Profile {
   return profile;
 }
 
-function startBackend(profile: Profile): Promise<{ port: number; token: string }> {
+function startBackend(profile: Profile, license: LicenseService): Promise<{ port: number; token: string }> {
   const dataDir = path.join(app.getPath('userData'), profile === 'demo' ? 'data-demo' : 'data');
   fs.mkdirSync(dataDir, { recursive: true });
   const dbPath = path.join(dataDir, 'shop.db');
@@ -105,7 +113,7 @@ function startBackend(profile: Profile): Promise<{ port: number; token: string }
 
   const token = crypto.randomBytes(32).toString('hex');
   const api = createApp({
-    routers: c.routers, corsOrigins: [APP_ORIGIN], guards: [sessionTokenGuard(token)],
+    routers: { ...c.routers, '/license': createLicenseRouter(license) }, corsOrigins: [APP_ORIGIN], guards: [sessionTokenGuard(token), licenseGuard(license)],
     logger: { error: (o, m) => log('ERROR', String(m ?? 'api error'), o) },
   });
 
@@ -179,11 +187,22 @@ if (!app.requestSingleInstanceLock()) {
     Menu.setApplicationMenu(null);
     session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
 
+    // License gate: runs BEFORE any data is touched. A PC without a valid license never gets as far as opening the database.
+    // An expired license still opens the app, in read-only mode (enforced by licenseGuard on the API).
+    let license: LicenseService;
+    try {
+      license = new LicenseService({ deviceId: readDeviceId(), storage: new FileLicenseStorage(app.getPath('userData'), safeStorage), pub: LICENSE_PUBLIC_KEY });
+    } catch (e) { return fatal('تعذّر تهيئة نظام التفعيل.', e); }
+    if (!hasUsableLicense(license.refresh())) {
+      const activated = await runActivation(license, TITLE);
+      if (!activated) { app.quit(); return; }
+    }
+
     let profile: Profile;
     try { profile = resolveProfile(); } catch (e) { return fatal('تعذّر تحديد وضع التشغيل.', e); }
 
     try {
-      const { port, token } = await startBackend(profile);
+      const { port, token } = await startBackend(profile, license);
       runtime = { apiBaseUrl: `http://127.0.0.1:${port}/api`, apiToken: token };
       registerProtocol(port);
     } catch (e) {
@@ -195,9 +214,12 @@ if (!app.requestSingleInstanceLock()) {
       event.returnValue = event.senderFrame?.url.startsWith(`${APP_ORIGIN}/`) ? runtime : null;
     });
     createWindow(profile);
+    booting = false;
+    mainWindow?.on('focus', () => { license.refresh(); });
+    setInterval(() => { license.refresh(); }, 3_600_000).unref();   // keeps the clock marker fresh; expiry itself is re-evaluated on every request
   }).catch((e) => fatal('خطأ غير متوقع أثناء التشغيل.', e));
 
-  app.on('window-all-closed', () => app.quit());
+  app.on('window-all-closed', () => { if (!booting) app.quit(); });
   app.on('will-quit', () => {
     try { server?.close(); } catch { /* ignore */ }
     try { database?.db.pragma('wal_checkpoint(TRUNCATE)'); database?.close(); } catch { /* ignore */ }

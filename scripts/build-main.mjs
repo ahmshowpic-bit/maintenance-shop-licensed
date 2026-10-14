@@ -8,9 +8,10 @@ const external = ['electron', ...Object.keys(pkg.dependencies ?? {})];
 
 fs.rmSync('out', { recursive: true, force: true });
 await build({
-  entryPoints: { main: 'electron/main.ts', preload: 'electron/preload.ts' },
+  entryPoints: { main: 'electron/main.ts', preload: 'electron/preload.ts', 'activation-preload': 'electron/activation-preload.ts' },
   outdir: 'out', outExtension: { '.js': '.cjs' },
   bundle: true, platform: 'node', format: 'cjs', target: 'node22', sourcemap: false, external, logLevel: 'info',
 });
 fs.cpSync('backend/src/migrations', 'out/migrations', { recursive: true });
+fs.copyFileSync('electron/activation.html', 'out/activation.html');
 console.log('main process built -> out/');

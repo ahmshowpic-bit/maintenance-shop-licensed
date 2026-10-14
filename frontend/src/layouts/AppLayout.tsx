@@ -1,6 +1,7 @@
 import { BarChart3, Boxes, Coins, Home, PiggyBank, Settings, Truck, Users, Wrench, type LucideIcon } from 'lucide-react';
 import { NavLink, Outlet } from 'react-router-dom';
 import { cn } from '@/lib/cn';
+import { LicenseBanner } from '@/modules/license/components/LicenseBanner';
 import { useSettings } from '@/modules/settings/hooks/useSettings';
 
 const NAV: Array<{ to: string; label: string; icon: LucideIcon; ready: boolean }> = [
@@ -36,7 +37,7 @@ export function AppLayout() {
           )}
         </nav>
       </aside>
-      <main className="min-w-0 flex-1 overflow-y-auto p-6"><Outlet /></main>
+      <main className="min-w-0 flex-1 overflow-y-auto p-6"><LicenseBanner /><Outlet /></main>
     </div>
   );
 }
