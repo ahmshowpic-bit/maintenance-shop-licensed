@@ -1,4 +1,5 @@
 import { BrowserWindow, clipboard, ipcMain, shell, app, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
+import fs from 'node:fs';
 import path from 'node:path';
 import { LicenseError } from '../backend/src/core/license/license';
 import type { LicenseService } from '../backend/src/core/license/licenseService';
@@ -15,26 +16,14 @@ export function runActivation(license: LicenseService, title: string): Promise<b
   return new Promise((resolve) => {
     let finished = false;
     const win = new BrowserWindow({
-      width: 560, height: 720, resizable: false, show: false, title: `${title} — التفعيل`,
+      width: 560, height: 760, resizable: false, show: false, title: `${title} — التفعيل`,
       backgroundColor: '#f4f6fb', autoHideMenuBar: true, icon: path.join(app.getAppPath(), 'assets', 'icon.png'),
       webPreferences: {
         preload: path.join(__dirname, 'activation-preload.cjs'),
-        contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true, devTools: true, spellcheck: false,
+        contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true, devTools: !app.isPackaged, spellcheck: false,
       },
     });
     win.setMenu(null);
-    // --- TEMPORARY DIAGNOSTIC BUILD: forces devtools open + logs load/console errors to app.log ---
-    win.webContents.on('console-message', (_e, level, message, line, sourceId) => {
-      try { require('node:fs').appendFileSync(require('node:path').join(app.getPath('userData'), 'app.log'), `${new Date().toISOString()} RENDERER-CONSOLE[${level}] ${message} (${sourceId}:${line})\n`); } catch { /* ignore */ }
-    });
-    win.webContents.on('did-fail-load', (_e, errorCode, errorDescription, validatedURL) => {
-      try { require('node:fs').appendFileSync(require('node:path').join(app.getPath('userData'), 'app.log'), `${new Date().toISOString()} DID-FAIL-LOAD code=${errorCode} desc=${errorDescription} url=${validatedURL}\n`); } catch { /* ignore */ }
-    });
-    win.webContents.on('preload-error', (_e, preloadPath, error) => {
-      try { require('node:fs').appendFileSync(require('node:path').join(app.getPath('userData'), 'app.log'), `${new Date().toISOString()} PRELOAD-ERROR path=${preloadPath} error=${error?.stack || error}\n`); } catch { /* ignore */ }
-    });
-    win.once('ready-to-show', () => win.webContents.openDevTools({ mode: 'detach' }));
-    // --- END TEMPORARY DIAGNOSTIC BUILD ---
     const mine = (e: IpcMainEvent | IpcMainInvokeEvent): boolean => e.sender === win.webContents;
 
     const onInfo = (e: IpcMainEvent): void => {
@@ -82,7 +71,7 @@ export function runActivation(license: LicenseService, title: string): Promise<b
     // Chromium refuses file:// pages inside app.asar -> the window shows chrome-error://chromewebdata (blank white page).
     // The main window avoids this by using the app:// protocol; for this tiny static page a data: URL is enough
     // (fs in the main process can read inside the asar). Programmatic loadURL does not trigger 'will-navigate'.
-    const html = require('node:fs').readFileSync(path.join(__dirname, 'activation.html'), 'utf8') as string;
+    const html = fs.readFileSync(path.join(__dirname, 'activation.html'), 'utf8');
     void win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
   });
 }
