@@ -36,7 +36,7 @@ await build({
 // own crash/error reporting much harder to read, and they are known to misbehave inside some CI sandboxes
 // (GitHub Actions' windows-latest runner included) in ways that are hard to diagnose remotely. Control
 // flow flattening + dead code injection + an encoded string array already give real deterrence on main.cjs.
-const OBFUSCATED_FILES = ['main.cjs'];
+const OBFUSCATED_FILES = [];   // TEMPORARY: obfuscation fully disabled for this diagnostic build
 const obfuscatorOptions = {
   compact: true,
   controlFlowFlattening: true,

@@ -19,10 +19,22 @@ export function runActivation(license: LicenseService, title: string): Promise<b
       backgroundColor: '#f4f6fb', autoHideMenuBar: true, icon: path.join(app.getAppPath(), 'assets', 'icon.png'),
       webPreferences: {
         preload: path.join(__dirname, 'activation-preload.cjs'),
-        contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true, devTools: !app.isPackaged, spellcheck: false,
+        contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true, devTools: true, spellcheck: false,
       },
     });
     win.setMenu(null);
+    // --- TEMPORARY DIAGNOSTIC BUILD: forces devtools open + logs load/console errors to app.log ---
+    win.webContents.on('console-message', (_e, level, message, line, sourceId) => {
+      try { require('node:fs').appendFileSync(require('node:path').join(app.getPath('userData'), 'app.log'), `${new Date().toISOString()} RENDERER-CONSOLE[${level}] ${message} (${sourceId}:${line})\n`); } catch { /* ignore */ }
+    });
+    win.webContents.on('did-fail-load', (_e, errorCode, errorDescription, validatedURL) => {
+      try { require('node:fs').appendFileSync(require('node:path').join(app.getPath('userData'), 'app.log'), `${new Date().toISOString()} DID-FAIL-LOAD code=${errorCode} desc=${errorDescription} url=${validatedURL}\n`); } catch { /* ignore */ }
+    });
+    win.webContents.on('preload-error', (_e, preloadPath, error) => {
+      try { require('node:fs').appendFileSync(require('node:path').join(app.getPath('userData'), 'app.log'), `${new Date().toISOString()} PRELOAD-ERROR path=${preloadPath} error=${error?.stack || error}\n`); } catch { /* ignore */ }
+    });
+    win.once('ready-to-show', () => win.webContents.openDevTools({ mode: 'detach' }));
+    // --- END TEMPORARY DIAGNOSTIC BUILD ---
     const mine = (e: IpcMainEvent | IpcMainInvokeEvent): boolean => e.sender === win.webContents;
 
     const onInfo = (e: IpcMainEvent): void => {
