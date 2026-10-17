@@ -17,7 +17,7 @@ export function runActivation(license: LicenseService, title: string): Promise<b
     let finished = false;
     const win = new BrowserWindow({
       width: 560, height: 760, resizable: false, show: false, title: `${title} — التفعيل`,
-      backgroundColor: '#f4f6fb', autoHideMenuBar: true, icon: path.join(app.getAppPath(), 'assets', 'icon.png'),
+      backgroundColor: '#f4f6fb', autoHideMenuBar: true, icon: path.join(app.getAppPath(), 'assets', process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
       webPreferences: {
         preload: path.join(__dirname, 'activation-preload.cjs'),
         contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true, devTools: !app.isPackaged, spellcheck: false,

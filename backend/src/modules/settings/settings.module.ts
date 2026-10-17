@@ -8,17 +8,22 @@ import { ok } from '../../core/http/response';
 import { asyncHandler as h } from '../../core/middleware/asyncHandler';
 import { valid, validate } from '../../core/middleware/validate';
 import { BackupService, type BackupOptions } from './backup.service';
+import { PinService } from './pin.service';
 
-export const DEFAULT_SHOP_NAME = 'مدير صيانة المتخصص';
+export const DEFAULT_SHOP_NAME = 'AHMED FIX PRO';
 const KEYS = { shopName: 'shop_name', shopPhone: 'shop_phone', shopAddress: 'shop_address' } as const;
 
 const text = (max: number, label: string) => z.string({ error: `${label} غير صالح` }).trim().max(max, `${label} طويل جداً (الحد ${max} حرفاً)`);
 const name = z.string({ error: 'اسم الملف غير صالح' }).max(80);
+const pin = z.string({ error: 'الرمز مطلوب' }).regex(/^\d{4}$/, 'الرمز يجب أن يكون 4 أرقام');
 const S = {
   update: { body: z.strictObject({ shopName: text(60, 'اسم المحل').min(1, 'اسم المحل مطلوب').optional(), shopPhone: text(40, 'الهاتف').optional(), shopAddress: text(200, 'العنوان').optional() })
     .refine((b) => Object.values(b).some((v) => v !== undefined), 'لا توجد حقول للتعديل') },
   create: { body: z.strictObject({ password: z.string({ error: 'كلمة المرور مطلوبة' }).min(1, 'كلمة المرور مطلوبة').max(200, 'كلمة المرور طويلة جداً') }) },
   restore: { params: z.strictObject({ name }), body: z.strictObject({ password: z.string({ error: 'كلمة المرور مطلوبة' }).min(1, 'كلمة المرور مطلوبة').max(200), confirm: z.literal(true, { error: 'يجب تأكيد الاسترجاع' }) }) },
+  pinVerify: { body: z.strictObject({ pin: pin }) },
+  pinSet: { body: z.strictObject({ pin: pin, currentPin: pin.optional() }) },
+  pinRecover: { body: z.strictObject({ recoveryKey: z.string({ error: 'مفتاح الاسترجاع مطلوب' }).trim().min(1, 'مفتاح الاسترجاع مطلوب').max(64) }) },
   byName: { params: z.strictObject({ name }) },
   verify: { params: z.strictObject({ name }), body: z.strictObject({ password: z.string({ error: 'كلمة المرور مطلوبة' }).min(1, 'كلمة المرور مطلوبة').max(200) }) },
 } as const;
@@ -27,6 +32,10 @@ const S = {
  * Mounted at /api/settings.
  *  GET  /                     { shopName, shopPhone, shopAddress, backup: { available, dir, lastBackupAt } }
  *  PUT  /                     shop details (any of shopName / shopPhone / shopAddress)
+ *  POST /pin/verify           { pin } → unlock (4 digits; 5 misses pause 30 s)
+ *  PUT  /pin                  { pin, currentPin? } → enable / change the 4-digit lock; answers a one-time { recoveryKey }
+ *  POST /pin/disable          { pin } → remove the lock
+ *  POST /pin/recover          { recoveryKey } → forgot the PIN: remove the lock
  *  GET  /backups              password-protected portable backups (.msbak), newest first
  *  POST /backups              { password } → new backup (database + its key, wrapped with the password)
  *  POST /backups/import       raw .msbak bytes as the body (copied from another PC / USB)
@@ -37,11 +46,13 @@ const S = {
  */
 export function createSettingsModule(deps: { db: Db; backup?: BackupOptions }): { router: Router; settings: SettingsRepository; backup: BackupService | null } {
   const settings = new SettingsRepository(deps.db);
+  const pinLock = new PinService(settings);
   const backup = deps.backup ? new BackupService(deps.db, deps.backup, settings) : null;
   const need = (): BackupService => { if (!backup) throw new AppError('INTERNAL_ERROR', 'النسخ الاحتياطي غير متاح في هذا الوضع', 503); return backup; };
 
   const current = () => ({
     shopName: settings.get(KEYS.shopName) || DEFAULT_SHOP_NAME, shopPhone: settings.get(KEYS.shopPhone) ?? '', shopAddress: settings.get(KEYS.shopAddress) ?? '',
+    pinEnabled: pinLock.enabled,
     backup: { available: !!backup, canRestore: backup?.canRestore ?? false, dir: backup?.dir ?? null, lastBackupAt: settings.get('last_backup_at') ?? null },
   });
 
@@ -52,6 +63,10 @@ export function createSettingsModule(deps: { db: Db; backup?: BackupOptions }): 
     for (const [k, col] of Object.entries(KEYS)) { const v = body[k as keyof typeof KEYS]; if (v !== undefined) settings.set(col, v); }
     ok(res, current());
   }));
+  r.post('/pin/verify', validate(S.pinVerify), h((_req, res) => ok(res, pinLock.verify(valid<typeof S.pinVerify>(res).body.pin))));
+  r.put('/pin', validate(S.pinSet), h((_req, res) => { const { body } = valid<typeof S.pinSet>(res); ok(res, pinLock.set(body.pin, body.currentPin)); }));
+  r.post('/pin/disable', validate(S.pinVerify), h((_req, res) => ok(res, pinLock.disable(valid<typeof S.pinVerify>(res).body.pin))));
+  r.post('/pin/recover', validate(S.pinRecover), h((_req, res) => ok(res, pinLock.recover(valid<typeof S.pinRecover>(res).body.recoveryKey))));
   r.get('/backups', h((_req, res) => ok(res, need().list())));
   r.post('/backups', validate(S.create), h((_req, res) => ok(res, need().create(valid<typeof S.create>(res).body.password), {}, 201)));
   r.post('/backups/import', h(async (req, res) => {

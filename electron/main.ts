@@ -31,7 +31,13 @@ import { readDeviceId } from './machine-id';
 type Profile = 'real' | 'demo';
 
 const APP_ORIGIN = 'app://shop';
-const TITLE = 'مدير صيانة المتخصص';
+const TITLE = 'AHMED FIX PRO';      // fallback only: the window title follows the shop name set in Settings (see page-title-updated below)
+const DEMO_SUFFIX = ' — نسخة تجريبية';
+const APP_ID = 'com.shop.maintenance';
+const WINDOW_ICON = (): string => path.join(app.getAppPath(), 'assets', process.platform === 'win32' ? 'icon.ico' : 'icon.png');   // title bar + taskbar
+
+// Windows groups the taskbar button / pinned icon by this id, so the app icon stays the same everywhere
+if (process.platform === 'win32') app.setAppUserModelId(APP_ID);
 
 // must run before app is ready
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
@@ -143,10 +149,10 @@ function registerProtocol(port: number): void {
 }
 
 function createWindow(profile: Profile): void {
-  const title = profile === 'demo' ? `${TITLE} — نسخة تجريبية` : TITLE;
+  const title = profile === 'demo' ? `${TITLE}${DEMO_SUFFIX}` : TITLE;
   const win = new BrowserWindow({
     width: 1280, height: 800, minWidth: 1024, minHeight: 640, show: false, title,
-    backgroundColor: '#f4f6fb', autoHideMenuBar: true, icon: path.join(app.getAppPath(), 'assets', 'icon.png'),
+    backgroundColor: '#f4f6fb', autoHideMenuBar: true, icon: WINDOW_ICON(),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true,
@@ -155,7 +161,12 @@ function createWindow(profile: Profile): void {
   });
   mainWindow = win;
   win.on('closed', () => { mainWindow = null; });
-  win.on('page-title-updated', (e) => e.preventDefault());       // keep our title (demo marker)
+  // the page sets document.title to the shop name; we show it in the title bar and keep the demo marker
+  win.on('page-title-updated', (e, t) => {
+    e.preventDefault();
+    const name = t.trim() || TITLE;
+    win.setTitle(profile === 'demo' ? `${name}${DEMO_SUFFIX}` : name);
+  });
   win.once('ready-to-show', () => win.show());
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(`${APP_ORIGIN}/`)) e.preventDefault(); });
