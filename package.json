@@ -2,7 +2,7 @@
   "name": "maintenance-shop",
   "private": true,
   "type": "module",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "scripts": {
     "install:all": "npm install && npm --prefix frontend install",
     "dev:api": "tsx backend/src/dev/dev-server.ts",
@@ -49,6 +49,7 @@
       "out/**",
       "frontend/dist/**",
       "assets/icon.png",
+      "assets/icon.ico",
       "package.json"
     ],
     "asarUnpack": [
@@ -83,6 +84,9 @@
     "nsis": {
       "oneClick": true,
       "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "AHMED FIX PRO",
       "runAfterFinish": true,
       "deleteAppDataOnUninstall": false,
       "artifactName": "${productName}-Setup-${version}.${ext}"

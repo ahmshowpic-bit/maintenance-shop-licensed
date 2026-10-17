@@ -35,7 +35,7 @@ let passed = 0; const t = (s: string) => { passed++; console.log(`  ✓ ${s}`); 
 
 // ---------- shop details ----------
 let s = ok(await api('GET', '/settings'));
-assert.equal(s.shopName, 'مدير صيانة المتخصص'); assert.equal(s.shopPhone, ''); assert.deepEqual(s.backup, { available: true, canRestore: false, dir: backupDir, lastBackupAt: null });
+assert.equal(s.shopName, 'AHMED FIX PRO'); assert.equal(s.pinEnabled, false); assert.equal(s.shopPhone, ''); assert.deepEqual(s.backup, { available: true, canRestore: false, dir: backupDir, lastBackupAt: null });
 s = ok(await api('PUT', '/settings', { shopName: '  ورشة النور  ', shopPhone: '0100 000 0000' }));
 assert.equal(s.shopName, 'ورشة النور'); assert.equal(s.shopPhone, '0100 000 0000');
 s = ok(await api('PUT', '/settings', { shopAddress: 'القاهرة' }));
@@ -45,6 +45,33 @@ fail(await api('PUT', '/settings', { shopName: '   ' }), 422, 'VALIDATION_ERROR'
 fail(await api('PUT', '/settings', { shopName: 'x', pin_hash: 'evil' }), 422, 'VALIDATION_ERROR');
 assert.equal((db.prepare(`SELECT COUNT(*) n FROM settings WHERE key LIKE 'pin%'`).get() as any).n, 0);
 t('shop details: defaults, partial update, validation, secrets not writable');
+
+// ---------- 4-digit app lock ----------
+fail(await api('PUT', '/settings/pin', { pin: '12' }), 422, 'VALIDATION_ERROR');
+fail(await api('PUT', '/settings/pin', { pin: 'abcd' }), 422, 'VALIDATION_ERROR');
+const set1 = ok(await api('PUT', '/settings/pin', { pin: '1234' }));
+assert.match(set1.recoveryKey, /^[A-Z2-9]{4}(-[A-Z2-9]{4}){3}$/);
+assert.equal(ok(await api('GET', '/settings')).pinEnabled, true);
+assert.ok(!JSON.stringify(ok(await api('GET', '/settings'))).includes('1234'));
+assert.ok(!(db.prepare(`SELECT value FROM settings WHERE key = 'pin_hash'`).get() as any).value.includes('1234'));          // only a salted hash is stored
+ok(await api('POST', '/settings/pin/verify', { pin: '1234' }));
+fail(await api('POST', '/settings/pin/verify', { pin: '0000' }), 401, 'UNAUTHORIZED');
+fail(await api('PUT', '/settings/pin', { pin: '5678' }), 401, 'UNAUTHORIZED');                                           // changing needs the current PIN
+const set2 = ok(await api('PUT', '/settings/pin', { pin: '5678', currentPin: '1234' }));
+ok(await api('POST', '/settings/pin/verify', { pin: '5678' }));
+fail(await api('POST', '/settings/pin/recover', { recoveryKey: set1.recoveryKey }), 401, 'UNAUTHORIZED');                // the old key died with the old PIN
+ok(await api('POST', '/settings/pin/recover', { recoveryKey: set2.recoveryKey.toLowerCase().replaceAll('-', ' ') }));      // forgiving about case and separators
+assert.equal(ok(await api('GET', '/settings')).pinEnabled, false);
+ok(await api('PUT', '/settings/pin', { pin: '2468' }));
+fail(await api('POST', '/settings/pin/disable', { pin: '1111' }), 401, 'UNAUTHORIZED');
+ok(await api('POST', '/settings/pin/disable', { pin: '2468' }));
+assert.equal(ok(await api('GET', '/settings')).pinEnabled, false);
+ok(await api('PUT', '/settings/pin', { pin: '1357' }));
+for (let i = 0; i < 4; i++) fail(await api('POST', '/settings/pin/verify', { pin: '0000' }), 401, 'UNAUTHORIZED');
+fail(await api('POST', '/settings/pin/verify', { pin: '0000' }), 401, 'UNAUTHORIZED');                                     // 5th miss starts the pause
+fail(await api('POST', '/settings/pin/verify', { pin: '1357' }), 429, 'UNAUTHORIZED');                                     // even the right PIN waits
+db.prepare(`DELETE FROM settings WHERE key LIKE 'pin\\_%' ESCAPE '\\'`).run();
+t('app lock: 4-digit PIN stored hashed, change/disable need the PIN, recovery key, brute-force pause');
 
 // ---------- some real data to protect ----------
 const cats = ok(await api('GET', '/inventory/categories')) as Array<{ id: number }>;

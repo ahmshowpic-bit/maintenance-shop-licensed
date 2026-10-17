@@ -90,6 +90,9 @@ const b64u = (b: ArrayBuffer | Uint8Array) => Buffer.from(b instanceof Uint8Arra
   assert.equal(run(at('expired'), 'PATCH', '/inventory/items/1')?.code, 'LICENSE_EXPIRED');
   assert.equal(run(at('expired'), 'POST', '/settings/backups'), null);                       // can still back up
   assert.equal(run(at('expired'), 'POST', '/settings/backups/x.msbak/verify'), null);
+  assert.equal(run(at('expired'), 'POST', '/settings/pin/verify'), null);                    // an expired license must not lock the owner out behind his PIN
+  assert.equal(run(at('expired'), 'POST', '/settings/pin/recover'), null);
+  assert.equal(run(at('expired'), 'PUT', '/settings/pin')?.code, 'LICENSE_EXPIRED');         // but changing it is a write
   assert.equal(run(at('expired'), 'POST', '/settings/backups/x.msbak/restore')?.code, 'LICENSE_EXPIRED');
   assert.equal(run(at('clock'), 'POST', '/treasury/capital/deposit')?.code, 'LICENSE_EXPIRED');
   assert.equal(run(at('expired'), 'POST', '/license/activate'), null);                       // renewal is always reachable

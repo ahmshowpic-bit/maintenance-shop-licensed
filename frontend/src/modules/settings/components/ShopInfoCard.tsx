@@ -6,6 +6,8 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Field, Input } from '@/components/ui/input';
 import { useSettingsWrite } from '../hooks/useSettings';
+import { DeveloperBadge } from './DeveloperBadge';
+import { PinCard } from './PinCard';
 
 export function ShopInfoCard({ settings }: { settings: SettingsData }) {
   const [name, setName] = useState(settings.shopName);
@@ -18,14 +20,20 @@ export function ShopInfoCard({ settings }: { settings: SettingsData }) {
   const submit = () => { if (!name.trim()) return setError('اسم المحل مطلوب'); setError(''); save.mutate(undefined); };
 
   return (
+    <>
     <Card className="space-y-4 p-5">
       <h2 className="text-lg font-bold">بيانات المحل</h2>
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="اسم المحل" htmlFor="st-name" required error={error || undefined} hint="يظهر أعلى القائمة الجانبية"><Input id="st-name" value={name} onChange={(e) => setName(e.target.value)} /></Field>
+        <Field label="اسم المحل" htmlFor="st-name" required error={error || undefined} hint="يظهر أعلى القائمة الجانبية وفي عنوان النافذة (الافتراضي: AHMED FIX PRO)"><Input id="st-name" value={name} onChange={(e) => setName(e.target.value)} /></Field>
         <Field label="رقم الهاتف" htmlFor="st-phone"><Input id="st-phone" dir="ltr" className="text-right" value={phone} onChange={(e) => setPhone(e.target.value)} /></Field>
         <Field label="العنوان" htmlFor="st-address" className="sm:col-span-2"><Input id="st-address" value={address} onChange={(e) => setAddress(e.target.value)} /></Field>
       </div>
-      <Button disabled={!dirty || save.isPending} onClick={submit}>{save.isPending ? 'جارٍ الحفظ…' : 'حفظ'}</Button>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Button disabled={!dirty || save.isPending} onClick={submit}>{save.isPending ? 'جارٍ الحفظ…' : 'حفظ'}</Button>
+        <DeveloperBadge />
+      </div>
     </Card>
+    <PinCard settings={settings} />
+    </>
   );
 }
