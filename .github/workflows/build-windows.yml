@@ -1,5 +1,6 @@
 name: build-windows
 on: { workflow_dispatch: {}, push: { tags: ['v*'] } }
+permissions: { contents: write }
 jobs:
   exe:
     runs-on: windows-latest
@@ -13,5 +14,11 @@ jobs:
       - run: npm test
         continue-on-error: true
       - run: npm run dist
-      - uses: actions/upload-artifact@v4
-        with: { name: MaintenanceShop-windows, path: release/*.exe }
+      - id: ver
+        shell: bash
+        run: echo "v=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.ver.outputs.v }}
+          name: AHMED FIX PRO v${{ steps.ver.outputs.v }}
+          files: release/*.exe
