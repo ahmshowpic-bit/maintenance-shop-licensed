@@ -7,20 +7,9 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Field, Textarea } from '@/components/ui/input';
 import { cn } from '@/lib/cn';
+import { copyText } from '@/lib/clipboard';
 import { useActivate, useLicense } from '../hooks/useLicense';
 import { stateLabel } from '../lib/licenseNotice';
-
-/**
- * Inside Electron the app denies every browser permission on purpose, which includes navigator.clipboard.
- * So: try the modern API, and fall back to a hidden textarea + execCommand('copy'), which needs no permission.
- */
-async function copyText(text: string): Promise<boolean> {
-  try { await navigator.clipboard.writeText(text); return true; } catch { /* denied: use the fallback */ }
-  const ta = document.createElement('textarea');
-  ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
-  document.body.appendChild(ta); ta.select();
-  try { return document.execCommand('copy'); } catch { return false; } finally { ta.remove(); }
-}
 
 const TONE = { ok: 'bg-success-soft text-success', warn: 'bg-warning-soft text-warning', bad: 'bg-danger-soft text-danger' } as const;
 
@@ -47,7 +36,7 @@ export function LicenseCard() {
   };
 
   return (
-    <Card className="space-y-4 p-5">
+    <Card className="space-y-3 p-4">
       <div className="flex items-center justify-between gap-3">
         <h2 className="text-lg font-bold">الترخيص</h2>
         {s && <Badge className={cn(TONE[stateLabel[s.state].tone])}>{stateLabel[s.state].text}</Badge>}
@@ -56,25 +45,27 @@ export function LicenseCard() {
         : !s ? <p className="text-muted">جارٍ التحميل…</p>
         : (
           <>
-            <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
-              <div><dt className="text-muted">صاحب الترخيص</dt><dd className="font-semibold">{s.owner ?? '—'}</dd></div>
-              <div><dt className="text-muted">ينتهي في</dt><dd className="font-semibold"><span className="ltr">{s.expiresAt ?? '—'}</span></dd></div>
-              <div><dt className="text-muted">الأيام المتبقية</dt><dd className="font-semibold">{s.daysLeft ?? '—'}</dd></div>
-              <div><dt className="text-muted">مرات التفعيل</dt><dd className="font-semibold">{s.activations ?? '—'}</dd></div>
+            <dl className="grid grid-cols-2 gap-x-4 gap-y-2 rounded-lg bg-background p-3 text-sm">
+              <div><dt className="text-xs text-muted">صاحب الترخيص</dt><dd className="font-semibold">{s.owner ?? '—'}</dd></div>
+              <div><dt className="text-xs text-muted">ينتهي في</dt><dd className="font-semibold"><span className="ltr">{s.expiresAt ?? '—'}</span></dd></div>
+              <div><dt className="text-xs text-muted">الأيام المتبقية</dt><dd className="font-semibold">{s.daysLeft ?? '—'}</dd></div>
+              <div><dt className="text-xs text-muted">مرات التفعيل</dt><dd className="font-semibold">{s.activations ?? '—'}</dd></div>
             </dl>
-            <p className="text-sm text-muted">{s.message}</p>
+            <p className="text-xs text-muted">{s.message}</p>
 
-            <Field label="كود هذا الجهاز" htmlFor="lic-device" hint="أرسله لنا عند طلب التجديد">
+            <Field label="كود هذا الجهاز (أرسله عند طلب التجديد)" htmlFor="lic-device">
               <div className="flex gap-2">
-                <output id="lic-device" className="ltr flex h-10 flex-1 items-center rounded-lg border border-border bg-background px-3 font-mono text-sm select-all">{s.deviceId}</output>
-                <Button variant="outline" onClick={() => void copyId()}><Copy size={16} />نسخ</Button>
+                <output id="lic-device" className="ltr flex h-9 min-w-0 flex-1 items-center rounded-lg border border-border bg-background px-3 font-mono text-sm select-all">{s.deviceId}</output>
+                <Button variant="outline" size="sm" className="h-9" onClick={() => void copyId()}><Copy size={15} />نسخ</Button>
               </div>
             </Field>
 
-            <Field label="كود التجديد" htmlFor="lic-code" error={error || undefined} hint="الصق الرسالة التي وصلتك كما هي">
-              <Textarea id="lic-code" dir="ltr" className="font-mono text-xs" value={code} onChange={(e) => setCode(e.target.value)} placeholder="LIC1...." />
+            <Field label="كود التجديد (الصق الرسالة كما وصلتك)" htmlFor="lic-code" error={error || undefined}>
+              <div className="flex gap-2">
+                <Textarea id="lic-code" dir="ltr" rows={2} className="h-14 min-h-14 flex-1 resize-none font-mono text-xs" value={code} onChange={(e) => setCode(e.target.value)} placeholder="LIC1...." />
+                <Button className="h-14" disabled={activate.isPending || !code.trim()} onClick={submit}>{activate.isPending ? 'جارٍ التفعيل…' : 'تفعيل / تجديد'}</Button>
+              </div>
             </Field>
-            <Button disabled={activate.isPending || !code.trim()} onClick={submit}>{activate.isPending ? 'جارٍ التفعيل…' : 'تفعيل / تجديد'}</Button>
           </>
         )}
     </Card>

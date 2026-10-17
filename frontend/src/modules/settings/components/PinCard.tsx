@@ -6,6 +6,7 @@ import { settingsApi } from '@/api/settings';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Field, Input } from '@/components/ui/input';
+import { copyText } from '@/lib/clipboard';
 import { useSettingsWrite } from '../hooks/useSettings';
 import { cleanPin, isPin, validateNewPin } from '../lib/pinForm';
 
@@ -33,10 +34,10 @@ export function PinCard({ settings }: { settings: SettingsData }) {
   };
   const submitDisable = () => { if (!isPin(current)) return setErrors({ current: 'اكتب الرمز الحالي' }); setErrors({}); disable.mutate(undefined); };
 
-  const copyKey = async () => { try { await navigator.clipboard.writeText(recoveryKey ?? ''); toast.success('تم النسخ'); } catch { toast.error('تعذّر النسخ، انسخه يدوياً'); } };
+  const copyKey = async () => { if (await copyText(recoveryKey ?? '')) toast.success('تم نسخ المفتاح'); else toast.error('تعذّر النسخ، انسخه يدوياً'); };
 
   return (
-    <Card className="space-y-4 p-5">
+    <Card className="space-y-3 p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-bold">قفل البرنامج</h2>
@@ -62,18 +63,18 @@ export function PinCard({ settings }: { settings: SettingsData }) {
       )}
 
       {mode === 'change' && (
-        <div className="grid gap-4 sm:grid-cols-3">
+        <div className={`grid gap-3 ${enabled ? 'grid-cols-3' : 'grid-cols-2'}`}>
           {enabled && <Field label="الرمز الحالي" htmlFor="pin-cur" error={errors.current}><Input id="pin-cur" {...pinInput} value={current} onChange={(e) => setCurrent(cleanPin(e.target.value))} /></Field>}
           <Field label={enabled ? 'الرمز الجديد' : 'الرمز (4 أرقام)'} htmlFor="pin-new" error={errors.pin}><Input id="pin-new" {...pinInput} value={pin} onChange={(e) => setPin(cleanPin(e.target.value))} /></Field>
           <Field label="تأكيد الرمز" htmlFor="pin-conf" error={errors.confirm}><Input id="pin-conf" {...pinInput} value={confirm} onChange={(e) => setConfirm(cleanPin(e.target.value))} /></Field>
-          <div className="flex gap-2 sm:col-span-3"><Button disabled={save.isPending} onClick={submitSet}>{save.isPending ? 'جارٍ الحفظ…' : 'حفظ الرمز'}</Button><Button variant="ghost" onClick={reset}>إلغاء</Button></div>
+          <div className="col-span-full flex gap-2"><Button disabled={save.isPending} onClick={submitSet}>{save.isPending ? 'جارٍ الحفظ…' : 'حفظ الرمز'}</Button><Button variant="ghost" onClick={reset}>إلغاء</Button></div>
         </div>
       )}
 
       {mode === 'disable' && (
-        <div className="grid gap-4 sm:grid-cols-3">
+        <div className="grid grid-cols-3 gap-3">
           <Field label="الرمز الحالي" htmlFor="pin-off" error={errors.current}><Input id="pin-off" {...pinInput} value={current} onChange={(e) => setCurrent(cleanPin(e.target.value))} /></Field>
-          <div className="flex items-end gap-2 sm:col-span-2"><Button variant="danger" disabled={disable.isPending} onClick={submitDisable}>{disable.isPending ? 'جارٍ الإلغاء…' : 'إلغاء القفل'}</Button><Button variant="ghost" onClick={reset}>رجوع</Button></div>
+          <div className="col-span-2 flex items-end gap-2"><Button variant="danger" disabled={disable.isPending} onClick={submitDisable}>{disable.isPending ? 'جارٍ الإلغاء…' : 'إلغاء القفل'}</Button><Button variant="ghost" onClick={reset}>رجوع</Button></div>
         </div>
       )}
     </Card>

@@ -2,7 +2,7 @@
   "name": "maintenance-shop",
   "private": true,
   "type": "module",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "scripts": {
     "install:all": "npm install && npm --prefix frontend install",
     "dev:api": "tsx backend/src/dev/dev-server.ts",

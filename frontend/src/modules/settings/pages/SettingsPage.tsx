@@ -1,22 +1,32 @@
 import { LicenseCard } from '@/modules/license/components/LicenseCard';
 import { BackupCard } from '../components/BackupCard';
+import { PinCard } from '../components/PinCard';
 import { ShopInfoCard } from '../components/ShopInfoCard';
 import { useSettings } from '../hooks/useSettings';
 
+/**
+ * One screen, two columns, no scrolling at the normal window size:
+ * right = license + app lock, left = shop details + backups. (On a very small window the page just scrolls.)
+ */
 export function SettingsPage() {
   const q = useSettings();
+  const loading = q.isError
+    ? <p role="alert" className="rounded-xl border border-border bg-card p-6 text-center text-sm text-danger">تعذّر تحميل الإعدادات: {q.error.message}</p>
+    : <p className="rounded-xl border border-border bg-card p-6 text-center text-sm text-muted">جارٍ التحميل…</p>;
   return (
-    <div className="space-y-5">
-      <h1 className="text-2xl font-extrabold">الإعدادات</h1>
-      <LicenseCard />
-      {q.isError ? <p role="alert" className="p-10 text-center text-danger">تعذّر تحميل الإعدادات: {q.error.message}</p>
-        : !q.data ? <p className="p-10 text-center text-muted">جارٍ التحميل…</p>
-        : (
-          <>
-            <ShopInfoCard key={`${q.data.shopName}|${q.data.shopPhone}|${q.data.shopAddress}`} settings={q.data} />
-            <BackupCard settings={q.data} />
-          </>
-        )}
+    <div className="space-y-3">
+      <h1 className="text-xl font-extrabold">الإعدادات</h1>
+      <div className="grid items-start gap-4 md:grid-cols-2">
+        <div className="min-w-0 space-y-4">
+          <LicenseCard />
+          {q.data ? <PinCard settings={q.data} /> : null}
+        </div>
+        <div className="min-w-0 space-y-4">
+          {q.data
+            ? <><ShopInfoCard key={`${q.data.shopName}|${q.data.shopPhone}|${q.data.shopAddress}`} settings={q.data} /><BackupCard settings={q.data} /></>
+            : loading}
+        </div>
+      </div>
     </div>
   );
 }
