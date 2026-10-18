@@ -1,44 +1,83 @@
-import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
-import { MoneyInput } from '@/components/MoneyInput';
+import { customersApi } from '@/api/customers';
 import { Button } from '@/components/ui/button';
 import { DialogShell } from '@/components/ui/dialog';
 import { Field, Input, Textarea } from '@/components/ui/input';
-import { formatEgp } from '@/lib/money';
+import type { CreateRepairInput } from '@shared/types/repairs';
+import { useDebounced } from '../hooks/useDebounced';
 import { useCreateRepair } from '../hooks/useRepairs';
-import { addPartToForm, computeTotals, emptyForm, toPayload, validateForm, type RepairFormState } from '../lib/repairForm';
-import { PartPicker } from './PartPicker';
-import { PartsEditor } from './PartsEditor';
+
+/** Receiving a device: who, which device, what the customer says is wrong. Parts, labor and money are added later from the repair's details. */
+interface IntakeForm { phone: string; name: string; deviceModel: string; problem: string; notes: string }
+const emptyIntake = (): IntakeForm => ({ phone: '', name: '', deviceModel: '', problem: '', notes: '' });
+
+/** "٠١١٤٥…" → "01145…" and keep digits only, the same way the server compares phones. */
+const phoneDigits = (s: string): string => s.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/\D/g, '');
+const MIN_LOOKUP_DIGITS = 8;
 
 export function NewRepairDialog({ open, onOpenChange, onCreated }: {
   open: boolean; onOpenChange: (o: boolean) => void; onCreated: (repairId: number) => void;
 }) {
-  const [form, setForm] = useState<RepairFormState>(emptyForm);
+  const [form, setForm] = useState<IntakeForm>(emptyIntake);
   const [showErrors, setShowErrors] = useState(false);
   const [showNotes, setShowNotes] = useState(false);
+  /** The name currently in the box was filled by the phone lookup (so it may be replaced / cleared when the phone changes). */
+  const [autoName, setAutoName] = useState<string | null>(null);
+
   const create = useCreateRepair((d) => {
-    toast.success(`تم إنشاء العملية ${d.repair.deviceCode}`);
-    setForm(emptyForm());
-    setShowErrors(false);
-    setShowNotes(false);
+    toast.success(`تم تسجيل استلام الجهاز ${d.repair.deviceCode}`);
+    setForm(emptyIntake()); setAutoName(null); setShowErrors(false); setShowNotes(false);
     onOpenChange(false);
     onCreated(d.repair.id);
   });
 
-  const set = <K extends keyof RepairFormState>(k: K, v: RepairFormState[K]) => setForm((f) => ({ ...f, [k]: v }));
-  const errors = validateForm(form);
-  const shown = (k: string) => (showErrors ? errors[k] : undefined);
-  const t = computeTotals(form);
+  const digits = phoneDigits(form.phone);
+  const debouncedDigits = useDebounced(digits, 250);
+  const lookup = useQuery({
+    queryKey: ['customers', 'phone-lookup', debouncedDigits],
+    queryFn: () => customersApi.list({ q: debouncedDigits, pageSize: 10 }),
+    enabled: open && debouncedDigits.length >= MIN_LOOKUP_DIGITS,
+  });
+  // only a customer whose WHOLE number equals the typed one counts (a partial number must never link anybody)
+  const match = digits.length >= MIN_LOOKUP_DIGITS && digits === debouncedDigits
+    ? lookup.data?.rows.find((c) => phoneDigits(c.phone ?? '') === digits) ?? null
+    : null;
+
+  useEffect(() => {
+    if (match) {
+      if (form.name !== match.name) { setAutoName(match.name); setForm((f) => ({ ...f, name: match.name })); }
+    } else if (autoName !== null) {
+      // the number no longer belongs to a known customer: take back the name we filled, keep anything the owner typed himself
+      setForm((f) => (f.name === autoName ? { ...f, name: '' } : f));
+      setAutoName(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [match?.id]);
+
+  const set = <K extends keyof IntakeForm>(k: K, v: IntakeForm[K]) => setForm((f) => ({ ...f, [k]: v }));
+  const nameError = showErrors && !form.name.trim() ? 'اسم العميل مطلوب' : undefined;
 
   const submit = () => {
     setShowErrors(true);
-    if (Object.keys(errors).length) { toast.error('راجع الحقول المظلّلة بالأحمر'); return; }
-    create.mutate(toPayload(form));
+    if (!form.name.trim()) { toast.error('اسم العميل مطلوب'); return; }
+    if (digits.length >= MIN_LOOKUP_DIGITS && digits === debouncedDigits && lookup.isFetching) { toast.info('لحظة، جارٍ البحث عن رقم الهاتف…'); return; }
+    const phone = form.phone.trim() ? digits || form.phone.trim() : '';
+    const payload: CreateRepairInput = {
+      customer: match ? { id: match.id } : { name: form.name.trim(), ...(phone ? { phone } : {}) },
+      deviceType: 'موبايل',
+      deviceModel: form.deviceModel.trim() || null,
+      problem: form.problem.trim() || null,
+      status: 'in_repair',
+      notes: form.notes.trim() || null,
+    };
+    create.mutate(payload);
   };
 
   return (
     <DialogShell
-      open={open} onOpenChange={onOpenChange} size="lg" title="عملية صيانة جديدة" description="تُسجَّل بحالة «قيد الإصلاح»، وتغيّر الحالة لاحقاً من تفاصيل العملية"
+      open={open} onOpenChange={onOpenChange} size="lg" title="استلام جهاز جديد" description="تُسجَّل بحالة «قيد الإصلاح». القطع والأجرة والدفعات تُضاف لاحقاً من تفاصيل العملية"
       footer={<>
         <Button onClick={submit} disabled={create.isPending}>{create.isPending ? 'جارٍ الحفظ…' : 'حفظ العملية'}</Button>
         <Button variant="outline" onClick={() => onOpenChange(false)}>إلغاء</Button>
@@ -46,46 +85,23 @@ export function NewRepairDialog({ open, onOpenChange, onCreated }: {
     >
       <form className="space-y-6" onSubmit={(e) => { e.preventDefault(); submit(); }} noValidate>
         <section className="grid gap-4 sm:grid-cols-2" aria-label="العميل">
-          <Field label="اسم العميل" htmlFor="nr-name" required error={shown('customerName')}>
-            <Input id="nr-name" autoFocus aria-invalid={!!shown('customerName')} value={form.customerName} onChange={(e) => set('customerName', e.target.value)} />
+          <Field label="رقم الهاتف" htmlFor="nr-phone"
+            hint={match ? undefined : 'اكتب الرقم أولاً: لو العميل مسجَّل يظهر اسمه تلقائياً'}>
+            <Input id="nr-phone" autoFocus dir="ltr" inputMode="tel" className="text-right" value={form.phone} onChange={(e) => set('phone', e.target.value)} />
+            {match && <p role="status" className="text-xs font-semibold text-success">✓ عميل مسجَّل سابقاً — سيُربط به ({match.repairsCount} عملية سابقة)</p>}
           </Field>
-          <Field label="رقم الهاتف" htmlFor="nr-phone" hint="لو الرقم مسجَّل سابقاً يُربط بنفس العميل تلقائياً">
-            <Input id="nr-phone" dir="ltr" inputMode="tel" className="text-right" value={form.customerPhone} onChange={(e) => set('customerPhone', e.target.value)} />
+          <Field label="اسم العميل" htmlFor="nr-name" required error={nameError}>
+            <Input id="nr-name" aria-invalid={!!nameError} readOnly={!!match} value={form.name} onChange={(e) => set('name', e.target.value)} />
           </Field>
         </section>
 
         <section className="grid gap-4 sm:grid-cols-2" aria-label="الجهاز">
-          <Field label="موديل الجهاز" htmlFor="nr-model" hint="يُملأ تلقائياً من القطعة التي تختارها، ويمكنك تعديله">
-            <Input id="nr-model" value={form.deviceModel} onChange={(e) => setForm((f) => ({ ...f, deviceModel: e.target.value, modelEdited: e.target.value.trim() !== '' }))} />
-          </Field>
-          <Field label="العطل" htmlFor="nr-problem">
-            <Input id="nr-problem" value={form.problem} onChange={(e) => set('problem', e.target.value)} />
-          </Field>
+          <Field label="موديل الجهاز" htmlFor="nr-model"><Input id="nr-model" value={form.deviceModel} onChange={(e) => set('deviceModel', e.target.value)} /></Field>
+          <Field label="العطل (اختياري)" htmlFor="nr-problem" hint="ممكن يتحدد بعد الفحص"><Input id="nr-problem" value={form.problem} onChange={(e) => set('problem', e.target.value)} /></Field>
         </section>
-
-        <section className="space-y-3" aria-label="القطع المستخدمة">
-          <h3 className="text-sm font-bold text-primary">القطع المستخدمة</h3>
-          <PartPicker onPick={(item) => setForm((f) => addPartToForm(f, item))} />
-          <PartsEditor parts={form.parts} errors={showErrors ? errors : {}} onChange={(p) => set('parts', p)} />
-        </section>
-
-        <section className="grid gap-4 sm:grid-cols-3" aria-label="الحساب">
-          <Field label="أجرة اليد (ج.م)" htmlFor="nr-labor"><MoneyInput id="nr-labor" value={form.laborCost} onChange={(v) => set('laborCost', v)} /></Field>
-          <Field label="خصم للعميل (ج.م)" htmlFor="nr-discount" error={shown('discount')}><MoneyInput id="nr-discount" value={form.discount} onChange={(v) => set('discount', v)} /></Field>
-          <Field label="المدفوع الآن (ج.م)" htmlFor="nr-paid" error={shown('paidNow')}><MoneyInput id="nr-paid" value={form.paidNow} onChange={(v) => set('paidNow', v)} /></Field>
-        </section>
-
-        <dl className="grid grid-cols-2 gap-3 rounded-xl bg-primary-soft/60 p-4 text-sm sm:grid-cols-4" aria-label="ملخص الحساب">
-          <div><dt className="text-muted">القطع</dt><dd className="font-bold">{formatEgp(t.partsTotal)}</dd></div>
-          <div><dt className="text-muted">الإجمالي النهائي</dt><dd className="text-base font-extrabold" data-testid="total">{formatEgp(t.total)}</dd></div>
-          <div><dt className="text-muted">المدفوع</dt><dd className="font-bold text-success">{formatEgp(t.paidNow)}</dd></div>
-          <div><dt className="text-muted">المتبقي على العميل</dt><dd className="font-extrabold text-warning" data-testid="remaining">{formatEgp(Math.max(t.remaining, 0))}</dd></div>
-        </dl>
 
         {showNotes ? (
-          <Field label="ملاحظات" htmlFor="nr-notes">
-            <Textarea id="nr-notes" rows={2} autoFocus value={form.notes} onChange={(e) => set('notes', e.target.value)} />
-          </Field>
+          <Field label="ملاحظات" htmlFor="nr-notes"><Textarea id="nr-notes" rows={2} autoFocus value={form.notes} onChange={(e) => set('notes', e.target.value)} /></Field>
         ) : (
           <button type="button" onClick={() => setShowNotes(true)} className="text-sm font-semibold text-primary hover:underline">+ إضافة ملاحظة</button>
         )}
