@@ -15,6 +15,7 @@ import { DeleteRepairDialog } from './DeleteRepairDialog';
 import { PartsPanel } from './PartsPanel';
 import { PaymentForm, PaymentsList } from './PaymentsPanel';
 import { PricingPanel } from './PricingPanel';
+import { ReadyDialog } from './ReadyDialog';
 import { StatusControl } from './StatusControl';
 
 function InfoPanel({ details }: { details: RepairDetails }) {
@@ -115,7 +116,7 @@ function useDelivery(repairId: number, remaining: number, deviceCode: string, on
   return { confirming, setConfirming, busy, deliver, deliverUncollected };
 }
 
-function DeliveryFooter({ details, delivery, onClose, onDelete }: { details: RepairDetails; delivery: ReturnType<typeof useDelivery>; onClose: () => void; onDelete: () => void }) {
+function DeliveryFooter({ details, delivery, onClose, onDelete, onReady }: { details: RepairDetails; delivery: ReturnType<typeof useDelivery>; onClose: () => void; onDelete: () => void; onReady: () => void }) {
   const { repair } = details;
   const { changeStatus } = useRepairActions(repair.id);
   const { confirming, setConfirming, busy, deliver, deliverUncollected } = delivery;
@@ -141,7 +142,7 @@ function DeliveryFooter({ details, delivery, onClose, onDelete }: { details: Rep
             <Button variant="outline" disabled={busy} onClick={deliverUncollected}>تسليم بدون تحصيل</Button>
           </>
         : <Button variant="success" disabled={busy} onClick={() => void deliver(false)}><Truck size={16} />{busy ? 'جارٍ التسليم…' : 'تسليم الجهاز'}</Button>)}
-      {repair.status === 'in_repair' && <Button variant="soft" disabled={changeStatus.isPending} onClick={() => changeStatus.mutate({ status: 'ready' })}>الجهاز جاهز</Button>}
+      {repair.status === 'in_repair' && <Button variant="soft" disabled={changeStatus.isPending} onClick={onReady}>الجهاز جاهز</Button>}
       {delivered && <span className="text-sm font-semibold text-success">✓ تم التسليم{repair.deliveredAt ? ` · ${formatDateTime(repair.deliveredAt)}` : ''}</span>}
       <Button variant="ghost" className="ms-auto text-danger" onClick={onDelete}><Trash2 size={15} />حذف العملية</Button>
       <Button variant="outline" onClick={onClose}>إغلاق</Button>
@@ -155,6 +156,7 @@ export function RepairDetailsDialog({ repairId, onClose }: { repairId: number | 
   const [goneId, setGoneId] = useState<number | null>(null);
   const q = useRepair(repairId === goneId ? null : repairId);
   const [deleting, setDeleting] = useState(false);
+  const [readying, setReadying] = useState(false);
   const d = q.data;
   const actions = useRepairActions(repairId ?? 0);
   const delivery = useDelivery(repairId ?? 0, d?.repair.remaining ?? 0, d?.repair.deviceCode ?? '', onClose);
@@ -164,14 +166,18 @@ export function RepairDetailsDialog({ repairId, onClose }: { repairId: number | 
       open={repairId !== null} onOpenChange={(o) => !o && onClose()} size="xl"
       title={d ? <span className="flex items-center gap-3"><span className="ltr">{d.repair.deviceCode}</span><StatusBadge status={d.repair.status} /></span> : 'تفاصيل العملية'}
       description={d ? `${d.customer?.name ?? 'عميل غير معروف'}${d.customer?.phone ? ` · ${d.customer.phone}` : ''}` : undefined}
-      footer={d && <DeliveryFooter details={d} delivery={delivery} onClose={onClose} onDelete={() => setDeleting(true)} />}
+      footer={d && <DeliveryFooter details={d} delivery={delivery} onClose={onClose} onDelete={() => setDeleting(true)} onReady={() => setReadying(true)} />}
     >
       {q.isPending && <p className="py-10 text-center text-muted">جارٍ التحميل…</p>}
       {q.isError && <p role="alert" className="py-10 text-center text-danger">تعذّر تحميل العملية: {q.error.message}</p>}
       {d && (
         <div className="space-y-4">
           <StatusControl value={d.repair.status} disabled={actions.changeStatus.isPending || delivery.busy}
-            onChange={(status) => { if (status === 'delivered') delivery.deliverUncollected(); else actions.changeStatus.mutate({ status }); }} />
+            onChange={(status) => {
+              if (status === 'delivered') delivery.deliverUncollected();
+              else if (status === 'ready' && d.repair.status === 'in_repair') setReadying(true);   // first time «جاهز»: record parts / labor first
+              else actions.changeStatus.mutate({ status });
+            }} />
           <div className="grid items-start gap-6 lg:grid-cols-2">
             <div className="space-y-4">
               <AccountCard details={d} />
@@ -197,6 +203,7 @@ export function RepairDetailsDialog({ repairId, onClose }: { repairId: number | 
               </div>
             </div>
           </div>
+          <ReadyDialog key={`ready-${d.repair.id}-${readying}`} details={d} open={readying} onOpenChange={setReadying} />
           <DeleteRepairDialog key={`${d.repair.id}-${d.items.length}-${d.ledger.capital}-${d.ledger.profit}`} details={d} open={deleting} onOpenChange={setDeleting} onDeleted={() => { setGoneId(d.repair.id); onClose(); }} />
         </div>
       )}
