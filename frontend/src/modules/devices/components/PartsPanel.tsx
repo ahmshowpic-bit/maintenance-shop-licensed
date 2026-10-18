@@ -44,7 +44,7 @@ function PartRowView({ line, repairId }: { line: RepairItemLine; repairId: numbe
 }
 
 /** Parts of an existing repair: list, remove (back to stock or consumed), and add more through the same picker. */
-export function PartsPanel({ details }: { details: RepairDetails }) {
+export function PartsPanel({ details, bare }: { details: RepairDetails; bare?: boolean }) {
   const { repair, items } = details;
   const { addParts } = useRepairActions(repair.id);
   const [staged, setStaged] = useState<ItemSearchResult | null>(null);
@@ -55,7 +55,7 @@ export function PartsPanel({ details }: { details: RepairDetails }) {
 
   return (
     <section aria-label="القطع" className="space-y-3">
-      <h3 className="text-sm font-bold text-primary">القطع المستخدمة</h3>
+      {!bare && <h3 className="text-sm font-bold text-primary">القطع المستخدمة</h3>}
       {items.length > 0
         ? <ul className="divide-y divide-border rounded-lg border border-border">{items.map((l) => <PartRowView key={l.id} line={l} repairId={repair.id} />)}</ul>
         : <p className="rounded-lg border border-dashed border-border p-3 text-center text-sm text-muted">لا توجد قطع على هذه العملية</p>}

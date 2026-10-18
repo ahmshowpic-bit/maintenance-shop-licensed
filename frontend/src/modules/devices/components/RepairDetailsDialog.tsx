@@ -1,17 +1,19 @@
 import type { RepairDetails } from '@shared/types/repairs';
-import { Pencil, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { Pencil, Trash2, Truck } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { StatusBadge } from '@/components/StatusBadge';
 import { Button } from '@/components/ui/button';
+import { Collapsible } from '@/components/ui/collapsible';
 import { DialogShell } from '@/components/ui/dialog';
 import { Field, Input, Textarea } from '@/components/ui/input';
 import { formatDateTime } from '@/lib/dates';
 import { REPAIR_STATUS_LABEL } from '@/lib/labels';
 import { formatEgp } from '@/lib/money';
+import { toast } from 'sonner';
 import { useRepair, useRepairActions } from '../hooks/useRepairs';
 import { DeleteRepairDialog } from './DeleteRepairDialog';
 import { PartsPanel } from './PartsPanel';
-import { PaymentsPanel } from './PaymentsPanel';
+import { PaymentForm, PaymentsList } from './PaymentsPanel';
 import { PricingPanel } from './PricingPanel';
 import { StatusControl } from './StatusControl';
 
@@ -55,11 +57,99 @@ function InfoPanel({ details }: { details: RepairDetails }) {
   );
 }
 
-function Money({ label, value, tone }: { label: string; value: number; tone?: string }) {
-  return <div className="rounded-xl border border-border bg-card px-4 py-2.5"><div className="text-xs text-muted">{label}</div><div className={`text-lg font-extrabold ${tone ?? ''}`}>{formatEgp(value)}</div></div>;
+/** One line of the account table. */
+function Line({ label, value, tone, strong }: { label: string; value: string; tone?: string; strong?: boolean }) {
+  return (
+    <div className="flex items-center justify-between px-3 py-2 text-sm">
+      <span className={strong ? 'font-bold' : 'text-muted'}>{label}</span>
+      <span className={`${strong ? 'font-extrabold' : 'font-semibold'} ${tone ?? ''}`}>{value}</span>
+    </div>
+  );
 }
 
-/** Everything about one repair in one place; every action updates the numbers on screen straight from the server's reply. */
+/** The whole bill on one card: parts + labor − discount = total, what was paid, what is left (the number the owner cares about at hand-over). */
+function AccountCard({ details }: { details: RepairDetails }) {
+  const { repair } = details;
+  const owes = repair.remaining > 0;
+  return (
+    <section aria-label="الحساب" className="space-y-2">
+      <h3 className="text-sm font-bold text-primary">الحساب</h3>
+      <div className="divide-y divide-border overflow-hidden rounded-lg border border-border" aria-label="الملخص المالي">
+        <Line label="القطع" value={formatEgp(repair.partsTotal)} />
+        <Line label="أجرة اليد" value={formatEgp(repair.laborCost)} />
+        {repair.discount > 0 && <Line label="الخصم" value={`- ${formatEgp(repair.discount)}`} tone="text-danger" />}
+        <Line label="الإجمالي" value={formatEgp(repair.total)} strong />
+        <Line label="المدفوع" value={formatEgp(repair.paidTotal)} tone="text-success" />
+        <div className={`flex items-center justify-between px-3 py-2.5 ${owes ? 'bg-warning-soft text-warning' : 'bg-success-soft text-success'}`}>
+          <span className="text-sm font-bold">المتبقي</span>
+          <span className="text-xl font-extrabold">{formatEgp(repair.remaining)}</span>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/**
+ * Hand-over logic. "Deliver and collect" = pay the whole balance, then mark delivered (two requests, in that order, so a failure
+ * never leaves a delivered device with a payment the owner did not see). "Deliver without collecting" with a balance asks first.
+ */
+function useDelivery(repairId: number, remaining: number, deviceCode: string, onDelivered: () => void) {
+  const { addPayment, changeStatus } = useRepairActions(repairId);
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { setConfirming(false); }, [repairId]);      // the dialog instance is reused: a question asked about one repair must not follow us to the next
+
+  const deliver = async (collect: boolean) => {
+    setBusy(true);
+    try {
+      if (collect && remaining > 0) await addPayment.mutateAsync({ amount: remaining, note: 'عند التسليم' });
+      await changeStatus.mutateAsync({ status: 'delivered' });
+      toast.success(`تم تسليم ${deviceCode}`);
+      setConfirming(false);
+      onDelivered();
+    } catch { /* the server's message was already shown by the QueryClient; the screen shows what did get saved */ }
+    finally { setBusy(false); }
+  };
+  /** "Deliver" with nothing collected: straight through if nothing is owed, otherwise ask. */
+  const deliverUncollected = () => { if (remaining > 0) setConfirming(true); else void deliver(false); };
+  return { confirming, setConfirming, busy, deliver, deliverUncollected };
+}
+
+function DeliveryFooter({ details, delivery, onClose, onDelete }: { details: RepairDetails; delivery: ReturnType<typeof useDelivery>; onClose: () => void; onDelete: () => void }) {
+  const { repair } = details;
+  const { changeStatus } = useRepairActions(repair.id);
+  const { confirming, setConfirming, busy, deliver, deliverUncollected } = delivery;
+  const delivered = repair.status === 'delivered';
+  const owes = repair.remaining > 0;
+
+  if (confirming && owes) {
+    return (
+      <div role="alertdialog" aria-label="تأكيد التسليم" className="flex w-full flex-wrap items-center gap-2 rounded-lg bg-warning-soft px-3 py-2">
+        <span className="text-sm font-bold text-warning">{formatEgp(repair.remaining)} هتفضل دين على العميل. متأكد إنك هتسلّم من غير تحصيل؟</span>
+        <span className="ms-auto flex gap-2">
+          <Button size="sm" disabled={busy} onClick={() => void deliver(false)}>{busy ? 'جارٍ التسليم…' : 'تأكيد التسليم كدين'}</Button>
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => setConfirming(false)}>تراجع</Button>
+        </span>
+      </div>
+    );
+  }
+  return (
+    <>
+      {!delivered && (owes
+        ? <>
+            <Button variant="success" disabled={busy} onClick={() => void deliver(true)}><Truck size={16} />{busy ? 'جارٍ التسليم…' : `تسليم وتحصيل ${formatEgp(repair.remaining)}`}</Button>
+            <Button variant="outline" disabled={busy} onClick={deliverUncollected}>تسليم بدون تحصيل</Button>
+          </>
+        : <Button variant="success" disabled={busy} onClick={() => void deliver(false)}><Truck size={16} />{busy ? 'جارٍ التسليم…' : 'تسليم الجهاز'}</Button>)}
+      {repair.status === 'in_repair' && <Button variant="soft" disabled={changeStatus.isPending} onClick={() => changeStatus.mutate({ status: 'ready' })}>الجهاز جاهز</Button>}
+      {delivered && <span className="text-sm font-semibold text-success">✓ تم التسليم{repair.deliveredAt ? ` · ${formatDateTime(repair.deliveredAt)}` : ''}</span>}
+      <Button variant="ghost" className="ms-auto text-danger" onClick={onDelete}><Trash2 size={15} />حذف العملية</Button>
+      <Button variant="outline" onClick={onClose}>إغلاق</Button>
+    </>
+  );
+}
+
+/** Everything about one repair in one screen; every action updates the numbers on screen straight from the server's reply. */
 export function RepairDetailsDialog({ repairId, onClose }: { repairId: number | null; onClose: () => void }) {
   // after a successful delete this id must never be fetched again (a re-render can happen before the URL closes the dialog)
   const [goneId, setGoneId] = useState<number | null>(null);
@@ -67,45 +157,44 @@ export function RepairDetailsDialog({ repairId, onClose }: { repairId: number | 
   const [deleting, setDeleting] = useState(false);
   const d = q.data;
   const actions = useRepairActions(repairId ?? 0);
+  const delivery = useDelivery(repairId ?? 0, d?.repair.remaining ?? 0, d?.repair.deviceCode ?? '', onClose);
 
   return (
     <DialogShell
       open={repairId !== null} onOpenChange={(o) => !o && onClose()} size="xl"
       title={d ? <span className="flex items-center gap-3"><span className="ltr">{d.repair.deviceCode}</span><StatusBadge status={d.repair.status} /></span> : 'تفاصيل العملية'}
       description={d ? `${d.customer?.name ?? 'عميل غير معروف'}${d.customer?.phone ? ` · ${d.customer.phone}` : ''}` : undefined}
-      footer={d && <>
-        <Button variant="outline" onClick={onClose}>إغلاق</Button>
-        <Button variant="outline" className="ms-auto text-danger" onClick={() => setDeleting(true)}><Trash2 size={15} />حذف العملية</Button>
-      </>}
+      footer={d && <DeliveryFooter details={d} delivery={delivery} onClose={onClose} onDelete={() => setDeleting(true)} />}
     >
       {q.isPending && <p className="py-10 text-center text-muted">جارٍ التحميل…</p>}
       {q.isError && <p role="alert" className="py-10 text-center text-danger">تعذّر تحميل العملية: {q.error.message}</p>}
       {d && (
-        <div className="space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <StatusControl value={d.repair.status} disabled={actions.changeStatus.isPending} onChange={(status) => actions.changeStatus.mutate({ status })} />
-            <div className="grid grid-cols-3 gap-3" aria-label="الملخص المالي">
-              <Money label="الإجمالي" value={d.repair.total} />
-              <Money label="المدفوع" value={d.repair.paidTotal} tone="text-success" />
-              <Money label="المتبقي" value={d.repair.remaining} tone={d.repair.remaining > 0 ? 'text-warning' : 'text-success'} />
+        <div className="space-y-4">
+          <StatusControl value={d.repair.status} disabled={actions.changeStatus.isPending || delivery.busy}
+            onChange={(status) => { if (status === 'delivered') delivery.deliverUncollected(); else actions.changeStatus.mutate({ status }); }} />
+          <div className="grid items-start gap-6 lg:grid-cols-2">
+            <div className="space-y-4">
+              <AccountCard details={d} />
+              <PaymentForm details={d} compact />
             </div>
-          </div>
-          <div className="grid gap-8 lg:grid-cols-2">
-            <div className="space-y-7"><InfoPanel details={d} /><PartsPanel details={d} /><PricingPanel details={d} /></div>
-            <div className="space-y-7">
-              <PaymentsPanel details={d} />
-              <section aria-label="سجل الحالات" className="space-y-2">
-                <h3 className="text-sm font-bold text-primary">سجل الحالات</h3>
-                <ol className="space-y-2 border-s-2 border-border ps-4 text-sm">
-                  {[...d.statusHistory].reverse().map((h) => (
-                    <li key={h.id}>
-                      <span className="font-semibold">{REPAIR_STATUS_LABEL[h.toStatus]}</span>
-                      <span className="text-xs text-muted"> · {formatDateTime(h.changedAt)}{h.note ? ` · ${h.note}` : ''}</span>
-                    </li>
-                  ))}
-                </ol>
-              </section>
-              <p className="text-xs text-muted">ربح العملية: {formatEgp(d.repair.operationProfit)} · تكلفة القطع: {formatEgp(d.repair.partsCost)}</p>
+            <div className="space-y-4">
+              <InfoPanel details={d} />
+              <div className="overflow-hidden rounded-lg border border-border">
+                <Collapsible title="القطع المستخدمة" hint={d.items.length > 0 ? `${d.items.length} · ${formatEgp(d.repair.partsTotal)}` : 'لا يوجد'}><PartsPanel details={d} bare /></Collapsible>
+                <Collapsible title="التسعير والخصم" hint={formatEgp(d.repair.total)}><PricingPanel details={d} bare /></Collapsible>
+                <Collapsible title="سجل الدفعات" hint={d.payments.length > 0 ? `${d.payments.length} دفعة` : 'لا يوجد'}><PaymentsList details={d} /></Collapsible>
+                <Collapsible title="سجل الحالات وربح العملية">
+                  <ol className="space-y-2 border-s-2 border-border ps-4 text-sm">
+                    {[...d.statusHistory].reverse().map((h) => (
+                      <li key={h.id}>
+                        <span className="font-semibold">{REPAIR_STATUS_LABEL[h.toStatus]}</span>
+                        <span className="text-xs text-muted"> · {formatDateTime(h.changedAt)}{h.note ? ` · ${h.note}` : ''}</span>
+                      </li>
+                    ))}
+                  </ol>
+                  <p className="text-xs text-muted">ربح العملية: {formatEgp(d.repair.operationProfit)} · تكلفة القطع: {formatEgp(d.repair.partsCost)}</p>
+                </Collapsible>
+              </div>
             </div>
           </div>
           <DeleteRepairDialog key={`${d.repair.id}-${d.items.length}-${d.ledger.capital}-${d.ledger.profit}`} details={d} open={deleting} onOpenChange={setDeleting} onDeleted={() => { setGoneId(d.repair.id); onClose(); }} />

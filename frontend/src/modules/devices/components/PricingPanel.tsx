@@ -7,7 +7,7 @@ import { formatEgp, type Piastres } from '@/lib/money';
 import { useRepairActions } from '../hooks/useRepairs';
 
 /** Labor and discount. "Final price" is a shortcut that just works out the discount for you. */
-export function PricingPanel({ details }: { details: RepairDetails }) {
+export function PricingPanel({ details, bare }: { details: RepairDetails; bare?: boolean }) {
   const { repair } = details;
   const { updatePricing } = useRepairActions(repair.id);
   const [labor, setLabor] = useState<Piastres | null>(repair.laborCost);
@@ -27,7 +27,7 @@ export function PricingPanel({ details }: { details: RepairDetails }) {
 
   return (
     <section aria-label="التسعير" className="space-y-3">
-      <h3 className="text-sm font-bold text-primary">التسعير</h3>
+      {!bare && <h3 className="text-sm font-bold text-primary">التسعير</h3>}
       <div className="grid grid-cols-2 gap-3">
         <Field label="أجرة اليد (ج.م)" htmlFor={`labor-${repair.id}`}><MoneyInput id={`labor-${repair.id}`} value={labor} onChange={setLabor} /></Field>
         <Field label="الخصم (ج.م)" htmlFor={`discount-${repair.id}`}><MoneyInput id={`discount-${repair.id}`} value={discount} onChange={setDiscount} /></Field>

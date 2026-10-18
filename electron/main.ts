@@ -39,6 +39,12 @@ const WINDOW_ICON = (): string => path.join(app.getAppPath(), 'assets', process.
 // Windows groups the taskbar button / pinned icon by this id, so the app icon stays the same everywhere
 if (process.platform === 'win32') app.setAppUserModelId(APP_ID);
 
+// The app is 100% local (API on 127.0.0.1, UI served from app://shop, font bundled). By default Chromium first tries to auto-detect a
+// proxy (WPAD / DNS lookups) before ANY request, even one to 127.0.0.1, and starts background network services. On a PC with no or
+// poor internet every request then waits for those lookups to time out, which feels like a slow app. Switch all of that off.
+app.commandLine.appendSwitch('no-proxy-server');
+app.commandLine.appendSwitch('disable-background-networking');
+
 // must run before app is ready
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 
@@ -190,6 +196,7 @@ if (!app.requestSingleInstanceLock()) {
     logFile = path.join(app.getPath('userData'), 'app.log');
     Menu.setApplicationMenu(null);
     session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
+    await session.defaultSession.setProxy({ mode: 'direct' });       // belt and braces with --no-proxy-server: never look for a proxy
 
     // License gate: runs BEFORE any data is touched. A PC without a valid license never gets as far as opening the database.
     // An expired license still opens the app, in read-only mode (enforced by licenseGuard on the API).

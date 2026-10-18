@@ -54,40 +54,51 @@ function PaymentRow({ p, maxAmount, repairId }: { p: RepairPayment; maxAmount: P
   );
 }
 
-export function PaymentsPanel({ details }: { details: RepairDetails }) {
+/** The recorded payments, each editable/deletable. */
+export function PaymentsList({ details }: { details: RepairDetails }) {
   const { repair, payments } = details;
+  return payments.length > 0 ? (
+    <ul className="divide-y divide-border rounded-lg border border-border">
+      {payments.map((p) => <PaymentRow key={p.id} p={p} repairId={repair.id} maxAmount={repair.remaining + p.amount} />)}
+    </ul>
+  ) : <p className="rounded-lg border border-dashed border-border p-3 text-center text-sm text-muted">لا توجد دفعات بعد</p>;
+}
+
+/** Record a payment (or pay the whole balance in one tap). `compact` = no extra frame, for use inside a summary card. */
+export function PaymentForm({ details, compact }: { details: RepairDetails; compact?: boolean }) {
+  const { repair } = details;
   const { addPayment } = useRepairActions(repair.id);
   const [amount, setAmount] = useState<Piastres | null>(null);
   const [note, setNote] = useState('');
   const tooMuch = amount !== null && amount > repair.remaining;
   const canAdd = amount !== null && amount >= 1 && !tooMuch && !addPayment.isPending;
 
+  if (repair.remaining <= 0) return <p className="rounded-lg bg-success-soft p-3 text-center text-sm font-semibold text-success">العملية مسدّدة بالكامل ✓</p>;
+  return (
+    <div className={compact ? 'space-y-2' : 'space-y-2 rounded-lg bg-background p-3'}>
+      <div className="grid grid-cols-2 gap-2">
+        <Field label="مبلغ الدفعة (ج.م)" htmlFor={`pay-amount-${repair.id}`} error={tooMuch ? `المتبقي ${formatEgp(repair.remaining)} فقط` : undefined}>
+          <MoneyInput id={`pay-amount-${repair.id}`} value={amount} onChange={setAmount} />
+        </Field>
+        <Field label="ملاحظة" htmlFor={`pay-note-${repair.id}`}>
+          <Input id={`pay-note-${repair.id}`} value={note} onChange={(e) => setNote(e.target.value)} />
+        </Field>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" disabled={!canAdd}
+          onClick={() => addPayment.mutate({ amount: amount as number, note: note.trim() || null }, { onSuccess: () => { setAmount(null); setNote(''); } })}>تسجيل دفعة</Button>
+        <Button size="sm" variant="soft" onClick={() => setAmount(repair.remaining)}>سداد كامل المتبقي ({formatEgp(repair.remaining)})</Button>
+      </div>
+    </div>
+  );
+}
+
+export function PaymentsPanel({ details }: { details: RepairDetails }) {
   return (
     <section aria-label="الدفعات" className="space-y-3">
       <h3 className="text-sm font-bold text-primary">دفعات العميل</h3>
-      {payments.length > 0 ? (
-        <ul className="divide-y divide-border rounded-lg border border-border">
-          {payments.map((p) => <PaymentRow key={p.id} p={p} repairId={repair.id} maxAmount={repair.remaining + p.amount} />)}
-        </ul>
-      ) : <p className="rounded-lg border border-dashed border-border p-3 text-center text-sm text-muted">لا توجد دفعات بعد</p>}
-
-      {repair.remaining > 0 ? (
-        <div className="space-y-2 rounded-lg bg-background p-3">
-          <div className="grid grid-cols-2 gap-2">
-            <Field label="مبلغ الدفعة (ج.م)" htmlFor={`pay-amount-${repair.id}`} error={tooMuch ? `المتبقي ${formatEgp(repair.remaining)} فقط` : undefined}>
-              <MoneyInput id={`pay-amount-${repair.id}`} value={amount} onChange={setAmount} />
-            </Field>
-            <Field label="ملاحظة" htmlFor={`pay-note-${repair.id}`}>
-              <Input id={`pay-note-${repair.id}`} value={note} onChange={(e) => setNote(e.target.value)} />
-            </Field>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <Button size="sm" disabled={!canAdd}
-              onClick={() => addPayment.mutate({ amount: amount as number, note: note.trim() || null }, { onSuccess: () => { setAmount(null); setNote(''); } })}>تسجيل دفعة</Button>
-            <Button size="sm" variant="soft" onClick={() => setAmount(repair.remaining)}>سداد كامل المتبقي ({formatEgp(repair.remaining)})</Button>
-          </div>
-        </div>
-      ) : <p className="rounded-lg bg-success-soft p-3 text-center text-sm font-semibold text-success">العملية مسدّدة بالكامل ✓</p>}
+      <PaymentsList details={details} />
+      <PaymentForm details={details} />
     </section>
   );
 }
