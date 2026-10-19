@@ -1,16 +1,19 @@
 import { REPAIR_STATUSES, type RepairStatus } from '@shared/types/enums';
+import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/cn';
-import { REPAIR_STATUS_LABEL, STATUS_STYLE } from '@/lib/labels';
+import { REPAIR_STATUS_LABEL } from '@/lib/labels';
 import { formatEgp } from '@/lib/money';
-import { useState } from 'react';
 import { useSettings } from '@/modules/settings/hooks/useSettings';
 import { useRepair, useRepairList } from '../hooks/useRepairs';
+import { STATUS_THEME } from '../lib/statusTheme';
 import { ReadyDialog } from './ReadyDialog';
 import { RepairCard } from './RepairCard';
 
-const DELIVERED_SHOWN = 10;   // the delivered column is a recent-history strip; the full history is the table
-const ACTIVE_LIMIT = 100;
+const ACTIVE_LIMIT = 100;      // devices still in the shop: practically all of them
+const HISTORY_LIMIT = 10;      // the delivered column starts as a recent-history strip…
+const MORE_STEP = 20;          // …and «عرض المزيد» reveals older ones
+const MAX_LIMIT = 200;         // the server's page-size ceiling
 const EMPTY: Record<RepairStatus, string> = {
   in_repair: 'مفيش أجهزة تحت الصيانة دلوقتي ✨',
   ready: 'مفيش أجهزة مستنية عملاءها',
@@ -23,44 +26,44 @@ function ReadyHost({ id, onClose }: { id: number; onClose: () => void }) {
   return q.data ? <ReadyDialog details={q.data} open onOpenChange={(o) => { if (!o) onClose(); }} /> : null;
 }
 
-function Column({ status, owing, q, wide, shop, onOpen, onReady, onShowTable }: {
+function Column({ status, owing, q, wide, shop, onOpen, onReady }: {
   status: RepairStatus; owing: boolean; q: string; wide: boolean; shop: { name: string; phone: string };
-  onOpen: (id: number) => void; onReady: (id: number) => void; onShowTable: (s: RepairStatus) => void;
+  onOpen: (id: number) => void; onReady: (id: number) => void;
 }) {
-  const list = useRepairList({ status, ...(owing ? { owing: true } : {}), ...(q ? { q } : {}), page: 1, pageSize: status === 'delivered' && !wide ? DELIVERED_SHOWN : ACTIVE_LIMIT });
+  const theme = STATUS_THEME[status];
+  const [limit, setLimit] = useState(status === 'delivered' && !wide ? HISTORY_LIMIT : ACTIVE_LIMIT);
+  const list = useRepairList({ status, ...(owing ? { owing: true } : {}), ...(q ? { q } : {}), page: 1, pageSize: limit });
   const rows = list.data?.rows ?? [];
   const total = list.data?.total ?? 0;
   const owed = rows.length === total ? rows.reduce((s, r) => s + r.remaining, 0) : 0;   // only when every row is loaded, so the sum is exact
   const filtered = !!(owing || q);
 
   return (
-    <section aria-label={REPAIR_STATUS_LABEL[status]} className="min-w-0 space-y-3">
-      <header className="flex items-center justify-between gap-2 rounded-xl bg-card px-3 py-2.5 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
-        <div className="flex items-center gap-2 font-bold"><span className={cn('size-2 rounded-full', STATUS_STYLE[status].dot)} />{REPAIR_STATUS_LABEL[status]}</div>
+    <section aria-label={REPAIR_STATUS_LABEL[status]} className={cn('min-w-0 space-y-3 rounded-2xl p-2.5', theme.lane)}>
+      <header className={cn('flex items-center justify-between gap-2 rounded-xl px-3 py-2.5 shadow-sm', theme.header)}>
+        <div className="flex items-center gap-2 text-lg font-extrabold"><theme.Icon size={19} aria-hidden="true" />{REPAIR_STATUS_LABEL[status]}</div>
         <div className="flex items-center gap-2">
-          {status === 'ready' && owed > 0 && <span className="text-xs font-semibold text-warning">مستحق {formatEgp(owed)}</span>}
-          <span className={cn('min-w-7 rounded-full px-2 py-0.5 text-center text-sm font-extrabold', STATUS_STYLE[status].badge)}>{total}</span>
+          {status === 'ready' && owed > 0 && <span className="text-xs font-semibold text-white/90">مستحق {formatEgp(owed)}</span>}
+          <span className="min-w-8 rounded-full bg-white/25 px-2 py-0.5 text-center text-base font-extrabold">{total}</span>
         </div>
       </header>
 
       {list.isError ? <p role="alert" className="p-4 text-center text-sm text-danger">تعذّر التحميل: {list.error.message}</p>
         : list.isPending ? <p className="p-4 text-center text-sm text-muted">جارٍ التحميل…</p>
-        : rows.length === 0 ? <p className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted">{filtered ? 'لا توجد نتائج مطابقة' : EMPTY[status]}</p>
+        : rows.length === 0 ? <p className="rounded-xl border border-dashed border-border bg-card/60 p-6 text-center text-sm text-muted">{filtered ? 'لا توجد نتائج مطابقة' : EMPTY[status]}</p>
         : <div className={cn('gap-3', wide ? 'grid sm:grid-cols-2 xl:grid-cols-3' : 'space-y-3')}>
             {rows.map((r) => <RepairCard key={r.id} r={r} shopName={shop.name} shopPhone={shop.phone} onOpen={onOpen} onReady={onReady} />)}
           </div>}
 
-      {status === 'delivered' && !wide && total > rows.length && (
-        <Button variant="ghost" size="sm" className="w-full" onClick={() => onShowTable('delivered')}>عرض كل المسلَّمة ({total}) في الجدول</Button>
+      {total > rows.length && limit < MAX_LIMIT && (
+        <Button variant="ghost" size="sm" className="w-full bg-card/70" onClick={() => setLimit((l) => Math.min(l + MORE_STEP, MAX_LIMIT))}>عرض المزيد ({total - rows.length})</Button>
       )}
     </section>
   );
 }
 
-/** The repairs as cards, one column per stage. A chosen status shows just its column (wider); search and «owing» apply to every column. */
-export function RepairsBoard({ status, owing, q, onOpen, onShowTable }: {
-  status: RepairStatus | undefined; owing: boolean; q: string; onOpen: (id: number) => void; onShowTable: (s: RepairStatus) => void;
-}) {
+/** The repairs as cards, one colored column per stage. A chosen status shows just its column (wider); search and «owing» apply to every column. */
+export function RepairsBoard({ status, owing, q, onOpen }: { status: RepairStatus | undefined; owing: boolean; q: string; onOpen: (id: number) => void }) {
   const settings = useSettings();
   const shop = { name: settings.data?.shopName ?? '', phone: settings.data?.shopPhone ?? '' };
   const [readyId, setReadyId] = useState<number | null>(null);
@@ -68,7 +71,7 @@ export function RepairsBoard({ status, owing, q, onOpen, onShowTable }: {
   return (
     <>
       <div className={cn('grid items-start gap-4', shown.length === 1 ? 'grid-cols-1' : 'grid-cols-1 lg:grid-cols-3')}>
-        {shown.map((s) => <Column key={s} status={s} owing={owing} q={q} wide={shown.length === 1} shop={shop} onOpen={onOpen} onReady={setReadyId} onShowTable={onShowTable} />)}
+        {shown.map((s) => <Column key={`${s}-${shown.length}`} status={s} owing={owing} q={q} wide={shown.length === 1} shop={shop} onOpen={onOpen} onReady={setReadyId} />)}
       </div>
       {readyId !== null && <ReadyHost key={readyId} id={readyId} onClose={() => setReadyId(null)} />}
     </>

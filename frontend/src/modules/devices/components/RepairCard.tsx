@@ -1,12 +1,12 @@
 import type { RepairListRow } from '@shared/types/repairs';
 import { MessageCircle } from 'lucide-react';
-import { StatusBadge } from '@/components/StatusBadge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { cn } from '@/lib/cn';
 import { formatDate } from '@/lib/dates';
 import { formatEgp } from '@/lib/money';
 import { toast } from 'sonner';
+import { STATUS_THEME } from '../lib/statusTheme';
 import { readyMessage, sendWhatsApp, waNumber } from '@/lib/whatsapp';
 
 const DAY_MS = 86_400_000;
@@ -25,6 +25,7 @@ export function RepairCard({ r, shopName, shopPhone, onOpen, onReady }: {
 }) {
   const days = ageInDays(r.receivedAt);
   const waiting = r.status !== 'delivered';
+  const theme = STATUS_THEME[r.status];
   const canWhatsApp = r.status === 'ready' && !!r.customer && waNumber(r.customer.phone) !== null;
   const send = () => {
     if (!r.customer) return;
@@ -36,12 +37,13 @@ export function RepairCard({ r, shopName, shopPhone, onOpen, onReady }: {
   const who = r.customer ? `${r.customer.name}${r.customer.phone ? ` · ${r.customer.phone}` : ''}` : '';
 
   return (
-    <Card className="cursor-pointer space-y-2.5 p-3 transition-colors hover:border-primary/50" onClick={() => onOpen(r.id)}>
+    <Card className={cn('cursor-pointer space-y-2.5 border-s-4 p-3 transition-shadow hover:shadow-md', theme.edge, theme.cardBg)} onClick={() => onOpen(r.id)}>
       <div className="flex items-center justify-between gap-2">
-        <button type="button" onClick={(e) => { e.stopPropagation(); onOpen(r.id); }} className="ltr font-bold text-primary hover:underline" aria-label={`فتح العملية ${r.deviceCode}`}>{r.deviceCode}</button>
-        {waiting
-          ? <span className={cn('rounded-full px-2 py-0.5 text-xs font-semibold', ageTone(days))} title={`الاستلام: ${formatDate(r.receivedAt)}`}>{ageLabel(days)}</span>
-          : <StatusBadge status="delivered" />}
+        <div className="flex items-center gap-2">
+          <span className={cn('flex size-7 items-center justify-center rounded-full', theme.chip)} aria-hidden="true"><theme.Icon size={15} /></span>
+          <button type="button" onClick={(e) => { e.stopPropagation(); onOpen(r.id); }} className="ltr font-bold text-foreground hover:text-primary hover:underline" aria-label={`فتح العملية ${r.deviceCode}`}>{r.deviceCode}</button>
+        </div>
+        {waiting && <span className={cn('rounded-full px-2 py-0.5 text-xs font-semibold', ageTone(days))} title={`الاستلام: ${formatDate(r.receivedAt)}`}>{ageLabel(days)}</span>}
       </div>
 
       <div>
