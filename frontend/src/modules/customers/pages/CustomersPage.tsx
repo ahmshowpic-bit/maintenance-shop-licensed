@@ -1,27 +1,20 @@
 import type { CustomerRow } from '@shared/types/parties';
-import { ChevronLeft, ChevronRight, Copy, Pencil, Plus, Search, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Plus, Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { toast } from 'sonner';
-import { Badge } from '@/components/ui/badge';
-import { devicesLabel } from '../lib/devicesLabel';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/cn';
-import { copyText } from '@/lib/clipboard';
 import { formatEgp } from '@/lib/money';
 import { useDebounced } from '@/modules/devices/hooks/useDebounced';
+import { CustomerCard } from '../components/CustomerCard';
 import { CustomerDetailsDialog } from '../components/CustomerDetailsDialog';
 import { CustomerFormDialog } from '../components/CustomerFormDialog';
 import { DeleteCustomerDialog } from '../components/DeleteCustomerDialog';
 import { useCustomerList, useCustomerSummary } from '../hooks/useCustomers';
 
-const PAGE_SIZE = 25;
-/** A customer who brought this many devices or more gets the «عميل له N أجهزة» badge. */
-const REGULAR_AT = 2;
-const th = 'whitespace-nowrap px-3 py-2.5 text-start text-xs font-bold text-muted';
-const td = 'px-3 py-3 align-middle';
+const PAGE_SIZE = 24;      // divides evenly into 2 and 3 columns
 
 /** Filters live in the URL (?q=&owing=1&page=). */
 export function CustomersPage() {
@@ -91,47 +84,8 @@ export function CustomersPage() {
               <p className="mt-1 text-sm text-muted">{filtered ? 'جرّب تغيير البحث أو مسح الفلاتر' : 'العملاء يُضافون تلقائياً مع أول عملية صيانة، أو اضغط «عميل جديد»'}</p>
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[760px] text-sm">
-                <thead className="border-b border-border bg-background/70">
-                  <tr><th scope="col" className={th}>العميل</th><th scope="col" className={th}>العمليات</th><th scope="col" className={th}>الإجمالي</th><th scope="col" className={th}>المدفوع</th><th scope="col" className={th}>المتبقي</th><th scope="col" className={th}>إجراءات</th></tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  {rows.map((c) => (
-                    <tr key={c.id} onClick={() => setDetails(c)} className="cursor-pointer hover:bg-primary-soft/40">
-                      <td className={td}>
-                        <div className="flex flex-col items-start gap-1">
-                          <button type="button" onClick={(e) => { e.stopPropagation(); setDetails(c); }} className="text-base font-bold text-foreground hover:text-primary hover:underline" aria-label={`فتح ملف ${c.name}`}>{c.name}</button>
-                          {c.phone ? (
-                            <span className="flex items-center gap-1">
-                              <span className="ltr text-sm text-muted">{c.phone}</span>
-                              <button type="button" title="نسخ الرقم" aria-label={`نسخ رقم ${c.name}`}
-                                onClick={(e) => { e.stopPropagation(); void copyText(c.phone ?? '').then((ok) => (ok ? toast.success('تم نسخ الرقم، الصقه في «عملية صيانة جديدة»') : toast.error('تعذّر النسخ، انسخ الرقم يدوياً'))); }}
-                                className="rounded-md p-1 text-muted transition-colors hover:bg-primary-soft hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"><Copy size={14} /></button>
-                            </span>
-                          ) : <span className="text-sm text-muted">بدون رقم</span>}
-                          {(c.repairsCount >= REGULAR_AT || c.remaining > 0) && (
-                            <div className="flex flex-wrap gap-1.5">
-                              {c.repairsCount >= REGULAR_AT && <Badge className="bg-info-soft text-info">{devicesLabel(c.repairsCount)}</Badge>}
-                              {c.remaining > 0 && <Badge className="bg-warning-soft text-warning">عليه {formatEgp(c.remaining)}</Badge>}
-                            </div>
-                          )}
-                        </div>
-                      </td>
-                      <td className={td}>{c.repairsCount}</td>
-                      <td className={`${td} font-semibold`}>{formatEgp(c.totalBilled)}</td>
-                      <td className={`${td} text-success`}>{formatEgp(c.totalPaid)}</td>
-                      <td className={`${td} font-bold ${c.remaining > 0 ? 'text-warning' : 'text-muted'}`}>{formatEgp(c.remaining)}</td>
-                      <td className={td}>
-                        <div className="flex gap-0.5" onClick={(e) => e.stopPropagation()}>
-                          <Button size="icon" variant="ghost" title="تعديل" aria-label={`تعديل ${c.name}`} onClick={() => setForm(c)}><Pencil size={16} /></Button>
-                          <Button size="icon" variant="ghost" title="حذف" aria-label={`حذف ${c.name}`} className="text-danger" onClick={() => setDeleting(c)}><Trash2 size={16} /></Button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <div className="grid gap-3 p-3 sm:grid-cols-2 lg:grid-cols-3">
+              {rows.map((c) => <CustomerCard key={c.id} c={c} onOpen={() => setDetails(c)} onEdit={() => setForm(c)} onDelete={() => setDeleting(c)} />)}
             </div>
           )}
 
