@@ -6,7 +6,8 @@ import { Card } from '@/components/ui/card';
 import { cn } from '@/lib/cn';
 import { formatDate } from '@/lib/dates';
 import { formatEgp } from '@/lib/money';
-import { openWhatsApp, readyMessage, waLink } from '@/lib/whatsapp';
+import { toast } from 'sonner';
+import { readyMessage, sendWhatsApp, waNumber } from '@/lib/whatsapp';
 
 const DAY_MS = 86_400_000;
 export const ageInDays = (iso: string, now = Date.now()): number => Math.max(0, Math.floor((now - new Date(iso).getTime()) / DAY_MS));
@@ -24,9 +25,14 @@ export function RepairCard({ r, shopName, shopPhone, onOpen, onReady }: {
 }) {
   const days = ageInDays(r.receivedAt);
   const waiting = r.status !== 'delivered';
-  const link = r.status === 'ready' && r.customer
-    ? waLink(r.customer.phone, readyMessage({ name: r.customer.name, device: r.deviceModel, total: r.total, remaining: r.remaining, shopName, shopPhone }))
-    : null;
+  const canWhatsApp = r.status === 'ready' && !!r.customer && waNumber(r.customer.phone) !== null;
+  const send = () => {
+    if (!r.customer) return;
+    const text = readyMessage({ name: r.customer.name, device: r.deviceModel, total: r.total, remaining: r.remaining, shopName, shopPhone });
+    sendWhatsApp(r.customer.phone, text)
+      .then((route) => toast.success(route === 'app' ? 'فُتحت المحادثة في تطبيق واتساب — راجع الرسالة واضغط إرسال' : 'فُتحت المحادثة في واتساب ويب — راجع الرسالة واضغط إرسال'))
+      .catch((e: Error) => toast.error(`تعذّر فتح واتساب: ${e.message}`));
+  };
   const who = r.customer ? `${r.customer.name}${r.customer.phone ? ` · ${r.customer.phone}` : ''}` : '';
 
   return (
@@ -57,9 +63,9 @@ export function RepairCard({ r, shopName, shopPhone, onOpen, onReady }: {
       {r.status === 'ready' && (
         <div className="flex gap-2">
           <Button size="sm" variant="success" className="flex-1" onClick={(e) => { e.stopPropagation(); onOpen(r.id); }}>تسليم</Button>
-          <Button size="sm" variant="outline" disabled={!link} aria-label="إرسال رسالة واتساب للعميل"
-            title={link ? `سيُرسل إلى: ${who}` : 'لا يوجد رقم هاتف صالح لهذا العميل'}
-            onClick={(e) => { e.stopPropagation(); if (link) openWhatsApp(link); }}><MessageCircle size={15} />واتساب</Button>
+          <Button size="sm" variant="outline" disabled={!canWhatsApp} aria-label="إرسال رسالة واتساب للعميل"
+            title={canWhatsApp ? `سيُرسل إلى: ${who}` : 'لا يوجد رقم هاتف صالح لهذا العميل'}
+            onClick={(e) => { e.stopPropagation(); send(); }}><MessageCircle size={15} />واتساب</Button>
         </div>
       )}
     </Card>

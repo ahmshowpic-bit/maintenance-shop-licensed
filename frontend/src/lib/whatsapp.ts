@@ -36,8 +36,20 @@ export function readyMessage(i: ReadyMessageInput): string {
 
 export function waLink(phone: string | null | undefined, text: string): string | null {
   const n = waNumber(phone);
-  return n ? `https://wa.me/${n}?text=${encodeURIComponent(text)}` : null;
+  // web.whatsapp.com/send goes straight to the chat of a logged-in WhatsApp Web; wa.me would stop on a download/landing page first
+  return n ? `https://web.whatsapp.com/send?phone=${n}&text=${encodeURIComponent(text)}` : null;
 }
 
-/** In the desktop app the main process hands wa.me links to the system (it blocks every other window.open); in a browser it opens a tab. */
-export function openWhatsApp(url: string): void { window.open(url, '_blank', 'noopener'); }
+declare global { interface Window { shopShell?: { openWhatsApp(phone: string, text: string): Promise<'app' | 'web'> } } }
+
+/**
+ * Open the customer's chat with the message typed. In the desktop app the main process picks the WhatsApp desktop app when it is
+ * installed, else WhatsApp Web; outside it (dev in a browser) a WhatsApp Web tab opens. Resolves with the route used.
+ */
+export async function sendWhatsApp(phone: string | null | undefined, text: string): Promise<'app' | 'web'> {
+  const number = waNumber(phone);
+  if (!number) throw new Error('رقم هاتف غير صالح');
+  if (window.shopShell) return window.shopShell.openWhatsApp(number, text);
+  window.open(waLink(number, text) as string, '_blank', 'noopener');
+  return 'web';
+}

@@ -3,3 +3,8 @@ import { contextBridge, ipcRenderer } from 'electron';
 
 const runtime = ipcRenderer.sendSync('shop:runtime') as { apiBaseUrl: string; apiToken: string } | null;
 if (runtime) contextBridge.exposeInMainWorld('shopRuntime', runtime);
+
+/** The one thing the page may ask the system to do: open a WhatsApp chat (the main process validates and builds the link). */
+contextBridge.exposeInMainWorld('shopShell', {
+  openWhatsApp: (phone: string, text: string): Promise<'app' | 'web'> => ipcRenderer.invoke('shop:whatsapp', phone, text) as Promise<'app' | 'web'>,
+});

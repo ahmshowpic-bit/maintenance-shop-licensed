@@ -154,6 +154,23 @@ function registerProtocol(port: number): void {
   });
 }
 
+/**
+ * Open a WhatsApp chat with the message already typed (the owner presses send himself). If the WhatsApp desktop app is installed
+ * (Windows has a handler for whatsapp://) it opens there; otherwise, or if that fails, WhatsApp Web in the default browser,
+ * which goes straight to the chat when the owner is logged in there. Whether a browser tab with WhatsApp Web is already open
+ * cannot be known (browsers do not tell other programs), so the web route is simply the fallback.
+ */
+async function openWhatsAppChat(phone: string, text: string): Promise<'app' | 'web'> {
+  const query = `phone=${phone}&text=${encodeURIComponent(text)}`;
+  let installed = false;
+  try { installed = app.getApplicationNameForProtocol('whatsapp://').trim() !== ''; } catch { /* treat as not installed */ }
+  if (installed) {
+    try { await shell.openExternal(`whatsapp://send?${query}`); return 'app'; } catch { /* fall back to the web */ }
+  }
+  await shell.openExternal(`https://web.whatsapp.com/send?${query}`);
+  return 'web';
+}
+
 function createWindow(profile: Profile): void {
   const title = profile === 'demo' ? `${TITLE}${DEMO_SUFFIX}` : TITLE;
   const win = new BrowserWindow({
@@ -174,9 +191,9 @@ function createWindow(profile: Profile): void {
     win.setTitle(profile === 'demo' ? `${name}${DEMO_SUFFIX}` : name);
   });
   win.once('ready-to-show', () => win.show());
-  // no new windows, with one exception: a WhatsApp chat link (the «send to customer» buttons) is handed to the system, which opens WhatsApp
+  // no new windows, with one exception: a WhatsApp chat link (the «send to customer» buttons; exactly these two hosts) is handed to the system, which opens WhatsApp
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('https://wa.me/')) void shell.openExternal(url);
+    if (url.startsWith('https://web.whatsapp.com/send?') || url.startsWith('https://wa.me/')) void shell.openExternal(url);
     return { action: 'deny' };
   });
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(`${APP_ORIGIN}/`)) e.preventDefault(); });
@@ -227,6 +244,13 @@ if (!app.requestSingleInstanceLock()) {
     // the preload asks synchronously; only our own page may receive the token
     ipcMain.on('shop:runtime', (event) => {
       event.returnValue = event.senderFrame?.url.startsWith(`${APP_ORIGIN}/`) ? runtime : null;
+    });
+    // WhatsApp links are built HERE from a validated number + text: the page can never make the system open an arbitrary address
+    ipcMain.handle('shop:whatsapp', async (event, phone: unknown, text: unknown) => {
+      if (!event.senderFrame?.url.startsWith(`${APP_ORIGIN}/`)) throw new Error('مرفوض');
+      if (typeof phone !== 'string' || !/^[1-9]\d{9,14}$/.test(phone)) throw new Error('رقم هاتف غير صالح');
+      if (typeof text !== 'string' || text.length > 2000) throw new Error('نص الرسالة غير صالح');
+      return openWhatsAppChat(phone, text);
     });
     createWindow(profile);
     booting = false;
