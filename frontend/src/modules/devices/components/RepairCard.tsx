@@ -68,9 +68,9 @@ export function RepairCard({ r, shopName, shopPhone, onOpen, onReady, onFailed }
       {r.status === 'ready' && (
         <div className="flex gap-2">
           <Button size="sm" variant="success" className="flex-1" onClick={(e) => { e.stopPropagation(); onOpen(r.id); }}>تسليم</Button>
-          <Button size="sm" variant="outline" disabled={!canWhatsApp} aria-label="إرسال رسالة واتساب للعميل"
+          <Button size="sm" variant="outline" disabled={!canWhatsApp} aria-label="إبلاغ العميل بأن جهازه جاهز عبر واتساب" className="shrink-0 border-success/40 text-success hover:bg-success/10"
             title={canWhatsApp ? `سيُرسل إلى: ${who}` : 'لا يوجد رقم هاتف صالح لهذا العميل'}
-            onClick={(e) => { e.stopPropagation(); send(); }}><MessageCircle size={15} />واتساب</Button>
+            onClick={(e) => { e.stopPropagation(); send(); }}><MessageCircle size={15} />ابلغ العميل واتساب</Button>
         </div>
       )}
     </Card>
