@@ -1,5 +1,5 @@
 import { REPAIR_STATUSES } from '@shared/types/enums';
-import { ChevronLeft, ChevronRight, Plus, Search } from 'lucide-react';
+import { ChevronLeft, ChevronRight, LayoutGrid, Plus, Search, Table2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
@@ -8,6 +8,7 @@ import { Input, Select } from '@/components/ui/input';
 import { REPAIR_STATUS_LABEL } from '@/lib/labels';
 import { NewRepairDialog } from '../components/NewRepairDialog';
 import { RepairDetailsDialog } from '../components/RepairDetailsDialog';
+import { RepairsBoard } from '../components/RepairsBoard';
 import { RepairsTable } from '../components/RepairsTable';
 import { SummaryCards } from '../components/SummaryCards';
 import { useDebounced } from '../hooks/useDebounced';
@@ -22,6 +23,7 @@ export function RepairsPage() {
   const owing = params.get('owing') === '1';
   const page = Math.max(1, Number(params.get('page')) || 1);
   const q = params.get('q') ?? '';
+  const view = params.get('view') === 'table' ? 'table' : 'cards';   // cards (one column per stage) is the default
   const open = Number(params.get('open')) || null;
   const [creating, setCreating] = useState(false);
 
@@ -48,7 +50,15 @@ export function RepairsPage() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-extrabold">الصيانة</h1>
-        <Button onClick={() => setCreating(true)}><Plus size={18} />عملية صيانة جديدة</Button>
+        <div className="flex items-center gap-2">
+          <div role="group" aria-label="طريقة العرض" className="flex overflow-hidden rounded-lg border border-border bg-card">
+            {([['cards', 'بطاقات', LayoutGrid], ['table', 'جدول', Table2]] as const).map(([v, label, Icon]) => (
+              <button key={v} type="button" aria-pressed={view === v} onClick={() => patch({ view: v === 'cards' ? null : v }, false)}
+                className={`flex items-center gap-1.5 px-3 py-2 text-sm font-semibold ${view === v ? 'bg-primary-soft text-primary' : 'text-muted hover:bg-background'}`}><Icon size={15} />{label}</button>
+            ))}
+          </div>
+          <Button onClick={() => setCreating(true)}><Plus size={18} />عملية صيانة جديدة</Button>
+        </div>
       </div>
 
       <SummaryCards status={status} owing={owing} onStatus={(s) => patch({ status: s ?? null })} onOwing={(v) => patch({ owing: v ? '1' : null })} />
@@ -63,10 +73,10 @@ export function RepairsPage() {
             <option value="">كل الحالات</option>
             {REPAIR_STATUSES.map((s) => <option key={s} value={s}>{REPAIR_STATUS_LABEL[s]}</option>)}
           </Select>
-          {filtered && <Button variant="ghost" onClick={() => { setText(''); setParams({}, { replace: true }); }}>مسح الفلاتر</Button>}
+          {filtered && <Button variant="ghost" onClick={() => { setText(''); setParams(view === 'table' ? { view: 'table' } : {}, { replace: true }); }}>مسح الفلاتر</Button>}
         </div>
 
-        {list.isError ? (
+        {view === 'table' && (list.isError ? (
           <p role="alert" className="p-10 text-center text-danger">تعذّر تحميل العمليات: {list.error.message}</p>
         ) : list.isPending ? (
           <p className="p-10 text-center text-muted">جارٍ التحميل…</p>
@@ -75,9 +85,9 @@ export function RepairsPage() {
             <p className="font-semibold">{filtered ? 'لا توجد عمليات مطابقة' : 'لا توجد عمليات صيانة بعد'}</p>
             <p className="mt-1 text-sm text-muted">{filtered ? 'جرّب تغيير البحث أو مسح الفلاتر' : 'اضغط «عملية صيانة جديدة» لتسجيل أول جهاز'}</p>
           </div>
-        ) : <RepairsTable rows={rows} onOpen={(id) => patch({ open: String(id) }, false)} />}
+        ) : <RepairsTable rows={rows} onOpen={(id) => patch({ open: String(id) }, false)} />)}
 
-        {total > 0 && (
+        {view === 'table' && total > 0 && (
           <div className="flex items-center justify-between border-t border-border px-4 py-2.5 text-sm text-muted">
             <span>{(page - 1) * PAGE_SIZE + 1}–{Math.min(page * PAGE_SIZE, total)} من {total}</span>
             <div className="flex items-center gap-1">
@@ -88,6 +98,8 @@ export function RepairsPage() {
           </div>
         )}
       </Card>
+
+      {view === 'cards' && <RepairsBoard status={status} owing={owing} q={q} onOpen={(id) => patch({ open: String(id) }, false)} onShowTable={(s) => patch({ view: 'table', status: s }, true)} />}
 
       <NewRepairDialog open={creating} onOpenChange={setCreating} onCreated={(id) => patch({ open: String(id) }, false)} />
       <RepairDetailsDialog repairId={open} onClose={() => patch({ open: null }, false)} />

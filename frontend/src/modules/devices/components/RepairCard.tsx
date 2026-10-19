@@ -1,0 +1,67 @@
+import type { RepairListRow } from '@shared/types/repairs';
+import { MessageCircle } from 'lucide-react';
+import { StatusBadge } from '@/components/StatusBadge';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { cn } from '@/lib/cn';
+import { formatDate } from '@/lib/dates';
+import { formatEgp } from '@/lib/money';
+import { openWhatsApp, readyMessage, waLink } from '@/lib/whatsapp';
+
+const DAY_MS = 86_400_000;
+export const ageInDays = (iso: string, now = Date.now()): number => Math.max(0, Math.floor((now - new Date(iso).getTime()) / DAY_MS));
+export function ageLabel(days: number): string {
+  if (days === 0) return 'اليوم';
+  if (days === 1) return 'يوم';
+  if (days === 2) return 'يومين';
+  return days <= 10 ? `${days} أيام` : `${days} يوم`;
+}
+/** A device that sits in the shop gets noticed: calm for 2 days, amber from 3, red from 7. */
+const ageTone = (days: number): string => (days >= 7 ? 'bg-danger-soft text-danger' : days >= 3 ? 'bg-warning-soft text-warning' : 'bg-background text-muted');
+
+export function RepairCard({ r, shopName, shopPhone, onOpen, onReady }: {
+  r: RepairListRow; shopName: string; shopPhone: string; onOpen: (id: number) => void; onReady: (id: number) => void;
+}) {
+  const days = ageInDays(r.receivedAt);
+  const waiting = r.status !== 'delivered';
+  const link = r.status === 'ready' && r.customer
+    ? waLink(r.customer.phone, readyMessage({ name: r.customer.name, device: r.deviceModel, total: r.total, remaining: r.remaining, shopName, shopPhone }))
+    : null;
+  const who = r.customer ? `${r.customer.name}${r.customer.phone ? ` · ${r.customer.phone}` : ''}` : '';
+
+  return (
+    <Card className="cursor-pointer space-y-2.5 p-3 transition-colors hover:border-primary/50" onClick={() => onOpen(r.id)}>
+      <div className="flex items-center justify-between gap-2">
+        <button type="button" onClick={(e) => { e.stopPropagation(); onOpen(r.id); }} className="ltr font-bold text-primary hover:underline" aria-label={`فتح العملية ${r.deviceCode}`}>{r.deviceCode}</button>
+        {waiting
+          ? <span className={cn('rounded-full px-2 py-0.5 text-xs font-semibold', ageTone(days))} title={`الاستلام: ${formatDate(r.receivedAt)}`}>{ageLabel(days)}</span>
+          : <StatusBadge status="delivered" />}
+      </div>
+
+      <div>
+        <div className="font-bold">{r.deviceModel || r.deviceType}</div>
+        <div className="truncate text-xs text-muted" title={r.problem ?? undefined}>{r.problem ? `العطل: ${r.problem}` : 'العطل لم يُحدَّد بعد'}</div>
+      </div>
+
+      <div className="text-sm">
+        <div className="font-semibold">{r.customer?.name ?? '—'}</div>
+        {r.customer?.phone && <div className="ltr text-xs text-muted">{r.customer.phone}</div>}
+      </div>
+
+      {r.status === 'delivered' && <div className="text-xs text-muted">سُلّم {formatDate(r.deliveredAt ?? r.receivedAt)} · {formatEgp(r.total)}</div>}
+      {r.remaining > 0 && <div className="rounded-md bg-warning-soft px-2 py-1 text-xs font-bold text-warning">المتبقي {formatEgp(r.remaining)}</div>}
+
+      {r.status === 'in_repair' && (
+        <Button size="sm" variant="soft" className="w-full" onClick={(e) => { e.stopPropagation(); onReady(r.id); }}>الجهاز جاهز</Button>
+      )}
+      {r.status === 'ready' && (
+        <div className="flex gap-2">
+          <Button size="sm" variant="success" className="flex-1" onClick={(e) => { e.stopPropagation(); onOpen(r.id); }}>تسليم</Button>
+          <Button size="sm" variant="outline" disabled={!link} aria-label="إرسال رسالة واتساب للعميل"
+            title={link ? `سيُرسل إلى: ${who}` : 'لا يوجد رقم هاتف صالح لهذا العميل'}
+            onClick={(e) => { e.stopPropagation(); if (link) openWhatsApp(link); }}><MessageCircle size={15} />واتساب</Button>
+        </div>
+      )}
+    </Card>
+  );
+}

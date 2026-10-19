@@ -5,7 +5,7 @@
  *   -> local API on 127.0.0.1:<random port> guarded by a random session token -> app://shop protocol (serves frontend/dist)
  *   -> sandboxed window whose preload receives { apiBaseUrl, apiToken }.
  */
-import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, safeStorage, session } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, safeStorage, session, shell } from 'electron';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import type { Server } from 'node:http';
@@ -174,7 +174,11 @@ function createWindow(profile: Profile): void {
     win.setTitle(profile === 'demo' ? `${name}${DEMO_SUFFIX}` : name);
   });
   win.once('ready-to-show', () => win.show());
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  // no new windows, with one exception: a WhatsApp chat link (the «send to customer» buttons) is handed to the system, which opens WhatsApp
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (url.startsWith('https://wa.me/')) void shell.openExternal(url);
+    return { action: 'deny' };
+  });
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(`${APP_ORIGIN}/`)) e.preventDefault(); });
   void win.loadURL(`${APP_ORIGIN}/index.html`);
 }
