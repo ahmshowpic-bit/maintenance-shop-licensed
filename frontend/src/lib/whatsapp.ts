@@ -40,7 +40,7 @@ export function waLink(phone: string | null | undefined, text: string): string |
   return n ? `https://web.whatsapp.com/send?phone=${n}&text=${encodeURIComponent(text)}` : null;
 }
 
-declare global { interface Window { shopShell?: { openWhatsApp(phone: string, text: string): Promise<'app' | 'web'> } } }
+declare global { interface Window { shopShell?: { openWhatsApp(phone: string, text: string): Promise<'app' | 'web'>; openWebsite(): Promise<void> } } }
 
 /**
  * Open the customer's chat with the message typed. In the desktop app the main process picks the WhatsApp desktop app when it is

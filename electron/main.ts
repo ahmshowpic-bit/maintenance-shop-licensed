@@ -31,6 +31,8 @@ import { readDeviceId } from './machine-id';
 type Profile = 'real' | 'demo';
 
 const APP_ORIGIN = 'app://shop';
+/** The owner's site (updates and other programs). The page cannot choose the address: the «موقعنا» button only asks us to open THIS one. */
+const WEBSITE_URL = 'https://ahmshowpic-bit.github.io/AHMED-STORE/';
 const TITLE = 'AHMED FIX PRO';      // fallback only: the window title follows the shop name set in Settings (see page-title-updated below)
 const DEMO_SUFFIX = ' — نسخة تجريبية';
 const APP_ID = 'com.shop.maintenance';
@@ -251,6 +253,10 @@ if (!app.requestSingleInstanceLock()) {
       if (typeof phone !== 'string' || !/^[1-9]\d{9,14}$/.test(phone)) throw new Error('رقم هاتف غير صالح');
       if (typeof text !== 'string' || text.length > 2000) throw new Error('نص الرسالة غير صالح');
       return openWhatsAppChat(phone, text);
+    });
+    ipcMain.handle('shop:website', async (event) => {
+      if (!event.senderFrame?.url.startsWith(`${APP_ORIGIN}/`)) throw new Error('مرفوض');
+      await shell.openExternal(WEBSITE_URL);
     });
     createWindow(profile);
     booting = false;

@@ -7,6 +7,7 @@ import { Card } from '@/components/ui/card';
 import { Field, Input } from '@/components/ui/input';
 import { useSettingsWrite } from '../hooks/useSettings';
 import { DeveloperBadge } from './DeveloperBadge';
+import { WebsiteButton } from './WebsiteButton';
 
 export function ShopInfoCard({ settings }: { settings: SettingsData }) {
   const [name, setName] = useState(settings.shopName);
@@ -28,7 +29,10 @@ export function ShopInfoCard({ settings }: { settings: SettingsData }) {
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Button disabled={!dirty || save.isPending} onClick={submit}>{save.isPending ? 'جارٍ الحفظ…' : 'حفظ'}</Button>
-        <DeveloperBadge />
+        <div className="flex flex-wrap items-center gap-2">
+          <WebsiteButton />
+          <DeveloperBadge />
+        </div>
       </div>
     </Card>
   );
