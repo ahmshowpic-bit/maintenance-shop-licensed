@@ -57,11 +57,15 @@ export function CustomersPage() {
       </div>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <div className={cn(card, 'border-border')}><span className="text-xs text-muted">عدد العملاء</span><span className="text-2xl font-extrabold">{s ? s.count : '—'}</span></div>
+        <button type="button" aria-pressed={!filtered} onClick={() => { setText(''); setParams({}, { replace: true }); }} className={cn(card, !filtered ? 'border-primary ring-1 ring-primary' : 'border-border hover:border-primary/60')}>
+          <span className="text-xs text-muted">عدد العملاء</span><span className="text-2xl font-extrabold">{s ? s.count : '—'}</span>
+        </button>
         <button type="button" aria-pressed={owing} onClick={() => patch({ owing: owing ? null : '1' })} className={cn(card, owing ? 'border-warning ring-1 ring-warning' : 'border-border hover:border-warning/60')}>
           <span className="text-xs text-muted">عملاء عليهم مبالغ</span><span className="text-2xl font-extrabold text-warning">{s ? s.owingCount : '—'}</span>
         </button>
-        <div className={cn(card, 'border-border')}><span className="text-xs text-muted">إجمالي المتبقي عند العملاء</span><span className="text-xl font-extrabold">{s ? formatEgp(s.totalRemaining) : '—'}</span></div>
+        <button type="button" aria-pressed={owing} onClick={() => patch({ owing: owing ? null : '1' })} className={cn(card, owing ? 'border-warning ring-1 ring-warning' : 'border-border hover:border-warning/60')}>
+          <span className="text-xs text-muted">إجمالي المتبقي عند العملاء</span><span className="text-xl font-extrabold">{s ? formatEgp(s.totalRemaining) : '—'}</span>
+        </button>
       </div>
 
       <Card className="overflow-hidden">
