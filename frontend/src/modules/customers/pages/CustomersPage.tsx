@@ -1,14 +1,17 @@
 import type { CustomerRow } from '@shared/types/parties';
-import { ChevronLeft, ChevronRight, Pencil, Plus, Search, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, MessageCircle, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/cn';
 import { formatEgp } from '@/lib/money';
+import { reminderMessage, sendWhatsApp, waNumber } from '@/lib/whatsapp';
 import { useDebounced } from '@/modules/devices/hooks/useDebounced';
+import { useSettings } from '@/modules/settings/hooks/useSettings';
 import { CustomerDetailsDialog } from '../components/CustomerDetailsDialog';
 import { CustomerFormDialog } from '../components/CustomerFormDialog';
 import { DeleteCustomerDialog } from '../components/DeleteCustomerDialog';
@@ -42,6 +45,14 @@ export function CustomersPage() {
   const [text, setText] = useState(q);
   const debounced = useDebounced(text, 300);
   useEffect(() => { if (debounced.trim() !== q) patch({ q: debounced.trim() || null }); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [debounced]);
+
+  const settings = useSettings();
+  const remind = (c: CustomerRow) => {
+    const text = reminderMessage({ name: c.name, remaining: c.remaining, repairsCount: c.repairsCount, shopName: settings.data?.shopName ?? '', shopPhone: settings.data?.shopPhone ?? '' });
+    sendWhatsApp(c.phone, text)
+      .then((route) => toast.success(route === 'app' ? 'فُتحت المحادثة في تطبيق واتساب — راجع الرسالة واضغط إرسال' : 'فُتحت المحادثة في واتساب ويب — راجع الرسالة واضغط إرسال'))
+      .catch((e: Error) => toast.error(`تعذّر فتح واتساب: ${e.message}`));
+  };
 
   const summary = useCustomerSummary();
   const list = useCustomerList({ ...(q ? { q } : {}), ...(owing ? { owing: true } : {}), page, pageSize: PAGE_SIZE });
@@ -114,6 +125,9 @@ export function CustomersPage() {
                       <td className={`${td} font-bold ${c.remaining > 0 ? 'text-warning' : 'text-muted'}`}>{formatEgp(c.remaining)}</td>
                       <td className={td}>
                         <div className="flex gap-0.5" onClick={(e) => e.stopPropagation()}>
+                          {c.remaining > 0 && waNumber(c.phone) !== null && (
+                            <Button size="icon" variant="ghost" title="تذكير بالمتبقي عبر واتساب" aria-label={`تذكير ${c.name} بالمتبقي عبر واتساب`} className="text-success" onClick={() => remind(c)}><MessageCircle size={16} /></Button>
+                          )}
                           <Button size="icon" variant="ghost" title="تعديل" aria-label={`تعديل ${c.name}`} onClick={() => setForm(c)}><Pencil size={16} /></Button>
                           <Button size="icon" variant="ghost" title="حذف" aria-label={`حذف ${c.name}`} className="text-danger" onClick={() => setDeleting(c)}><Trash2 size={16} /></Button>
                         </div>

@@ -76,9 +76,9 @@ describe('repair form', () => {
     expect(modelFromPart({ name: 'Honor X6A', categoryName: 'شاشة' })).toBe('Honor X6A');
     expect(modelFromPart({ name: 'Apple  7 plus   شاشة', categoryName: 'شاشة' })).toBe('Apple 7 plus');
     expect(modelFromPart({ name: 'بطارية', categoryName: 'بطارية' })).toBe('');
-    const picked = addPartToForm(emptyForm(), item({ name: 'Honor X6A شاشة', categoryName: 'شاشة' }));
+    const picked = addPartToForm(emptyForm(), item({ name: 'Honor X6A شاشة', categoryName: 'شاشة', brand: null }));
     expect(picked.deviceModel).toBe('Honor X6A');
-    expect(addPartToForm(picked, item({ id: 2, name: 'Honor X6A بطارية', categoryName: 'بطارية' })).deviceModel).toBe('Honor X6A');       // second part keeps it
+    expect(addPartToForm(picked, item({ id: 2, name: 'Honor X6A بطارية', categoryName: 'بطارية', brand: null })).deviceModel).toBe('Honor X6A');       // second part keeps it
     const typed = addPartToForm({ ...emptyForm(), deviceModel: 'A12', modelEdited: true }, item());
     expect(typed.deviceModel).toBe('A12');                                                                                        // never overwritten
     expect(typed.parts).toHaveLength(1);
