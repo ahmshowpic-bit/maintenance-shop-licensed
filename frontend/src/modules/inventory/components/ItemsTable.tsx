@@ -1,6 +1,7 @@
 import type { StockStatus } from '@shared/types/enums';
 import type { InventoryItem } from '@shared/types/inventory';
 import { ClipboardCheck, History, Pencil, ShoppingCart, Trash2 } from 'lucide-react';
+import { ActionMenu } from '@/components/ActionMenu';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { compatText, itemLabel } from '@/lib/itemName';
@@ -49,10 +50,12 @@ export function ItemsTable({ rows, actions }: { rows: InventoryItem[]; actions: 
                 <td className={td}>
                   <div className="flex items-center gap-0.5">
                     <Button size="icon" variant="ghost" title="شراء من رأس المال" aria-label={`شراء ${itemLabel(it.name, it.brand)} من رأس المال`} onClick={() => actions.onBuy(it)}><ShoppingCart size={16} /></Button>
-                    <Button size="icon" variant="ghost" title="جرد / تسوية الكمية" aria-label={`جرد ${itemLabel(it.name, it.brand)}`} onClick={() => actions.onAdjust(it)}><ClipboardCheck size={16} /></Button>
-                    <Button size="icon" variant="ghost" title="سجل الحركات" aria-label={`سجل حركات ${itemLabel(it.name, it.brand)}`} onClick={() => actions.onHistory(it)}><History size={16} /></Button>
-                    <Button size="icon" variant="ghost" title="تعديل" aria-label={`تعديل ${itemLabel(it.name, it.brand)}`} onClick={() => actions.onEdit(it)}><Pencil size={16} /></Button>
-                    <Button size="icon" variant="ghost" title="حذف" aria-label={`حذف ${itemLabel(it.name, it.brand)}`} className="text-danger" onClick={() => actions.onDelete(it)}><Trash2 size={16} /></Button>
+                    <ActionMenu label={`المزيد لـ ${itemLabel(it.name, it.brand)}`} entries={[
+                      { label: 'جرد / تسوية الكمية', icon: <ClipboardCheck size={16} />, onSelect: () => actions.onAdjust(it) },
+                      { label: 'سجل الحركات', icon: <History size={16} />, onSelect: () => actions.onHistory(it) },
+                      { label: 'تعديل', icon: <Pencil size={16} />, onSelect: () => actions.onEdit(it) },
+                      { label: 'حذف', icon: <Trash2 size={16} />, onSelect: () => actions.onDelete(it), danger: true },
+                    ]} />
                   </div>
                 </td>
               </tr>
