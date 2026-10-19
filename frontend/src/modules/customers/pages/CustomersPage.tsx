@@ -2,6 +2,7 @@ import type { CustomerRow } from '@shared/types/parties';
 import { ChevronLeft, ChevronRight, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -14,6 +15,8 @@ import { DeleteCustomerDialog } from '../components/DeleteCustomerDialog';
 import { useCustomerList, useCustomerSummary } from '../hooks/useCustomers';
 
 const PAGE_SIZE = 25;
+/** A customer with this many repairs or more gets the «عميل متكرر» badge. */
+const REGULAR_AT = 2;
 const th = 'whitespace-nowrap px-3 py-2.5 text-start text-xs font-bold text-muted';
 const td = 'px-3 py-3 align-middle';
 
@@ -94,8 +97,16 @@ export function CustomersPage() {
                   {rows.map((c) => (
                     <tr key={c.id} onClick={() => setDetails(c)} className="cursor-pointer hover:bg-primary-soft/40">
                       <td className={td}>
-                        <button type="button" onClick={(e) => { e.stopPropagation(); setDetails(c); }} className="font-semibold text-primary hover:underline" aria-label={`فتح ملف ${c.name}`}>{c.name}</button>
-                        <div className="ltr text-xs text-muted">{c.phone ?? '—'}</div>
+                        <div className="flex flex-col items-start gap-1">
+                          <button type="button" onClick={(e) => { e.stopPropagation(); setDetails(c); }} className="text-base font-bold text-foreground hover:text-primary hover:underline" aria-label={`فتح ملف ${c.name}`}>{c.name}</button>
+                          <span className="ltr text-sm text-muted">{c.phone ?? 'بدون رقم'}</span>
+                          {(c.repairsCount >= REGULAR_AT || c.remaining > 0) && (
+                            <div className="flex flex-wrap gap-1.5">
+                              {c.repairsCount >= REGULAR_AT && <Badge className="bg-info-soft text-info">عميل متكرر · {c.repairsCount} عمليات</Badge>}
+                              {c.remaining > 0 && <Badge className="bg-warning-soft text-warning">عليه {formatEgp(c.remaining)}</Badge>}
+                            </div>
+                          )}
+                        </div>
                       </td>
                       <td className={td}>{c.repairsCount}</td>
                       <td className={`${td} font-semibold`}>{formatEgp(c.totalBilled)}</td>
