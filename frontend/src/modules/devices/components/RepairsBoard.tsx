@@ -7,6 +7,7 @@ import { formatEgp } from '@/lib/money';
 import { useSettings } from '@/modules/settings/hooks/useSettings';
 import { useRepair, useRepairList } from '../hooks/useRepairs';
 import { STATUS_THEME } from '../lib/statusTheme';
+import { FailedRepairDialog } from './FailedRepairDialog';
 import { ReadyDialog } from './ReadyDialog';
 import { RepairCard } from './RepairCard';
 
@@ -26,9 +27,15 @@ function ReadyHost({ id, onClose }: { id: number; onClose: () => void }) {
   return q.data ? <ReadyDialog details={q.data} open onOpenChange={(o) => { if (!o) onClose(); }} /> : null;
 }
 
-function Column({ status, owing, q, wide, shop, onOpen, onReady }: {
+/** Same idea for «تعذّر الإصلاح»: load the repair's details (its parts and payments decide what the step shows), then open it. */
+function FailedHost({ id, onClose }: { id: number; onClose: () => void }) {
+  const q = useRepair(id);
+  return q.data ? <FailedRepairDialog details={q.data} open onOpenChange={(o) => { if (!o) onClose(); }} /> : null;
+}
+
+function Column({ status, owing, q, wide, shop, onOpen, onReady, onFailed }: {
   status: RepairStatus; owing: boolean; q: string; wide: boolean; shop: { name: string; phone: string };
-  onOpen: (id: number) => void; onReady: (id: number) => void;
+  onOpen: (id: number) => void; onReady: (id: number) => void; onFailed: (id: number) => void;
 }) {
   const theme = STATUS_THEME[status];
   const [limit, setLimit] = useState(status === 'delivered' && !wide ? HISTORY_LIMIT : ACTIVE_LIMIT);
@@ -52,7 +59,7 @@ function Column({ status, owing, q, wide, shop, onOpen, onReady }: {
         : list.isPending ? <p className="p-4 text-center text-sm text-muted">جارٍ التحميل…</p>
         : rows.length === 0 ? <p className="rounded-xl border border-dashed border-border bg-card/60 p-6 text-center text-sm text-muted">{filtered ? 'لا توجد نتائج مطابقة' : EMPTY[status]}</p>
         : <div className={cn('gap-3', wide ? 'grid sm:grid-cols-2 xl:grid-cols-3' : 'space-y-3')}>
-            {rows.map((r) => <RepairCard key={r.id} r={r} shopName={shop.name} shopPhone={shop.phone} onOpen={onOpen} onReady={onReady} />)}
+            {rows.map((r) => <RepairCard key={r.id} r={r} shopName={shop.name} shopPhone={shop.phone} onOpen={onOpen} onReady={onReady} onFailed={onFailed} />)}
           </div>}
 
       {total > rows.length && limit < MAX_LIMIT && (
@@ -67,13 +74,15 @@ export function RepairsBoard({ status, owing, q, onOpen }: { status: RepairStatu
   const settings = useSettings();
   const shop = { name: settings.data?.shopName ?? '', phone: settings.data?.shopPhone ?? '' };
   const [readyId, setReadyId] = useState<number | null>(null);
+  const [failedId, setFailedId] = useState<number | null>(null);
   const shown = status ? [status] : REPAIR_STATUSES;
   return (
     <>
       <div className={cn('grid items-start gap-4', shown.length === 1 ? 'grid-cols-1' : 'grid-cols-1 lg:grid-cols-3')}>
-        {shown.map((s) => <Column key={`${s}-${shown.length}`} status={s} owing={owing} q={q} wide={shown.length === 1} shop={shop} onOpen={onOpen} onReady={setReadyId} />)}
+        {shown.map((s) => <Column key={`${s}-${shown.length}`} status={s} owing={owing} q={q} wide={shown.length === 1} shop={shop} onOpen={onOpen} onReady={setReadyId} onFailed={setFailedId} />)}
       </div>
       {readyId !== null && <ReadyHost key={readyId} id={readyId} onClose={() => setReadyId(null)} />}
+      {failedId !== null && <FailedHost key={failedId} id={failedId} onClose={() => setFailedId(null)} />}
     </>
   );
 }

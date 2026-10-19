@@ -1,5 +1,5 @@
 import type { RepairListRow } from '@shared/types/repairs';
-import { MessageCircle } from 'lucide-react';
+import { MessageCircle, RotateCcw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { cn } from '@/lib/cn';
@@ -20,8 +20,8 @@ export function ageLabel(days: number): string {
 /** A device that sits in the shop gets noticed: calm for 2 days, amber from 3, red from 7. */
 const ageTone = (days: number): string => (days >= 7 ? 'bg-danger-soft text-danger' : days >= 3 ? 'bg-warning-soft text-warning' : 'bg-background text-muted');
 
-export function RepairCard({ r, shopName, shopPhone, onOpen, onReady }: {
-  r: RepairListRow; shopName: string; shopPhone: string; onOpen: (id: number) => void; onReady: (id: number) => void;
+export function RepairCard({ r, shopName, shopPhone, onOpen, onReady, onFailed }: {
+  r: RepairListRow; shopName: string; shopPhone: string; onOpen: (id: number) => void; onReady: (id: number) => void; onFailed: (id: number) => void;
 }) {
   const days = ageInDays(r.receivedAt);
   const waiting = r.status !== 'delivered';
@@ -60,7 +60,10 @@ export function RepairCard({ r, shopName, shopPhone, onOpen, onReady }: {
       {r.remaining > 0 && <div className="rounded-md bg-warning-soft px-2 py-1 text-xs font-bold text-warning">المتبقي {formatEgp(r.remaining)}</div>}
 
       {r.status === 'in_repair' && (
-        <Button size="sm" variant="soft" className="w-full" onClick={(e) => { e.stopPropagation(); onReady(r.id); }}>الجهاز جاهز</Button>
+        <div className="flex gap-2">
+          <Button size="sm" variant="soft" className="flex-1" onClick={(e) => { e.stopPropagation(); onReady(r.id); }}>الجهاز جاهز؟</Button>
+          <Button size="sm" variant="outline" className="shrink-0 border-danger/30 text-danger hover:bg-danger/10" title="تعذّر الإصلاح: تسليم الجهاز للعميل من غير إصلاح" onClick={(e) => { e.stopPropagation(); onFailed(r.id); }}><RotateCcw size={14} />تعذّر الإصلاح</Button>
+        </div>
       )}
       {r.status === 'ready' && (
         <div className="flex gap-2">

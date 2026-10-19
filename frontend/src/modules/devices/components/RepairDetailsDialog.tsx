@@ -146,7 +146,7 @@ function DeliveryFooter({ details, delivery, onClose, onDelete, onReady }: { det
             <Button variant="outline" disabled={busy} onClick={deliverUncollected}>تسليم بدون تحصيل</Button>
           </>
         : <Button variant="success" disabled={busy} onClick={() => void deliver(false)}><Truck size={16} />{busy ? 'جارٍ التسليم…' : 'تسليم الجهاز'}</Button>)}
-      {repair.status === 'in_repair' && <Button variant="soft" disabled={changeStatus.isPending} onClick={onReady}>الجهاز جاهز</Button>}
+      {repair.status === 'in_repair' && <Button variant="soft" disabled={changeStatus.isPending} onClick={onReady}>الجهاز جاهز؟</Button>}
       {delivered && <span className="text-sm font-semibold text-success">✓ تم التسليم{repair.deliveredAt ? ` · ${formatDateTime(repair.deliveredAt)}` : ''}</span>}
       <Button variant="ghost" className="ms-auto text-danger" onClick={onDelete}><Trash2 size={15} />حذف العملية</Button>
       <Button variant="outline" onClick={onClose}>إغلاق</Button>
