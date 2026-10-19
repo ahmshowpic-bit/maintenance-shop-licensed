@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { compatText, itemLabel } from '@/lib/itemName';
 import { STOCK_LABEL, STOCK_STYLE } from '@/lib/labels';
 import { formatEgp } from '@/lib/money';
+import { BrandBadge } from './BrandBadge';
 
 const th = 'whitespace-nowrap px-3 py-2.5 text-start text-xs font-bold text-muted';
 const td = 'px-3 py-3 align-middle';
@@ -31,7 +32,7 @@ export function ItemsTable({ rows, actions }: { rows: InventoryItem[]; actions: 
             return (
               <tr key={it.id} className="hover:bg-primary-soft/40">
                 <td className={td}>
-                  <div className="font-semibold">{itemLabel(it.name, it.brand)}</div>
+                  <div className="flex flex-wrap items-center gap-2"><BrandBadge brand={it.brand} /><span className="font-semibold">{it.name}</span></div>
                   {it.internalCode && <div className="text-xs text-muted">كود: {it.internalCode}</div>}
                   {it.compatibleModels && it.compatibleModels.length > 0 && <div className="max-w-xs text-xs text-muted">{compatText(it.compatibleModels, 8)}</div>}
                 </td>

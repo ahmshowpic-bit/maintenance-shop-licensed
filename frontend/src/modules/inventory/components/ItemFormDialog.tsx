@@ -15,6 +15,7 @@ import {
   addModel, emptyItemForm, findDuplicates, formFromItem, priceWithMargin, sameNameOtherBrands, SCREEN_TYPES, suggestName, toCreatePayload, toUpdatePayload, validateItemForm,
   type ItemFormErrors, type ItemFormState,
 } from '../lib/itemForm';
+import { BrandSelect } from './BrandSelect';
 import { ChoiceChips, SuggestionChips } from './ChoiceChips';
 
 const LAST_CATEGORY: { id: number | null } = { id: null };      // remembered while the app is open: the next new item starts in the same category
@@ -93,9 +94,7 @@ function Inner({ onOpenChange, item }: { onOpenChange: (o: boolean) => void; ite
         </Field>
 
         <Field label="الشركة" htmlFor="it-brand" hint="اختر الشركة ليتأكد البرنامج أنك لا تكرر صنفاً موجوداً">
-          <Input id="it-brand" list="it-brands" value={f.brand} onChange={(e) => set('brand', e.target.value)} placeholder="Samsung / Oppo …" />
-          <datalist id="it-brands">{(brands.data ?? []).map((b) => <option key={b} value={b} />)}</datalist>
-          <SuggestionChips label="الشركات المسجلة" onPick={(b) => set('brand', String(b))} items={(brands.data ?? []).slice(0, 10).map((b) => ({ key: b, label: b }))} />
+          <BrandSelect id="it-brand" value={f.brand} onChange={(b) => set('brand', b)} stored={brands.data ?? []} />
           {duplicates.length > 0 && (
             <p role="alert" className="rounded-lg bg-warning-soft px-3 py-2 text-xs text-warning">
               هذا الصنف موجود بالفعل بنفس الشركة والتصنيف: {duplicates.map((d) => `${d.name} (الكمية ${d.quantity})`).join(' ، ')} — لزيادة الكمية استخدم «شراء» بدل صنف جديد.
