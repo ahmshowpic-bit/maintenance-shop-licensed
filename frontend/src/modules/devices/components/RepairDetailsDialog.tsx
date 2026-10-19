@@ -1,3 +1,4 @@
+import type { RepairStatus } from '@shared/types/enums';
 import type { RepairDetails } from '@shared/types/repairs';
 import { Pencil, Trash2, Truck } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -72,6 +73,7 @@ function Line({ label, value, tone, strong }: { label: string; value: string; to
 function AccountCard({ details }: { details: RepairDetails }) {
   const { repair } = details;
   const owes = repair.remaining > 0;
+  const free = repair.total === 0;   // nothing charged: not "settled", just no cost
   return (
     <section aria-label="الحساب" className="space-y-2">
       <h3 className="text-sm font-bold text-primary">الحساب</h3>
@@ -81,7 +83,7 @@ function AccountCard({ details }: { details: RepairDetails }) {
         {repair.discount > 0 && <Line label="الخصم" value={`- ${formatEgp(repair.discount)}`} tone="text-danger" />}
         <Line label="الإجمالي" value={formatEgp(repair.total)} strong />
         <Line label="المدفوع" value={formatEgp(repair.paidTotal)} tone="text-success" />
-        <div className={`flex items-center justify-between px-3 py-2.5 ${owes ? 'bg-warning-soft text-warning' : 'bg-success-soft text-success'}`}>
+        <div className={`flex items-center justify-between px-3 py-2.5 ${owes ? 'bg-warning-soft text-warning' : free ? 'bg-background text-muted' : 'bg-success-soft text-success'}`}>
           <span className="text-sm font-bold">المتبقي</span>
           <span className="text-xl font-extrabold">{formatEgp(repair.remaining)}</span>
         </div>
@@ -94,13 +96,14 @@ function AccountCard({ details }: { details: RepairDetails }) {
  * Hand-over logic. "Deliver and collect" = pay the whole balance, then mark delivered (two requests, in that order, so a failure
  * never leaves a delivered device with a payment the owner did not see). "Deliver without collecting" with a balance asks first.
  */
-function useDelivery(repairId: number, remaining: number, deviceCode: string, onDelivered: () => void) {
+function useDelivery(repairId: number, status: RepairStatus | undefined, remaining: number, deviceCode: string, onDelivered: () => void) {
   const { addPayment, changeStatus } = useRepairActions(repairId);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   useEffect(() => { setConfirming(false); }, [repairId]);      // the dialog instance is reused: a question asked about one repair must not follow us to the next
 
   const deliver = async (collect: boolean) => {
+    if (status !== 'ready') { toast.info('سجّل «الجهاز جاهز» أولاً قبل التسليم'); return; }
     setBusy(true);
     try {
       if (collect && remaining > 0) await addPayment.mutateAsync({ amount: remaining, note: 'عند التسليم' });
@@ -136,7 +139,8 @@ function DeliveryFooter({ details, delivery, onClose, onDelete, onReady }: { det
   }
   return (
     <>
-      {!delivered && (owes
+      {repair.status === 'in_repair' && <span className="text-sm text-muted">التسليم بعد تسجيل «الجهاز جاهز»</span>}
+      {repair.status === 'ready' && (owes
         ? <>
             <Button variant="success" disabled={busy} onClick={() => void deliver(true)}><Truck size={16} />{busy ? 'جارٍ التسليم…' : `تسليم وتحصيل ${formatEgp(repair.remaining)}`}</Button>
             <Button variant="outline" disabled={busy} onClick={deliverUncollected}>تسليم بدون تحصيل</Button>
@@ -159,7 +163,7 @@ export function RepairDetailsDialog({ repairId, onClose }: { repairId: number | 
   const [readying, setReadying] = useState(false);
   const d = q.data;
   const actions = useRepairActions(repairId ?? 0);
-  const delivery = useDelivery(repairId ?? 0, d?.repair.remaining ?? 0, d?.repair.deviceCode ?? '', onClose);
+  const delivery = useDelivery(repairId ?? 0, d?.repair.status, d?.repair.remaining ?? 0, d?.repair.deviceCode ?? '', onClose);
 
   return (
     <DialogShell
@@ -173,8 +177,9 @@ export function RepairDetailsDialog({ repairId, onClose }: { repairId: number | 
       {d && (
         <div className="space-y-4">
           <StatusControl value={d.repair.status} disabled={actions.changeStatus.isPending || delivery.busy}
+            locked={d.repair.status === 'in_repair' ? { delivered: 'سجّل «جاهز» أولاً' } : undefined}
             onChange={(status) => {
-              if (status === 'delivered') delivery.deliverUncollected();
+              if (status === 'delivered') { if (d.repair.status === 'ready') delivery.deliverUncollected(); }
               else if (status === 'ready' && d.repair.status === 'in_repair') setReadying(true);   // first time «جاهز»: record parts / labor first
               else actions.changeStatus.mutate({ status });
             }} />
