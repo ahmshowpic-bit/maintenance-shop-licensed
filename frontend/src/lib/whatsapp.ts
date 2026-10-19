@@ -34,20 +34,6 @@ export function readyMessage(i: ReadyMessageInput): string {
   return lines.join('\n');
 }
 
-export interface ReminderMessageInput { name: string; remaining: Piastres; repairsCount: number; shopName: string; shopPhone: string }
-
-/** The friendly reminder about what a customer still owes. With more than one repair it states the total and how many repairs it covers. */
-export function reminderMessage(i: ReminderMessageInput): string {
-  const lines = [`السلام عليكم ${i.name} 👋`];
-  lines.push(i.repairsCount > 1
-    ? `بنفكّرك بلطف إن إجمالي المتبقي على حسابك ${formatEgp(i.remaining)} من ${i.repairsCount} عمليات صيانة`
-    : `بنفكّرك بلطف إن فيه مبلغ متبقي ${formatEgp(i.remaining)} على حسابك`);
-  lines.push('وقت ما يناسبك تنوّرنا 🌷');
-  if (i.shopPhone.trim()) lines.push(`للاستفسار: ${i.shopPhone.trim()}`);
-  lines.push(`شكراً لثقتك${i.shopName.trim() ? ` — ${i.shopName.trim()}` : ''}`);
-  return lines.join('\n');
-}
-
 export function waLink(phone: string | null | undefined, text: string): string | null {
   const n = waNumber(phone);
   // web.whatsapp.com/send goes straight to the chat of a logged-in WhatsApp Web; wa.me would stop on a download/landing page first

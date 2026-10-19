@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readyMessage, reminderMessage, waLink, waNumber } from '../src/lib/whatsapp';
+import { readyMessage, waLink, waNumber } from '../src/lib/whatsapp';
 
 describe('waNumber', () => {
   it('turns Egyptian mobiles into the international form, whatever way they were typed', () => {
@@ -31,22 +31,5 @@ describe('readyMessage / waLink', () => {
     const l = waLink('01145194588', 'مرحبا');
     expect(l).toBe(`https://web.whatsapp.com/send?phone=201145194588&text=${encodeURIComponent('مرحبا')}`);
     expect(waLink('—', 'x')).toBeNull();
-  });
-});
-
-describe('reminderMessage', () => {
-  const base = { name: 'عمرو', remaining: 50000, repairsCount: 1, shopName: 'المتخصص', shopPhone: '01000000000' };
-  it('is friendly and states what is owed for one repair', () => {
-    const m = reminderMessage(base);
-    expect(m).toContain('عمرو'); expect(m).toContain('مبلغ متبقي 500 ج.م'); expect(m).toContain('01000000000'); expect(m).toContain('المتخصص');
-    expect(m).not.toContain('عمليات');
-  });
-  it('states the total and the number of repairs when there are several', () => {
-    const m = reminderMessage({ ...base, remaining: 125050, repairsCount: 3 });
-    expect(m).toContain('إجمالي المتبقي'); expect(m).toContain('1,250.50 ج.م'); expect(m).toContain('3 عمليات');
-  });
-  it('copes with missing shop details', () => {
-    const m = reminderMessage({ ...base, shopName: '', shopPhone: '' });
-    expect(m).not.toContain('للاستفسار'); expect(m.endsWith('شكراً لثقتك')).toBe(true);
   });
 });
