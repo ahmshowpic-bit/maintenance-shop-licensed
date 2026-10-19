@@ -9,7 +9,7 @@ import { REPAIR_STATUS_LABEL } from '@/lib/labels';
 import { NewRepairDialog } from '../components/NewRepairDialog';
 import { RepairDetailsDialog } from '../components/RepairDetailsDialog';
 import { RepairsBoard } from '../components/RepairsBoard';
-import { SummaryCards } from '../components/SummaryCards';
+import { OwingFilter } from '../components/OwingFilter';
 import { useDebounced } from '../hooks/useDebounced';
 
 /** Filters and the open repair live in the URL (?q=&status=&owing=1&open=), so Back works and a state can be bookmarked. */
@@ -42,8 +42,6 @@ export function RepairsPage() {
         <Button onClick={() => setCreating(true)}><Plus size={18} />عملية صيانة جديدة</Button>
       </div>
 
-      <SummaryCards status={status} owing={owing} onStatus={(s) => patch({ status: s ?? null })} onOwing={(v) => patch({ owing: v ? '1' : null })} />
-
       <Card className="flex flex-wrap items-center gap-3 p-3">
         <div className="relative min-w-64 flex-1">
           <Search size={16} className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-muted" />
@@ -53,6 +51,7 @@ export function RepairsPage() {
           <option value="">كل الحالات</option>
           {REPAIR_STATUSES.map((s) => <option key={s} value={s}>{REPAIR_STATUS_LABEL[s]}</option>)}
         </Select>
+        <OwingFilter owing={owing} onOwing={(v) => patch({ owing: v ? '1' : null })} />
         {filtered && <Button variant="ghost" onClick={() => { setText(''); setParams({}, { replace: true }); }}>مسح الفلاتر</Button>}
       </Card>
 
