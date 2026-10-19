@@ -27,9 +27,9 @@ describe('readyMessage / waLink', () => {
     const m = readyMessage({ ...base, device: null, shopName: '', shopPhone: '' });
     expect(m).toContain('جهازك جاهز للاستلام'); expect(m).not.toContain('للاستفسار'); expect(m.endsWith('شكراً لثقتك')).toBe(true);
   });
-  it('builds a wa.me link aimed at the stored number, or none', () => {
+  it('builds a WhatsApp Web link aimed at the stored number, or none', () => {
     const l = waLink('01145194588', 'مرحبا');
-    expect(l).toBe(`https://wa.me/201145194588?text=${encodeURIComponent('مرحبا')}`);
+    expect(l).toBe(`https://web.whatsapp.com/send?phone=201145194588&text=${encodeURIComponent('مرحبا')}`);
     expect(waLink('—', 'x')).toBeNull();
   });
 });
