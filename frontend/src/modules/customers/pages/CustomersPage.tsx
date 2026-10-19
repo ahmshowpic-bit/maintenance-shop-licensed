@@ -1,13 +1,15 @@
 import type { CustomerRow } from '@shared/types/parties';
-import { ChevronLeft, ChevronRight, Pencil, Plus, Search, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Copy, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { devicesLabel } from '../lib/devicesLabel';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/cn';
+import { copyText } from '@/lib/clipboard';
 import { formatEgp } from '@/lib/money';
 import { useDebounced } from '@/modules/devices/hooks/useDebounced';
 import { CustomerDetailsDialog } from '../components/CustomerDetailsDialog';
@@ -100,7 +102,14 @@ export function CustomersPage() {
                       <td className={td}>
                         <div className="flex flex-col items-start gap-1">
                           <button type="button" onClick={(e) => { e.stopPropagation(); setDetails(c); }} className="text-base font-bold text-foreground hover:text-primary hover:underline" aria-label={`فتح ملف ${c.name}`}>{c.name}</button>
-                          <span className="ltr text-sm text-muted">{c.phone ?? 'بدون رقم'}</span>
+                          {c.phone ? (
+                            <span className="flex items-center gap-1">
+                              <span className="ltr text-sm text-muted">{c.phone}</span>
+                              <button type="button" title="نسخ الرقم" aria-label={`نسخ رقم ${c.name}`}
+                                onClick={(e) => { e.stopPropagation(); void copyText(c.phone ?? '').then((ok) => (ok ? toast.success('تم نسخ الرقم، الصقه في «عملية صيانة جديدة»') : toast.error('تعذّر النسخ، انسخ الرقم يدوياً'))); }}
+                                className="rounded-md p-1 text-muted transition-colors hover:bg-primary-soft hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"><Copy size={14} /></button>
+                            </span>
+                          ) : <span className="text-sm text-muted">بدون رقم</span>}
                           {(c.repairsCount >= REGULAR_AT || c.remaining > 0) && (
                             <div className="flex flex-wrap gap-1.5">
                               {c.repairsCount >= REGULAR_AT && <Badge className="bg-info-soft text-info">{devicesLabel(c.repairsCount)}</Badge>}
