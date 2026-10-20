@@ -39,17 +39,17 @@ export function RepairCard({ r, shopName, shopPhone, onOpen, onReady, onFailed }
   return (
     <Card className={cn('cursor-pointer space-y-2.5 border-s-4 p-3 transition-shadow hover:shadow-md', theme.edge, theme.cardBg)} onClick={() => onOpen(r.id)}>
       <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <span className={cn('flex size-7 items-center justify-center rounded-full', theme.chip)} aria-hidden="true"><theme.Icon size={15} /></span>
-          <button type="button" onClick={(e) => { e.stopPropagation(); onOpen(r.id); }} className="ltr font-bold text-foreground hover:text-primary hover:underline" aria-label={`فتح العملية ${r.deviceCode}`}>{r.deviceCode}</button>
+        <div className="flex min-w-0 items-center gap-2">
+          <span className={cn('flex size-7 shrink-0 items-center justify-center rounded-full', theme.chip)} aria-hidden="true"><theme.Icon size={15} /></span>
+          <button type="button" onClick={(e) => { e.stopPropagation(); onOpen(r.id); }} className="min-w-0 truncate text-start text-base font-bold text-foreground hover:text-primary hover:underline" title={`${r.deviceModel || r.deviceType} · ${r.deviceCode}`} aria-label={`فتح العملية ${r.deviceCode}`}>{r.deviceModel || r.deviceType}</button>
         </div>
-        {waiting && <span className={cn('rounded-full px-2 py-0.5 text-xs font-semibold', ageTone(days))} title={`الاستلام: ${formatDate(r.receivedAt)}`}>{ageLabel(days)}</span>}
+        <div className="flex shrink-0 items-center gap-1.5">
+          {waiting && <span className={cn('rounded-full px-2 py-0.5 text-xs font-semibold', ageTone(days))} title={`الاستلام: ${formatDate(r.receivedAt)}`}>{ageLabel(days)}</span>}
+          <span className="ltr text-[11px] text-muted">{r.deviceCode}</span>
+        </div>
       </div>
 
-      <div>
-        <div className="font-bold">{r.deviceModel || r.deviceType}</div>
-        <div className="truncate text-xs text-muted" title={r.problem ?? undefined}>{r.problem ? `العطل: ${r.problem}` : 'العطل لم يُحدَّد بعد'}</div>
-      </div>
+      <div className="truncate text-xs text-muted" title={r.problem ?? undefined}>{r.problem ? `العطل: ${r.problem}` : 'العطل لم يُحدَّد بعد'}</div>
 
       <div className="text-sm">
         <div className="font-semibold">{r.customer?.name ?? '—'}</div>

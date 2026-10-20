@@ -13,7 +13,7 @@ const ROW = 40;
  * A «⋯» button that opens a short list of actions. The list is drawn on top of the page (not inside the table), so a scrolling
  * table never clips it. Dangerous entries sit last, apart from the rest. Esc, a click outside or scrolling closes it.
  */
-export function ActionMenu({ label, entries }: { label: string; entries: MenuEntry[] }) {
+export function ActionMenu({ label, entries, triggerClassName }: { label: string; entries: MenuEntry[]; triggerClassName?: string }) {
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -58,7 +58,7 @@ export function ActionMenu({ label, entries }: { label: string; entries: MenuEnt
 
   return (
     <>
-      <Button ref={trigger} size="icon" variant="ghost" title="المزيد" aria-label={label} aria-haspopup="menu" aria-expanded={open} onClick={toggle}><MoreHorizontal size={16} /></Button>
+      <Button ref={trigger} size="icon" variant="ghost" className={triggerClassName} title="المزيد" aria-label={label} aria-haspopup="menu" aria-expanded={open} onClick={toggle}><MoreHorizontal size={16} /></Button>
       {pos && createPortal(
         <div ref={list} role="menu" aria-label={label} style={{ top: pos.top, left: pos.left, width: WIDTH }}
           className="fixed z-[60] rounded-xl border border-border bg-card p-1.5 shadow-[0_8px_24px_rgba(16,24,40,0.16)]">

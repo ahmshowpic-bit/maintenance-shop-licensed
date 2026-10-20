@@ -84,7 +84,7 @@ export function CustomersPage() {
               <p className="mt-1 text-sm text-muted">{filtered ? 'جرّب تغيير البحث أو مسح الفلاتر' : 'العملاء يُضافون تلقائياً مع أول عملية صيانة، أو اضغط «عميل جديد»'}</p>
             </div>
           ) : (
-            <div className="grid gap-3 p-3 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid gap-5 bg-background/60 p-5 sm:grid-cols-2 lg:grid-cols-3">
               {rows.map((c) => <CustomerCard key={c.id} c={c} onOpen={() => setDetails(c)} onEdit={() => setForm(c)} onDelete={() => setDeleting(c)} />)}
             </div>
           )}

@@ -1,52 +1,66 @@
 import type { CustomerRow } from '@shared/types/parties';
-import { Copy, Pencil, Trash2 } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Copy, Pencil, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { ActionMenu } from '@/components/ActionMenu';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/cn';
 import { copyText } from '@/lib/clipboard';
 import { formatEgp } from '@/lib/money';
+import { customerColor, customerInitial, repairsLabel } from '../lib/customerColor';
 import { devicesLabel } from '../lib/devicesLabel';
 
 /** A customer who brought this many devices or more gets the «عميل له N أجهزة» badge. */
 const REGULAR_AT = 2;
 
-/** One customer at a glance: name and number on top, the three money figures in a strip, and what he still owes in its own bar. */
+/** One customer, raised off the page in his own colour: name and number on the coloured band, the balance in one clear line below. */
 export function CustomerCard({ c, onOpen, onEdit, onDelete }: { c: CustomerRow; onOpen: () => void; onEdit: () => void; onDelete: () => void }) {
+  const color = customerColor(c.name);
   const owes = c.remaining > 0;
   const copy = () => { void copyText(c.phone ?? '').then((ok) => (ok ? toast.success('تم نسخ الرقم، الصقه في «عملية صيانة جديدة»') : toast.error('تعذّر النسخ، انسخ الرقم يدوياً'))); };
 
   return (
-    <div onClick={onOpen} className={cn('cursor-pointer space-y-3 rounded-xl border border-border border-s-4 bg-card p-3.5 shadow-[0_1px_2px_rgba(16,24,40,0.05)] transition-shadow hover:shadow-md', owes ? 'border-s-warning' : 'border-s-border')}>
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0 space-y-1">
-          <button type="button" onClick={(e) => { e.stopPropagation(); onOpen(); }} className="block max-w-full truncate text-start text-base font-bold text-foreground hover:text-primary hover:underline" aria-label={`فتح ملف ${c.name}`}>{c.name}</button>
+    <div onClick={onOpen}
+      style={{ boxShadow: `inset 0 1px 0 #fff, 0 2px 4px rgba(16,24,40,0.06), 0 14px 26px -8px ${color.glow}, 0 26px 40px -18px rgba(16,24,40,0.22)` }}
+      className="cursor-pointer overflow-hidden rounded-2xl border border-white/80 bg-card transition-transform duration-200 hover:-translate-y-1">
+      <div style={{ backgroundImage: `linear-gradient(135deg, ${color.from}, ${color.to})` }} className="flex items-center gap-2.5 px-3.5 pb-4 pt-3.5 text-white">
+        <span aria-hidden="true" className="flex size-11 shrink-0 items-center justify-center rounded-full bg-white/20 text-lg font-bold shadow-[inset_0_0_0_2px_rgba(255,255,255,0.55)]">{customerInitial(c.name)}</span>
+        <div className="min-w-0 flex-1">
+          <button type="button" onClick={(e) => { e.stopPropagation(); onOpen(); }} className="block max-w-full truncate text-start text-base font-bold hover:underline" aria-label={`فتح ملف ${c.name}`}>{c.name}</button>
           {c.phone ? (
             <span className="flex items-center gap-1">
-              <span className="ltr text-sm text-muted">{c.phone}</span>
+              <span className="ltr text-xs text-white/90">{c.phone}</span>
               <button type="button" title="نسخ الرقم" aria-label={`نسخ رقم ${c.name}`} onClick={(e) => { e.stopPropagation(); copy(); }}
-                className="rounded-md p-1 text-muted transition-colors hover:bg-primary-soft hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"><Copy size={14} /></button>
+                className="rounded-md p-1 text-white/80 transition-colors hover:bg-white/20 hover:text-white focus-visible:outline-2 focus-visible:outline-white"><Copy size={13} /></button>
             </span>
-          ) : <span className="text-sm text-muted">بدون رقم</span>}
+          ) : <span className="text-xs text-white/85">بدون رقم</span>}
         </div>
         <div onClick={(e) => e.stopPropagation()}>
-          <ActionMenu label={`المزيد لـ ${c.name}`} entries={[
+          <ActionMenu label={`المزيد لـ ${c.name}`} triggerClassName="text-white hover:bg-white/20 hover:text-white" entries={[
             { label: 'تعديل', icon: <Pencil size={16} />, onSelect: onEdit },
             { label: 'حذف', icon: <Trash2 size={16} />, onSelect: onDelete, danger: true },
           ]} />
         </div>
       </div>
 
-      {c.repairsCount >= REGULAR_AT && <div><Badge className="bg-info-soft text-info">{devicesLabel(c.repairsCount)}</Badge></div>}
-
-      <dl className="grid grid-cols-3 gap-2 rounded-lg bg-background px-3 py-2 text-center">
-        <div><dt className="text-[11px] text-muted">العمليات</dt><dd className="text-sm font-bold">{c.repairsCount}</dd></div>
-        <div><dt className="text-[11px] text-muted">الإجمالي</dt><dd className="text-sm font-bold">{formatEgp(c.totalBilled)}</dd></div>
-        <div><dt className="text-[11px] text-muted">المدفوع</dt><dd className="text-sm font-bold text-success">{formatEgp(c.totalPaid)}</dd></div>
-      </dl>
-
-      <div className={cn('flex items-center justify-between rounded-lg px-3 py-2 text-sm font-bold', owes ? 'bg-warning-soft text-warning' : 'bg-background text-muted')}>
-        <span>{owes ? 'عليه' : 'المتبقي'}</span><span>{formatEgp(c.remaining)}</span>
+      <div className="space-y-2.5 p-3.5">
+        {c.repairsCount === 0 ? (
+          <div className="rounded-xl bg-background px-3 py-2.5 text-sm font-semibold text-muted">لا عمليات بعد</div>
+        ) : owes ? (
+          <div className="flex items-center justify-between rounded-xl bg-warning-soft px-3 py-2.5 font-bold text-warning shadow-[0_6px_14px_-6px_rgba(201,125,0,0.55)]">
+            <span className="flex items-center gap-1.5 text-sm"><AlertCircle size={16} aria-hidden="true" />عليه</span><span className="text-base">{formatEgp(c.remaining)}</span>
+          </div>
+        ) : (
+          <div className="flex items-center justify-between rounded-xl bg-success-soft px-3 py-2.5 text-sm font-bold text-success">
+            <span className="flex items-center gap-1.5"><CheckCircle2 size={16} aria-hidden="true" />مسدّد</span><span>{formatEgp(0)}</span>
+          </div>
+        )}
+        {c.repairsCount > 0 && (
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+            {c.repairsCount >= REGULAR_AT ? <Badge className="bg-info-soft text-info">{devicesLabel(c.repairsCount)}</Badge> : <span>{repairsLabel(c.repairsCount)}</span>}
+            <span>·</span><span>إجمالي {formatEgp(c.totalBilled)}</span>
+            {owes && <><span>·</span><span className={cn('text-success')}>مدفوع {formatEgp(c.totalPaid)}</span></>}
+          </div>
+        )}
       </div>
     </div>
   );
