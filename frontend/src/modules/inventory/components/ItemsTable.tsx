@@ -49,7 +49,7 @@ export function ItemsTable({ rows, actions }: { rows: InventoryItem[]; actions: 
             return (
               <tr key={it.id} className="hover:bg-primary-soft/40">
                 <td className={td}>
-                  <div className="flex flex-wrap items-center gap-2"><span className="text-[17px] font-bold text-foreground">{it.name}</span><BrandBadge brand={it.brand} /></div>
+                  <div className="flex flex-wrap items-center gap-2.5"><BrandBadge brand={it.brand} /><span className="text-[17px] font-bold text-foreground">{it.name}</span></div>
                   {it.internalCode && <div className="mt-0.5 text-xs font-semibold text-foreground/70">كود: {it.internalCode}</div>}
                   {it.compatibleModels && it.compatibleModels.length > 0 && <CompatChips models={it.compatibleModels} />}
                 </td>
