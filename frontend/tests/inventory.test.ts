@@ -75,7 +75,7 @@ describe('duplicate detection compares whole words, not pieces of a word', () =>
   ];
   it('C3 is not C30S (the reported bug)', async () => {
     const { findDuplicates, sameModelName } = await import('../src/modules/inventory/lib/itemForm');
-    expect(findDuplicates([stock[0]], { name: 'C3', brand: 'REALME', categoryId: 1 })).toEqual([]);
+    expect(findDuplicates(stock.slice(0, 1), { name: 'C3', brand: 'REALME', categoryId: 1 })).toEqual([]);
     expect(sameModelName('C3', 'C30S')).toBe(false);
     expect(sameModelName('C3', 'C35')).toBe(false);
     expect(sameModelName('A1', 'A12')).toBe(false);
