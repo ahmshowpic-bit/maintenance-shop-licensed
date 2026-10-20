@@ -66,3 +66,31 @@ describe('duplicate detection (same company + category + name)', () => {
     expect(sameNameOtherBrands(stock, { name: 'A17', categoryId: 1 }).map((x) => x.brand)).toEqual(['SAM', 'OPPO']);
   });
 });
+
+describe('duplicate detection compares whole words, not pieces of a word', () => {
+  const stock = [
+    { name: 'C30S', brand: 'REALME', categoryId: 1 },
+    { name: 'شاشة REALME C3', brand: 'REALME', categoryId: 1 },
+    { name: 'A17 Pro', brand: 'OPPO', categoryId: 1 },
+  ];
+  it('C3 is not C30S (the reported bug)', async () => {
+    const { findDuplicates, sameModelName } = await import('../src/modules/inventory/lib/itemForm');
+    expect(findDuplicates([stock[0]], { name: 'C3', brand: 'REALME', categoryId: 1 })).toEqual([]);
+    expect(sameModelName('C3', 'C30S')).toBe(false);
+    expect(sameModelName('C3', 'C35')).toBe(false);
+    expect(sameModelName('A1', 'A12')).toBe(false);
+  });
+  it('real duplicates are still caught', async () => {
+    const { findDuplicates, sameModelName } = await import('../src/modules/inventory/lib/itemForm');
+    expect(findDuplicates(stock, { name: 'C3', brand: 'REALME', categoryId: 1 }).map((x) => x.name)).toEqual(['شاشة REALME C3']);
+    expect(sameModelName('c3', ' C3 ')).toBe(true);
+    expect(sameModelName('Y7 2019', 'Huawei Y7 2019 شاشة')).toBe(true);
+  });
+  it('variant words make another product', async () => {
+    const { sameModelName } = await import('../src/modules/inventory/lib/itemForm');
+    expect(sameModelName('A17', 'A17 Pro')).toBe(false);
+    expect(sameModelName('A17', 'A17 5G')).toBe(false);
+    expect(sameModelName('A17', 'شاشة A17')).toBe(true);
+  });
+});
+

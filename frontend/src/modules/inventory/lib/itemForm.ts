@@ -83,27 +83,51 @@ export const SCREEN_TYPES = ['OLED', 'AMOLED', 'LCD', 'Incell', 'TFT'];
 
 const norm = (t: string): string => t.trim().toLowerCase().replace(/\s+/g, ' ');
 
+/** Words that make a DIFFERENT product when added to a model name: "A17" is not "A17 Pro". */
+const VARIANT_WORDS = new Set([
+  'pro', 'plus', 'lite', 'max', 'ultra', 'mini', 'neo', 'fe', 'note', 'prime', 'power', 'edge', 'play', 'go', 'se', 'air',
+  's', 'c', 'i', 'x', 'e', '4g', '5g', 'new', 'جديد', 'بلس', 'برو', 'لايت', 'ماكس',
+]);
+
+const tokens = (t: string): string[] => norm(t).split(/[\s\-_/.,()+]+/).filter(Boolean);
+
 /**
- * Items that are probably the SAME product as the one being typed: same brand AND same category AND a matching name
- * (equal, or one contains the other). "A17" of SAMSUNG and "A17" of OPPO are different products, so they never match.
+ * Do two names point at the same product? Compared by WHOLE words, never by pieces of a word:
+ * "C3" matches "C3" and "شاشة REALME C3", but NOT "C30S" (a different model that merely starts with the same letters).
+ * One name may be inside the other (the shop often writes "شاشة OPPO A17" and later just "A17"), but only when the
+ * extra words are plain labels - an extra variant word such as Pro / Plus / 5G / S makes it another product.
+ */
+export function sameModelName(a: string, b: string): boolean {
+  const ta = tokens(a); const tb = tokens(b);
+  if (!ta.length || !tb.length) return false;
+  if (ta.join(' ') === tb.join(' ')) return true;
+  const [short, long] = ta.length <= tb.length ? [ta, tb] : [tb, ta];
+  for (let i = 0; i + short.length <= long.length; i++) {
+    if (short.every((w, k) => long[i + k] === w)) {
+      const extra = [...long.slice(0, i), ...long.slice(i + short.length)];
+      return !extra.some((w) => VARIANT_WORDS.has(w));
+    }
+  }
+  return false;
+}
+
+/**
+ * Items that are probably the SAME product as the one being typed: same brand AND same category AND the same model
+ * name (see sameModelName). "A17" of SAMSUNG and "A17" of OPPO are different products, so they never match.
  * Without a brand typed yet nothing can be called a duplicate (see sameNameOtherBrands for the gentle hint).
  */
 export function findDuplicates<T extends { name: string; brand: string | null; categoryId: number }>(
   candidates: T[], f: { name: string; brand: string; categoryId: number | null },
 ): T[] {
-  const name = norm(f.name); const brand = norm(f.brand);
-  if (name.length < 2 || !brand || f.categoryId === null) return [];
-  return candidates.filter((c) => {
-    const n = norm(c.name);
-    return c.categoryId === f.categoryId && norm(c.brand ?? '') === brand && (n === name || n.includes(name) || name.includes(n));
-  });
+  const brand = norm(f.brand);
+  if (norm(f.name).length < 2 || !brand || f.categoryId === null) return [];
+  return candidates.filter((c) => c.categoryId === f.categoryId && norm(c.brand ?? '') === brand && sameModelName(c.name, f.name));
 }
 
 /** Same category and a matching name, but another company (or none): only useful as a "pick the company" nudge while no brand is typed. */
 export function sameNameOtherBrands<T extends { name: string; brand: string | null; categoryId: number }>(
   candidates: T[], f: { name: string; categoryId: number | null },
 ): T[] {
-  const name = norm(f.name);
-  if (name.length < 2 || f.categoryId === null) return [];
-  return candidates.filter((c) => c.categoryId === f.categoryId && (norm(c.name).includes(name) || name.includes(norm(c.name))));
+  if (norm(f.name).length < 2 || f.categoryId === null) return [];
+  return candidates.filter((c) => c.categoryId === f.categoryId && sameModelName(c.name, f.name));
 }
