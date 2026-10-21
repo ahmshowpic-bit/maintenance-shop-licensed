@@ -9,6 +9,7 @@ import { Input, Select } from '@/components/ui/input';
 import { cn } from '@/lib/cn';
 import { formatTime } from '@/lib/dates';
 import { formatEgp } from '@/lib/money';
+import { SignedMoney } from '@/components/SignedMoney';
 import { useLedger } from '../hooks/useTreasury';
 import { dayLabel, groupByDay, visibleNote } from '../lib/ledger';
 import { kindVisual } from '../lib/ledgerKinds';
@@ -20,7 +21,6 @@ const td = 'px-3 py-2.5 align-middle';
 const LABELS: Record<LedgerSide, Record<string, string>> = { capital: CAPITAL_KIND_LABEL, profit: PROFIT_KIND_LABEL };
 const PRESETS = Object.keys(RANGE_PRESET_LABEL) as RangePreset[];
 
-const signed = (n: number): string => `${n > 0 ? '+' : ''}${formatEgp(n)}`;
 
 /** The ledger of one side: quick date ranges + kind filter in the URL (?kind=&from=&to=&page=), newest first, grouped by day, running balance after every row. */
 export function LedgerPanel({ side }: { side: LedgerSide }) {
@@ -108,7 +108,7 @@ export function LedgerPanel({ side }: { side: LedgerSide }) {
                       <tr className="border-y border-border bg-background/80">
                         <th scope="colgroup" colSpan={3} className="px-3 py-2 text-start text-sm font-bold">{dayLabel(g.day, today)}</th>
                         <td colSpan={2} className={cn('px-3 py-2 text-xs font-bold', g.net > 0 ? 'text-success' : g.net < 0 ? 'text-danger' : 'text-muted')}>
-                          {partial ? '' : <>صافي اليوم <span dir="ltr" className="inline-block">{signed(g.net)}</span></>}
+                          {partial ? '' : <>صافي اليوم <SignedMoney amount={g.net} /></>}
                         </td>
                       </tr>
                       {g.rows.map((r) => {
@@ -129,7 +129,7 @@ export function LedgerPanel({ side }: { side: LedgerSide }) {
                             </td>
                             <td className={`${td} whitespace-nowrap text-xs text-muted`}>{formatTime(r.createdAt)}</td>
                             <td className={`${td} text-muted`}>{note ?? '—'}</td>
-                            <td className={`${td} font-bold ${r.amount > 0 ? 'text-success' : 'text-danger'}`} dir="ltr">{signed(r.amount)}</td>
+                            <td className={`${td} font-bold ${r.amount > 0 ? 'text-success' : 'text-danger'}`}><SignedMoney amount={r.amount} /></td>
                             <td className={`${td} font-semibold`}>{formatEgp(r.balanceAfter)}</td>
                           </tr>
                         );

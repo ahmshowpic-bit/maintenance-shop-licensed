@@ -14,6 +14,11 @@ export function formatEgp(p: Piastres): string {
   return `${sign}${frac ? `${w}.${String(frac).padStart(2, '0')}` : w} ج.م`;
 }
 
+/** A signed amount split for display: the sign is shown apart from the number (see SignedMoney), and zero has no sign. */
+export function signedParts(p: Piastres): { sign: '+' | '−' | ''; abs: Piastres } {
+  return { sign: p > 0 ? '+' : p < 0 ? '−' : '', abs: Math.abs(p) };
+}
+
 /** piastres → text for an input: 25000 → "250", 25050 → "250.50", null → "". */
 export function piastresToInput(p: Piastres | null): string {
   if (p === null) return '';
