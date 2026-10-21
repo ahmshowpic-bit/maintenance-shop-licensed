@@ -29,3 +29,14 @@ export function compareEarned(current: Piastres, previous: Piastres): Trend | nu
   if (diff === 0) return { dir: 'same', text: `مثل ${SUFFIX}` };
   return diff > 0 ? { dir: 'up', text: `↑ ${formatEgp(diff)} أكثر ${SUFFIX}` } : { dir: 'down', text: `↓ ${formatEgp(-diff)} أقل ${SUFFIX}` };
 }
+
+export interface MonthCompare { dir: 'up' | 'down' | 'same' | 'none'; text: string; detail?: string }
+
+/** This month so far against the same days of a month the owner picked. No earnings there → no percentage, just a plain sentence. */
+export function compareWithMonth(current: Piastres, previous: Piastres, name: string): MonthCompare {
+  if (previous <= 0) return { dir: 'none', text: `لا توجد أرباح في ${name} للمقارنة` };
+  const detail = `(${formatEgp(previous)})`;
+  const pct = Math.round(((current - previous) / previous) * 100);
+  if (pct === 0) return { dir: 'same', text: `مثل ${name}`, detail };
+  return pct > 0 ? { dir: 'up', text: `↑ ${pct}% عن ${name}`, detail } : { dir: 'down', text: `↓ ${Math.abs(pct)}% عن ${name}`, detail };
+}

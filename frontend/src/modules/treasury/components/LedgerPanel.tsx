@@ -22,8 +22,9 @@ const LABELS: Record<LedgerSide, Record<string, string>> = { capital: CAPITAL_KI
 const PRESETS = Object.keys(RANGE_PRESET_LABEL) as RangePreset[];
 
 
-/** The ledger of one side: quick date ranges + kind filter in the URL (?kind=&from=&to=&page=), newest first, grouped by day, running balance after every row. */
-export function LedgerPanel({ side }: { side: LedgerSide }) {
+/** `compact` (the profits page) keeps only what is needed to read it: movement, amount, time. The note sits under the movement and the running balance is left out.
+ *  The ledger of one side: quick date ranges + kind filter in the URL (?kind=&from=&to=&page=), newest first, grouped by day, running balance after every row. */
+export function LedgerPanel({ side, compact = false }: { side: LedgerSide; compact?: boolean }) {
   const [params, setParams] = useSearchParams();
   const labels = LABELS[side];
   const kind = params.get('kind');
@@ -95,9 +96,11 @@ export function LedgerPanel({ side }: { side: LedgerSide }) {
         : rows.length === 0 ? <div className="p-12 text-center"><p className="font-semibold">{filtered ? 'لا توجد حركات مطابقة' : 'لا توجد حركات بعد'}</p><p className="mt-1 text-sm text-muted">{filtered ? 'جرّب تغيير الفلاتر' : 'ستظهر هنا كل حركة تدخل أو تخرج'}</p></div>
         : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[720px] text-sm">
+            <table className={cn('w-full text-sm', compact ? 'min-w-[520px]' : 'min-w-[720px]')}>
               <thead className="border-b border-border bg-background/70">
-                <tr><th scope="col" className={th}>الحركة</th><th scope="col" className={th}>الوقت</th><th scope="col" className={th}>ملاحظة</th><th scope="col" className={th}>المبلغ</th><th scope="col" className={th}>الرصيد بعدها</th></tr>
+                {compact
+                  ? <tr><th scope="col" className={th}>الحركة</th><th scope="col" className={th}>المبلغ</th><th scope="col" className={th}>الوقت</th></tr>
+                  : <tr><th scope="col" className={th}>الحركة</th><th scope="col" className={th}>الوقت</th><th scope="col" className={th}>ملاحظة</th><th scope="col" className={th}>المبلغ</th><th scope="col" className={th}>الرصيد بعدها</th></tr>}
               </thead>
               <tbody>
                 {groups.map((g, gi) => {
@@ -106,9 +109,9 @@ export function LedgerPanel({ side }: { side: LedgerSide }) {
                   return (
                     <Fragment key={g.day}>
                       <tr className="border-y border-border bg-background/80">
-                        <th scope="colgroup" colSpan={3} className="px-3 py-2 text-start text-sm font-bold">{dayLabel(g.day, today)}</th>
-                        <td colSpan={2} className={cn('px-3 py-2 text-xs font-bold', g.net > 0 ? 'text-success' : g.net < 0 ? 'text-danger' : 'text-muted')}>
-                          {partial ? '' : <>صافي اليوم <SignedMoney amount={g.net} /></>}
+                        <th scope="colgroup" colSpan={compact ? 2 : 3} className="px-3 py-2 text-start text-sm font-bold">{dayLabel(g.day, today)}</th>
+                        <td colSpan={compact ? 1 : 2} className={cn('px-3 py-2 text-xs font-bold', g.net > 0 ? 'text-success' : g.net < 0 ? 'text-danger' : 'text-muted')}>
+                          {partial ? '' : compact ? <SignedMoney amount={g.net} /> : <>صافي اليوم <SignedMoney amount={g.net} /></>}
                         </td>
                       </tr>
                       {g.rows.map((r) => {
@@ -124,13 +127,23 @@ export function LedgerPanel({ side }: { side: LedgerSide }) {
                                   {r.refLabel && (r.refType === 'repair' && r.refId
                                     ? <Link to={`/repairs?open=${r.refId}`} className="ltr text-xs font-semibold text-primary hover:underline">{r.refLabel}</Link>
                                     : <div className="text-xs text-muted">{r.refLabel}</div>)}
+                                  {compact && note && <div className="text-xs text-muted">{note}</div>}
                                 </div>
                               </div>
                             </td>
-                            <td className={`${td} whitespace-nowrap text-xs text-muted`}>{formatTime(r.createdAt)}</td>
-                            <td className={`${td} text-muted`}>{note ?? '—'}</td>
-                            <td className={`${td} font-bold ${r.amount > 0 ? 'text-success' : 'text-danger'}`}><SignedMoney amount={r.amount} /></td>
-                            <td className={`${td} font-semibold`}>{formatEgp(r.balanceAfter)}</td>
+                            {compact ? (
+                              <>
+                                <td className={`${td} font-bold ${r.amount > 0 ? 'text-success' : 'text-danger'}`}><SignedMoney amount={r.amount} /></td>
+                                <td className={`${td} whitespace-nowrap text-xs text-muted`}>{formatTime(r.createdAt)}</td>
+                              </>
+                            ) : (
+                              <>
+                                <td className={`${td} whitespace-nowrap text-xs text-muted`}>{formatTime(r.createdAt)}</td>
+                                <td className={`${td} text-muted`}>{note ?? '—'}</td>
+                                <td className={`${td} font-bold ${r.amount > 0 ? 'text-success' : 'text-danger'}`}><SignedMoney amount={r.amount} /></td>
+                                <td className={`${td} font-semibold`}>{formatEgp(r.balanceAfter)}</td>
+                              </>
+                            )}
                           </tr>
                         );
                       })}

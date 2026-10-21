@@ -2,6 +2,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import type { LedgerQuery } from '@shared/types/treasury';
 import { reportsApi } from '@/api/reports';
 import { treasuryApi, type LedgerSide } from '@/api/treasury';
+import { cairoDay } from '../lib/range';
 
 export const trKeys = {
   all: ['treasury'] as const,
@@ -23,5 +24,14 @@ export function useTreasuryWrite<V, R>(fn: (v: V) => Promise<R>, onSuccess?: (r:
 }
 
 /** Profit earned over a span of Cairo days (inclusive), from the same report the Reports screen uses, so the two never disagree. */
-export const useProfitEarned = (from: string, to: string) =>
-  useQuery({ queryKey: ['reports', 'profit-earned', from, to], queryFn: async () => (await reportsApi.summary('custom', from, to)).treasury.profit.earned, refetchOnMount: 'always' });
+export const useProfitEarned = (from: string, to: string, enabled = true) =>
+  useQuery({ queryKey: ['reports', 'profit-earned', from, to], queryFn: async () => (await reportsApi.summary('custom', from, to)).treasury.profit.earned, refetchOnMount: 'always', enabled });
+
+/** The Cairo day of the very first profit entry (null until there is one): the oldest month a comparison can point at. */
+export function useFirstProfitDay(): string | null {
+  const head = useQuery({ queryKey: [...trKeys.all, 'profit-count'], queryFn: () => treasuryApi.ledger('profit', { page: 1, pageSize: 1 }), refetchOnMount: 'always' });
+  const total = head.data?.total ?? 0;
+  const oldest = useQuery({ queryKey: [...trKeys.all, 'profit-first', total], enabled: total > 0, queryFn: () => treasuryApi.ledger('profit', { page: total, pageSize: 1 }) });
+  const at = oldest.data?.rows[0]?.createdAt;
+  return at ? cairoDay(Date.parse(at)) : null;
+}
