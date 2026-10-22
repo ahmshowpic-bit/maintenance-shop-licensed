@@ -1,6 +1,7 @@
 import type { RepairStatus } from '@shared/types/enums';
 import type { RepairDetails } from '@shared/types/repairs';
 import { Pencil, Trash2, Truck } from 'lucide-react';
+import { useIsManager } from '@/modules/auth/role';
 import { useEffect, useState } from 'react';
 import { StatusBadge } from '@/components/StatusBadge';
 import { Button } from '@/components/ui/button';
@@ -156,6 +157,7 @@ function DeliveryFooter({ details, delivery, onClose, onDelete, onReady }: { det
 
 /** Everything about one repair in one screen; every action updates the numbers on screen straight from the server's reply. */
 export function RepairDetailsDialog({ repairId, onClose }: { repairId: number | null; onClose: () => void }) {
+  const isManager = useIsManager();
   // after a successful delete this id must never be fetched again (a re-render can happen before the URL closes the dialog)
   const [goneId, setGoneId] = useState<number | null>(null);
   const q = useRepair(repairId === goneId ? null : repairId);
@@ -203,7 +205,7 @@ export function RepairDetailsDialog({ repairId, onClose }: { repairId: number | 
                       </li>
                     ))}
                   </ol>
-                  <p className="text-xs text-muted">ربح العملية: {formatEgp(d.repair.operationProfit)} · تكلفة القطع: {formatEgp(d.repair.partsCost)}</p>
+                  {isManager && <p className="text-xs text-muted">ربح العملية: {formatEgp(d.repair.operationProfit)} · تكلفة القطع: {formatEgp(d.repair.partsCost)}</p>}
                 </Collapsible>
               </div>
             </div>

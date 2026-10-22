@@ -7,6 +7,7 @@ import { Card } from '@/components/ui/card';
 import { cn } from '@/lib/cn';
 import { formatDate } from '@/lib/dates';
 import { formatEgp } from '@/lib/money';
+import { useIsManager } from '@/modules/auth/role';
 import { backupIsStale, daysSince } from '@/modules/settings/lib/backupForm';
 import { useDashboard } from '../hooks/useDashboard';
 
@@ -35,6 +36,7 @@ function Section({ title, to, linkLabel, children }: { title: string; to?: strin
 }
 
 export function HomePage() {
+  const isManager = useIsManager();
   const q = useDashboard();
   const d = q.data;
 
@@ -51,7 +53,7 @@ export function HomePage() {
         <span className="text-sm text-muted">{formatDate(d.generatedAt)}</span>
       </div>
 
-      {!empty && backupIsStale(d.lastBackupAt) && (
+      {isManager && !empty && backupIsStale(d.lastBackupAt) && (
         <Link to="/settings" role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning/50 bg-warning-soft px-4 py-3 text-sm font-semibold text-warning hover:border-warning">
           <span>{d.lastBackupAt === null ? 'لم تأخذ أي نسخة احتياطية لبياناتك بعد.' : `آخر نسخة احتياطية كانت منذ ${daysSince(d.lastBackupAt)} يوم.`}</span>
           <span className="underline">خد نسخة الآن</span>
@@ -65,12 +67,12 @@ export function HomePage() {
         </Card>
       )}
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-        <Tile to="/capital" icon={<PiggyBank size={14} />} title="رأس المال" value={formatEgp(d.treasury.capital)} tone={d.treasury.capital < 0 ? 'text-danger' : undefined} />
-        <Tile to="/profits" icon={<Coins size={14} />} title="الأرباح" value={formatEgp(d.treasury.profit)} tone="text-success" sub={`هذا الشهر ${formatEgp(d.treasury.monthProfit)}`} />
-        <Tile to="/inventory" icon={<Boxes size={14} />} title="قيمة المخزون" value={formatEgp(d.stock.inventoryValue)} sub={`${d.stock.totalPieces} قطعة · ${d.stock.distinctItems} صنف`} />
+      <div className={cn('grid grid-cols-2 gap-3', isManager ? 'lg:grid-cols-5' : 'lg:grid-cols-2')}>
+        {isManager && <Tile to="/capital" icon={<PiggyBank size={14} />} title="رأس المال" value={formatEgp(d.treasury.capital)} tone={d.treasury.capital < 0 ? 'text-danger' : undefined} />}
+        {isManager && <Tile to="/profits" icon={<Coins size={14} />} title="الأرباح" value={formatEgp(d.treasury.profit)} tone="text-success" sub={`هذا الشهر ${formatEgp(d.treasury.monthProfit)}`} />}
+        {isManager && <Tile to="/inventory" icon={<Boxes size={14} />} title="قيمة المخزون" value={formatEgp(d.stock.inventoryValue)} sub={`${d.stock.totalPieces} قطعة · ${d.stock.distinctItems} صنف`} />}
         <Tile to="/customers?owing=1" icon={<Users size={14} />} title="متبقي عند العملاء" value={formatEgp(r.outstanding)} tone={r.outstanding > 0 ? 'text-warning' : undefined} />
-        <Tile to="/suppliers?owing=1" icon={<Truck size={14} />} title="مستحقات الموردين" value={formatEgp(d.suppliers.outstanding)} tone={d.suppliers.outstanding > 0 ? 'text-warning' : undefined} sub={d.suppliers.owingCount ? `${d.suppliers.owingCount} مورد` : undefined} />
+        {isManager && <Tile to="/suppliers?owing=1" icon={<Truck size={14} />} title="مستحقات الموردين" value={formatEgp(d.suppliers.outstanding)} tone={d.suppliers.outstanding > 0 ? 'text-warning' : undefined} sub={d.suppliers.owingCount ? `${d.suppliers.owingCount} مورد` : undefined} />}
       </div>
 
       <Section title="الصيانة" to="/repairs">

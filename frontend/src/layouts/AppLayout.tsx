@@ -1,7 +1,8 @@
-import { BarChart3, Boxes, Coins, Home, Lock, PiggyBank, Settings, Truck, Users, Wrench, type LucideIcon } from 'lucide-react';
+import { BarChart3, Boxes, Coins, Home, Lock, LogIn, PiggyBank, Settings, Truck, Users, Wrench, type LucideIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { NavLink, Outlet } from 'react-router-dom';
+import { Navigate, NavLink, Outlet, useLocation } from 'react-router-dom';
 import { cn } from '@/lib/cn';
+import { isBlockedFor, RoleContext, TECHNICIAN_BLOCKED, type Role } from '@/modules/auth/role';
 import { LicenseBanner } from '@/modules/license/components/LicenseBanner';
 import { LockScreen } from '@/modules/settings/components/LockScreen';
 import { useSettings } from '@/modules/settings/hooks/useSettings';
@@ -24,20 +25,26 @@ export function AppLayout() {
   const shop = useSettings();
   const shopName = shop.data?.shopName || DEFAULT_SHOP_NAME;
   const pinEnabled = shop.data?.pinEnabled ?? false;
-  // unlocked for this session; stays true while the lock is off, so turning it on in Settings does not lock you out mid-work
-  const [unlocked, setUnlocked] = useState(false);
-  useEffect(() => { if (shop.data && !shop.data.pinEnabled) setUnlocked(true); }, [shop.data]);
+  // role for this session: null = locked. 'manager' enters with the PIN, 'technician' enters without it (restricted).
+  // While the lock is off everyone is a manager, so turning it on in Settings does not lock you out mid-work.
+  const [role, setRole] = useState<Role | null>(null);
+  const { pathname } = useLocation();
+  useEffect(() => { if (shop.data && !shop.data.pinEnabled) setRole((r) => r ?? 'manager'); }, [shop.data]);
   useEffect(() => { document.title = shopName; }, [shopName]);        // Electron shows the page title in the window's title bar
 
   if (!shop.data && !shop.isError) return <div className="h-full bg-sidebar" />;     // nothing is shown until we know whether the lock is on
-  if (pinEnabled && !unlocked) return <LockScreen shopName={shopName} onUnlock={() => setUnlocked(true)} />;
+  if (pinEnabled && role === null) return <LockScreen shopName={shopName} onUnlock={() => setRole('manager')} onGuest={() => setRole('technician')} />;
+  const current: Role = role ?? 'manager';
+  if (isBlockedFor(current, pathname)) return <Navigate to="/" replace />;
+  const nav = current === 'technician' ? NAV.filter((n) => !TECHNICIAN_BLOCKED.some((p) => p === n.to)) : NAV;
 
   return (
+    <RoleContext.Provider value={current}>
     <div className="flex h-full">
       <aside className="flex w-56 shrink-0 flex-col bg-sidebar text-white" aria-label="التنقل الرئيسي">
         <div className="flex items-center gap-2.5 px-4 py-5 text-base font-extrabold whitespace-nowrap"><Wrench size={20} className="shrink-0" /><span className="truncate" dir="auto" title={shopName}>{shopName}</span></div>
         <nav className="flex flex-col gap-1 px-3">
-          {NAV.map(({ to, label, icon: Icon, ready }) =>
+          {nav.map(({ to, label, icon: Icon, ready }) =>
             ready ? (
               <NavLink key={to} to={to} end={to === '/'} className={({ isActive }) => cn('flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold transition-colors', isActive ? 'bg-primary' : 'hover:bg-sidebar-hover')}>
                 <Icon size={18} />{label}
@@ -50,12 +57,16 @@ export function AppLayout() {
           )}
         </nav>
         {pinEnabled && (
-          <button type="button" onClick={() => setUnlocked(false)} className="mx-3 mt-auto mb-4 flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold text-white/80 transition-colors hover:bg-sidebar-hover hover:text-white">
-            <Lock size={18} />قفل البرنامج
-          </button>
+          <div className="mt-auto flex flex-col px-3 pb-4">
+            {current === 'technician' && <div className="mb-1 px-3 text-xs font-semibold text-white/60">وضع الفني</div>}
+            <button type="button" onClick={() => setRole(null)} className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold text-white/80 transition-colors hover:bg-sidebar-hover hover:text-white">
+              {current === 'technician' ? <><LogIn size={18} />دخول المدير</> : <><Lock size={18} />قفل البرنامج</>}
+            </button>
+          </div>
         )}
       </aside>
       <main className="min-w-0 flex-1 overflow-y-auto p-6"><LicenseBanner /><Outlet /></main>
     </div>
+    </RoleContext.Provider>
   );
 }

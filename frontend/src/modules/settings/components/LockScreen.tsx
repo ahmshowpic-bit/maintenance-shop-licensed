@@ -11,7 +11,7 @@ import { setKeys } from '../hooks/useSettings';
 const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'] as const;
 
 /** Full-screen 4-digit lock. Keyboard digits work as well as the on-screen keypad. */
-export function LockScreen({ shopName, onUnlock }: { shopName: string; onUnlock: () => void }) {
+export function LockScreen({ shopName, onUnlock, onGuest }: { shopName: string; onUnlock: () => void; onGuest?: () => void }) {
   const qc = useQueryClient();
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
@@ -90,6 +90,12 @@ export function LockScreen({ shopName, onUnlock }: { shopName: string; onUnlock:
               <button type="button" aria-label="مسح" disabled={busy} onClick={back} className="flex h-14 w-16 items-center justify-center rounded-xl bg-white/10 transition-colors hover:bg-white/20 disabled:opacity-50"><Delete size={20} /></button>
             </div>
             <button type="button" className="text-sm text-white/70 underline-offset-4 hover:text-white hover:underline" onClick={() => { clear(); setForgot(true); setError(''); }}>نسيت الرمز؟</button>
+            {onGuest && (
+              <>
+                <div className="h-px w-full bg-white/15" />
+                <button type="button" onClick={onGuest} className="w-full rounded-xl bg-white/10 py-3 text-sm font-bold transition-colors hover:bg-white/20">دخول كفني (بدون رمز)</button>
+              </>
+            )}
           </>
         )}
         <p role="alert" className="min-h-5 text-center text-sm font-semibold text-red-300">{error}</p>
