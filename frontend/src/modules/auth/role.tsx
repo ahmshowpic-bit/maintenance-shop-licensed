@@ -7,11 +7,10 @@ export const RoleContext = createContext<Role>('manager');
 export const useRole = (): Role => useContext(RoleContext);
 export const useIsManager = (): boolean => useRole() === 'manager';
 
-/**
- * الصفحات المخفية عن الفني. عدّل القائمة دي لو عايز تفتح أو تقفل صفحة.
- * (الموردين مقفولة افتراضيًا لأنها بتعرض أسعار الشراء والمستحقات.)
- */
-export const TECHNICIAN_BLOCKED = ['/capital', '/profits', '/reports', '/settings', '/suppliers'] as const;
+/** الصفحات المخفية عن الفني (المالية فقط). عدّل القائمة دي لو عايز تفتح أو تقفل صفحة. */
+export const TECHNICIAN_BLOCKED = ['/capital', '/profits', '/reports', '/settings'] as const;
+
+export const ROLE_LABEL: Record<Role, string> = { manager: 'وضع المدير', technician: 'وضع الفني' };
 
 export const isBlockedFor = (role: Role, path: string): boolean =>
   role === 'technician' && TECHNICIAN_BLOCKED.some((p) => path === p || path.startsWith(`${p}/`));

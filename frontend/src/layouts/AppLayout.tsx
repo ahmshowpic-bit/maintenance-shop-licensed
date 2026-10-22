@@ -1,8 +1,8 @@
-import { BarChart3, Boxes, Coins, Home, Lock, LogIn, PiggyBank, Settings, Truck, Users, Wrench, type LucideIcon } from 'lucide-react';
+import { BarChart3, Boxes, Coins, Home, Lock, LogIn, ShieldCheck, UserRound, PiggyBank, Settings, Truck, Users, Wrench, type LucideIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Navigate, NavLink, Outlet, useLocation } from 'react-router-dom';
 import { cn } from '@/lib/cn';
-import { isBlockedFor, RoleContext, TECHNICIAN_BLOCKED, type Role } from '@/modules/auth/role';
+import { isBlockedFor, ROLE_LABEL, RoleContext, TECHNICIAN_BLOCKED, type Role } from '@/modules/auth/role';
 import { LicenseBanner } from '@/modules/license/components/LicenseBanner';
 import { LockScreen } from '@/modules/settings/components/LockScreen';
 import { useSettings } from '@/modules/settings/hooks/useSettings';
@@ -43,6 +43,11 @@ export function AppLayout() {
     <div className="flex h-full">
       <aside className="flex w-56 shrink-0 flex-col bg-sidebar text-white" aria-label="التنقل الرئيسي">
         <div className="flex items-center gap-2.5 px-4 py-5 text-base font-extrabold whitespace-nowrap"><Wrench size={20} className="shrink-0" /><span className="truncate" dir="auto" title={shopName}>{shopName}</span></div>
+        <div className="mx-3 mb-3">
+          <div className={cn('flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-bold', current === 'manager' ? 'bg-primary/25 text-white' : 'bg-warning/25 text-amber-200')} role="status" aria-label={`الوضع الحالي: ${ROLE_LABEL[current]}`}>
+            {current === 'manager' ? <ShieldCheck size={16} /> : <UserRound size={16} />}{ROLE_LABEL[current]}
+          </div>
+        </div>
         <nav className="flex flex-col gap-1 px-3">
           {nav.map(({ to, label, icon: Icon, ready }) =>
             ready ? (
@@ -58,7 +63,6 @@ export function AppLayout() {
         </nav>
         {pinEnabled && (
           <div className="mt-auto flex flex-col px-3 pb-4">
-            {current === 'technician' && <div className="mb-1 px-3 text-xs font-semibold text-white/60">وضع الفني</div>}
             <button type="button" onClick={() => setRole(null)} className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold text-white/80 transition-colors hover:bg-sidebar-hover hover:text-white">
               {current === 'technician' ? <><LogIn size={18} />دخول المدير</> : <><Lock size={18} />قفل البرنامج</>}
             </button>
