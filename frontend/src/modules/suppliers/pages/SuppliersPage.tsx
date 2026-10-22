@@ -3,6 +3,7 @@ import { FileText, HandCoins, Pencil, Plus, ReceiptText, Search, Trash2 } from '
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
+import { RowAction } from '@/components/RowAction';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/cn';
@@ -85,7 +86,7 @@ export function SuppliersPage() {
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[820px] text-sm">
+              <table className="w-full min-w-[960px] text-sm">
                 <thead className="border-b border-border bg-background/70">
                   <tr><th scope="col" className={th}>المورد</th><th scope="col" className={th}>إجمالي المشتريات</th><th scope="col" className={th}>المدفوع</th><th scope="col" className={th}>المتبقي</th><th scope="col" className={th}>إجراءات</th></tr>
                 </thead>
@@ -100,12 +101,13 @@ export function SuppliersPage() {
                       <td className={`${td} text-success`}>{formatEgp(r.totalPaid)}</td>
                       <td className={`${td} font-bold ${r.outstanding > 0 ? 'text-warning' : 'text-muted'}`}>{formatEgp(r.outstanding)}</td>
                       <td className={td}>
-                        <div className="flex gap-0.5">
-                          <Button size="icon" variant="ghost" title="فاتورة شراء" aria-label={`فاتورة شراء من ${r.name}`} onClick={() => setBuying(r)}><ReceiptText size={16} /></Button>
-                          <Button size="icon" variant="ghost" title="سداد" aria-label={`سداد ${r.name}`} disabled={r.outstanding === 0} onClick={() => setPaying(r)}><HandCoins size={16} /></Button>
-                          <Button size="icon" variant="ghost" title="كشف حساب" aria-label={`كشف حساب ${r.name}`} onClick={() => setStatement(r)}><FileText size={16} /></Button>
-                          <Button size="icon" variant="ghost" title="تعديل" aria-label={`تعديل ${r.name}`} onClick={() => setForm(r)}><Pencil size={16} /></Button>
-                          <Button size="icon" variant="ghost" title="حذف" aria-label={`حذف ${r.name}`} className="text-danger" onClick={() => setDeleting(r)}><Trash2 size={16} /></Button>
+                        <div className="flex items-center gap-2">
+                          <RowAction tone="primary" icon={ReceiptText} text="فاتورة" label={`تسجيل فاتورة شراء من ${r.name}`} onClick={() => setBuying(r)} />
+                          <RowAction tone="success" icon={HandCoins} text="سداد" label={r.outstanding === 0 ? 'لا يوجد مبلغ مستحق للسداد' : `سداد دفعة للمورد ${r.name}`} disabled={r.outstanding === 0} onClick={() => setPaying(r)} />
+                          <RowAction tone="neutral" icon={FileText} text="كشف حساب" label={`عرض كشف حساب ${r.name}`} onClick={() => setStatement(r)} />
+                          <span className="mx-0.5 h-6 w-px bg-border" aria-hidden />
+                          <RowAction tone="neutral" icon={Pencil} label={`تعديل بيانات ${r.name}`} onClick={() => setForm(r)} />
+                          <RowAction tone="danger" icon={Trash2} label={`حذف المورد ${r.name}`} onClick={() => setDeleting(r)} />
                         </div>
                       </td>
                     </tr>
