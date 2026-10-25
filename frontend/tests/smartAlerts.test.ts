@@ -17,6 +17,12 @@ describe('buildAlerts', () => {
     expect(buildAlerts({ inRepair: [row(1, 4), row(2, 9)], ready: [], readyAllLoaded: true, debtors: none })[0]).toMatchObject({ id: 'stuck', tone: 'danger', count: 2 });
   });
 
+  it('says «x من y» when only some of the devices in repair are late', () => {
+    const a = buildAlerts({ inRepair: [row(1, 9), row(2, 7), row(3, 5), row(4, 1), row(5, 1)], inRepairTotal: 5, ready: [], readyAllLoaded: true, debtors: none });
+    expect(a[0]?.title).toBe('3 من 5 أجهزة قيد الإصلاح متأخرة');
+    expect(a[0]?.count).toBe(3);
+  });
+
   it('shows ready devices (green when fresh) with the amount owed, and debtors; most urgent first', () => {
     const a = buildAlerts({ inRepair: [row(1, 8)], ready: [row(2, 1, 5000), row(3, 0, 2500)], readyAllLoaded: true, debtors: { count: 3, total: 10000 } });
     expect(a.map((x) => x.id)).toEqual(['stuck', 'debtors', 'ready']);

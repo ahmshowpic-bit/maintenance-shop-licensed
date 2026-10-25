@@ -29,23 +29,27 @@ const since = (days: number) => (days === 0 ? 'استُلم اليوم' : `أق�
 const oldest = (rows: RepairListRow[]) => rows.reduce((m, r) => Math.max(m, ageInDays(r.receivedAt)), 0);
 
 export interface AlertInput {
-  inRepair: RepairListRow[]; ready: RepairListRow[]; readyAllLoaded: boolean;
+  inRepair: RepairListRow[]; inRepairTotal?: number; ready: RepairListRow[]; readyAllLoaded: boolean;
   debtors: { count: number; total: number };
 }
 
 /** Pure: turns the shop's numbers into the cards worth showing, most urgent first. Nothing to report → empty list. */
-export function buildAlerts({ inRepair, ready, readyAllLoaded, debtors }: AlertInput): SmartAlert[] {
+export function buildAlerts({ inRepair, inRepairTotal, ready, readyAllLoaded, debtors }: AlertInput): SmartAlert[] {
   const out: SmartAlert[] = [];
 
   const stuck = inRepair.filter((r) => ageInDays(r.receivedAt) >= STUCK_AFTER_DAYS);
   if (stuck.length > 0) {
     const days = oldest(stuck);
     const n = stuck.length;
+    const all = Math.max(inRepairTotal ?? inRepair.length, n);
+    // when only some of the devices in repair are late, say so: «3 من 5», so the number never looks like a miscount
+    const title = n === all
+      ? `${devicesWord(n)} ${adj(n, 'متأخر', 'متأخران', 'متأخرة')} قيد الإصلاح`
+      : `${n} من ${all} أجهزة قيد الإصلاح متأخرة`;
     out.push({
       id: 'stuck', tone: days >= URGENT_AFTER_DAYS ? 'danger' : 'warning', count: n, to: '/repairs?status=in_repair',
-      title: `${devicesWord(n)} ${adj(n, 'متأخر', 'متأخران', 'متأخرة')} قيد الإصلاح`,
-      detail: since(days),
-      speech: `تنبيه. ${devicesWord(n)} ${adj(n, 'متأخر', 'متأخران', 'متأخرة')} قيد الإصلاح، ${since(days)}`,
+      title, detail: since(days),
+      speech: `تنبيه. ${title}، ${since(days)}`,
     });
   }
 

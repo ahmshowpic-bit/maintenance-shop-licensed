@@ -26,7 +26,7 @@ export function useSmartAlerts() {
   const alerts: SmartAlert[] = useMemo(() => {
     if (!inRepair.data || !ready.data || !debtors.data) return [];
     return buildAlerts({
-      inRepair: inRepair.data.rows, ready: ready.data.rows, readyAllLoaded: ready.data.rows.length === ready.data.total,
+      inRepair: inRepair.data.rows, inRepairTotal: inRepair.data.total, ready: ready.data.rows, readyAllLoaded: ready.data.rows.length === ready.data.total,
       debtors: { count: debtors.data.owingCount, total: debtors.data.totalRemaining },
     });
   }, [inRepair.data, ready.data, debtors.data]);
