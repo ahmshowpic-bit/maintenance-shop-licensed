@@ -1,5 +1,5 @@
 import { REPAIR_STATUSES, type RepairStatus } from '@shared/types/enums';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/cn';
 import { REPAIR_STATUS_LABEL } from '@/lib/labels';
@@ -40,7 +40,11 @@ function Column({ status, owing, q, wide, shop, onOpen, onReady, onFailed }: {
   const theme = STATUS_THEME[status];
   const [limit, setLimit] = useState(status === 'delivered' && !wide ? HISTORY_LIMIT : ACTIVE_LIMIT);
   const list = useRepairList({ status, ...(owing ? { owing: true } : {}), ...(q ? { q } : {}), page: 1, pageSize: limit });
-  const rows = list.data?.rows ?? [];
+  // devices still in the shop: oldest first, today's arrivals last (the delivered column keeps newest-first history)
+  const rows = useMemo(() => {
+    const r = list.data?.rows ?? [];
+    return status === 'delivered' ? r : [...r].sort((a, b) => Date.parse(a.receivedAt) - Date.parse(b.receivedAt) || a.id - b.id);
+  }, [list.data, status]);
   const total = list.data?.total ?? 0;
   const owed = rows.length === total ? rows.reduce((s, r) => s + r.remaining, 0) : 0;   // only when every row is loaded, so the sum is exact
   const filtered = !!(owing || q);

@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { Navigate, NavLink, Outlet, useLocation } from 'react-router-dom';
 import { cn } from '@/lib/cn';
 import { isBlockedFor, ROLE_LABEL, RoleContext, TECHNICIAN_BLOCKED, type Role } from '@/modules/auth/role';
+import { SmartAlertsPanel } from '@/modules/notifications/components/SmartAlertsPanel';
 import { LicenseBanner } from '@/modules/license/components/LicenseBanner';
 import { LockScreen } from '@/modules/settings/components/LockScreen';
 import { useSettings } from '@/modules/settings/hooks/useSettings';
@@ -41,7 +42,7 @@ export function AppLayout() {
   return (
     <RoleContext.Provider value={current}>
     <div className="flex h-full">
-      <aside className="flex w-56 shrink-0 flex-col bg-sidebar text-white" aria-label="التنقل الرئيسي">
+      <aside className="flex w-56 shrink-0 flex-col overflow-hidden bg-sidebar text-white" aria-label="التنقل الرئيسي">
         <div className="flex items-center gap-2.5 px-4 py-5 text-base font-extrabold whitespace-nowrap"><Wrench size={20} className="shrink-0" /><span className="truncate" dir="auto" title={shopName}>{shopName}</span></div>
         <div className="mx-3 mb-3">
           <div className={cn('flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-bold', current === 'manager' ? 'bg-primary/25 text-white' : 'bg-warning/25 text-amber-200')} role="status" aria-label={`الوضع الحالي: ${ROLE_LABEL[current]}`}>
@@ -61,8 +62,9 @@ export function AppLayout() {
             ),
           )}
         </nav>
+        <SmartAlertsPanel />
         {pinEnabled && (
-          <div className="mt-auto flex flex-col px-3 pb-4">
+          <div className="flex flex-col px-3 pb-4">
             <button type="button" onClick={() => setRole(null)} className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold text-white/80 transition-colors hover:bg-sidebar-hover hover:text-white">
               {current === 'technician' ? <><LogIn size={18} />دخول المدير</> : <><Lock size={18} />قفل البرنامج</>}
             </button>
