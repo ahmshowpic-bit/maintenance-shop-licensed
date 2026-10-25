@@ -4,6 +4,7 @@ permissions: { contents: write }
 jobs:
   exe:
     runs-on: windows-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -13,6 +14,13 @@ jobs:
       - run: npm run typecheck:electron
       - run: npm test
         continue-on-error: true
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: python -m pip install edge-tts
+      - run: npm run gen:voice
+        continue-on-error: true
+      - uses: actions/upload-artifact@v4
+        with: { name: voice-clips, path: frontend/public/voice, if-no-files-found: warn }
       - run: npm run dist
       - id: ver
         shell: bash
