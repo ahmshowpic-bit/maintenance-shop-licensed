@@ -1,6 +1,6 @@
 import type { SupplierRow } from '@shared/types/parties';
 import { FileText, HandCoins, Pencil, Plus, ReceiptText, Search, Trash2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { RowAction } from '@/components/RowAction';
@@ -44,7 +44,11 @@ export function SuppliersPage() {
 
   const summary = useSupplierSummary();
   const list = useSupplierList({ ...(q ? { q } : {}), ...(owing ? { owing: true } : {}) });
-  const rows = list.data ?? [];
+  // الأكبر مبلغًا (المتبقي) في الأعلى، ثم الأقل؛ وعند التساوي الأكبر مشتريات ثم الاسم
+  const rows = useMemo(
+    () => [...(list.data ?? [])].sort((a, b) => b.outstanding - a.outstanding || b.totalPurchases - a.totalPurchases || a.name.localeCompare(b.name, 'ar')),
+    [list.data],
+  );
   const filtered = !!(q || owing);
   const s = summary.data;
   const card = 'flex flex-col gap-1 rounded-xl border bg-card px-4 py-3 text-start shadow-[0_1px_2px_rgba(16,24,40,0.04)]';
