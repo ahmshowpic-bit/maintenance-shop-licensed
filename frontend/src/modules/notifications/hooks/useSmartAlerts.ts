@@ -5,7 +5,7 @@ import { repairsApi } from '@/api/repairs';
 import { custKeys } from '@/modules/customers/hooks/useCustomers';
 import { repairKeys } from '@/modules/devices/hooks/useRepairs';
 import { buildAlerts, gotWorse, TONE_RANK, type SmartAlert } from '../lib/alerts';
-import { playChime, saveSoundEnabled, soundEnabled, speakArabic } from '../lib/alertSound';
+import { playChime, saveSoundEnabled, soundEnabled, speakAlert } from '../lib/alertSound';
 
 const REFRESH_MS = 60_000;             // data refresh
 const REMINDER_MS = 30 * 60_000;       // repeat the sound for unresolved warnings
@@ -26,7 +26,7 @@ export function useSmartAlerts() {
   const alerts: SmartAlert[] = useMemo(() => {
     if (!inRepair.data || !ready.data || !debtors.data) return [];
     return buildAlerts({
-      inRepair: inRepair.data.rows, inRepairTotal: inRepair.data.total, ready: ready.data.rows, readyAllLoaded: ready.data.rows.length === ready.data.total,
+      inRepair: inRepair.data.rows, ready: ready.data.rows, readyAllLoaded: ready.data.rows.length === ready.data.total,
       debtors: { count: debtors.data.owingCount, total: debtors.data.totalRemaining },
     });
   }, [inRepair.data, ready.data, debtors.data]);
@@ -49,7 +49,7 @@ export function useSmartAlerts() {
     greeted = true;
     if (!worse || (!before && worse.tone === 'success')) return;      // a calm first load stays quiet
     playChime(worse.tone);
-    speakArabic(worse.speech);
+    speakAlert(worse);
   }, [alerts, loaded, sound]);
 
   // gentle reminder while something urgent is still unresolved
@@ -59,7 +59,7 @@ export function useSmartAlerts() {
     if (!sound) return undefined;
     const t = setInterval(() => {
       const top = latest.current.find((a) => a.tone !== 'success');
-      if (top) { playChime(top.tone); speakArabic(top.speech); }
+      if (top) { playChime(top.tone); speakAlert(top); }
     }, REMINDER_MS);
     return () => clearInterval(t);
   }, [sound]);
