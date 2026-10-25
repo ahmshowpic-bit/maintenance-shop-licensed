@@ -9,6 +9,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, safeStorage, 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import type { Server } from 'node:http';
+import https from 'node:https';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -173,21 +174,41 @@ async function openWhatsAppChat(phone: string, text: string): Promise<'app' | 'w
   return 'web';
 }
 
+/** One HEAD request with Node's own TLS stack (independent of Chromium's network switches); resolves the server's Date header. */
+function headDate(url: string): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const req = https.request(url, { method: 'HEAD', timeout: 7000, headers: { 'user-agent': 'Mozilla/5.0' } }, (res) => {
+      res.resume();
+      const t = Date.parse(String(res.headers.date ?? ''));
+      Number.isFinite(t) ? resolve(t) : reject(new Error(`no Date header (HTTP ${res.statusCode})`));
+    });
+    req.on('timeout', () => req.destroy(new Error('timeout')));
+    req.on('error', reject);
+    req.end();
+  });
+}
+
 /**
- * The time according to a well-known HTTPS site (its Date header), or null when offline. Used only to tell a wrong marker from a wrong
- * clock (LicenseService.recoverClock). Every server that answers must agree with the others, so one odd answer cannot decide.
+ * The time according to well-known HTTPS sites (their Date header), or null when offline. Used only to tell a wrong marker from a wrong
+ * clock (LicenseService.recoverClock). Node's https is tried first, Chromium's net as a second route; every server that answers must
+ * agree with the others, so one odd answer cannot decide. Each attempt is written to the app log, so a failure can be diagnosed.
  */
 async function fetchTrustedTime(): Promise<number | null> {
   const hosts = ['https://www.microsoft.com', 'https://www.google.com', 'https://www.cloudflare.com'];
   const answers = await Promise.all(hosts.map(async (h) => {
-    try {
-      const res = await net.fetch(h, { method: 'HEAD', signal: AbortSignal.timeout(6000) });
-      const t = Date.parse(res.headers.get('date') ?? '');
-      return Number.isFinite(t) ? t : null;
-    } catch { return null; }
+    try { return await headDate(h); } catch (e1) {
+      try {
+        const res = await net.fetch(h, { method: 'HEAD', signal: AbortSignal.timeout(7000) });
+        const t = Date.parse(res.headers.get('date') ?? '');
+        if (Number.isFinite(t)) return t;
+        log('WARN', `clock check: ${h} sent no Date header`);
+      } catch (e2) { log('WARN', `clock check: ${h} unreachable (${String((e1 as Error).message)} / ${String((e2 as Error).message)})`); }
+      return null;
+    }
   }));
   const ok = answers.filter((t): t is number => t !== null);
-  if (ok.length === 0 || Math.max(...ok) - Math.min(...ok) > 5 * 60_000) return null;
+  if (ok.length === 0) return null;
+  if (Math.max(...ok) - Math.min(...ok) > 5 * 60_000) { log('WARN', 'clock check: servers disagree', ok); return null; }
   return ok[0] ?? null;
 }
 
@@ -279,7 +300,14 @@ if (!app.requestSingleInstanceLock()) {
     createWindow(profile);
     booting = false;
     // a wrong clock marker heals itself as soon as the PC is online and its clock agrees with the internet (no code needed)
-    const heal = () => { void license.recoverClock(fetchTrustedTime).catch(() => undefined); };
+    const heal = () => {
+      if (license.status().state !== 'clock') return;
+      void license.recoverClock(async () => {
+        const t = await fetchTrustedTime();
+        log('INFO', `clock check: PC ${new Date().toISOString()} vs internet ${t === null ? 'unavailable' : new Date(t).toISOString()}`);
+        return t;
+      }).then((ok) => { if (ok) log('INFO', 'clock check: clock confirmed by the internet, marker reset'); }).catch(() => undefined);
+    };
     heal();
     mainWindow?.on('focus', () => { license.refresh(); heal(); });
     setInterval(() => { license.refresh(); heal(); }, 3_600_000).unref();   // keeps the clock marker fresh; expiry itself is re-evaluated on every request
