@@ -10,6 +10,8 @@ export interface LicenseStorage {
 }
 
 const PERSIST_EVERY_MS = 10 * 60 * 1000;
+/** How far the PC clock may differ from a trusted internet server and still count as «correct». */
+export const ONLINE_CLOCK_TOLERANCE_MS = 10 * 60 * 1000;
 
 export class LicenseService {
   private text: string | null;
@@ -54,6 +56,23 @@ export class LicenseService {
     this.persistSeen(this.now().getTime());
     this.lastSeen = this.now().getTime();
     return this.status();
+  }
+
+  /**
+   * Clock-rollback remedy that needs no code. The marker says «the app already ran at a LATER time», so either the clock was set
+   * back (cheating) or it was once set forward (and the marker followed it). A trusted server tells them apart: if it agrees with
+   * the PC's clock now, the clock is right and the marker is the wrong one, so it is reset. If the PC is offline, or the server
+   * disagrees (the clock really is wrong), nothing changes and the app stays read-only. Fetching the time is the caller's job.
+   */
+  async recoverClock(trustedTime: () => Promise<number | null>): Promise<boolean> {
+    if (this.status().state !== 'clock') return false;
+    let server: number | null = null;
+    try { server = await trustedTime(); } catch { return false; }
+    const now = this.now().getTime();
+    if (server === null || !Number.isFinite(server) || Math.abs(server - now) > ONLINE_CLOCK_TOLERANCE_MS) return false;
+    this.lastSeen = now;
+    this.persistSeen(now);
+    return true;
   }
 
   private persistSeen(ms: number): void {

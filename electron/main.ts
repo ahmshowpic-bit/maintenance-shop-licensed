@@ -173,6 +173,24 @@ async function openWhatsAppChat(phone: string, text: string): Promise<'app' | 'w
   return 'web';
 }
 
+/**
+ * The time according to a well-known HTTPS site (its Date header), or null when offline. Used only to tell a wrong marker from a wrong
+ * clock (LicenseService.recoverClock). Every server that answers must agree with the others, so one odd answer cannot decide.
+ */
+async function fetchTrustedTime(): Promise<number | null> {
+  const hosts = ['https://www.microsoft.com', 'https://www.google.com', 'https://www.cloudflare.com'];
+  const answers = await Promise.all(hosts.map(async (h) => {
+    try {
+      const res = await net.fetch(h, { method: 'HEAD', signal: AbortSignal.timeout(6000) });
+      const t = Date.parse(res.headers.get('date') ?? '');
+      return Number.isFinite(t) ? t : null;
+    } catch { return null; }
+  }));
+  const ok = answers.filter((t): t is number => t !== null);
+  if (ok.length === 0 || Math.max(...ok) - Math.min(...ok) > 5 * 60_000) return null;
+  return ok[0] ?? null;
+}
+
 function createWindow(profile: Profile): void {
   const title = profile === 'demo' ? `${TITLE}${DEMO_SUFFIX}` : TITLE;
   const win = new BrowserWindow({
@@ -260,8 +278,11 @@ if (!app.requestSingleInstanceLock()) {
     });
     createWindow(profile);
     booting = false;
-    mainWindow?.on('focus', () => { license.refresh(); });
-    setInterval(() => { license.refresh(); }, 3_600_000).unref();   // keeps the clock marker fresh; expiry itself is re-evaluated on every request
+    // a wrong clock marker heals itself as soon as the PC is online and its clock agrees with the internet (no code needed)
+    const heal = () => { void license.recoverClock(fetchTrustedTime).catch(() => undefined); };
+    heal();
+    mainWindow?.on('focus', () => { license.refresh(); heal(); });
+    setInterval(() => { license.refresh(); heal(); }, 3_600_000).unref();   // keeps the clock marker fresh; expiry itself is re-evaluated on every request
   }).catch((e) => fatal('خطأ غير متوقع أثناء التشغيل.', e));
 
   app.on('window-all-closed', () => { if (!booting) app.quit(); });

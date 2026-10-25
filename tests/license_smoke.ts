@@ -72,6 +72,14 @@ const b64u = (b: ArrayBuffer | Uint8Array) => Buffer.from(b instanceof Uint8Arra
   svc.refresh(); assert.equal(mem.seen, clock.getTime());
   clock = new Date(2026, 9, 5);                                                              // user sets the clock back 9 days
   assert.equal(svc.status().state, 'clock');
+  // online recovery: server agrees with the PC clock -> the marker was the wrong one; offline / server disagrees -> stays read-only
+  assert.equal(await svc.recoverClock(async () => null), false);
+  assert.equal(await svc.recoverClock(async () => { throw new Error('offline'); }), false);
+  assert.equal(await svc.recoverClock(async () => clock.getTime() + 3 * 864e5), false);       // the PC clock really is wrong
+  assert.equal(svc.status().state, 'clock');
+  assert.equal(await svc.recoverClock(async () => clock.getTime() + 60e3), true);
+  assert.equal(svc.status().state, 'active'); assert.equal(mem.seen, clock.getTime());
+  assert.equal(await svc.recoverClock(async () => clock.getTime()), false);                    // nothing to recover
   const renewal = await issue({ d: dev, e: '2028-10-14', k: 2 });
   assert.equal(svc.activate(renewal).state, 'active');                                       // owner's remedy: new code resets the marker
   assert.equal(svc.status().activations, 2);
