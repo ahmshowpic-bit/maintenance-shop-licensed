@@ -21,10 +21,7 @@ export function numberWords(n: number): string {
 }
 
 export const MAX_SPOKEN_NUMBER = 100;
-/** After «منذ» the number takes the genitive: «منذ اثني عشر يومًا», «منذ خمسة وعشرين يومًا». Only 12 and the tens differ. */
-const genitiveDiffers = (n: number) => n === 12 || (n >= 20 && n < 100 && n % 10 === 0) || (n >= 21 && n < 100);
-const genitiveWords = (n: number) => numberWords(n).replace(/ون$/, 'ين').replace('اثنا', 'اثني');
-const numKey = (n: number, genitive = false): ClipKey => (n > MAX_SPOKEN_NUMBER ? 'n_over' : genitive && genitiveDiffers(n) ? `g_${n}` : `n_${n}`);
+const numKey = (n: number): ClipKey => (n > MAX_SPOKEN_NUMBER ? 'n_over' : `n_${n}`);
 
 /** Every clip: key → the Arabic text that is recorded for it. */
 export const CLIPS: Record<ClipKey, string> = {
@@ -34,14 +31,11 @@ export const CLIPS: Record<ClipKey, string> = {
   ready_1: 'جاهز', ready_2: 'جاهزان', ready_n: 'جاهزة',
   in_repair: 'قيد الإصلاح',
   waiting: 'في انتظار العميل',
-  today: 'استُلم اليوم',
-  oldest: 'أقدمها منذ',
-  day_1: 'يوم', day_2: 'يومين', day_few: 'أيام', day_many: 'يومًا',
   cust_1: 'عميل واحد عليه مبلغ', cust_2: 'عميلان عليهما مبالغ', cust_few: 'عملاء عليهم مبالغ', cust_many: 'عميلًا عليهم مبالغ',
   owed: 'مستحقة للمحل',
   n_over: 'أكثر من مائة',
 };
-for (let n = 3; n <= MAX_SPOKEN_NUMBER; n++) { CLIPS[`n_${n}`] = numberWords(n); if (genitiveDiffers(n)) CLIPS[`g_${n}`] = genitiveWords(n); }
+for (let n = 3; n <= MAX_SPOKEN_NUMBER; n++) CLIPS[`n_${n}`] = numberWords(n);
 
 /** «جهاز واحد» / «جهازان» / «ثلاثة أجهزة» / «أحد عشر جهازًا» — same rule as the on-screen text. */
 function counted(n: number, prefix: string): ClipKey[] {
@@ -53,11 +47,3 @@ function counted(n: number, prefix: string): ClipKey[] {
 export const devicesClips = (n: number): ClipKey[] => counted(n, 'dev');
 export const customersClips = (n: number): ClipKey[] => counted(n, 'cust');
 export const adjClips = (n: number, kind: 'late' | 'ready'): ClipKey[] => [n === 1 ? `${kind}_1` : n === 2 ? `${kind}_2` : `${kind}_n`];
-
-/** «استُلم اليوم» or «أقدمها منذ ثلاثة أيام». */
-export function sinceClips(days: number): ClipKey[] {
-  if (days === 0) return ['today'];
-  if (days === 1) return ['oldest', 'day_1'];
-  if (days === 2) return ['oldest', 'day_2'];
-  return ['oldest', numKey(days, true), days <= 10 ? 'day_few' : 'day_many'];
-}

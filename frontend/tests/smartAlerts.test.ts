@@ -40,11 +40,10 @@ describe('gotWorse', () => {
 
 describe('voice clips', () => {
   it('every clip an alert asks for exists in the recorded set, for any count and age', async () => {
-    const { CLIPS, devicesClips, customersClips, adjClips, sinceClips } = await import('@/modules/notifications/lib/voiceClips');
+    const { CLIPS, devicesClips, customersClips, adjClips } = await import('@/modules/notifications/lib/voiceClips');
     for (const n of [1, 2, 3, 10, 11, 12, 21, 40, 99, 100, 101, 500]) {
-      const keys = [...devicesClips(n), ...customersClips(n), ...sinceClips(n), ...adjClips(n, 'late'), ...adjClips(n, 'ready')];
+      const keys = [...devicesClips(n), ...customersClips(n), ...adjClips(n, 'late'), ...adjClips(n, 'ready')];
       for (const k of keys) expect(CLIPS[k], `clip ${k} for n=${n}`).toBeTruthy();
     }
-    expect(CLIPS.today).toBeTruthy();
   });
 });

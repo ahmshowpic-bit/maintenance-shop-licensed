@@ -1,7 +1,7 @@
 import type { RepairListRow } from '@shared/types/repairs';
 import { ageInDays, ageLabel } from '@/modules/devices/components/RepairCard';
 import { formatEgp } from '@/lib/money';
-import { adjClips, customersClips, devicesClips, sinceClips, type ClipKey } from './voiceClips';
+import { adjClips, customersClips, devicesClips, type ClipKey } from './voiceClips';
 
 export type AlertTone = 'danger' | 'warning' | 'success';
 export interface SmartAlert {
@@ -13,7 +13,7 @@ export interface SmartAlert {
   to: string;
   /** Used to detect that something got worse (more devices, older, redder). */
   count: number;
-  /** One sentence for the voice. */
+  /** One sentence for the voice. Deliberately free of dates and ages, so it is true at any time. */
   speech: string;
   /** The same sentence as pre-recorded clips (see voiceClips.ts); `speech` is the fallback when a clip is missing. */
   clips: ClipKey[];
@@ -48,8 +48,8 @@ export function buildAlerts({ inRepair, ready, readyAllLoaded, debtors }: AlertI
       id: 'stuck', tone: days >= URGENT_AFTER_DAYS ? 'danger' : 'warning', count: n, to: '/repairs?status=in_repair',
       title: `${devicesWord(n)} ${adj(n, 'متأخر', 'متأخران', 'متأخرة')} قيد الإصلاح`,
       detail: since(days),
-      speech: `تنبيه. ${devicesWord(n)} ${adj(n, 'متأخر', 'متأخران', 'متأخرة')} قيد الإصلاح، ${since(days)}`,
-      clips: ['alert', ...devicesClips(n), ...adjClips(n, 'late'), 'in_repair', ...sinceClips(days)],
+      speech: `تنبيه. ${devicesWord(n)} ${adj(n, 'متأخر', 'متأخران', 'متأخرة')} قيد الإصلاح`,
+      clips: ['alert', ...devicesClips(n), ...adjClips(n, 'late'), 'in_repair'],
     });
   }
 
@@ -61,8 +61,8 @@ export function buildAlerts({ inRepair, ready, readyAllLoaded, debtors }: AlertI
       id: 'ready', tone: days >= URGENT_AFTER_DAYS ? 'danger' : days >= STUCK_AFTER_DAYS ? 'warning' : 'success', count: n, to: '/repairs?status=ready',
       title: `${devicesWord(n)} ${adj(n, 'جاهز', 'جاهزان', 'جاهزة')} للتسليم`,
       detail: owed > 0 ? `${since(days)} · مستحق ${formatEgp(owed)}` : since(days),
-      speech: `${devicesWord(n)} ${adj(n, 'جاهز', 'جاهزان', 'جاهزة')} في انتظار العميل، ${since(days)}`,
-      clips: [...devicesClips(n), ...adjClips(n, 'ready'), 'waiting', ...sinceClips(days)],
+      speech: `${devicesWord(n)} ${adj(n, 'جاهز', 'جاهزان', 'جاهزة')} في انتظار العميل`,
+      clips: [...devicesClips(n), ...adjClips(n, 'ready'), 'waiting'],
     });
   }
 
