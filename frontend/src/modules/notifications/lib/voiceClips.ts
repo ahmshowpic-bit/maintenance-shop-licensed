@@ -5,6 +5,8 @@
  */
 
 export type ClipKey = string;
+/** Not a recording: a short silence between two sentences. */
+export const PAUSE: ClipKey = '~pause';
 
 const UNITS = ['', 'واحد', 'اثنان', 'ثلاثة', 'أربعة', 'خمسة', 'ستة', 'سبعة', 'ثمانية', 'تسعة', 'عشرة'];
 const TEENS: Record<number, string> = { 11: 'أحد عشر', 12: 'اثنا عشر', 13: 'ثلاثة عشر', 14: 'أربعة عشر', 15: 'خمسة عشر', 16: 'ستة عشر', 17: 'سبعة عشر', 18: 'ثمانية عشر', 19: 'تسعة عشر' };

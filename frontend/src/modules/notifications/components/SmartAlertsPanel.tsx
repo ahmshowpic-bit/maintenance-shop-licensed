@@ -15,16 +15,17 @@ function AlertCard({ a }: { a: SmartAlert }) {
   const Icon = ICON[a.id];
   const t = TONE[a.tone];
   return (
-    <Link to={a.to} className={cn('group flex items-start gap-2.5 rounded-xl border p-2.5 text-white transition-colors', t.card)}>
-      <span className={cn('relative flex size-8 shrink-0 items-center justify-center rounded-lg', t.chip)} aria-hidden="true">
-        <Icon size={17} />
+    <Link to={a.to} className={cn('group flex items-center gap-2 rounded-xl border p-2 text-white transition-colors', t.card)} title={`${a.title} — ${a.detail}`}>
+      <span className={cn('relative flex size-7 shrink-0 items-center justify-center rounded-lg', t.chip)} aria-hidden="true">
+        <Icon size={15} />
         {a.tone === 'danger' && <span className="absolute -top-1 -end-1 size-2.5 animate-pulse rounded-full bg-white ring-2 ring-danger" />}
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block text-[13px] leading-5 font-bold">{a.title}</span>
-        <span className="block text-[11px] leading-4 text-white/75">{a.detail}</span>
+        <span className="block text-[12px] leading-4 font-bold">{a.title}</span>
+        {/* the age/amount line only when the window is tall enough for everything to stay visible without scrolling */}
+        <span className="block truncate text-[10.5px] leading-4 text-white/75 [@media(max-height:880px)]:hidden">{a.detail}</span>
       </span>
-      <ChevronLeft size={15} className="mt-1 shrink-0 text-white/50 transition-transform group-hover:-translate-x-0.5" aria-hidden="true" />
+      <ChevronLeft size={14} className="shrink-0 text-white/50 transition-transform group-hover:-translate-x-0.5" aria-hidden="true" />
     </Link>
   );
 }
@@ -35,8 +36,8 @@ export function SmartAlertsPanel() {
   const urgent = alerts.filter((a) => a.tone !== 'success').length;
 
   return (
-    <section aria-label="التنبيهات الذكية" className="flex min-h-0 flex-1 flex-col px-3 pt-4">
-      <header className="mb-2 flex items-center justify-between gap-2 px-1">
+    <section aria-label="التنبيهات الذكية" className="flex min-h-0 flex-1 flex-col px-3 pt-2">
+      <header className="mb-1.5 flex items-center justify-between gap-2 px-1">
         <div className="flex items-center gap-1.5 text-xs font-bold text-white/70">
           <Bell size={14} aria-hidden="true" />التنبيهات
           {urgent > 0 && <span className="rounded-full bg-danger px-1.5 text-[10px] leading-4 text-white" aria-label={`${urgent} تنبيهات تحتاج متابعة`}>{urgent}</span>}
@@ -47,7 +48,7 @@ export function SmartAlertsPanel() {
         </button>
       </header>
 
-      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pb-2" role="list">
+      <div className="flex min-h-0 flex-1 flex-col gap-1.5 pb-1" role="list">
         {error ? (
           <p className="flex items-center gap-2 rounded-xl bg-white/5 p-3 text-xs text-white/70"><AlertTriangle size={15} />تعذّر تحديث التنبيهات</p>
         ) : !loaded ? (

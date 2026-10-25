@@ -67,12 +67,12 @@ export function PartPicker({ onPick, autoFocus, placeholder = 'ابحث عن ق�
       onBlur={(e) => { if (!wrap.current?.contains(e.relatedTarget as Node | null)) setOpen(false); }}
     >
       <div className="relative">
-        <Search size={16} className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-muted" />
+        <Search size={16} className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-primary" />
         <input
           role="combobox" aria-expanded={open} aria-controls={listId} aria-autocomplete="list" aria-label="بحث عن قطعة"
           aria-activedescendant={active >= 0 ? `${listId}-${active}` : undefined}
           autoFocus={autoFocus} autoComplete="off" value={query} placeholder={placeholder}
-          className="h-10 w-full rounded-lg border border-border bg-card ps-9 pe-3 text-sm placeholder:text-muted/70"
+          className="h-10 w-full rounded-lg border-2 border-primary/40 bg-primary-soft/60 ps-9 pe-3 text-sm font-semibold text-foreground placeholder:font-medium placeholder:text-primary-hover"
           onFocus={() => setOpen(true)}
           onChange={(e) => { pendingEnter.current = false; setQuery(e.target.value); setOpen(true); }}
           onKeyDown={(e) => {

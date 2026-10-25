@@ -1,4 +1,5 @@
 import type { AlertTone } from './alerts';
+import { PAUSE } from './voiceClips';
 
 const KEY = 'alerts.sound';
 
@@ -77,11 +78,12 @@ function playClip(a: HTMLAudioElement): Promise<void> {
 
 /** Plays the clips one after another. Returns false when any clip is missing/unplayable (nothing is played in that case if it is known upfront). */
 async function speakClips(clips: string[], id: number): Promise<boolean> {
-  const loaded = await Promise.all(clips.map(loadClip));
+  const loaded = await Promise.all(clips.map((k) => (k === PAUSE ? Promise.resolve('pause' as const) : loadClip(k))));
   if (loaded.some((a) => !a)) return false;
   for (const a of loaded) {
     if (id !== run) return true;                      // superseded by a newer sentence: stop quietly
-    await playClip(a as HTMLAudioElement);
+    if (a === 'pause') await new Promise((r) => setTimeout(r, 600));
+    else await playClip(a as HTMLAudioElement);
   }
   return true;
 }
@@ -121,7 +123,7 @@ async function speakSystem(text: string): Promise<void> {
   } catch { /* no speech support */ }
 }
 
-/** Says an alert aloud. Never throws; the chime has already played, so silence is the worst case. */
+/** Says an alert (or several, see combineAlerts) aloud. Never throws; the chime has already played, so silence is the worst case. */
 export function speakAlert(alert: { speech: string; clips: string[] }): void {
   const id = ++run;
   try { playing?.pause(); window.speechSynthesis?.cancel(); } catch { /* nothing playing */ }

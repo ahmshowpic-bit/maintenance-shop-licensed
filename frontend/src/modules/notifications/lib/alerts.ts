@@ -1,7 +1,7 @@
 import type { RepairListRow } from '@shared/types/repairs';
 import { ageInDays, ageLabel } from '@/modules/devices/components/RepairCard';
 import { formatEgp } from '@/lib/money';
-import { adjClips, customersClips, devicesClips, type ClipKey } from './voiceClips';
+import { adjClips, customersClips, devicesClips, PAUSE, type ClipKey } from './voiceClips';
 
 export type AlertTone = 'danger' | 'warning' | 'success';
 export interface SmartAlert {
@@ -78,6 +78,11 @@ export function buildAlerts({ inRepair, ready, readyAllLoaded, debtors }: AlertI
   }
 
   return out.sort((a, b) => TONE_RANK[b.tone] - TONE_RANK[a.tone]);
+}
+
+/** All the alerts as one spoken message (most urgent first, a short pause between sentences). */
+export function combineAlerts(list: SmartAlert[]): { speech: string; clips: ClipKey[] } {
+  return { speech: list.map((a) => a.speech).join('. '), clips: list.flatMap((a, i) => (i === 0 ? a.clips : [PAUSE, ...a.clips])) };
 }
 
 /** True when the new list contains something the old one did not: a new card, a bigger count, or a redder tone. */
