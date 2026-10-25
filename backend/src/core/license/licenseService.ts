@@ -10,8 +10,8 @@ export interface LicenseStorage {
 }
 
 const PERSIST_EVERY_MS = 10 * 60 * 1000;
-/** How far the PC clock may differ from a trusted internet server and still count as «correct». */
-export const ONLINE_CLOCK_TOLERANCE_MS = 10 * 60 * 1000;
+/** How far the PC clock may differ from a trusted internet server and still count as «correct». Generous on purpose: a wrong time zone / daylight-saving setting (an hour off, common in Egypt) is not tampering, and licenses are counted in whole days. */
+export const ONLINE_CLOCK_TOLERANCE_MS = 3 * 3600 * 1000;
 
 export class LicenseService {
   private text: string | null;
