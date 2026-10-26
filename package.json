@@ -10,7 +10,6 @@
     "typecheck": "tsc -p backend/tsconfig.check.json && npm --prefix frontend run typecheck",
     "test": "node scripts/run-smoke.mjs && python3 tests/schema_smoke.py && npm --prefix frontend test",
     "e2e": "bash frontend/e2e/run.sh",
-    "gen:voice": "tsx scripts/gen-voice.ts",
     "build:ui": "npm --prefix frontend run build",
     "build:main": "node scripts/build-main.mjs",
     "typecheck:electron": "tsc -p electron/tsconfig.json",

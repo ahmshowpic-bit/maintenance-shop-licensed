@@ -1,7 +1,6 @@
 import type { RepairListRow } from '@shared/types/repairs';
 import { ageInDays, ageLabel } from '@/modules/devices/components/RepairCard';
 import { formatEgp } from '@/lib/money';
-import { adjClips, customersClips, devicesClips, PAUSE, type ClipKey } from './voiceClips';
 
 export type AlertTone = 'danger' | 'warning' | 'success';
 export interface SmartAlert {
@@ -13,10 +12,6 @@ export interface SmartAlert {
   to: string;
   /** Used to detect that something got worse (more devices, older, redder). */
   count: number;
-  /** One sentence for the voice. Deliberately free of dates and ages, so it is true at any time. */
-  speech: string;
-  /** The same sentence as pre-recorded clips (see voiceClips.ts); `speech` is the fallback when a clip is missing. */
-  clips: ClipKey[];
 }
 
 export const STUCK_AFTER_DAYS = 3;     // a device still in repair after this many days is "piling up"
@@ -48,8 +43,6 @@ export function buildAlerts({ inRepair, ready, readyAllLoaded, debtors }: AlertI
       id: 'stuck', tone: days >= URGENT_AFTER_DAYS ? 'danger' : 'warning', count: n, to: '/repairs?status=in_repair',
       title: `${devicesWord(n)} ${adj(n, 'متأخر', 'متأخران', 'متأخرة')} قيد الإصلاح`,
       detail: since(days),
-      speech: `تنبيه. ${devicesWord(n)} ${adj(n, 'متأخر', 'متأخران', 'متأخرة')} قيد الإصلاح`,
-      clips: ['alert', ...devicesClips(n), ...adjClips(n, 'late'), 'in_repair'],
     });
   }
 
@@ -61,8 +54,6 @@ export function buildAlerts({ inRepair, ready, readyAllLoaded, debtors }: AlertI
       id: 'ready', tone: days >= URGENT_AFTER_DAYS ? 'danger' : days >= STUCK_AFTER_DAYS ? 'warning' : 'success', count: n, to: '/repairs?status=ready',
       title: `${devicesWord(n)} ${adj(n, 'جاهز', 'جاهزان', 'جاهزة')} للتسليم`,
       detail: owed > 0 ? `${since(days)} · مستحق ${formatEgp(owed)}` : since(days),
-      speech: `${devicesWord(n)} ${adj(n, 'جاهز', 'جاهزان', 'جاهزة')} في انتظار العميل`,
-      clips: [...devicesClips(n), ...adjClips(n, 'ready'), 'waiting'],
     });
   }
 
@@ -72,17 +63,10 @@ export function buildAlerts({ inRepair, ready, readyAllLoaded, debtors }: AlertI
       id: 'debtors', tone: 'warning', count: n, to: '/customers?owing=1',
       title: pick(n, 'عميل واحد عليه مبلغ', 'عميلان عليهما مبالغ', '# عملاء عليهم مبالغ', '# عميلًا عليهم مبالغ'),
       detail: `الإجمالي ${formatEgp(debtors.total)}`,
-      speech: `${pick(n, 'عميل واحد عليه مبلغ', 'عميلان عليهما مبالغ', '# عملاء عليهم مبالغ', '# عميلًا عليهم مبالغ')} مستحقة للمحل`,
-      clips: [...customersClips(n), 'owed'],
     });
   }
 
   return out.sort((a, b) => TONE_RANK[b.tone] - TONE_RANK[a.tone]);
-}
-
-/** All the alerts as one spoken message (most urgent first, a short pause between sentences). */
-export function combineAlerts(list: SmartAlert[]): { speech: string; clips: ClipKey[] } {
-  return { speech: list.map((a) => a.speech).join('. '), clips: list.flatMap((a, i) => (i === 0 ? a.clips : [PAUSE, ...a.clips])) };
 }
 
 /** True when the new list contains something the old one did not: a new card, a bigger count, or a redder tone. */

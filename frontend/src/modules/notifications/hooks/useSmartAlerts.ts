@@ -4,8 +4,8 @@ import { customersApi } from '@/api/customers';
 import { repairsApi } from '@/api/repairs';
 import { custKeys } from '@/modules/customers/hooks/useCustomers';
 import { repairKeys } from '@/modules/devices/hooks/useRepairs';
-import { buildAlerts, combineAlerts, gotWorse, TONE_RANK, type SmartAlert } from '../lib/alerts';
-import { playChime, saveSoundEnabled, soundEnabled, speakAlert } from '../lib/alertSound';
+import { buildAlerts, gotWorse, TONE_RANK, type SmartAlert } from '../lib/alerts';
+import { playChime, saveSoundEnabled, soundEnabled } from '../lib/alertSound';
 
 const REFRESH_MS = 60_000;             // data refresh
 const REMINDER_MS = 30 * 60_000;       // repeat the sound for unresolved warnings
@@ -49,7 +49,6 @@ export function useSmartAlerts() {
     greeted = true;
     if (!worse || (!before && worse.tone === 'success')) return;      // a calm first load stays quiet
     playChime(worse.tone);
-    speakAlert(combineAlerts(alerts));                                // read ALL the alerts, most urgent first
   }, [alerts, loaded, sound]);
 
   // gentle reminder while something urgent is still unresolved
@@ -59,7 +58,7 @@ export function useSmartAlerts() {
     if (!sound) return undefined;
     const t = setInterval(() => {
       const top = latest.current.find((a) => a.tone !== 'success');
-      if (top) { playChime(top.tone); speakAlert(combineAlerts(latest.current)); }
+      if (top) playChime(top.tone);
     }, REMINDER_MS);
     return () => clearInterval(t);
   }, [sound]);

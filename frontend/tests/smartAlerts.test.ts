@@ -37,13 +37,3 @@ describe('gotWorse', () => {
     expect(gotWorse(new Map([['stuck', { count: 1, rank: 1 }]]), cards)?.id).toBe('stuck');
   });
 });
-
-describe('voice clips', () => {
-  it('every clip an alert asks for exists in the recorded set, for any count and age', async () => {
-    const { CLIPS, devicesClips, customersClips, adjClips } = await import('@/modules/notifications/lib/voiceClips');
-    for (const n of [1, 2, 3, 10, 11, 12, 21, 40, 99, 100, 101, 500]) {
-      const keys = [...devicesClips(n), ...customersClips(n), ...adjClips(n, 'late'), ...adjClips(n, 'ready')];
-      for (const k of keys) expect(CLIPS[k], `clip ${k} for n=${n}`).toBeTruthy();
-    }
-  });
-});
