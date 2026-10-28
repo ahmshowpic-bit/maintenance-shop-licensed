@@ -2,6 +2,7 @@ import { BarChart3, Boxes, Coins, Home, Lock, LogIn, ShieldCheck, UserRound, Pig
 import { useEffect, useState } from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { AppLink } from '@/components/AppLink';
+import { installRewardSounds } from '@/modules/feedback/lib/installRewardSounds';
 import { cn } from '@/lib/cn';
 import { isBlockedFor, ROLE_LABEL, RoleContext, TECHNICIAN_BLOCKED, type Role } from '@/modules/auth/role';
 import { SmartAlertsPanel } from '@/modules/notifications/components/SmartAlertsPanel';
@@ -32,6 +33,7 @@ export function AppLayout() {
   const [role, setRole] = useState<Role | null>(null);
   const { pathname } = useLocation();
   useEffect(() => { if (shop.data && !shop.data.pinEnabled) setRole((r) => r ?? 'manager'); }, [shop.data]);
+  useEffect(() => installRewardSounds(), []);
   useEffect(() => { document.title = shopName; }, [shopName]);        // Electron shows the page title in the window's title bar
 
   if (!shop.data && !shop.isError) return <div className="h-full bg-sidebar" />;     // nothing is shown until we know whether the lock is on

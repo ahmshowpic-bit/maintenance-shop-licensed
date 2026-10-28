@@ -41,7 +41,7 @@ export function SmartAlertsPanel() {
           <Bell size={14} aria-hidden="true" />التنبيهات
           {urgent > 0 && <span className="rounded-full bg-danger px-1.5 text-[10px] leading-4 text-white" aria-label={`${urgent} تنبيهات تحتاج متابعة`}>{urgent}</span>}
         </div>
-        <button type="button" onClick={toggleSound} aria-pressed={sound} title={sound ? 'إيقاف صوت التنبيهات' : 'تشغيل صوت التنبيهات'} aria-label={sound ? 'إيقاف صوت التنبيهات' : 'تشغيل صوت التنبيهات'}
+        <button type="button" onClick={toggleSound} aria-pressed={sound} title={sound ? 'إيقاف أصوات البرنامج' : 'تشغيل أصوات البرنامج'} aria-label={sound ? 'إيقاف أصوات البرنامج' : 'تشغيل أصوات البرنامج'}
           className="flex size-7 items-center justify-center rounded-md text-white/70 transition-colors hover:bg-sidebar-hover hover:text-white">
           {sound ? <Volume2 size={16} /> : <VolumeX size={16} />}
         </button>

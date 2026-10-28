@@ -20,10 +20,20 @@ http.interceptors.request.use((cfg) => {
 
 export interface ApiResult<T> { data: T; meta: ApiMeta }
 
+/** Lets other parts of the app react to a successful save (e.g. the reward sounds) without touching any call site. */
+export type WriteListener = (method: string, url: string, body: unknown) => void;
+const writeListeners = new Set<WriteListener>();
+export function onWriteSuccess(fn: WriteListener): () => void {
+  writeListeners.add(fn);
+  return () => { writeListeners.delete(fn); };
+}
+
 /** Unwraps the { success, data, meta } envelope; throws ApiError otherwise. */
 export async function request<T>(config: AxiosRequestConfig): Promise<ApiResult<T>> {
   try {
     const res = await http.request<ApiOk<T>>(config);
+    const method = (config.method ?? 'GET').toUpperCase();
+    if (method !== 'GET') for (const fn of writeListeners) { try { fn(method, config.url ?? '', config.data); } catch { /* a listener must never break a save */ } }
     return { data: res.data.data, meta: res.data.meta ?? {} };
   } catch (e) {
     if (e instanceof AxiosError) {
