@@ -1,6 +1,7 @@
 import { BarChart3, Boxes, Coins, Home, Lock, LogIn, ShieldCheck, UserRound, PiggyBank, Settings, Truck, Users, Wrench, type LucideIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { Navigate, NavLink, Outlet, useLocation } from 'react-router-dom';
+import { Navigate, Outlet, useLocation } from 'react-router-dom';
+import { AppLink } from '@/components/AppLink';
 import { cn } from '@/lib/cn';
 import { isBlockedFor, ROLE_LABEL, RoleContext, TECHNICIAN_BLOCKED, type Role } from '@/modules/auth/role';
 import { SmartAlertsPanel } from '@/modules/notifications/components/SmartAlertsPanel';
@@ -43,7 +44,7 @@ export function AppLayout() {
     <RoleContext.Provider value={current}>
     <div className="flex h-full">
       <aside className="flex w-56 shrink-0 flex-col overflow-hidden bg-sidebar text-white" aria-label="التنقل الرئيسي">
-        <div className="flex items-center gap-2.5 px-4 py-5 text-base [@media(max-height:880px)]:py-3 font-extrabold whitespace-nowrap"><Wrench size={20} className="shrink-0" /><span className="truncate" dir="auto" title={shopName}>{shopName}</span></div>
+        <div className="flex items-center gap-2.5 px-4 py-5 text-base font-extrabold whitespace-nowrap"><Wrench size={20} className="shrink-0" /><span className="truncate" dir="auto" title={shopName}>{shopName}</span></div>
         <div className="mx-3 mb-3">
           <div className={cn('flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-bold', current === 'manager' ? 'bg-primary/25 text-white' : 'bg-warning/25 text-amber-200')} role="status" aria-label={`الوضع الحالي: ${ROLE_LABEL[current]}`}>
             {current === 'manager' ? <ShieldCheck size={16} /> : <UserRound size={16} />}{ROLE_LABEL[current]}
@@ -52,9 +53,10 @@ export function AppLayout() {
         <nav className="flex flex-col gap-1 px-3">
           {nav.map(({ to, label, icon: Icon, ready }) =>
             ready ? (
-              <NavLink key={to} to={to} end={to === '/'} className={({ isActive }) => cn('flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold transition-colors [@media(max-height:880px)]:py-1.5', isActive ? 'bg-primary' : 'hover:bg-sidebar-hover')}>
+              <AppLink key={to} to={to} aria-current={(to === '/' ? pathname === '/' : pathname === to || pathname.startsWith(`${to}/`)) ? 'page' : undefined}
+                className={cn('flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold transition-colors', (to === '/' ? pathname === '/' : pathname === to || pathname.startsWith(`${to}/`)) ? 'bg-primary' : 'hover:bg-sidebar-hover')}>
                 <Icon size={18} />{label}
-              </NavLink>
+              </AppLink>
             ) : (
               <span key={to} aria-disabled="true" className="flex cursor-not-allowed items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold opacity-45">
                 <Icon size={18} />{label}<span className="ms-auto text-[10px] font-bold">قريباً</span>

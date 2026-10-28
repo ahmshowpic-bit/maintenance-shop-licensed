@@ -1,7 +1,7 @@
 import { itemLabel } from '@/lib/itemName';
 import { AlertTriangle, Boxes, Coins, PiggyBank, Truck, Users } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { Link } from 'react-router-dom';
+import { AppLink as Link } from '@/components/AppLink';
 import { StatusBadge } from '@/components/StatusBadge';
 import { Card } from '@/components/ui/card';
 import { cn } from '@/lib/cn';

@@ -1,11 +1,11 @@
 import type { SupplierRow } from '@shared/types/parties';
-import { FileText, HandCoins, Pencil, Plus, ReceiptText, Search, Trash2 } from 'lucide-react';
+import { FileText, HandCoins, Pencil, Plus, ReceiptText, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { RowAction } from '@/components/RowAction';
 import { Card } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
+import { SearchInput } from '@/components/SearchInput';
 import { cn } from '@/lib/cn';
 import { formatEgp } from '@/lib/money';
 import { useDebounced } from '@/modules/devices/hooks/useDebounced';
@@ -74,10 +74,7 @@ export function SuppliersPage() {
 
       <Card className="overflow-hidden">
         <div className="flex flex-wrap items-center gap-3 border-b border-border p-3">
-          <div className="relative min-w-64 flex-1">
-            <Search size={16} className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-muted" />
-            <Input aria-label="بحث في الموردين" className="ps-9" placeholder="بحث بالاسم أو رقم الهاتف" value={text} onChange={(e) => setText(e.target.value)} />
-          </div>
+          <SearchInput aria-label="بحث في الموردين" placeholder="بحث بالاسم أو رقم الهاتف" value={text} onChange={(e) => setText(e.target.value)} />
           {filtered && <Button variant="ghost" onClick={() => { setText(''); setParams({}, { replace: true }); }}>مسح الفلاتر</Button>}
         </div>
 

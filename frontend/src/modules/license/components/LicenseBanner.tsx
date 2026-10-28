@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { AppLink as Link } from '@/components/AppLink';
 import { cn } from '@/lib/cn';
 import { useLicense } from '../hooks/useLicense';
 import { licenseNotice } from '../lib/licenseNotice';

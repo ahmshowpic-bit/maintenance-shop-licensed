@@ -1,10 +1,11 @@
 import { REPAIR_STATUSES } from '@shared/types/enums';
-import { Plus, Search } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import { Input, Select } from '@/components/ui/input';
+import { SearchInput } from '@/components/SearchInput';
+import { Select } from '@/components/ui/input';
 import { REPAIR_STATUS_LABEL } from '@/lib/labels';
 import { NewRepairDialog } from '../components/NewRepairDialog';
 import { RepairDetailsDialog } from '../components/RepairDetailsDialog';
@@ -43,10 +44,7 @@ export function RepairsPage() {
       </div>
 
       <Card className="flex flex-wrap items-center gap-3 p-3">
-        <div className="relative min-w-64 flex-1">
-          <Search size={16} className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-muted" />
-          <Input aria-label="بحث في العمليات" className="ps-9" placeholder="بحث: اسم العميل، الهاتف، كود الجهاز، الموديل، العطل" value={text} onChange={(e) => setText(e.target.value)} />
-        </div>
+        <SearchInput aria-label="بحث في العمليات" placeholder="بحث: اسم العميل، الهاتف، كود الجهاز، الموديل، العطل" value={text} onChange={(e) => setText(e.target.value)} />
         <Select aria-label="تصفية بالحالة" className="w-44" value={status ?? ''} onChange={(e) => patch({ status: e.target.value || null })}>
           <option value="">كل الحالات</option>
           {REPAIR_STATUSES.map((s) => <option key={s} value={s}>{REPAIR_STATUS_LABEL[s]}</option>)}

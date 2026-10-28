@@ -1,7 +1,8 @@
 import { CAPITAL_KIND_LABEL, PROFIT_KIND_LABEL, type CapitalEntry, type ProfitEntry } from '@shared/types/treasury';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Fragment, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { AppLink as Link } from '@/components/AppLink';
+import { useSearchParams } from 'react-router-dom';
 import type { LedgerSide } from '@/api/treasury';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
