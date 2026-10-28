@@ -23,7 +23,7 @@ const pick = (n: number, one: string, two: string, few: string, many: string) =>
 const devicesWord = (n: number) => pick(n, 'جهاز واحد', 'جهازان', '# أجهزة', '# جهازًا');
 const adj = (n: number, one: string, two: string, many: string) => (n === 1 ? one : n === 2 ? two : many);
 
-const since = (days: number) => (days === 0 ? 'استُلم اليوم' : `منذ ${ageLabel(days)}`);
+const since = (days: number) => (days === 0 ? 'استُلم اليوم' : `الأقدم: ${ageLabel(days)}`);
 const oldest = (rows: RepairListRow[]) => rows.reduce((m, r) => Math.max(m, ageInDays(r.receivedAt)), 0);
 
 export interface AlertInput {
@@ -41,7 +41,7 @@ export function buildAlerts({ inRepair, ready, readyAllLoaded, debtors }: AlertI
     const n = stuck.length;
     out.push({
       id: 'stuck', tone: days >= URGENT_AFTER_DAYS ? 'danger' : 'warning', count: n, to: '/repairs?status=in_repair',
-      title: `${devicesWord(n)} ${adj(n, 'متأخر', 'متأخران', 'متأخرة')} قيد الإصلاح`,
+      title: `${devicesWord(n)} ${adj(n, 'متأخر', 'متأخران', 'متأخرة')}`,
       detail: since(days),
     });
   }
