@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { StockStatus } from '@shared/types/enums';
 import type { InventoryItem } from '@shared/types/inventory';
 import { ClipboardCheck, History, Pencil, ShoppingCart, Trash2 } from 'lucide-react';
@@ -11,19 +12,26 @@ import { BrandBadge } from './BrandBadge';
 
 const th = 'whitespace-nowrap px-3 py-3 text-start text-[13px] font-bold text-foreground';
 const td = 'px-3 py-4 align-middle';
-const MODELS_SHOWN = 4;
+const MODELS_SHOWN = 12;   // enough to show every model of a normal part; a longer list folds behind one tap (never silently hidden)
 const QTY_COLOR: Record<StockStatus, string> = { ok: 'text-foreground', low: 'text-warning', out: 'text-danger' };
 
-/** «يناسب:» followed by each compatible model as a small chip, with a «+N» tail when there are more than a few. */
+/** «يناسب:» followed by every compatible model as a small chip. A very long list shows the first few and a «عرض N أخرى» button that opens the rest. */
 function CompatChips({ models }: { models: NonNullable<InventoryItem['compatibleModels']> }) {
+  const [open, setOpen] = useState(false);
   const names = models.map((m) => (typeof m === 'string' ? m : m.name)).filter(Boolean);
   if (!names.length) return null;
+  const hidden = names.length - MODELS_SHOWN;
+  const shown = open || hidden <= 0 ? names : names.slice(0, MODELS_SHOWN);
   const chip = 'rounded-md bg-background px-2 py-0.5 text-xs font-semibold text-foreground';
   return (
     <div className="mt-1.5 flex flex-wrap items-center gap-1">
       <span className="text-xs font-semibold text-foreground/70">يناسب:</span>
-      {names.slice(0, MODELS_SHOWN).map((n) => <span key={n} className={chip}>{n}</span>)}
-      {names.length > MODELS_SHOWN && <span className={chip} title={names.slice(MODELS_SHOWN).join('، ')}>+{names.length - MODELS_SHOWN}</span>}
+      {shown.map((n) => <span key={n} className={chip}>{n}</span>)}
+      {hidden > 0 && (
+        <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className={`${chip} cursor-pointer text-primary hover:bg-primary-soft`}>
+          {open ? 'إخفاء' : `عرض ${hidden} أخرى`}
+        </button>
+      )}
     </div>
   );
 }
