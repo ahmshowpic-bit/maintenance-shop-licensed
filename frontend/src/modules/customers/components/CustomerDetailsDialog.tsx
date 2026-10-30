@@ -8,7 +8,8 @@ import { formatDate } from '@/lib/dates';
 import { formatEgp } from '@/lib/money';
 import { useCustomerRepairs } from '../hooks/useCustomers';
 
-const th = 'whitespace-nowrap px-3 py-2 text-start text-xs font-bold text-muted';
+// the header stays pinned while the repairs scroll underneath it
+const th = 'sticky top-0 z-10 whitespace-nowrap border-b border-border bg-background px-3 py-2 text-start text-xs font-bold text-muted';
 
 /** The customer's file: contact data, money, and every repair (click one to open it in the repairs page). */
 export function CustomerDetailsDialog({ customer, onClose, onEdit }: { customer: CustomerRow | null; onClose: () => void; onEdit: (c: CustomerRow) => void }) {
@@ -34,10 +35,12 @@ export function CustomerDetailsDialog({ customer, onClose, onEdit }: { customer:
             : repairs.isError ? <p role="alert" className="p-6 text-center text-danger">{repairs.error.message}</p>
             : rows.length === 0 ? <p className="p-6 text-center text-muted">لا توجد عمليات صيانة لهذا العميل</p>
             : (
-              <div className="overflow-x-auto rounded-lg border border-border">
-                <table className="w-full min-w-[560px] text-sm">
-                  <thead className="border-b border-border bg-background/70"><tr><th className={th}>الكود</th><th className={th}>الجهاز</th><th className={th}>الحالة</th><th className={th}>الإجمالي</th><th className={th}>المتبقي</th><th className={th}>الاستلام</th></tr></thead>
-                  <tbody className="divide-y divide-border">
+              <>
+              {/* a customer with many devices scrolls inside this box instead of stretching the window */}
+              <div className="max-h-[min(44vh,400px)] overflow-auto rounded-lg border border-border">
+                <table className="w-full min-w-[560px] border-separate border-spacing-0 text-sm">
+                  <thead><tr><th className={th}>الكود</th><th className={th}>الجهاز</th><th className={th}>الحالة</th><th className={th}>الإجمالي</th><th className={th}>المتبقي</th><th className={th}>الاستلام</th></tr></thead>
+                  <tbody className="[&>tr:not(:last-child)>td]:border-b [&>tr:not(:last-child)>td]:border-border">
                     {rows.map((r) => (
                       <tr key={r.id} className="cursor-pointer hover:bg-primary-soft/40" onClick={() => { onClose(); navigate(`/repairs?open=${r.id}`); }}>
                         <td className="px-3 py-2.5 font-bold text-primary ltr">{r.deviceCode}</td>
@@ -51,6 +54,8 @@ export function CustomerDetailsDialog({ customer, onClose, onEdit }: { customer:
                   </tbody>
                 </table>
               </div>
+              {(repairs.data?.total ?? 0) > rows.length && <p className="text-xs text-muted">المعروض أحدث {rows.length} عملية من إجمالي {repairs.data?.total}</p>}
+              </>
             )}
         </div>
       )}
