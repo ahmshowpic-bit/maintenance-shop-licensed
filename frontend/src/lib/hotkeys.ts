@@ -16,11 +16,9 @@ export function isTypingTarget(t: EventTarget | null): boolean {
   return el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable === true;
 }
 
-/** Ctrl+Enter / Ctrl+Shift+Enter inside a form: save, or save and start the next one. */
-export function saveIntent(e: KeyLike): 'close' | 'new' | null {
-  if (e.code !== 'Enter' && e.code !== 'NumpadEnter') return null;
-  if (!(e.ctrlKey || e.metaKey) || e.altKey) return null;
-  return e.shiftKey ? 'new' : 'close';
+/** Ctrl+Enter inside a form: save. */
+export function isSaveKey(e: KeyLike): boolean {
+  return (e.code === 'Enter' || e.code === 'NumpadEnter') && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey;
 }
 
 export const KEYS = {
@@ -39,8 +37,7 @@ export const SHORTCUT_GROUPS: Array<{ title: string; items: ShortcutInfo[] }> = 
     { keys: ['Ctrl', 'F'], label: 'التركيز على خانة البحث (أو زر /)' },
   ] },
   { title: 'داخل نافذة طياري / عملية جديدة', items: [
-    { keys: ['Ctrl', 'Enter'], label: 'حفظ وقفل النافذة' },
-    { keys: ['Ctrl', 'Shift', 'Enter'], label: 'حفظ وفتح طياري جديدة فاضية للعميل اللي بعده' },
+    { keys: ['Ctrl', 'Enter'], label: 'حفظ' },
     { keys: ['↑', '↓', 'Enter'], label: 'التنقل بين نتائج القطع واختيار قطعة' },
     { keys: ['Esc'], label: 'قفل النافذة' },
   ] },

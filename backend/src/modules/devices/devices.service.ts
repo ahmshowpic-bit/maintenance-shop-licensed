@@ -6,7 +6,7 @@ import type { RepairStatus } from '../../../../shared/types/enums';
 import type { CustomerPort, InventoryPort, PartLine, TreasuryPort } from './devices.ports';
 import type { ConvertQuickBody, CreateRepairBody, PartLineBody, QuickRepairBody, UpdateInfoBody, UpdatePricingBody } from './devices.schema';
 import type {
-  QuickSummary, RemoveRepairResult, RepairDetails, RepairItem, RepairItemLine, RepairListParams, RepairListRow, RepairSummary, Result, Warning,
+  RemoveRepairResult, RepairDetails, RepairItem, RepairItemLine, RepairListParams, RepairListRow, RepairSummary, Result, Warning,
 } from './types';
 import type {
   RepairItemRepository, RepairPaymentRepository, RepairRepository, RepairStatusHistoryRepository,
@@ -151,8 +151,6 @@ export class DevicesService {
       return { data: this.loadDetails(id), warnings: [] };
     });
   }
-
-  quickSummary(from: string, to: string): QuickSummary { return this.d.repairs.quickSummary(from, to); }
 
   // =========================================================== edit
   updateInfo(id: number, patch: UpdateInfoBody): Result<RepairDetails> {

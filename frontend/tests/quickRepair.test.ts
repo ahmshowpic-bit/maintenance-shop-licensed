@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ItemSearchResult } from '@shared/types/inventory';
 import { clearPart, emptyQuick, pickPart, quickTotals, setQuantity, toQuickPayload, validateQuick, type QuickFormState } from '../src/modules/devices/lib/quickForm';
-import { KEYS, matchesCombo, navCombo, saveIntent } from '../src/lib/hotkeys';
+import { KEYS, isSaveKey, matchesCombo, navCombo } from '../src/lib/hotkeys';
 
 const screen: ItemSearchResult = {
   id: 7, name: 'شاشة SAM A14', categoryId: 1, categoryName: 'شاشة', brand: null, internalCode: null, quantity: 3, minQuantity: 1,
@@ -91,11 +91,11 @@ describe('shortcuts', () => {
     expect(matchesCombo(ev('Digit3', { metaKey: true }), navCombo(3))).toBe(true);
     expect(matchesCombo(ev('KeyL', { ctrlKey: true, altKey: true }), KEYS.lock)).toBe(false);
   });
-  it('Ctrl+Enter saves, Ctrl+Shift+Enter saves and opens the next', () => {
-    expect(saveIntent(ev('Enter', { ctrlKey: true }))).toBe('close');
-    expect(saveIntent(ev('Enter', { ctrlKey: true, shiftKey: true }))).toBe('new');
-    expect(saveIntent(ev('NumpadEnter', { ctrlKey: true }))).toBe('close');
-    expect(saveIntent(ev('Enter'))).toBeNull();
-    expect(saveIntent(ev('KeyA', { ctrlKey: true }))).toBeNull();
+  it('Ctrl+Enter saves; plain Enter and other combos do not', () => {
+    expect(isSaveKey(ev('Enter', { ctrlKey: true }))).toBe(true);
+    expect(isSaveKey(ev('NumpadEnter', { ctrlKey: true }))).toBe(true);
+    expect(isSaveKey(ev('Enter', { ctrlKey: true, shiftKey: true }))).toBe(false);
+    expect(isSaveKey(ev('Enter'))).toBe(false);
+    expect(isSaveKey(ev('KeyA', { ctrlKey: true }))).toBe(false);
   });
 });

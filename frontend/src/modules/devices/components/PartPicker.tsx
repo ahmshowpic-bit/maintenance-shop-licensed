@@ -15,8 +15,12 @@ import { useDebounced } from '../hooks/useDebounced';
  * Out-of-stock parts are listed but cannot be chosen. After a pick the box clears and keeps focus, so several parts can be added fast.
  * Keyboard: ↑ ↓ to move, Enter to choose, Esc to close.
  */
-export function PartPicker({ onPick, autoFocus, placeholder = 'ابحث عن قطعة: موديل أو نوع أو شركة… مثال: a12 شاشة' }: {
+export function PartPicker({ onPick, autoFocus, placeholder = 'ابحث عن قطعة: موديل أو نوع أو شركة… مثال: a12 شاشة', openOnFocus = true, compact = false }: {
   onPick: (item: ItemSearchResult) => void; autoFocus?: boolean; placeholder?: string;
+  /** false: the list stays closed until the owner types (or presses ↓), so a dialog opens small */
+  openOnFocus?: boolean;
+  /** a shorter results list */
+  compact?: boolean;
 }) {
   const [query, setQuery] = useState('');
   const [categoryId, setCategoryId] = useState<number | null>(null);
@@ -73,7 +77,7 @@ export function PartPicker({ onPick, autoFocus, placeholder = 'ابحث عن ق�
           aria-activedescendant={active >= 0 ? `${listId}-${active}` : undefined}
           autoFocus={autoFocus} autoComplete="off" value={query} placeholder={placeholder}
           className="h-10 w-full rounded-lg border-2 border-primary/40 bg-primary-soft/60 ps-9 pe-3 text-sm font-semibold text-foreground placeholder:font-medium placeholder:text-primary-hover"
-          onFocus={() => setOpen(true)}
+          onFocus={() => { if (openOnFocus) setOpen(true); }}
           onChange={(e) => { pendingEnter.current = false; setQuery(e.target.value); setOpen(true); }}
           onKeyDown={(e) => {
             if (e.key === 'ArrowDown') { e.preventDefault(); setOpen(true); move(1); }
@@ -103,7 +107,7 @@ export function PartPicker({ onPick, autoFocus, placeholder = 'ابحث عن ق�
           </div>
           <ul
             id={listId} role="listbox" aria-label="نتائج البحث" aria-busy={stale} onMouseDown={(e) => e.preventDefault()}
-            className={cn('max-h-64 divide-y divide-border overflow-y-auto rounded-md border border-border bg-card transition-opacity', stale && 'pointer-events-none opacity-50')}
+            className={cn(compact ? 'max-h-44' : 'max-h-64', 'divide-y divide-border overflow-y-auto rounded-md border border-border bg-card transition-opacity', stale && 'pointer-events-none opacity-50')}
           >
             {search.isError && <li className="p-3 text-sm text-danger">تعذّر تحميل القطع</li>}
             {!search.isError && !search.isPending && results.length === 0 && (

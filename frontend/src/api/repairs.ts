@@ -1,5 +1,5 @@
 import type {
-  AddPaymentInput, ApiWarning, ChangeStatusInput, ConvertQuickInput, CreateRepairInput, PartLineInput, QuickRepairInput, QuickSummary, RemoveRepairResult, RepairDetails, RepairListQuery,
+  AddPaymentInput, ApiWarning, ChangeStatusInput, ConvertQuickInput, CreateRepairInput, PartLineInput, QuickRepairInput, RemoveRepairResult, RepairDetails, RepairListQuery,
   RepairListRow, RepairSummary, UpdatePaymentInput, UpdatePricingInput, UpdateRepairInfoInput,
 } from '@shared/types/repairs';
 import { request } from './client';
@@ -20,10 +20,6 @@ export const repairsApi = {
   },
   summary: async () => (await request<RepairSummary>({ method: 'GET', url: `${base}/summary` })).data,
   get: async (id: number) => (await request<RepairDetails>({ method: 'GET', url: `${base}/${id}` })).data,
-
-  async quickSummary(from: string, to: string) {
-    return (await request<QuickSummary>({ method: 'GET', url: `${base}/quick-summary`, params: { from, to } })).data;
-  },
 
   create: (body: CreateRepairInput) => write<RepairDetails>({ method: 'POST', url: base, data: body }),
   /** «طياري»: record + deliver a walk-in job in one request. */

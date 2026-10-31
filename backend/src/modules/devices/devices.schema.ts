@@ -125,7 +125,6 @@ export const listQuery = z.strictObject({
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(200).default(50),
 });
-export const quickSummaryQuery = z.strictObject({ from: isoDate, to: isoDate });
 export const deleteQuery = z.strictObject({
   /** put the used parts back into stock (stock_movements 'repair_return') */
   restoreStock: requiredBool('restoreStock'),
@@ -141,7 +140,6 @@ export const S = {
   byCode: { params: z.strictObject({ code: z.string().trim().min(1, 'كود الجهاز مطلوب').max(30) }) },
   create: { body: createRepairBody },
   createQuick: { body: quickRepairBody },
-  quickSummary: { query: quickSummaryQuery },
   convertQuick: { params: z.strictObject({ id: paramId }), body: convertQuickBody },
   get: { params: z.strictObject({ id: paramId }) },
   updateInfo: { params: z.strictObject({ id: paramId }), body: updateInfoBody },

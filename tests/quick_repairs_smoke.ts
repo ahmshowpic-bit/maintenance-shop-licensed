@@ -115,15 +115,12 @@ const battery = mkItem('بطارية Note 8', 'بطارية', 5000, 12000, 2);
   assert.deepEqual([paid.repair.remaining, paid.ledger], [0, { capital: 5000, profit: 7000 }]);
   t('remaining shows up as owing, collected later through the normal payments, ledger follows rule 1');
 
-  console.log('\n[7] list filter + daily summary');
+  console.log('\n[7] list filter');
   const all = ok(await api('GET', '/repairs?quick=true&pageSize=200')).data; assert.equal(all.length, 6); assert.ok(all.every((x: any) => x.isQuick === true));
   const regular = ok(await api('POST', '/repairs', { customer: { name: 'عادي' }, deviceModel: 'X' }), 201).data;
   assert.equal(regular.repair.isQuick, false);
   assert.equal(ok(await api('GET', '/repairs?quick=true&pageSize=200')).data.length, 6);
-  const s = ok(await api('GET', '/repairs/quick-summary?from=2000-01-01T00:00:00.000Z&to=2100-01-01T00:00:00.000Z')).data;
-  assert.deepEqual([s.count, s.total, s.paid, s.remaining], [6, 25000 + 20000 + 30000 + 22000 + 12000 + 12000, 25000 + 20000 + 30000 + 22000 + 12000 + 12000, 0]);
-  fail(await api('GET', '/repairs/quick-summary'), 422, 'VALIDATION_ERROR');
-  t('?quick=true lists only quick jobs; summary = count / total / collected / remaining');
+  t('?quick=true lists only quick jobs (a regular repair never appears)');
 
   console.log('\n[8] convert to a regular repair: nothing is deducted or charged twice');
   const stockBefore = qty(battery); const money = [capBal(), profBal(), capRows(), profRows()]; const code = d.data.repair.deviceCode;

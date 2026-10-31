@@ -5,7 +5,7 @@ import type { ApiWarning, RepairItem } from '../../../../shared/types/repairs';
 // API contract types live in shared/types/repairs.ts (also used by the frontend); re-exported here for the module.
 export type {
   Repair, RepairWithFinancials, RepairItem, RepairPayment, RepairStatusHistoryRow, RepairStats, CustomerBrief,
-  RepairListRow, RepairItemLine, RepairDetails, RepairSummary, RemoveRepairResult, QuickSummary,
+  RepairListRow, RepairItemLine, RepairDetails, RepairSummary, RemoveRepairResult,
 } from '../../../../shared/types/repairs';
 export type { ApiWarning as Warning } from '../../../../shared/types/repairs';
 export interface Result<T> { data: T; warnings: ApiWarning[] }

@@ -27,7 +27,6 @@
 ## API
 - `POST /api/repairs/quick` — تسجيل وتسليم.
 - `POST /api/repairs/:id/convert-quick` — ترحيل.
-- `GET  /api/repairs/quick-summary?from=&to=` — عدد/إجمالي/محصّل/متبقي لعدّاد «طياري النهارده».
 - `GET  /api/repairs?quick=true` — فلتر «طياري فقط».
 
 ## الاختصارات
@@ -37,7 +36,7 @@
 |---|---|
 | F2 / F3 | طياري / عملية صيانة جديدة (**من أي صفحة**، النوافذ بتتفتح من `layouts/QuickActions.tsx`) |
 | Ctrl+F أو `/` | البحث |
-| Ctrl+Enter / Ctrl+Shift+Enter | حفظ / حفظ وفتح جديدة |
+| Ctrl+Enter | حفظ (في نافذة طياري وعملية جديدة) |
 | Ctrl+1…9 | صفحات القائمة بالترتيب |
 | Ctrl+L | قفل البرنامج |
 | F1 أو `?` | قائمة الاختصارات |

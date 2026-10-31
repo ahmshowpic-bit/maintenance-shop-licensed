@@ -123,15 +123,6 @@ export class RepairRepository extends BaseRepository {
     return r ? mapRow<RepairLedgerTarget>(r) : undefined;
   }
 
-  /** «طياري» count / sales / collected for received_at in [from, to). */
-  quickSummary(from: string, to: string): { count: number; total: number; paid: number; remaining: number } {
-    return mapRow(this.stmt(`
-      SELECT COUNT(*) AS count, COALESCE(SUM(r.total), 0) AS total,
-             COALESCE(SUM(f.paid_total), 0) AS paid, COALESCE(SUM(f.remaining), 0) AS remaining
-      FROM repairs r JOIN v_repair_financials f ON f.repair_id = r.id
-      WHERE r.deleted_at IS NULL AND r.is_quick = 1 AND r.received_at >= ? AND r.received_at < ?`).get(from, to));
-  }
-
   // ---- dashboard numbers (devices part) ------------------------------------------------------
   getStats(): RepairStats {
     return mapRow<RepairStats>(this.stmt(`

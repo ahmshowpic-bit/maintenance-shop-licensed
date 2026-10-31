@@ -9,7 +9,6 @@ import { S } from './devices.schema';
  *
  *  GET    /                        list + filters (status, customerId, q, owing, from, to, page, pageSize)
  *  GET    /summary                 counts by status + totals
- *  GET    /quick-summary           «طياري» count / sales / collected for received_at in [from, to)
  *  POST   /quick                   «طياري»: record + deliver a walk-in job in one step
  *  GET    /by-code/:code           find by DV code ("DV-0012", "dv12" or "12")
  *  POST   /                        create repair (+ parts, + paidNow)
@@ -29,7 +28,6 @@ export function createDevicesRouter(c: DevicesController): Router {
   const r = Router();
   r.get('/', validate(S.list), h(c.list));
   r.get('/summary', h(c.summary));
-  r.get('/quick-summary', validate(S.quickSummary), h(c.quickSummary));
   r.post('/quick', validate(S.createQuick), h(c.createQuick));
   r.get('/by-code/:code', validate(S.byCode), h(c.byCode));
   r.post('/', validate(S.create), h(c.create));

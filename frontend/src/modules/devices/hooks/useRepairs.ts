@@ -10,14 +10,10 @@ export const repairKeys = {
   list: (q: RepairListQuery) => ['repairs', 'list', q] as const,
   summary: ['repairs', 'summary'] as const,
   detail: (id: number) => ['repairs', 'detail', id] as const,
-  quickSummary: (from: string, to: string) => ['repairs', 'quick-summary', from, to] as const,
 };
 
 export const useRepairList = (q: RepairListQuery) =>
   useQuery({ queryKey: repairKeys.list(q), queryFn: () => repairsApi.list(q), placeholderData: keepPreviousData });
-/** «طياري» count / sales for a day range (the counter next to the page title). Refreshes with every repairs write. */
-export const useQuickSummary = (from: string, to: string) =>
-  useQuery({ queryKey: repairKeys.quickSummary(from, to), queryFn: () => repairsApi.quickSummary(from, to) });
 export const useRepairSummary = () => useQuery({ queryKey: repairKeys.summary, queryFn: repairsApi.summary });
 export const useRepair = (id: number | null) =>
   useQuery({ queryKey: repairKeys.detail(id ?? 0), queryFn: () => repairsApi.get(id as number), enabled: id !== null });

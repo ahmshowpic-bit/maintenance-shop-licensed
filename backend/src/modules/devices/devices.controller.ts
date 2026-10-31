@@ -45,11 +45,6 @@ export class DevicesController {
     ok(res, r.data, metaOf(r.warnings));
   };
 
-  quickSummary = (_req: Request, res: Response): void => {
-    const { query } = valid<typeof S.quickSummary>(res);
-    ok(res, this.svc.quickSummary(query.from, query.to));
-  };
-
   updateInfo = (_req: Request, res: Response): void => {
     const { params, body } = valid<typeof S.updateInfo>(res);
     const r = this.svc.updateInfo(params.id, body);
