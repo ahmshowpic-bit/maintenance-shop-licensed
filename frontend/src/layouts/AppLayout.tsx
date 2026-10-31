@@ -12,6 +12,7 @@ import { LockScreen } from '@/modules/settings/components/LockScreen';
 import { useSettings } from '@/modules/settings/hooks/useSettings';
 import { DEFAULT_SHOP_NAME } from '@/modules/settings/lib/pinForm';
 import { GlobalHotkeys } from './GlobalHotkeys';
+import { QuickActionsProvider } from './QuickActions';
 import { ShortcutsDialog } from './ShortcutsDialog';
 
 const NAV: Array<{ to: string; label: string; icon: LucideIcon; ready: boolean }> = [
@@ -48,6 +49,7 @@ export function AppLayout() {
 
   return (
     <RoleContext.Provider value={current}>
+    <QuickActionsProvider>
     <div className="flex h-full">
       <aside className="flex w-56 shrink-0 flex-col overflow-hidden bg-sidebar text-white" aria-label="التنقل الرئيسي">
         <div className="flex items-center gap-2.5 px-4 py-5 text-base font-extrabold whitespace-nowrap"><Wrench size={20} className="shrink-0" /><span className="truncate" dir="auto" title={shopName}>{shopName}</span></div>
@@ -89,6 +91,7 @@ export function AppLayout() {
       <GlobalHotkeys paths={nav.map((n) => n.to)} canLock={pinEnabled} onLock={() => setRole(null)} onHelp={() => setHelpOpen(true)} />
       <ShortcutsDialog open={helpOpen} onOpenChange={setHelpOpen} />
     </div>
+    </QuickActionsProvider>
     </RoleContext.Provider>
   );
 }

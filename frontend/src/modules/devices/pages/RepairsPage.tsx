@@ -11,10 +11,9 @@ import { KEYS } from '@/lib/hotkeys';
 import { REPAIR_STATUS_LABEL } from '@/lib/labels';
 import { formatEgp } from '@/lib/money';
 import { useHotkey } from '@/lib/useHotkey';
+import { useQuickActions } from '@/layouts/QuickActions';
 import { cairoDay, dayStartIso, nextDayStartIso } from '@/modules/treasury/lib/range';
-import { NewRepairDialog } from '../components/NewRepairDialog';
 import { RepairDetailsDialog } from '../components/RepairDetailsDialog';
-import { QuickRepairDialog } from '../components/QuickRepairDialog';
 import { RepairsBoard } from '../components/RepairsBoard';
 import { OwingFilter } from '../components/OwingFilter';
 import { useDebounced } from '../hooks/useDebounced';
@@ -35,8 +34,7 @@ export function RepairsPage() {
   const today = params.get('today') === '1';
   const q = params.get('q') ?? '';
   const open = Number(params.get('open')) || null;
-  const [creating, setCreating] = useState(false);
-  const [quickOpen, setQuickOpen] = useState(false);
+  const { openQuick, openNew } = useQuickActions();
   const searchRef = useRef<HTMLInputElement>(null);
 
   const patch = (changes: Record<string, string | null>) =>
@@ -55,9 +53,7 @@ export function RepairsPage() {
   const day = todayRange();
   const range = useMemo(() => (today ? { from: day.from, to: day.to } : null), [today, day.from, day.to]);
 
-  // keyboard: F2 طياري · F3 new repair · Ctrl+F or / search (single "/" never fires while typing; see useHotkey)
-  useHotkey(KEYS.quick, () => setQuickOpen(true));
-  useHotkey(KEYS.newRepair, () => setCreating(true));
+  // F2 / F3 are app-wide (layouts/QuickActions). Here: Ctrl+F or / search (single "/" never fires while typing; see useHotkey)
   const focusSearch = () => { searchRef.current?.focus(); searchRef.current?.select(); };
   useHotkey(KEYS.search, focusSearch);
   useHotkey(KEYS.searchAlt, focusSearch);
@@ -68,8 +64,8 @@ export function RepairsPage() {
         <h1 className="text-2xl font-extrabold">الصيانة</h1>
         <div className="flex flex-wrap items-center gap-2">
           <QuickToday from={day.from} to={day.to} active={quick && today} onToggle={() => patch(quick && today ? { quick: null, today: null } : { quick: '1', today: '1', status: null })} />
-          <Button variant="outline" className="border-warning/50 text-warning hover:bg-warning-soft" title="شغل سريع على الماشي (F2)" onClick={() => setQuickOpen(true)}><Zap size={18} />طياري<Kbd>F2</Kbd></Button>
-          <Button title="استلام جهاز جديد (F3)" onClick={() => setCreating(true)}><Plus size={18} />عملية صيانة جديدة<Kbd>F3</Kbd></Button>
+          <Button variant="outline" className="border-warning/50 text-warning hover:bg-warning-soft" title="شغل سريع على الماشي (F2)" onClick={openQuick}><Zap size={18} />طياري<Kbd>F2</Kbd></Button>
+          <Button title="استلام جهاز جديد (F3)" onClick={openNew}><Plus size={18} />عملية صيانة جديدة<Kbd>F3</Kbd></Button>
         </div>
       </div>
 
@@ -88,8 +84,6 @@ export function RepairsPage() {
 
       <RepairsBoard status={status} owing={owing} quick={quick} range={range} q={q} onOpen={(id) => patch({ open: String(id) })} />
 
-      <QuickRepairDialog open={quickOpen} onOpenChange={setQuickOpen} />
-      <NewRepairDialog open={creating} onOpenChange={setCreating} onCreated={(id) => patch({ open: String(id) })} />
       <RepairDetailsDialog repairId={open} onClose={() => patch({ open: null })} />
     </div>
   );
