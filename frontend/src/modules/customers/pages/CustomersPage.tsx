@@ -2,7 +2,9 @@ import type { CustomerRow } from '@shared/types/parties';
 import { ChevronLeft, ChevronRight, Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { Kbd } from '@/components/Kbd';
 import { Button } from '@/components/ui/button';
+import { useQuickActions } from '@/layouts/QuickActions';
 import { Card } from '@/components/ui/card';
 import { SearchInput } from '@/components/SearchInput';
 import { cn } from '@/lib/cn';
@@ -23,7 +25,8 @@ export function CustomersPage() {
   const page = Math.max(1, Number(params.get('page')) || 1);
   const q = params.get('q') ?? '';
 
-  const [form, setForm] = useState<CustomerRow | null | undefined>(undefined);   // undefined = closed, null = new
+  const { openNewCustomer } = useQuickActions();      // «عميل جديد» (F5) is opened by the app-wide dialog, from any page
+  const [form, setForm] = useState<CustomerRow | undefined>(undefined);   // the customer being edited (undefined = closed)
   const [details, setDetails] = useState<CustomerRow | null>(null);
   const [deleting, setDeleting] = useState<CustomerRow | null>(null);
 
@@ -52,7 +55,7 @@ export function CustomersPage() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-extrabold">العملاء</h1>
-        <Button onClick={() => setForm(null)}><Plus size={18} />عميل جديد</Button>
+        <Button title="عميل جديد (F5)" onClick={openNewCustomer}><Plus size={18} />عميل جديد<Kbd>F5</Kbd></Button>
       </div>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">

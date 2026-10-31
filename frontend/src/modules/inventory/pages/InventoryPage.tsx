@@ -3,7 +3,9 @@ import { ChevronLeft, ChevronRight, Plus, Search, Tags } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
+import { Kbd } from '@/components/Kbd';
 import { Card } from '@/components/ui/card';
+import { useQuickActions } from '@/layouts/QuickActions';
 import { Input, Select } from '@/components/ui/input';
 import { useDebounced } from '@/modules/devices/hooks/useDebounced';
 import { CategoriesDialog } from '../components/CategoriesDialog';
@@ -26,7 +28,8 @@ export function InventoryPage() {
   const page = Math.max(1, Number(params.get('page')) || 1);
   const q = params.get('q') ?? '';
 
-  const [formItem, setFormItem] = useState<InventoryItem | null | undefined>(undefined);   // undefined = closed, null = new
+  const { openNewItem } = useQuickActions();      // «صنف جديد» (F4) is opened by the app-wide dialog, from any page
+  const [formItem, setFormItem] = useState<InventoryItem | undefined>(undefined);   // the item being edited (undefined = closed)
   const [stock, setStock] = useState<{ mode: StockMode; item: InventoryItem } | null>(null);
   const [history, setHistory] = useState<InventoryItem | null>(null);
   const [deleting, setDeleting] = useState<InventoryItem | null>(null);
@@ -57,7 +60,7 @@ export function InventoryPage() {
         <h1 className="text-2xl font-extrabold">المخزون</h1>
         <div className="flex gap-2">
           <Button variant="outline" onClick={() => setCatsOpen(true)}><Tags size={18} />التصنيفات</Button>
-          <Button onClick={() => setFormItem(null)}><Plus size={18} />صنف جديد</Button>
+          <Button title="صنف جديد (F4)" onClick={openNewItem}><Plus size={18} />صنف جديد<Kbd>F4</Kbd></Button>
         </div>
       </div>
 

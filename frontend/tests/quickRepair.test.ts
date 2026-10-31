@@ -83,6 +83,8 @@ describe('shortcuts', () => {
   it('match the physical key plus the exact modifiers', () => {
     expect(matchesCombo(ev('F2'), KEYS.quick)).toBe(true);
     expect(matchesCombo(ev('F2', { ctrlKey: true }), KEYS.quick)).toBe(false);
+    expect(matchesCombo(ev('F4'), KEYS.newItem)).toBe(true);
+    expect(matchesCombo(ev('F5'), KEYS.newCustomer)).toBe(true);
     expect(matchesCombo(ev('KeyF', { ctrlKey: true }), KEYS.search)).toBe(true);
     expect(matchesCombo(ev('KeyF'), KEYS.search)).toBe(false);
     expect(matchesCombo(ev('Slash'), KEYS.searchAlt)).toBe(true);

@@ -23,7 +23,7 @@ export function isSaveKey(e: KeyLike): boolean {
 
 export const KEYS = {
   help: { code: 'F1' }, helpAlt: { code: 'Slash', shift: true },
-  quick: { code: 'F2' }, newRepair: { code: 'F3' },
+  quick: { code: 'F2' }, newRepair: { code: 'F3' }, newItem: { code: 'F4' }, newCustomer: { code: 'F5' },
   search: { code: 'KeyF', ctrl: true }, searchAlt: { code: 'Slash' },
   lock: { code: 'KeyL', ctrl: true },
 } as const satisfies Record<string, Combo>;
@@ -31,9 +31,13 @@ export const navCombo = (n: number): Combo => ({ code: `Digit${n}`, ctrl: true }
 
 export interface ShortcutInfo { keys: string[]; label: string }
 export const SHORTCUT_GROUPS: Array<{ title: string; items: ShortcutInfo[] }> = [
-  { title: 'الصيانة', items: [
+  { title: 'فتح سريع (من أي صفحة)', items: [
     { keys: ['F2'], label: 'طياري: تسجيل شغل سريع (عميل ماشي على الفور)' },
     { keys: ['F3'], label: 'عملية صيانة جديدة (استلام جهاز)' },
+    { keys: ['F4'], label: 'صنف جديد في المخزون' },
+    { keys: ['F5'], label: 'عميل جديد' },
+  ] },
+  { title: 'الصيانة', items: [
     { keys: ['Ctrl', 'F'], label: 'التركيز على خانة البحث (أو زر /)' },
   ] },
   { title: 'داخل نافذة طياري / عملية جديدة', items: [
