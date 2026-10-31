@@ -26,6 +26,10 @@
 
 html, body, #root { height: 100%; }
 body { background: var(--color-background); color: var(--color-foreground); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+/* A desktop app, not a web page: dragging or Ctrl+A must not highlight the screen. Typing fields stay selectable (so editing, copy and
+   paste work), and anything that must be copyable by hand can opt back in with the "selectable" class. */
+body { user-select: none; -webkit-user-select: none; }
+input, textarea, [contenteditable="true"], .selectable { user-select: text; -webkit-user-select: text; }
 /* numbers, phone numbers and codes stay left-to-right inside RTL text */
 .ltr { direction: ltr; unicode-bidi: isolate; display: inline-block; }
 input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
