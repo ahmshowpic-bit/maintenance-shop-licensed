@@ -26,6 +26,7 @@ import { hasUsableLicense, LicenseService } from '../backend/src/core/license/li
 import { licenseGuard } from '../backend/src/core/middleware/licenseGuard';
 import { createLicenseRouter } from '../backend/src/modules/license/license.routes';
 import { runActivation } from './activation';
+import { copyFileToClipboard, MAX_REPORT_HTML, renderReportPdf, reportsDir, safeFileName, uniquePath } from './report-pdf';
 import { FileLicenseStorage } from './license-storage';
 import { readDeviceId } from './machine-id';
 
@@ -163,14 +164,14 @@ function registerProtocol(port: number): void {
  * which goes straight to the chat when the owner is logged in there. Whether a browser tab with WhatsApp Web is already open
  * cannot be known (browsers do not tell other programs), so the web route is simply the fallback.
  */
-async function openWhatsAppChat(phone: string, text: string): Promise<'app' | 'web'> {
-  const query = `phone=${phone}&text=${encodeURIComponent(text)}`;
+async function openWhatsAppChat(phone: string | null, text: string): Promise<'app' | 'web'> {
+  const query = phone ? `phone=${phone}&text=${encodeURIComponent(text)}` : `text=${encodeURIComponent(text)}`;   // no number: WhatsApp lets the owner pick the chat
   let installed = false;
   try { installed = app.getApplicationNameForProtocol('whatsapp://').trim() !== ''; } catch { /* treat as not installed */ }
   if (installed) {
     try { await shell.openExternal(`whatsapp://send?${query}`); return 'app'; } catch { /* fall back to the web */ }
   }
-  await shell.openExternal(`https://web.whatsapp.com/send?${query}`);
+  await shell.openExternal(phone ? `https://web.whatsapp.com/send?${query}` : `https://wa.me/?${query}`);
   return 'web';
 }
 
@@ -292,6 +293,37 @@ if (!app.requestSingleInstanceLock()) {
       if (typeof phone !== 'string' || !/^[1-9]\d{9,14}$/.test(phone)) throw new Error('رقم هاتف غير صالح');
       if (typeof text !== 'string' || text.length > 2000) throw new Error('نص الرسالة غير صالح');
       return openWhatsAppChat(phone, text);
+    });
+    // Reports: the page sends the finished report HTML; we print it to PDF here (see electron/report-pdf.ts)
+    const ownFrame = (event: { senderFrame: { url: string } | null }): void => { if (!event.senderFrame?.url.startsWith(`${APP_ORIGIN}/`)) throw new Error('مرفوض'); };
+    const reportArgs = (html: unknown, name: unknown): { html: string; name: string } => {
+      if (typeof html !== 'string' || html.length === 0 || html.length > MAX_REPORT_HTML) throw new Error('بيانات التقرير غير صالحة');
+      if (typeof name !== 'string' || name.length > 200) throw new Error('اسم الملف غير صالح');
+      return { html, name: safeFileName(name, 'تقرير') };
+    };
+    /** Save as PDF: asks where to save, returns the saved path (null = the owner cancelled). */
+    ipcMain.handle('shop:report-save', async (event, htmlArg: unknown, nameArg: unknown) => {
+      ownFrame(event);
+      const { html, name } = reportArgs(htmlArg, nameArg);
+      const opts = { title: 'حفظ التقرير', defaultPath: path.join(app.getPath('documents'), `${name}.pdf`), filters: [{ name: 'PDF', extensions: ['pdf'] }] };
+      const pick = mainWindow ? await dialog.showSaveDialog(mainWindow, opts) : await dialog.showSaveDialog(opts);
+      if (pick.canceled || !pick.filePath) return null;
+      await fs.promises.writeFile(pick.filePath, await renderReportPdf(html));
+      return pick.filePath;
+    });
+    /** Send on WhatsApp: saves the PDF in Documents\تقارير المتخصص, puts the FILE on the clipboard (Ctrl+V in the chat attaches it; if that
+     *  is not possible the folder opens with the file selected) and opens WhatsApp with the short message. The number is optional. */
+    ipcMain.handle('shop:report-whatsapp', async (event, htmlArg: unknown, nameArg: unknown, phone: unknown, text: unknown) => {
+      ownFrame(event);
+      const { html, name } = reportArgs(htmlArg, nameArg);
+      if (phone !== null && (typeof phone !== 'string' || !/^[1-9]\d{9,14}$/.test(phone))) throw new Error('رقم هاتف غير صالح');
+      if (typeof text !== 'string' || text.length > 2000) throw new Error('نص الرسالة غير صالح');
+      const file = uniquePath(reportsDir(), name);
+      await fs.promises.writeFile(file, await renderReportPdf(html));
+      const copied = await copyFileToClipboard(file);
+      if (!copied) shell.showItemInFolder(file);
+      const channel = await openWhatsAppChat(typeof phone === 'string' ? phone : null, text);
+      return { path: file, copied, channel };
     });
     ipcMain.handle('shop:website', async (event) => {
       if (!event.senderFrame?.url.startsWith(`${APP_ORIGIN}/`)) throw new Error('مرفوض');

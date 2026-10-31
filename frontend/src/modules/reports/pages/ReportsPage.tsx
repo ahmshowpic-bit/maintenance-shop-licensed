@@ -1,7 +1,8 @@
 import { itemLabel } from '@/lib/itemName';
 import { PERIOD_LABEL, type PeriodKind, PERIOD_KINDS } from '@shared/types/reports';
-import { Download, Printer } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { Download, FileText, MessageCircle, Printer } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import { toast } from 'sonner';
 import { AppLink as Link } from '@/components/AppLink';
 import { useSearchParams } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
@@ -10,17 +11,21 @@ import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/cn';
 import { formatEgp } from '@/lib/money';
 import { ChoiceChips } from '@/modules/inventory/components/ChoiceChips';
+import { useSettings } from '@/modules/settings/hooks/useSettings';
 import { DailyChart } from '../components/DailyChart';
+import { SendReportDialog } from '../components/SendReportDialog';
 import { useReport } from '../hooks/useReport';
 import { buildReportCsv, downloadCsv } from '../lib/reportCsv';
+import { saveReportPdf } from '../lib/reportPdf';
 
 const isDay = (s: string | null): s is string => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s));
 const th = 'whitespace-nowrap px-3 py-2 text-start text-xs font-bold text-muted';
 
-function Stat({ title, value, tone }: { title: string; value: string; tone?: string }) {
+function Stat({ title, value, hint, tone }: { title: string; value: string; hint: string; tone?: string }) {
   return (
     <div className="flex flex-col gap-1 rounded-xl border border-border bg-card px-4 py-3 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
-      <span className="text-xs text-muted">{title}</span><span className={cn('text-xl font-extrabold', tone)}>{value}</span>
+      <span className="text-xs font-semibold text-muted">{title}</span><span className={cn('text-xl font-extrabold', tone)}>{value}</span>
+      <span className="text-[11px] leading-snug text-muted/80">{hint}</span>
     </div>
   );
 }
@@ -41,12 +46,27 @@ export function ReportsPage() {
   const q = useReport(period, from, to);
   const s = q.data;
   const customIncomplete = period === 'custom' && (!from || !to || to < from);
+  const settings = useSettings();
+  const shop = { name: settings.data?.shopName ?? '', phone: settings.data?.shopPhone ?? '', address: settings.data?.shopAddress ?? '' };
+  const [sending, setSending] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const exportPdf = async () => {
+    if (!s || exporting) return;
+    setExporting(true);
+    try {
+      const saved = await saveReportPdf(s, shop);
+      if (saved) toast.success(`اتحفظ التقرير: ${saved}`, { duration: 8000 });
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'تعذّر إنشاء ملف PDF'); }
+    finally { setExporting(false); }
+  };
 
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-extrabold">التقارير</h1>
         <div className="flex gap-2 print:hidden">
+          <Button disabled={!s || exporting} onClick={() => void exportPdf()}><FileText size={16} />{exporting ? 'جارٍ التجهيز…' : 'تصدير PDF'}</Button>
+          <Button variant="outline" disabled={!s} onClick={() => setSending(true)}><MessageCircle size={16} />إرسال واتساب</Button>
           <Button variant="outline" disabled={!s} onClick={() => s && downloadCsv(`تقرير-${PERIOD_LABEL[s.period.kind]}.csv`, buildReportCsv(s))}><Download size={16} />تصدير Excel</Button>
           <Button variant="outline" onClick={() => window.print()}><Printer size={16} />طباعة</Button>
         </div>
@@ -69,13 +89,22 @@ export function ReportsPage() {
           <>
             <p className="hidden text-sm text-muted print:block">{PERIOD_LABEL[s.period.kind]}</p>
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
-              <Stat title="عمليات مستلمة" value={String(s.repairs.received)} />
-              <Stat title="عمليات مسلّمة" value={String(s.repairs.delivered)} />
-              <Stat title="مبيعات الصيانة" value={formatEgp(s.repairs.sales)} />
-              <Stat title="ربح العمليات (على الفواتير)" value={formatEgp(s.repairs.operationProfit)} tone="text-success" />
-              <Stat title="المحصَّل فعلاً" value={formatEgp(s.repairs.collected)} />
-              <Stat title="الأرباح المسجَّلة في الدفتر" value={formatEgp(s.treasury.profit.earned)} tone="text-success" />
+              <Stat title="عمليات مستلمة" value={String(s.repairs.received)} hint="اتفتحت في الفترة دي" />
+              <Stat title="عمليات مسلّمة" value={String(s.repairs.delivered)} hint="اتسلّمت للعملاء في الفترة دي" />
+              <Stat title="قيمة الفواتير" value={formatEgp(s.repairs.sales)} hint="إجمالي فواتير العمليات المستلمة في الفترة" />
+              <Stat title="الربح المتوقع من الفواتير" value={formatEgp(s.repairs.operationProfit)} hint="الفاتورة ناقص تكلفة القطع، حتى لو لسه ما اتحصّلتش" tone="text-success" />
+              <Stat title="اتحصّل فعلاً" value={formatEgp(s.repairs.collected)} hint="كل الفلوس اللي دخلت في الفترة، حتى من عمليات قديمة" />
+              <Stat title="الربح اللي دخل الأرباح" value={formatEgp(s.treasury.profit.earned)} hint="اللي زاد عن تكلفة القطع من الفلوس المحصّلة فعلاً" tone="text-success" />
             </div>
+            <details className="rounded-xl border border-border bg-card px-4 py-3 text-sm print:hidden">
+              <summary className="cursor-pointer font-bold text-primary">ليه «الربح المتوقع» غير «الربح اللي دخل الأرباح»؟</summary>
+              <div className="mt-2 space-y-2 leading-relaxed text-muted">
+                <p><b className="text-foreground">الربح المتوقع</b> بيتحسب على الفاتورة كلها أول ما العملية تتفتح: سعر الفاتورة ناقص تكلفة القطع.</p>
+                <p><b className="text-foreground">الربح اللي دخل الأرباح</b> بيدخل بس لما العميل يدفع. أول فلوس بتتدفع بترجّع تمن القطعة، وبعدها كل جنيه ربح.</p>
+                <p>مثال: فاتورة 500 والقطعة بـ 200. الربح المتوقع 300. لو العميل دفع 150 بس، الربح اللي دخل صفر، ولو دفع 350 يبقى الربح 150، ولو دفع الـ 500 كلهم يبقى الربح 300.</p>
+                <p>عشان كده الرقمين بيختلفوا لو في فواتير لسه ما اتحصّلتش، أو لو اتحصّلت فلوس من عمليات قديمة في الفترة دي.</p>
+              </div>
+            </details>
 
             <Panel title="يوم بيوم">{s.daily.length === 0 ? <Empty text="لا توجد أيام" /> : <div className="p-4"><DailyChart daily={s.daily} /></div>}</Panel>
 
@@ -128,6 +157,7 @@ export function ReportsPage() {
             </div>
           </>
         )}
+      {s && <SendReportDialog open={sending} onOpenChange={setSending} report={s} shop={shop} />}
     </div>
   );
 }
