@@ -63,6 +63,30 @@ export const createRepairBody = z.strictObject({
   receivedAt: isoDate.optional(),
 });
 
+/** «طياري»: every field is optional except the price. Name/phone become mandatory in the service when a balance is left. */
+export const quickRepairBody = z.strictObject({
+  customer: z.union([
+    z.strictObject({ id: posInt('معرّف العميل غير صالح') }),
+    z.strictObject({ name: optText(120, 'اسم العميل'), phone: optText(30, 'رقم الهاتف') }),
+  ], { error: 'بيانات العميل غير صالحة' }).optional(),
+  itemId: posInt('معرّف القطعة غير صالح').optional(),
+  quantity: z.number({ error: 'الكمية غير صالحة' }).int('الكمية يجب أن تكون عدداً صحيحاً').min(1, 'الكمية يجب أن تكون 1 على الأقل').max(10_000, 'الكمية كبيرة جداً').default(1),
+  deviceType: z.string().trim().min(1, 'نوع الجهاز مطلوب').max(60, 'نوع الجهاز طويل جداً').default('موبايل'),
+  deviceModel: optText(120, 'اسم الجهاز'),
+  work: optText(1000, 'وصف الشغل'),
+  price: positivePiastres('السعر'),
+  discount: piastres('الخصم').default(0),
+  paidNow: piastres('المدفوع الآن').default(0),
+  notes: optText(2000, 'الملاحظات'),
+  receivedAt: isoDate.optional(),
+});
+export const convertQuickBody = z.strictObject({
+  customer: customerRef.optional(),
+  deviceModel: optText(120, 'موديل الجهاز'),
+  problem: optText(1000, 'العطل'),
+  note: optText(300, 'الملاحظة'),
+});
+
 export const updateInfoBody = z.strictObject({
   customer: customerRef.optional(),
   deviceType: z.string().trim().min(1, 'نوع الجهاز مطلوب').max(60, 'نوع الجهاز طويل جداً').optional(),
@@ -93,12 +117,15 @@ export const listQuery = z.strictObject({
   q: z.string().trim().max(100, 'نص البحث طويل جداً').optional(),
   /** only repairs with remaining > 0 */
   owing: queryBool.optional(),
+  /** only «طياري» jobs */
+  quick: queryBool.optional(),
   /** received_at range [from, to): send ISO instants (the UI converts Cairo day boundaries) */
   from: isoDate.optional(),
   to: isoDate.optional(),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(200).default(50),
 });
+export const quickSummaryQuery = z.strictObject({ from: isoDate, to: isoDate });
 export const deleteQuery = z.strictObject({
   /** put the used parts back into stock (stock_movements 'repair_return') */
   restoreStock: requiredBool('restoreStock'),
@@ -113,6 +140,9 @@ export const S = {
   summary: {},
   byCode: { params: z.strictObject({ code: z.string().trim().min(1, 'كود الجهاز مطلوب').max(30) }) },
   create: { body: createRepairBody },
+  createQuick: { body: quickRepairBody },
+  quickSummary: { query: quickSummaryQuery },
+  convertQuick: { params: z.strictObject({ id: paramId }), body: convertQuickBody },
   get: { params: z.strictObject({ id: paramId }) },
   updateInfo: { params: z.strictObject({ id: paramId }), body: updateInfoBody },
   updatePricing: { params: z.strictObject({ id: paramId }), body: updatePricingBody },
@@ -126,6 +156,8 @@ export const S = {
 } as const;
 
 export type CreateRepairBody = z.infer<typeof createRepairBody>;
+export type QuickRepairBody = z.infer<typeof quickRepairBody>;
+export type ConvertQuickBody = z.infer<typeof convertQuickBody>;
 export type UpdateInfoBody = z.infer<typeof updateInfoBody>;
 export type UpdatePricingBody = z.infer<typeof updatePricingBody>;
 export type PartLineBody = z.infer<typeof partLine>;

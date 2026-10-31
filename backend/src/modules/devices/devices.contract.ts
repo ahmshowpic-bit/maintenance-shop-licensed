@@ -4,7 +4,7 @@
  */
 import type { z } from 'zod';
 import type {
-  AddPaymentInput, ChangeStatusInput, CreateRepairInput, RepairListQuery, UpdatePaymentInput, UpdatePricingInput, UpdateRepairInfoInput,
+  AddPaymentInput, ChangeStatusInput, ConvertQuickInput, CreateRepairInput, QuickRepairInput, RepairListQuery, UpdatePaymentInput, UpdatePricingInput, UpdateRepairInfoInput,
 } from '../../../../shared/types/repairs';
 import { S } from './devices.schema';
 
@@ -15,6 +15,8 @@ type Accepts<Schema extends z.ZodType, Shared> =
 
 export type _Contract = [
   Assert<Accepts<typeof S.create.body, CreateRepairInput>>,
+  Assert<Accepts<typeof S.createQuick.body, QuickRepairInput>>,
+  Assert<Accepts<typeof S.convertQuick.body, ConvertQuickInput>>,
   Assert<Accepts<typeof S.updateInfo.body, UpdateRepairInfoInput>>,
   Assert<Accepts<typeof S.updatePricing.body, UpdatePricingInput>>,
   Assert<Accepts<typeof S.changeStatus.body, ChangeStatusInput>>,

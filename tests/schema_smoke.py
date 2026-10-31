@@ -54,6 +54,13 @@ assert q("SELECT delivered_at FROM repairs")[0][0] == d; print("  delivered_at s
 fails("UPDATE repairs SET delivered_at=NULL", contains="immutable")
 fails("INSERT INTO repairs(repair_number,device_code,customer_id,total,status) VALUES(3,'DV-0001',1,0,'cancelled')", contains="CHECK")
 
+print("-- quick repairs (011)")
+assert q("SELECT is_quick FROM repairs WHERE id=1")[0][0] == 0
+db.execute("INSERT INTO repairs(repair_number,device_code,customer_id,total,is_quick,status) VALUES(9,'DV-0009',1,0,1,'delivered')")
+assert q("SELECT COUNT(*) FROM repairs WHERE is_quick=1")[0][0] == 1
+fails("INSERT INTO repairs(repair_number,device_code,customer_id,total,is_quick) VALUES(10,'DV-0010',1,0,2)", contains="CHECK")
+print("  is_quick flag ok")
+
 print("-- treasury")
 db.execute("INSERT INTO capital_transactions(amount,kind) VALUES(100000,'deposit')")
 fails("INSERT INTO capital_transactions(amount,kind) VALUES(-5,'deposit')", contains="CHECK")

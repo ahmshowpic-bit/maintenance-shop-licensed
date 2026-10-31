@@ -34,6 +34,20 @@ export function readyMessage(i: ReadyMessageInput): string {
   return lines.join('\n');
 }
 
+export interface DebtMessageInput { name: string; device: string | null; remaining: Piastres; shopName: string; shopPhone: string }
+
+/** A polite reminder for a balance left on a delivered job (a «طياري» sold with part payment). */
+export function debtMessage(i: DebtMessageInput): string {
+  const device = i.device?.trim();
+  const lines = [
+    `السلام عليكم ${i.name} 👋`,
+    `بنفكّرك بالمتبقي${device ? ` على ${device}` : ''}: ${formatEgp(i.remaining)}`,
+  ];
+  if (i.shopPhone.trim()) lines.push(`للاستفسار: ${i.shopPhone.trim()}`);
+  lines.push(`شكراً لثقتك${i.shopName.trim() ? ` — ${i.shopName.trim()}` : ''}`);
+  return lines.join('\n');
+}
+
 export function waLink(phone: string | null | undefined, text: string): string | null {
   const n = waNumber(phone);
   // web.whatsapp.com/send goes straight to the chat of a logged-in WhatsApp Web; wa.me would stop on a download/landing page first

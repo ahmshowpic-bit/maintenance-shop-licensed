@@ -33,13 +33,13 @@ function FailedHost({ id, onClose }: { id: number; onClose: () => void }) {
   return q.data ? <FailedRepairDialog details={q.data} open onOpenChange={(o) => { if (!o) onClose(); }} /> : null;
 }
 
-function Column({ status, owing, q, wide, shop, onOpen, onReady, onFailed }: {
-  status: RepairStatus; owing: boolean; q: string; wide: boolean; shop: { name: string; phone: string };
+function Column({ status, owing, quick, range, q, wide, shop, onOpen, onReady, onFailed }: {
+  status: RepairStatus; owing: boolean; quick: boolean; range: DayRange | null; q: string; wide: boolean; shop: { name: string; phone: string };
   onOpen: (id: number) => void; onReady: (id: number) => void; onFailed: (id: number) => void;
 }) {
   const theme = STATUS_THEME[status];
   const [limit, setLimit] = useState(status === 'delivered' && !wide ? HISTORY_LIMIT : ACTIVE_LIMIT);
-  const list = useRepairList({ status, ...(owing ? { owing: true } : {}), ...(q ? { q } : {}), page: 1, pageSize: limit });
+  const list = useRepairList({ status, ...(owing ? { owing: true } : {}), ...(quick ? { quick: true } : {}), ...(range ? { from: range.from, to: range.to } : {}), ...(q ? { q } : {}), page: 1, pageSize: limit });
   // devices still in the shop: oldest first, today's arrivals last (the delivered column keeps newest-first history)
   const rows = useMemo(() => {
     const r = list.data?.rows ?? [];
@@ -47,7 +47,7 @@ function Column({ status, owing, q, wide, shop, onOpen, onReady, onFailed }: {
   }, [list.data, status]);
   const total = list.data?.total ?? 0;
   const owed = rows.length === total ? rows.reduce((s, r) => s + r.remaining, 0) : 0;   // only when every row is loaded, so the sum is exact
-  const filtered = !!(owing || q);
+  const filtered = !!(owing || quick || range || q);
 
   return (
     <section aria-label={REPAIR_STATUS_LABEL[status]} className={cn('min-w-0 space-y-3 rounded-2xl p-2.5', theme.lane)}>
@@ -74,16 +74,21 @@ function Column({ status, owing, q, wide, shop, onOpen, onReady, onFailed }: {
 }
 
 /** The repairs as cards, one colored column per stage. A chosen status shows just its column (wider); search and «owing» apply to every column. */
-export function RepairsBoard({ status, owing, q, onOpen }: { status: RepairStatus | undefined; owing: boolean; q: string; onOpen: (id: number) => void }) {
+/** [from, to) as UTC instants: the Cairo day boundaries the API filters received_at with. */
+export interface DayRange { from: string; to: string }
+
+export function RepairsBoard({ status, owing, quick, range, q, onOpen }: {
+  status: RepairStatus | undefined; owing: boolean; /** only «طياري» jobs (they all live in the delivered column) */ quick: boolean; range: DayRange | null; q: string; onOpen: (id: number) => void;
+}) {
   const settings = useSettings();
   const shop = { name: settings.data?.shopName ?? '', phone: settings.data?.shopPhone ?? '' };
   const [readyId, setReadyId] = useState<number | null>(null);
   const [failedId, setFailedId] = useState<number | null>(null);
-  const shown = status ? [status] : REPAIR_STATUSES;
+  const shown: readonly RepairStatus[] = status ? [status] : quick ? ['delivered'] : REPAIR_STATUSES;
   return (
     <>
       <div className={cn('grid items-start gap-4', shown.length === 1 ? 'grid-cols-1' : 'grid-cols-1 lg:grid-cols-3')}>
-        {shown.map((s) => <Column key={`${s}-${shown.length}`} status={s} owing={owing} q={q} wide={shown.length === 1} shop={shop} onOpen={onOpen} onReady={setReadyId} onFailed={setFailedId} />)}
+        {shown.map((s) => <Column key={`${s}-${shown.length}`} status={s} owing={owing} quick={quick} range={range} q={q} wide={shown.length === 1} shop={shop} onOpen={onOpen} onReady={setReadyId} onFailed={setFailedId} />)}
       </div>
       {readyId !== null && <ReadyHost key={readyId} id={readyId} onClose={() => setReadyId(null)} />}
       {failedId !== null && <FailedHost key={failedId} id={failedId} onClose={() => setFailedId(null)} />}

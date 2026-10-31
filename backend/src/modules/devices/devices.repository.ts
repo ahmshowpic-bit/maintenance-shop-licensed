@@ -13,6 +13,8 @@ import type {
 const FIN_SELECT = `SELECT r.*, f.paid_total, f.remaining, f.parts_cost, f.operation_profit
                     FROM repairs r JOIN v_repair_financials f ON f.repair_id = r.id`;
 
+const BOOLS = ['isQuick'] as const;
+
 export class RepairRepository extends BaseRepository {
   constructor(db: Db, private readonly sequences: SequenceRepository) { super(db); }
 
@@ -31,12 +33,12 @@ export class RepairRepository extends BaseRepository {
     const total = this.computeTotal(input);
     const id = Number(this.stmt(`
       INSERT INTO repairs (repair_number, device_code, customer_id, device_type, device_model, problem,
-                           parts_total, labor_cost, discount, total, status, received_at, notes)
+                           parts_total, labor_cost, discount, total, status, received_at, notes, is_quick)
       VALUES (@repairNumber, @deviceCode, @customerId, @deviceType, @deviceModel, @problem,
-              @partsTotal, @laborCost, @discount, @total, 'in_repair', @receivedAt, @notes)`).run({
+              @partsTotal, @laborCost, @discount, @total, 'in_repair', @receivedAt, @notes, @isQuick)`).run({
       repairNumber, deviceCode, customerId: input.customerId, deviceType: input.deviceType ?? 'موبايل',
       deviceModel: input.deviceModel ?? null, problem: input.problem ?? null, partsTotal: input.partsTotal,
-      laborCost: input.laborCost, discount: input.discount, total, receivedAt: input.receivedAt ?? nowIso(), notes: input.notes ?? null,
+      laborCost: input.laborCost, discount: input.discount, total, receivedAt: input.receivedAt ?? nowIso(), notes: input.notes ?? null, isQuick: input.isQuick ? 1 : 0,
     }).lastInsertRowid);
     return { id, repairNumber, deviceCode };
   }
@@ -45,6 +47,12 @@ export class RepairRepository extends BaseRepository {
     return this.patchRow('repairs', id, patch, {
       customerId: 'customer_id', deviceType: 'device_type', deviceModel: 'device_model', problem: 'problem', notes: 'notes',
     });
+  }
+
+  /** «طياري» flag. Cleared when a quick job is converted to a regular repair. */
+  setQuick(id: number, isQuick: boolean): boolean {
+    this.requireTx('repairs.setQuick');
+    return this.stmt('UPDATE repairs SET is_quick = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL').run(isQuick ? 1 : 0, nowIso(), id).changes > 0;
   }
 
   updateAmounts(id: number, a: RepairAmountsPatch): boolean {
@@ -71,11 +79,11 @@ export class RepairRepository extends BaseRepository {
 
   getById(id: number): RepairWithFinancials | undefined {
     const r = this.stmt(`${FIN_SELECT} WHERE r.id = ? AND r.deleted_at IS NULL`).get(id);
-    return r ? mapRow<RepairWithFinancials>(r) : undefined;
+    return r ? mapRow<RepairWithFinancials>(r, BOOLS) : undefined;
   }
   getByDeviceCode(code: string): RepairWithFinancials | undefined {
     const r = this.stmt(`${FIN_SELECT} WHERE r.device_code = ? AND r.deleted_at IS NULL`).get(code.trim().toUpperCase());
-    return r ? mapRow<RepairWithFinancials>(r) : undefined;
+    return r ? mapRow<RepairWithFinancials>(r, BOOLS) : undefined;
   }
 
   /**
@@ -90,6 +98,7 @@ export class RepairRepository extends BaseRepository {
       AND (@status IS NULL OR r.status = @status)
       AND (@customerId IS NULL OR r.customer_id = @customerId)
       AND (@owingOnly = 0 OR f.remaining > 0)
+      AND (@quickOnly = 0 OR r.is_quick = 1)
       AND (@from IS NULL OR r.received_at >= @from)
       AND (@to IS NULL OR r.received_at < @to)
       AND (@q = '' OR r.device_code LIKE '%' || @qLike || '%' ESCAPE '\\'
@@ -98,20 +107,29 @@ export class RepairRepository extends BaseRepository {
            OR r.problem LIKE '%' || @qLike || '%' ESCAPE '\\'
            OR r.customer_id IN (SELECT value FROM json_each(@customerIdsJson)))`;
     const named = {
-      status: p.status ?? null, customerId: p.customerId ?? null, owingOnly: p.owingOnly ? 1 : 0,
+      status: p.status ?? null, customerId: p.customerId ?? null, owingOnly: p.owingOnly ? 1 : 0, quickOnly: p.quickOnly ? 1 : 0,
       from: p.receivedFrom ?? null, to: p.receivedTo ?? null,
       q, qLike: esc(q), qCompactLike: esc(q.replace(/[\s-]+/g, '') || q), customerIdsJson: JSON.stringify(p.customerIds ?? []),
     };
     const total = (this.stmt(`SELECT COUNT(*) AS n FROM repairs r JOIN v_repair_financials f ON f.repair_id = r.id WHERE ${where}`).get(named) as { n: number }).n;
     const rows = this.stmt(`${FIN_SELECT} WHERE ${where} ORDER BY r.received_at DESC, r.id DESC LIMIT @limit OFFSET @offset`)
       .all({ ...named, limit: Math.min(p.limit ?? 50, 500), offset: p.offset ?? 0 });
-    return { rows: mapRows<RepairWithFinancials>(rows), total };
+    return { rows: mapRows<RepairWithFinancials>(rows, BOOLS), total };
   }
 
   /** Rule 1 targets. The service diffs these against treasury sums for ref ('repair', id) and posts the difference. */
   getLedgerTarget(id: number): RepairLedgerTarget | undefined {
     const r = this.stmt(`SELECT repair_id, paid_total, parts_cost, target_capital, target_profit FROM v_repair_financials WHERE repair_id = ?`).get(id);
     return r ? mapRow<RepairLedgerTarget>(r) : undefined;
+  }
+
+  /** «طياري» count / sales / collected for received_at in [from, to). */
+  quickSummary(from: string, to: string): { count: number; total: number; paid: number; remaining: number } {
+    return mapRow(this.stmt(`
+      SELECT COUNT(*) AS count, COALESCE(SUM(r.total), 0) AS total,
+             COALESCE(SUM(f.paid_total), 0) AS paid, COALESCE(SUM(f.remaining), 0) AS remaining
+      FROM repairs r JOIN v_repair_financials f ON f.repair_id = r.id
+      WHERE r.deleted_at IS NULL AND r.is_quick = 1 AND r.received_at >= ? AND r.received_at < ?`).get(from, to));
   }
 
   // ---- dashboard numbers (devices part) ------------------------------------------------------

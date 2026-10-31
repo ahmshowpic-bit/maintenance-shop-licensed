@@ -15,7 +15,7 @@ export class DevicesController {
   list = (_req: Request, res: Response): void => {
     const { query: q } = valid<typeof S.list>(res);
     const { rows, total } = this.svc.list({
-      status: q.status, customerId: q.customerId, q: q.q, owingOnly: q.owing, receivedFrom: q.from, receivedTo: q.to,
+      status: q.status, customerId: q.customerId, q: q.q, owingOnly: q.owing, quickOnly: q.quick, receivedFrom: q.from, receivedTo: q.to,
       limit: q.pageSize, offset: (q.page - 1) * q.pageSize,
     });
     ok(res, rows, { page: q.page, pageSize: q.pageSize, total });
@@ -32,6 +32,22 @@ export class DevicesController {
   create = (_req: Request, res: Response): void => {
     const r = this.svc.create(valid<typeof S.create>(res).body);
     ok(res, r.data, metaOf(r.warnings), 201);
+  };
+
+  createQuick = (_req: Request, res: Response): void => {
+    const r = this.svc.createQuick(valid<typeof S.createQuick>(res).body);
+    ok(res, r.data, metaOf(r.warnings), 201);
+  };
+
+  convertQuick = (_req: Request, res: Response): void => {
+    const { params, body } = valid<typeof S.convertQuick>(res);
+    const r = this.svc.convertQuick(params.id, body);
+    ok(res, r.data, metaOf(r.warnings));
+  };
+
+  quickSummary = (_req: Request, res: Response): void => {
+    const { query } = valid<typeof S.quickSummary>(res);
+    ok(res, this.svc.quickSummary(query.from, query.to));
   };
 
   updateInfo = (_req: Request, res: Response): void => {

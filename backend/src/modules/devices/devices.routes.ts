@@ -9,11 +9,14 @@ import { S } from './devices.schema';
  *
  *  GET    /                        list + filters (status, customerId, q, owing, from, to, page, pageSize)
  *  GET    /summary                 counts by status + totals
+ *  GET    /quick-summary           «طياري» count / sales / collected for received_at in [from, to)
+ *  POST   /quick                   «طياري»: record + deliver a walk-in job in one step
  *  GET    /by-code/:code           find by DV code ("DV-0012", "dv12" or "12")
  *  POST   /                        create repair (+ parts, + paidNow)
  *  GET    /:id                     full details (items, payments, status history, ledger totals)
  *  PATCH  /:id                     customer / device / problem / notes
  *  DELETE /:id?restoreStock=&reverseMoney=      both flags are REQUIRED
+ *  POST   /:id/convert-quick       «طياري» → regular repair (تحت الصيانة, same DV code)
  *  PATCH  /:id/pricing             laborCost / discount | finalPrice
  *  PATCH  /:id/status              in_repair | ready | delivered
  *  POST   /:id/parts               add parts to an existing repair
@@ -26,6 +29,8 @@ export function createDevicesRouter(c: DevicesController): Router {
   const r = Router();
   r.get('/', validate(S.list), h(c.list));
   r.get('/summary', h(c.summary));
+  r.get('/quick-summary', validate(S.quickSummary), h(c.quickSummary));
+  r.post('/quick', validate(S.createQuick), h(c.createQuick));
   r.get('/by-code/:code', validate(S.byCode), h(c.byCode));
   r.post('/', validate(S.create), h(c.create));
 
@@ -33,6 +38,7 @@ export function createDevicesRouter(c: DevicesController): Router {
   r.patch('/:id', validate(S.updateInfo), h(c.updateInfo));
   r.delete('/:id', validate(S.remove), h(c.remove));
 
+  r.post('/:id/convert-quick', validate(S.convertQuick), h(c.convertQuick));
   r.patch('/:id/pricing', validate(S.updatePricing), h(c.updatePricing));
   r.patch('/:id/status', validate(S.changeStatus), h(c.changeStatus));
 

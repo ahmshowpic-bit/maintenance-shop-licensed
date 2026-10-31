@@ -1,5 +1,5 @@
 import type { RepairListRow } from '@shared/types/repairs';
-import { MessageCircle, RotateCcw } from 'lucide-react';
+import { Bell, MessageCircle, RotateCcw, Zap } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { cn } from '@/lib/cn';
@@ -7,7 +7,7 @@ import { formatDate } from '@/lib/dates';
 import { formatEgp } from '@/lib/money';
 import { toast } from 'sonner';
 import { STATUS_THEME } from '../lib/statusTheme';
-import { readyMessage, sendWhatsApp, waNumber } from '@/lib/whatsapp';
+import { debtMessage, readyMessage, sendWhatsApp, waNumber } from '@/lib/whatsapp';
 
 const DAY_MS = 86_400_000;
 export const ageInDays = (iso: string, now = Date.now()): number => Math.max(0, Math.floor((now - new Date(iso).getTime()) / DAY_MS));
@@ -34,6 +34,16 @@ export function RepairCard({ r, shopName, shopPhone, onOpen, onReady, onFailed }
       .then((route) => toast.success(route === 'app' ? 'فُتحت المحادثة في تطبيق واتساب — راجع الرسالة واضغط إرسال' : 'فُتحت المحادثة في واتساب ويب — راجع الرسالة واضغط إرسال'))
       .catch((e: Error) => toast.error(`تعذّر فتح واتساب: ${e.message}`));
   };
+  /** a «طياري» delivered with a balance: remind the customer on WhatsApp */
+  const canRemind = r.isQuick && r.remaining > 0 && !!r.customer && waNumber(r.customer.phone) !== null;
+  const remind = () => {
+    if (!r.customer) return;
+    sendWhatsApp(r.customer.phone, debtMessage({ name: r.customer.name, device: r.deviceModel, remaining: r.remaining, shopName, shopPhone }))
+      .then(() => toast.success('فُتحت المحادثة في واتساب — راجع الرسالة واضغط إرسال'))
+      .catch((e: Error) => toast.error(`تعذّر فتح واتساب: ${e.message}`));
+  };
+  /** a quick job without a device name is known by what was done to it */
+  const title = r.deviceModel || (r.isQuick && r.problem ? r.problem : r.deviceType);
   const who = r.customer ? `${r.customer.name}${r.customer.phone ? ` · ${r.customer.phone}` : ''}` : '';
 
   return (
@@ -41,15 +51,16 @@ export function RepairCard({ r, shopName, shopPhone, onOpen, onReady, onFailed }
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <span className={cn('flex size-7 shrink-0 items-center justify-center rounded-full', theme.chip)} aria-hidden="true"><theme.Icon size={15} /></span>
-          <button type="button" onClick={(e) => { e.stopPropagation(); onOpen(r.id); }} className="min-w-0 truncate text-start text-base font-bold text-foreground hover:text-primary hover:underline" title={`${r.deviceModel || r.deviceType} · ${r.deviceCode}`} aria-label={`فتح العملية ${r.deviceCode}`}>{r.deviceModel || r.deviceType}</button>
+          <button type="button" onClick={(e) => { e.stopPropagation(); onOpen(r.id); }} className="min-w-0 truncate text-start text-base font-bold text-foreground hover:text-primary hover:underline" title={`${title} · ${r.deviceCode}`} aria-label={`فتح العملية ${r.deviceCode}`}>{title}</button>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           {waiting && <span className={cn('rounded-full px-2 py-0.5 text-xs font-semibold', ageTone(days))} title={`الاستلام: ${formatDate(r.receivedAt)}`}>{ageLabel(days)}</span>}
+          {r.isQuick && <span className="inline-flex items-center gap-0.5 rounded-full bg-warning-soft px-1.5 py-0.5 text-[11px] font-bold text-warning" title="عملية طياري"><Zap size={11} aria-hidden="true" />طياري</span>}
           <span className="ltr text-[11px] text-muted">{r.deviceCode}</span>
         </div>
       </div>
 
-      <div className="truncate text-xs text-muted" title={r.problem ?? undefined}>{r.problem ? `العطل: ${r.problem}` : 'العطل لم يُحدَّد بعد'}</div>
+      <div className="truncate text-xs text-muted" title={r.problem ?? undefined}>{r.problem ? `${r.isQuick ? 'الشغل' : 'العطل'}: ${r.problem}` : r.isQuick ? 'شغل سريع' : 'العطل لم يُحدَّد بعد'}</div>
 
       <div className="text-sm">
         <div className="font-semibold">{r.customer?.name ?? '—'}</div>
@@ -58,6 +69,10 @@ export function RepairCard({ r, shopName, shopPhone, onOpen, onReady, onFailed }
 
       {r.status === 'delivered' && <div className="text-xs text-muted">سُلّم {formatDate(r.deliveredAt ?? r.receivedAt)} · {formatEgp(r.total)}</div>}
       {r.remaining > 0 && <div className="rounded-md bg-warning-soft px-2 py-1 text-xs font-bold text-warning">المتبقي {formatEgp(r.remaining)}</div>}
+
+      {canRemind && (
+        <Button size="sm" variant="outline" className="w-full border-success/40 text-success hover:bg-success/10" title={`تذكير على واتساب: ${who}`} onClick={(e) => { e.stopPropagation(); remind(); }}><Bell size={14} />ذكّر العميل بالمتبقي</Button>
+      )}
 
       {r.status === 'in_repair' && (
         <div className="flex gap-2">

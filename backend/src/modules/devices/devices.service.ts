@@ -4,9 +4,9 @@ import { nowIso } from '../../core/utils/dates';
 import { formatEgp, type Piastres } from '../../core/utils/money';
 import type { RepairStatus } from '../../../../shared/types/enums';
 import type { CustomerPort, InventoryPort, PartLine, TreasuryPort } from './devices.ports';
-import type { CreateRepairBody, PartLineBody, UpdateInfoBody, UpdatePricingBody } from './devices.schema';
+import type { ConvertQuickBody, CreateRepairBody, PartLineBody, QuickRepairBody, UpdateInfoBody, UpdatePricingBody } from './devices.schema';
 import type {
-  RemoveRepairResult, RepairDetails, RepairItem, RepairItemLine, RepairListParams, RepairListRow, RepairSummary, Result, Warning,
+  QuickSummary, RemoveRepairResult, RepairDetails, RepairItem, RepairItemLine, RepairListParams, RepairListRow, RepairSummary, Result, Warning,
 } from './types';
 import type {
   RepairItemRepository, RepairPaymentRepository, RepairRepository, RepairStatusHistoryRepository,
@@ -18,6 +18,9 @@ export interface DevicesDeps {
   payments: RepairPaymentRepository; history: RepairStatusHistoryRepository;
   inventory: InventoryPort; treasury: TreasuryPort; customers: CustomerPort;
 }
+
+/** The customer of a «طياري» whose name was not given. */
+export const QUICK_CUSTOMER_NAME = 'عميل طياري';
 
 interface PreparedPart { itemId: number; itemName: string; quantity: number; priceAtTime: Piastres; costAtTime: Piastres }
 
@@ -84,6 +87,72 @@ export class DevicesService {
       return { data: this.loadDetails(id), warnings };
     });
   }
+
+  // =========================================================== «طياري» (walk-in jobs)
+  /**
+   * A job done on the spot: recorded and DELIVERED in one step, with the same money rules as any repair (rule 1:
+   * collected money returns the part's cost first, the rest is profit; what is not paid stays as the customer's balance).
+   * `price` is the value of the whole job before the discount. With a part: if price < part price the shortfall is booked
+   * as a discount (so the profit is the real one); if price > part price the excess is labor. Without a part it is all labor.
+   * A balance needs a real customer (name + phone), otherwise there is nobody to collect from.
+   */
+  createQuick(input: QuickRepairBody): Result<RepairDetails> {
+    return this.d.tx.run(() => {
+      const warnings: Warning[] = [];
+      if (input.discount > input.price) throw new AppError('VALIDATION_ERROR', 'الخصم أكبر من السعر', 422, { max: input.price });
+      const total = input.price - input.discount;
+      if (input.paidNow > total) throw new AppError('OVERPAYMENT', 'المدفوع الآن أكبر من السعر بعد الخصم', 409, { total, paidNow: input.paidNow });
+      const remaining = total - input.paidNow;
+
+      const ref = input.customer && 'id' in input.customer
+        ? { id: input.customer.id }
+        : { name: (input.customer?.name ?? '').trim() || QUICK_CUSTOMER_NAME, phone: input.customer?.phone ?? null };
+      const customer = this.d.customers.resolve(ref);
+      if (remaining > 0 && (customer.name === QUICK_CUSTOMER_NAME || !customer.phone)) {
+        throw new AppError('VALIDATION_ERROR', 'فيه متبقي على العميل: لازم اسمه ورقم تليفونه عشان تقدر تحصّل منه', 422, { remaining });
+      }
+
+      const parts = input.itemId ? this.prepareParts([{ itemId: input.itemId, quantity: input.quantity }]) : [];
+      const partsPrice = parts.reduce((sum, p) => sum + p.priceAtTime * p.quantity, 0);
+      const laborCost = Math.max(0, input.price - partsPrice);
+      const discount = Math.max(0, partsPrice - input.price) + input.discount;
+
+      const { id } = this.d.repairs.create({
+        customerId: customer.id, deviceType: input.deviceType, deviceModel: input.deviceModel ?? null, problem: input.work ?? null,
+        partsTotal: partsPrice, laborCost, discount, notes: input.notes ?? null, receivedAt: input.receivedAt, isQuick: true,
+      });
+      this.persistParts(id, parts);
+      if (input.paidNow > 0) this.d.payments.add(id, input.paidNow, 'دفعة عند البيع (طياري)', input.receivedAt ?? nowIso());
+      this.syncLedger(id, warnings);
+
+      this.d.repairs.changeStatus(id, 'delivered');
+      this.d.history.append(id, null, 'delivered', 'عملية طياري');
+      if (remaining > 0) {
+        warnings.push({ code: 'DELIVERED_WITH_BALANCE', message: `تم التسليم ويتبقى على العميل ${formatEgp(remaining)}`, amount: remaining });
+      }
+      return { data: this.loadDetails(id), warnings };
+    });
+  }
+
+  /**
+   * The customer came back / the device needs more work: the «طياري» becomes a regular repair in «تحت الصيانة» with the SAME
+   * DV code. Only the flag and the status change: the part stays consumed once, what was paid stays as a payment (an advance),
+   * so the ledgers are not touched and nothing is charged twice. delivered_at keeps its first value (the DB freezes it).
+   */
+  convertQuick(id: number, patch: ConvertQuickBody): Result<RepairDetails> {
+    return this.d.tx.run(() => {
+      const r = this.mustGet(id);
+      if (!r.isQuick) throw new AppError('CONFLICT', 'هذه ليست عملية طياري', 409);
+      const customerId = patch.customer ? this.d.customers.resolve(patch.customer).id : undefined;
+      this.d.repairs.updateInfo(id, { customerId, deviceModel: patch.deviceModel, problem: patch.problem });
+      this.d.repairs.setQuick(id, false);
+      const change = this.d.repairs.changeStatus(id, 'in_repair');
+      if (change) this.d.history.append(id, change.from, change.to, patch.note ?? 'اتحولت من طياري');
+      return { data: this.loadDetails(id), warnings: [] };
+    });
+  }
+
+  quickSummary(from: string, to: string): QuickSummary { return this.d.repairs.quickSummary(from, to); }
 
   // =========================================================== edit
   updateInfo(id: number, patch: UpdateInfoBody): Result<RepairDetails> {

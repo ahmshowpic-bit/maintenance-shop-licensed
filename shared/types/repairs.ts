@@ -13,6 +13,8 @@ export interface Repair {
   partsTotal: Piastres; laborCost: Piastres; discount: Piastres; total: Piastres;
   status: RepairStatus; receivedAt: IsoDateTime; deliveredAt: IsoDateTime | null; notes: string | null;
   createdAt: IsoDateTime; updatedAt: IsoDateTime; deletedAt: IsoDateTime | null;
+  /** «طياري»: a walk-in job delivered on the spot. Cleared when it is converted to a regular repair. */
+  isQuick: boolean;
 }
 export interface RepairWithFinancials extends Repair {
   paidTotal: Piastres; remaining: Piastres; partsCost: Piastres; operationProfit: Piastres;
@@ -68,7 +70,21 @@ export interface ChangeStatusInput { status: RepairStatus; note?: string | null 
 export interface AddPaymentInput { amount: Piastres; note?: string | null; paidAt?: IsoDateTime }
 export interface UpdatePaymentInput { amount?: Piastres; note?: string | null; paidAt?: IsoDateTime }
 
+/** «طياري»: one quick sale / job. `price` is what the work is worth BEFORE the discount; the server splits it into part / labor / discount. */
+export interface QuickRepairInput {
+  /** Both optional. A balance (price − discount − paidNow > 0) requires a real name and phone (or an existing customer id). */
+  customer?: { id: number } | { name?: string | null; phone?: string | null };
+  /** The part sold (stock is consumed). Omit for hand-work only. */
+  itemId?: number; quantity?: number;
+  deviceType?: string; deviceModel?: string | null; work?: string | null;
+  price: Piastres; discount?: Piastres; paidNow?: Piastres;
+  notes?: string | null; receivedAt?: IsoDateTime;
+}
+/** Turn a «طياري» into a regular repair (back to «تحت الصيانة», same DV code; nothing is deducted or charged again). */
+export interface ConvertQuickInput { customer?: CustomerRefInput; deviceModel?: string | null; problem?: string | null; note?: string | null }
+export interface QuickSummary { count: number; total: Piastres; paid: Piastres; remaining: Piastres }
+
 export interface RepairListQuery {
-  status?: RepairStatus; customerId?: number; q?: string; owing?: boolean; from?: IsoDateTime; to?: IsoDateTime;
+  status?: RepairStatus; customerId?: number; q?: string; owing?: boolean; quick?: boolean; from?: IsoDateTime; to?: IsoDateTime;
   page?: number; pageSize?: number;
 }

@@ -1,6 +1,6 @@
 import type { RepairStatus } from '@shared/types/enums';
 import type { RepairDetails } from '@shared/types/repairs';
-import { Pencil, Trash2, Truck } from 'lucide-react';
+import { Pencil, Trash2, Truck, Wrench, Zap } from 'lucide-react';
 import { useIsManager } from '@/modules/auth/role';
 import { useEffect, useState } from 'react';
 import { StatusBadge } from '@/components/StatusBadge';
@@ -13,10 +13,12 @@ import { REPAIR_STATUS_LABEL } from '@/lib/labels';
 import { formatEgp } from '@/lib/money';
 import { toast } from 'sonner';
 import { useRepair, useRepairActions } from '../hooks/useRepairs';
+import { ConvertQuickDialog } from './ConvertQuickDialog';
 import { DeleteRepairDialog } from './DeleteRepairDialog';
 import { PartsPanel } from './PartsPanel';
 import { PaymentForm, PaymentsList } from './PaymentsPanel';
 import { PricingPanel } from './PricingPanel';
+import { QuickCustomerPanel } from './QuickCustomerPanel';
 import { ReadyDialog } from './ReadyDialog';
 import { StatusControl } from './StatusControl';
 
@@ -120,7 +122,7 @@ function useDelivery(repairId: number, status: RepairStatus | undefined, remaini
   return { confirming, setConfirming, busy, deliver, deliverUncollected };
 }
 
-function DeliveryFooter({ details, delivery, onClose, onDelete, onReady }: { details: RepairDetails; delivery: ReturnType<typeof useDelivery>; onClose: () => void; onDelete: () => void; onReady: () => void }) {
+function DeliveryFooter({ details, delivery, onClose, onDelete, onReady, onConvert }: { details: RepairDetails; delivery: ReturnType<typeof useDelivery>; onClose: () => void; onDelete: () => void; onReady: () => void; onConvert: () => void }) {
   const { repair } = details;
   const { changeStatus } = useRepairActions(repair.id);
   const { confirming, setConfirming, busy, deliver, deliverUncollected } = delivery;
@@ -149,6 +151,7 @@ function DeliveryFooter({ details, delivery, onClose, onDelete, onReady }: { det
         : <Button variant="success" disabled={busy} onClick={() => void deliver(false)}><Truck size={16} />{busy ? 'جارٍ التسليم…' : 'تسليم الجهاز'}</Button>)}
       {repair.status === 'in_repair' && <Button variant="soft" disabled={changeStatus.isPending} onClick={onReady}>الجهاز جاهز؟</Button>}
       {delivered && <span className="text-sm font-semibold text-success">✓ تم التسليم{repair.deliveredAt ? ` · ${formatDateTime(repair.deliveredAt)}` : ''}</span>}
+      {repair.isQuick && <Button variant="soft" title="الجهاز رجع أو محتاج شغل أكتر: يتحول لصيانة عادية بنفس الرقم" onClick={onConvert}><Wrench size={15} />ترحيل لصيانة عادية</Button>}
       <Button variant="ghost" className="ms-auto text-danger" onClick={onDelete}><Trash2 size={15} />حذف العملية</Button>
       <Button variant="outline" onClick={onClose}>إغلاق</Button>
     </>
@@ -163,6 +166,7 @@ export function RepairDetailsDialog({ repairId, onClose }: { repairId: number | 
   const q = useRepair(repairId === goneId ? null : repairId);
   const [deleting, setDeleting] = useState(false);
   const [readying, setReadying] = useState(false);
+  const [converting, setConverting] = useState(false);
   const d = q.data;
   const actions = useRepairActions(repairId ?? 0);
   const delivery = useDelivery(repairId ?? 0, d?.repair.status, d?.repair.remaining ?? 0, d?.repair.deviceCode ?? '', onClose);
@@ -170,9 +174,9 @@ export function RepairDetailsDialog({ repairId, onClose }: { repairId: number | 
   return (
     <DialogShell
       open={repairId !== null} onOpenChange={(o) => !o && onClose()} size="xl"
-      title={d ? <span className="flex items-center gap-3"><span className="ltr">{d.repair.deviceCode}</span><StatusBadge status={d.repair.status} /></span> : 'تفاصيل العملية'}
+      title={d ? <span className="flex items-center gap-3"><span className="ltr">{d.repair.deviceCode}</span><StatusBadge status={d.repair.status} />{d.repair.isQuick && <span className="inline-flex items-center gap-1 rounded-full bg-warning-soft px-2.5 py-0.5 text-xs font-bold text-warning"><Zap size={12} aria-hidden="true" />طياري</span>}</span> : 'تفاصيل العملية'}
       description={d ? `${d.customer?.name ?? 'عميل غير معروف'}${d.customer?.phone ? ` · ${d.customer.phone}` : ''}` : undefined}
-      footer={d && <DeliveryFooter details={d} delivery={delivery} onClose={onClose} onDelete={() => setDeleting(true)} onReady={() => setReadying(true)} />}
+      footer={d && <DeliveryFooter details={d} delivery={delivery} onClose={onClose} onDelete={() => setDeleting(true)} onReady={() => setReadying(true)} onConvert={() => setConverting(true)} />}
     >
       {q.isPending && <p className="py-10 text-center text-muted">جارٍ التحميل…</p>}
       {q.isError && <p role="alert" className="py-10 text-center text-danger">تعذّر تحميل العملية: {q.error.message}</p>}
@@ -188,6 +192,7 @@ export function RepairDetailsDialog({ repairId, onClose }: { repairId: number | 
           <div className="grid items-start gap-6 lg:grid-cols-2">
             <div className="space-y-4">
               <AccountCard details={d} />
+              {d.repair.isQuick && <QuickCustomerPanel details={d} />}
               <PaymentForm details={d} compact />
             </div>
             <div className="space-y-4">
@@ -210,6 +215,7 @@ export function RepairDetailsDialog({ repairId, onClose }: { repairId: number | 
               </div>
             </div>
           </div>
+          {d.repair.isQuick && <ConvertQuickDialog key={`convert-${d.repair.id}-${converting}`} details={d} open={converting} onOpenChange={setConverting} onConverted={() => setConverting(false)} />}
           <ReadyDialog key={`ready-${d.repair.id}-${readying}`} details={d} open={readying} onOpenChange={setReadying} />
           <DeleteRepairDialog key={`${d.repair.id}-${d.items.length}-${d.ledger.capital}-${d.ledger.profit}`} details={d} open={deleting} onOpenChange={setDeleting} onDeleted={() => { setGoneId(d.repair.id); onClose(); }} />
         </div>
