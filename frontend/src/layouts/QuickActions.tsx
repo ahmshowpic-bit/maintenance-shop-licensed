@@ -7,6 +7,7 @@ import { CustomerFormDialog } from '@/modules/customers/components/CustomerFormD
 import { ItemFormDialog } from '@/modules/inventory/components/ItemFormDialog';
 import { QuickRepairDialog } from '@/modules/devices/components/QuickRepairDialog';
 import { FindDeviceDialog } from '@/modules/devices/components/FindDeviceDialog';
+import { DeviceReceivedDialog } from '@/modules/devices/components/DeviceReceivedDialog';
 
 interface QuickActions { openQuick: () => void; openNew: () => void; openNewItem: () => void; openNewCustomer: () => void; openFind: () => void }
 const Ctx = createContext<QuickActions>({ openQuick: () => undefined, openNew: () => undefined, openNewItem: () => undefined, openNewCustomer: () => undefined, openFind: () => undefined });
@@ -25,6 +26,8 @@ export function QuickActionsProvider({ children }: { children: ReactNode }) {
   const [itemOpen, setItemOpen] = useState(false);
   const [customerOpen, setCustomerOpen] = useState(false);
   const [findOpen, setFindOpen] = useState(false);
+  /** A device was just received: show its number first, then go on to its details. */
+  const [received, setReceived] = useState<{ id: number; code: string } | null>(null);
   const openQuick = () => setQuickOpen(true);
   const openNew = () => setNewOpen(true);
   const openNewItem = () => setItemOpen(true);
@@ -42,7 +45,8 @@ export function QuickActionsProvider({ children }: { children: ReactNode }) {
       <CustomerFormDialog open={customerOpen} onOpenChange={setCustomerOpen} customer={null} />
       <ItemFormDialog open={itemOpen} onOpenChange={setItemOpen} item={null} />
       <FindDeviceDialog open={findOpen} onOpenChange={setFindOpen} onOpenDetails={(id) => { setFindOpen(false); navigate(`/repairs?open=${id}`); }} />
-      <NewRepairDialog open={newOpen} onOpenChange={setNewOpen} onCreated={(id) => navigate(`/repairs?open=${id}`)} />
+      <NewRepairDialog open={newOpen} onOpenChange={setNewOpen} onCreated={(id, code) => setReceived({ id, code })} />
+      <DeviceReceivedDialog deviceCode={received?.code ?? null} onClose={() => { if (received) navigate(`/repairs?open=${received.id}`); setReceived(null); }} />
     </Ctx.Provider>
   );
 }

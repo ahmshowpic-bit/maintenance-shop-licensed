@@ -18,7 +18,7 @@ const phoneDigits = (s: string): string => s.replace(/[٠-٩]/g, (d) => String('
 const MIN_LOOKUP_DIGITS = 8;
 
 export function NewRepairDialog({ open, onOpenChange, onCreated }: {
-  open: boolean; onOpenChange: (o: boolean) => void; onCreated: (repairId: number) => void;
+  open: boolean; onOpenChange: (o: boolean) => void; onCreated: (repairId: number, deviceCode: string) => void;
 }) {
   const [form, setForm] = useState<IntakeForm>(emptyIntake);
   const [showErrors, setShowErrors] = useState(false);
@@ -30,7 +30,7 @@ export function NewRepairDialog({ open, onOpenChange, onCreated }: {
     toast.success(`تم تسجيل استلام الجهاز ${d.repair.deviceCode}`);
     setForm(emptyIntake()); setAutoName(null); setShowErrors(false); setShowNotes(false);
     onOpenChange(false);
-    onCreated(d.repair.id);
+    onCreated(d.repair.id, d.repair.deviceCode);
   });
 
   const digits = phoneDigits(form.phone);
