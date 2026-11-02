@@ -43,3 +43,34 @@ export interface ReportSummary {
   debtors: DebtorRow[];
   supplierDebts: SupplierDebtRow[];
 }
+
+// ---------------------------------------------------------------- forecast & month comparison
+/** One Cairo calendar month. Profit = what entered the profit ledger from repairs that month; sales = invoices of devices RECEIVED that month. */
+export interface MonthStat {
+  key: string; received: number; delivered: number; collected: Piastres; sales: Piastres; profit: Piastres;
+  /** (sales − parts cost) / sales as a whole percent; null when there were no sales. */
+  marginPct: number | null;
+  isCurrent: boolean;
+}
+export interface ForecastPoint { key: string; expected: Piastres; low: Piastres; high: Piastres }
+export type AdviceLevel = 'good' | 'warn' | 'info';
+export interface Advice { id: string; level: AdviceLevel; text: string }
+export type ForecastConfidence = 'low' | 'medium' | 'high';
+
+export interface ForecastData {
+  generatedAt: IsoDateTime;
+  /** Oldest → newest; the last one is the month in progress. Months before the shop's first device are left out. */
+  months: MonthStat[];
+  current: {
+    key: string; day: number; daysInMonth: number;
+    profitSoFar: Piastres; projected: Piastres; projectedLow: Piastres; projectedHigh: Piastres;
+    /** The same point (day of month) of the previous month, so a half month is never compared with a whole one. */
+    vsPrevious: { profitNow: Piastres; profitPrevSamePoint: Piastres; receivedNow: number; receivedPrevSamePoint: number } | null;
+    /** Average profit of the finished months, next to this month's projection. */
+    vsAverage: { average: Piastres; projected: Piastres } | null;
+  };
+  next: ForecastPoint[];
+  completeMonths: number;
+  confidence: ForecastConfidence;
+  advice: Advice[];
+}

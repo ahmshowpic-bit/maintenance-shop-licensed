@@ -69,3 +69,10 @@ export function resolveMonth(key: string | undefined, now: Date = new Date()): {
   const next = m === 12 ? `${y + 1}-01-01` : `${y}-${pad(m + 1)}-01`;
   return { key: k, isCurrent: k === current, from: cairoDayStart(`${k}-01`), to: cairoDayStart(next) };
 }
+
+/** "2026-10", -1 → "2026-09" (calendar arithmetic on month keys). */
+export function shiftMonthKey(key: string, delta: number): string {
+  const [y, m] = key.split('-').map(Number) as [number, number];
+  const t = y * 12 + (m - 1) + delta;
+  return `${Math.floor(t / 12)}-${pad((t % 12) + 1)}`;
+}

@@ -96,4 +96,30 @@ export class ReportRepository extends BaseRepository {
     const marks = kinds.map(() => '?').join(',');
     return (this.stmt(`SELECT COALESCE(SUM(amount),0) AS n FROM ${table} WHERE kind IN (${marks}) AND created_at >= ? AND created_at < ?`).get(...kinds, from, to) as { n: number }).n;
   }
+
+  // ---- forecast inputs (read-only) ----
+  firstReceivedAt(): string | null {
+    return (this.stmt('SELECT MIN(received_at) AS t FROM repairs WHERE deleted_at IS NULL').get() as { t: string | null }).t;
+  }
+  deliveredTimes(from: string, to: string): string[] {
+    return (this.stmt('SELECT delivered_at AS t FROM repairs WHERE deleted_at IS NULL AND delivered_at >= ? AND delivered_at < ?').all(from, to) as Array<{ t: string }>).map((r) => r.t);
+  }
+  /** Invoice and parts cost of every device received in the range (one row each, dated by its received_at). */
+  salesRows(from: string, to: string): Array<{ at: string; total: number; partsCost: number }> {
+    return this.stmt(`SELECT r.received_at AS at, f.total AS total, f.parts_cost AS partsCost FROM v_repair_financials f JOIN repairs r ON r.id = f.repair_id
+                      WHERE r.deleted_at IS NULL AND r.received_at >= ? AND r.received_at < ?`).all(from, to) as Array<{ at: string; total: number; partsCost: number }>;
+  }
+  /** Devices waiting for the customer, and since when the oldest has been ready (its last move to «جاهز», else its receipt). */
+  readyDevices(): { count: number; oldestSince: string | null } {
+    const r = this.stmt(`SELECT COUNT(*) AS n, MIN(since) AS oldest FROM (
+                           SELECT COALESCE((SELECT MAX(h.changed_at) FROM repair_status_history h WHERE h.repair_id = r.id AND h.to_status = 'ready'), r.received_at) AS since
+                           FROM repairs r WHERE r.status = 'ready' AND r.deleted_at IS NULL)`).get() as { n: number; oldest: string | null };
+    return { count: r.n, oldestSince: r.oldest };
+  }
+  /** Parts used in repairs received in the range whose stock is now at or under its minimum, most used first. */
+  soldShortItems(from: string, to: string, limit: number): string[] {
+    return (this.stmt(`SELECT MAX(it.name) AS name FROM repair_items ri JOIN repairs r ON r.id = ri.repair_id JOIN items it ON it.id = ri.item_id
+                       WHERE r.deleted_at IS NULL AND it.deleted_at IS NULL AND r.received_at >= ? AND r.received_at < ? AND it.quantity <= it.min_quantity
+                       GROUP BY ri.item_id ORDER BY SUM(ri.quantity) DESC LIMIT ?`).all(from, to, limit) as Array<{ name: string }>).map((r) => r.name);
+  }
 }

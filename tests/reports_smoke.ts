@@ -156,5 +156,18 @@ fail(await api('GET', '/dashboard?month=2026-13'), 422, 'VALIDATION_ERROR');
 fail(await api('GET', '/dashboard?month=abc'), 422, 'VALIDATION_ERROR');
 t('dashboard month filter: current = default, past month is empty and read-only, future/bad refused');
 
+// forecast endpoint: shape over a real database, validation of `months`
+const fc = ok(await api('GET', '/reports/forecast'));
+assert.equal(fc.current.key, nowKey); assert.equal(fc.months.at(-1).key, nowKey); assert.equal(fc.months.at(-1).isCurrent, true);
+assert.equal(fc.months.at(-1).received, 2); assert.equal(fc.next.length, 3); assert.equal(fc.confidence, 'low');
+assert.ok(fc.current.projected >= fc.current.profitSoFar && fc.current.profitSoFar === fc.months.at(-1).profit);
+assert.ok(fc.advice.length >= 1 && fc.advice.every((a: any) => typeof a.text === 'string' && a.text.length > 0));
+const fc3 = ok(await api('GET', '/reports/forecast?months=3'));
+assert.ok(fc3.months.length >= 1 && fc3.months.length <= 3); assert.equal(fc3.months.at(-1).key, nowKey);   // never more months than asked
+fail(await api('GET', '/reports/forecast?months=2'), 422, 'VALIDATION_ERROR');
+fail(await api('GET', '/reports/forecast?months=99'), 422, 'VALIDATION_ERROR');
+fail(await api('GET', '/reports/forecast?months=abc'), 422, 'VALIDATION_ERROR');
+t('forecast endpoint: months, projection, advice; bad month counts refused');
+
 server.close();
 console.log(`\nreports_smoke: ALL ${passed} GROUPS PASSED`);

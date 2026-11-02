@@ -13,6 +13,7 @@ import { formatEgp } from '@/lib/money';
 import { ChoiceChips } from '@/modules/inventory/components/ChoiceChips';
 import { useSettings } from '@/modules/settings/hooks/useSettings';
 import { DailyChart } from '../components/DailyChart';
+import { ForecastView } from '../components/ForecastView';
 import { SendReportDialog } from '../components/SendReportDialog';
 import { useReport } from '../hooks/useReport';
 import { buildReportCsv, downloadCsv } from '../lib/reportCsv';
@@ -33,6 +34,11 @@ function Panel({ title, children, className }: { title: string; children: ReactN
   return <Card className={cn('overflow-hidden break-inside-avoid', className)}><h2 className="border-b border-border px-4 py-3 font-bold">{title}</h2>{children}</Card>;
 }
 const Empty = ({ text }: { text: string }) => <p className="p-6 text-center text-sm text-muted">{text}</p>;
+
+type View = 'report' | 'forecast';
+function ViewSwitch({ view, onChange }: { view: View; onChange: (v: View) => void }) {
+  return <ChoiceChips label="العرض" value={view} onChange={(v) => v && onChange(v)} options={[{ value: 'report', label: 'تقرير الفترة' }, { value: 'forecast', label: 'التوقعات ومقارنة الشهور' }]} />;
+}
 
 /** Period in the URL (?period=month|today|… &from=&to= for custom). Everything below is for THAT period, except stock / debts which are "now". */
 export function ReportsPage() {
@@ -60,6 +66,18 @@ export function ReportsPage() {
     finally { setExporting(false); }
   };
 
+  const view: View = params.get('view') === 'forecast' ? 'forecast' : 'report';
+  const setView = (v: View) => set({ view: v === 'forecast' ? 'forecast' : null });
+  if (view === 'forecast') {
+    return (
+      <div className="space-y-5">
+        <h1 className="text-2xl font-extrabold">التقارير</h1>
+        <ViewSwitch view={view} onChange={setView} />
+        <ForecastView />
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -71,6 +89,8 @@ export function ReportsPage() {
           <Button variant="outline" onClick={() => window.print()}><Printer size={16} />طباعة</Button>
         </div>
       </div>
+
+      <div className="print:hidden"><ViewSwitch view={view} onChange={setView} /></div>
 
       <Card className="space-y-3 p-4 print:hidden">
         <ChoiceChips label="الفترة" value={period} onChange={(v) => v && set({ period: v === 'month' ? null : v })} options={PERIOD_KINDS.map((k) => ({ value: k, label: PERIOD_LABEL[k] }))} />

@@ -1,6 +1,7 @@
 import { localDateKey } from '../../core/utils/dates';
-import type { DashboardData, PeriodKind, ReportSummary } from '../../../../shared/types/reports';
-import { cairoDayRange, cairoToday, dayKeys, resolveMonth, resolvePeriod } from './periods';
+import type { DashboardData, ForecastData, PeriodKind, ReportSummary } from '../../../../shared/types/reports';
+import { buildForecast } from './forecast';
+import { cairoDayRange, cairoDayStart, cairoMonthKey, cairoToday, dayKeys, resolveMonth, resolvePeriod, shiftMonthKey } from './periods';
 import type { ReportRepository } from './reports.repository';
 
 const REPAIR_PROFIT_KINDS = ['repair_collection', 'repair_adjustment', 'repair_reversal'];
@@ -79,5 +80,28 @@ export class ReportService {
       debtors: this.repo.debtors(10),
       supplierDebts: this.repo.supplierDebts(10),
     };
+  }
+
+  /** Month-by-month figures for the last `months` Cairo months, a profit forecast and plain-language advice (see forecast.ts for the method). */
+  forecast(months = 12, now: Date = new Date()): ForecastData {
+    const currentKey = cairoMonthKey(now);
+    const monthKeys = Array.from({ length: months }, (_, i) => shiftMonthKey(currentKey, i - (months - 1)));
+    const from = cairoDayStart(`${monthKeys[0]}-01`);
+    const to = resolveMonth(currentKey, now).to;
+    const ready = this.repo.readyDevices();
+    const top = this.repo.debtors(1)[0];
+    const since90 = new Date(now.getTime() - 90 * 86_400_000).toISOString();
+    return buildForecast({
+      now, monthKeys, firstActivityAt: this.repo.firstReceivedAt(),
+      rows: {
+        received: this.repo.receivedTimes(from, to), delivered: this.repo.deliveredTimes(from, to), payments: this.repo.paymentRows(from, to),
+        sales: this.repo.salesRows(from, to), profit: this.repo.repairProfitRows(from, to),
+      },
+      facts: {
+        outstanding: this.repo.outstandingRepairs(), topDebtor: top ? { name: top.name, outstanding: top.outstanding } : null,
+        readyDevices: { count: ready.count, oldestDays: ready.oldestSince ? Math.max(0, Math.floor((now.getTime() - Date.parse(ready.oldestSince)) / 86_400_000)) : null },
+        shortItems: this.repo.soldShortItems(since90, now.toISOString(), 6),
+      },
+    });
   }
 }

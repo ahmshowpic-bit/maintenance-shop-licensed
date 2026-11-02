@@ -11,6 +11,7 @@ import { ReportService } from './reports.service';
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'تاريخ غير صالح (YYYY-MM-DD)');
 const S = {
   dashboard: { query: z.strictObject({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'شهر غير صالح (YYYY-MM)').optional() }) },
+  forecast: { query: z.strictObject({ months: z.coerce.number().int().min(3, 'أقل عدد شهور 3').max(24, 'أقصى عدد شهور 24').default(12) }) },
   summary: {
     query: z.strictObject({
       period: z.enum(PERIOD_KINDS, { error: 'فترة غير صالحة' }).default('month'),
@@ -23,6 +24,8 @@ const S = {
 /**
  * Read-only. Money = integer piastres; days are Africa/Cairo calendar days.
  *  GET /api/dashboard?month=YYYY-MM           the home screen for that month (none = this month; future months are refused)
+
+ *  GET /api/reports/forecast?months=3..24     month-by-month figures, profit forecast and advice (read-only statistics)
  *  GET /api/reports/summary?period=&from=&to= period = today | yesterday | last7 | month | last_month | custom (from/to = first/last day, inclusive)
  */
 export function createReportsModule(deps: { db: Db }): { service: ReportService; dashboardRouter: Router; reportsRouter: Router } {
@@ -36,6 +39,10 @@ export function createReportsModule(deps: { db: Db }): { service: ReportService;
   reportsRouter.get('/summary', validate(S.summary), h((_req, res) => {
     const { query: q } = valid<typeof S.summary>(res);
     ok(res, service.summary(q.period, { ...(q.from ? { from: q.from } : {}), ...(q.to ? { to: q.to } : {}) }));
+  }));
+  reportsRouter.get('/forecast', validate(S.forecast), h((_req, res) => {
+    const { query: q } = valid<typeof S.forecast>(res);
+    ok(res, service.forecast(q.months));
   }));
   return { service, dashboardRouter, reportsRouter };
 }
