@@ -19,6 +19,10 @@ export class CustomersController {
     const { params, body } = valid<typeof C.update>(res);
     ok(res, this.svc.update(params.id, body));
   };
+  pin = (_req: Request, res: Response): void => {
+    const { params, body } = valid<typeof C.pin>(res);
+    ok(res, this.svc.setPinned(params.id, body.pinned));
+  };
   remove = (_req: Request, res: Response): void => {
     this.svc.remove(valid<typeof C.remove>(res).params.id);
     ok(res, { deleted: true });

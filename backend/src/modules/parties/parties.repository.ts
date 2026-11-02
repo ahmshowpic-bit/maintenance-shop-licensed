@@ -76,9 +76,21 @@ export class CustomerRepository extends PartyRepository<Customer> {
   listWithStats(p: { q?: string; owingOnly?: boolean; limit: number; offset: number }): { rows: CustomerWithStats[]; total: number } {
     const binds = { ...searchBinds(p.q ?? ''), owing: p.owingOnly ? 1 : 0 };
     const total = (this.stmt(`${FIN_CTE} SELECT COUNT(*) AS n ${CUSTOMER_FROM}`).get(binds) as { n: number }).n;
-    const rows = mapRows<CustomerWithStats>(this.stmt(`${FIN_CTE} ${CUSTOMER_SELECT} ${CUSTOMER_FROM} ORDER BY c.name LIMIT @limit OFFSET @offset`)
+    const rows = mapRows<CustomerWithStats>(this.stmt(`${FIN_CTE} ${CUSTOMER_SELECT} ${CUSTOMER_FROM} ORDER BY (c.pinned_at IS NULL), c.pinned_at DESC, c.name LIMIT @limit OFFSET @offset`)
       .all({ ...binds, limit: Math.min(p.limit, 500), offset: p.offset }));
     return { rows, total };
+  }
+  /** How many live customers are pinned right now. */
+  pinnedCount(): number {
+    return (this.stmt('SELECT COUNT(*) AS n FROM customers WHERE deleted_at IS NULL AND pinned_at IS NOT NULL').get() as { n: number }).n;
+  }
+  /** Pin / unpin. Pinning an already pinned customer keeps his original position. */
+  setPinned(id: number, pinned: boolean): boolean {
+    this.requireTx('customers.setPinned');
+    const now = nowIso();
+    return this.stmt(pinned
+      ? 'UPDATE customers SET pinned_at = COALESCE(pinned_at, ?), updated_at = ? WHERE id = ? AND deleted_at IS NULL'
+      : 'UPDATE customers SET pinned_at = NULL, updated_at = ? WHERE id = ? AND deleted_at IS NULL').run(...(pinned ? [now, now, id] : [now, id])).changes > 0;
   }
   getWithStats(id: number): CustomerWithStats | undefined {
     const r = this.stmt(`${FIN_CTE} ${CUSTOMER_SELECT} FROM customers c LEFT JOIN fin f ON f.customer_id = c.id WHERE c.id = ? AND c.deleted_at IS NULL`).get(id);

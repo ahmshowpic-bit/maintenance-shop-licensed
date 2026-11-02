@@ -1,4 +1,5 @@
 import { AppError } from '../../core/errors';
+import { PIN_LIMIT } from '../../../../shared/types/parties';
 import type { TransactionManager } from '../../core/database/transaction';
 import type { CustomerRepository } from './parties.repository';
 import type { CustomerWithStats, PartyInput } from './types';
@@ -48,6 +49,19 @@ export class CustomerService {
     const c = this.customers.getWithStats(id);
     if (!c) throw new AppError('NOT_FOUND', 'العميل غير موجود', 404);
     return c;
+  }
+
+  /** Pin (تثبيت) or unpin. At most PIN_LIMIT pinned at once: the owner unpins one first. */
+  setPinned(id: number, pinned: boolean): CustomerWithStats {
+    this.run(() => {
+      const c = this.customers.getWithStats(id);
+      if (!c) throw new AppError('NOT_FOUND', 'العميل غير موجود', 404);
+      if (pinned && c.pinnedAt === null && this.customers.pinnedCount() >= PIN_LIMIT) {
+        throw new AppError('CONFLICT', `أقصى عدد للعملاء المثبّتين ${PIN_LIMIT}: شيل تثبيت عميل الأول`, 409, { max: PIN_LIMIT });
+      }
+      this.customers.setPinned(id, pinned);
+    });
+    return this.get(id);
   }
 
   create(input: PartyInput): CustomerWithStats {

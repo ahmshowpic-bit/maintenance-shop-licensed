@@ -23,12 +23,16 @@ import { TreasuryService } from './modules/treasury/treasury.service';
  * once after the database is opened and migrated, then mount `routers` under /api (behind the session-token middleware).
  * Later sections (inventory, parties, treasury, backup) add their module here the same way devices did.
  */
-export function buildContainer(args: { db: Db; capabilities: Pick<DbCapabilities, 'fts5Trigram'>; backup?: BackupOptions }) {
+export function buildContainer(args: {
+  db: Db; capabilities: Pick<DbCapabilities, 'fts5Trigram'>; backup?: BackupOptions;
+  /** The real program turns this on: stock and supplier money may only leave a drawer that covers it (see TreasuryService.ensureDrawerCovers). */
+  strictDrawer?: boolean;
+}) {
   const { db, capabilities } = args;
   const tx = new TransactionManager(db);
   const sequences = new SequenceRepository(db);
 
-  const treasury = new TreasuryService(new CapitalRepository(db), new ProfitRepository(db), tx);
+  const treasury = new TreasuryService(new CapitalRepository(db), new ProfitRepository(db), tx, { strictDrawer: args.strictDrawer ?? false });
   const inventory = new InventoryService(new ItemRepository(db, capabilities), new StockMovementRepository(db), new CategoryRepository(db), tx, treasury, new DeviceModelRepository(db));
   const customers = new CustomerService(new CustomerRepository(db), tx);
   const devices = createDevicesModule({ db, tx, sequences, inventory, treasury, customers });

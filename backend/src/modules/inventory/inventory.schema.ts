@@ -81,6 +81,7 @@ export const S = {
       unitCost: piastres('سعر الوحدة'),
       updatePurchasePrice: z.boolean({ error: 'قيمة غير صالحة' }).default(true),
       note: optText(300, 'الملاحظة'),
+      fundFrom: z.enum(['external', 'profit'], { error: 'مصدر التمويل غير صالح' }).optional(),
     }),
   },
   movements: {

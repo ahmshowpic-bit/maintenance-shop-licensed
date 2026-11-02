@@ -1,4 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { withDrawerFunding } from '@/modules/treasury/lib/drawerFunding';
 import type { ItemListQuery } from '@shared/types/inventory';
 import { inventoryApi } from '@/api/inventory';
 
@@ -28,7 +29,7 @@ export const useModelSuggestions = (q: string) =>
 export function useInventoryWrite<V, R>(fn: (v: V) => Promise<R>, onSuccess?: (r: R, v: V) => void) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: fn,
+    mutationFn: withDrawerFunding(fn),
     onSuccess: (r, v) => {
       onSuccess?.(r, v);
       void qc.invalidateQueries({ queryKey: invKeys.all });

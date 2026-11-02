@@ -33,7 +33,7 @@ export function ProfitsPage() {
         <h1 className="text-2xl font-extrabold">الأرباح</h1>
         <div className="flex flex-wrap items-center gap-2">
           <Button onClick={() => setAction('withdrawProfit')}><ArrowUpFromLine size={18} />سحب أرباح</Button>
-          <Button variant="outline" onClick={() => setAction('transferProfit')}><Landmark size={18} />تحويل لرأس المال</Button>
+          <Button variant="outline" onClick={() => setAction('transferProfit')}><Landmark size={18} />تحويل للدرج</Button>
           {/* a correction, not a daily action: out of the way, and it asks for a second confirmation */}
           <ActionMenu label="المزيد" entries={[{ label: 'ضبط الرصيد', icon: <Scale size={16} />, onSelect: () => setAction('adjustProfit') }]} />
         </div>
@@ -67,7 +67,7 @@ export function ProfitsPage() {
             <span className="text-xs text-muted">
               {p.monthWithdrawn > 0 && <>سحبت {formatEgp(p.monthWithdrawn)}</>}
               {p.monthWithdrawn > 0 && p.monthTransferred > 0 && ' · '}
-              {p.monthTransferred > 0 && <>حوّلت لرأس المال {formatEgp(p.monthTransferred)}</>}
+              {p.monthTransferred > 0 && <>حوّلت للدرج {formatEgp(p.monthTransferred)}</>}
             </span>
           )}
         </div>

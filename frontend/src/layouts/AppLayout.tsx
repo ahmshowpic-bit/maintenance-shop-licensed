@@ -11,6 +11,7 @@ import { LicenseBanner } from '@/modules/license/components/LicenseBanner';
 import { LockScreen } from '@/modules/settings/components/LockScreen';
 import { useSettings } from '@/modules/settings/hooks/useSettings';
 import { DEFAULT_SHOP_NAME } from '@/modules/settings/lib/pinForm';
+import { FundShortfallHost } from '@/modules/treasury/components/FundShortfallHost';
 import { GlobalHotkeys } from './GlobalHotkeys';
 import { QuickActionsProvider } from './QuickActions';
 import { ShortcutsDialog } from './ShortcutsDialog';
@@ -21,7 +22,7 @@ const NAV: Array<{ to: string; label: string; icon: LucideIcon; ready: boolean }
   { to: '/repairs', label: 'الصيانة', icon: Wrench, ready: true },
   { to: '/customers', label: 'العملاء', icon: Users, ready: true },
   { to: '/suppliers', label: 'الموردين', icon: Truck, ready: true },
-  { to: '/capital', label: 'رأس المال', icon: PiggyBank, ready: true },
+  { to: '/capital', label: 'الدرج', icon: PiggyBank, ready: true },
   { to: '/profits', label: 'الأرباح', icon: Coins, ready: true },
   { to: '/reports', label: 'التقارير', icon: BarChart3, ready: true },
   { to: '/settings', label: 'الإعدادات', icon: Settings, ready: true },
@@ -90,6 +91,7 @@ export function AppLayout() {
       <main className="min-w-0 flex-1 overflow-y-auto p-6"><LicenseBanner /><Outlet /></main>
       <GlobalHotkeys paths={nav.map((n) => n.to)} canLock={pinEnabled} onLock={() => setRole(null)} onHelp={() => setHelpOpen(true)} />
       <ShortcutsDialog open={helpOpen} onOpenChange={setHelpOpen} />
+      <FundShortfallHost />
     </div>
     </QuickActionsProvider>
     </RoleContext.Provider>

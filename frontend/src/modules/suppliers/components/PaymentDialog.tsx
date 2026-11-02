@@ -47,7 +47,7 @@ function Inner({ supplier, onClose }: { supplier: SupplierRow; onClose: () => vo
         </Field>
         <Field label="ملاحظة" htmlFor="pa-note"><Input id="pa-note" value={note} onChange={(e) => setNote(e.target.value)} /></Field>
         {amount !== null && amount > 0 && amount <= debt && (
-          <p className="rounded-lg bg-primary-soft p-3 text-sm text-primary">سيُخصم {formatEgp(amount)} من رأس المال، وتبقى المديونية {formatEgp(debt - amount)}.</p>
+          <p className="rounded-lg bg-primary-soft p-3 text-sm text-primary">سيُخصم {formatEgp(amount)} من الدرج، وتبقى المديونية {formatEgp(debt - amount)}.</p>
         )}
       </div>
     </DialogShell>

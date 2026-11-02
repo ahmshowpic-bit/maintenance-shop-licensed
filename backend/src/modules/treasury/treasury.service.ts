@@ -1,7 +1,7 @@
 import { AppError } from '../../core/errors';
 import type { TransactionManager } from '../../core/database/transaction';
 import type { Piastres } from '../../core/utils/money';
-import type { CapitalEntry, ProfitEntry, TreasurySummary } from '../../../../shared/types/treasury';
+import type { CapitalEntry, DrawerShortDetails, FundSource, ProfitEntry, TreasurySummary } from '../../../../shared/types/treasury';
 import { cairoMonthRange } from './monthRange';
 import type { CapitalRepository, ProfitRepository } from './treasury.repository';
 import type { LedgerListParams } from './types';
@@ -13,7 +13,36 @@ const egp = (p: number): string => (p / 100).toLocaleString('en-US', { maximumFr
  * adjustments, profit transfers and reports to this class.
  */
 export class TreasuryService {
-  constructor(private readonly capital: CapitalRepository, private readonly profit: ProfitRepository, private readonly tx?: TransactionManager) {}
+  /**
+   * `strictDrawer` (ON in the real program): stock and supplier money may only leave a drawer that covers it (see ensureDrawerCovers).
+   * It is a switch because the older ledger tests deliberately spend from an empty drawer to check the arithmetic; the drawer rules
+   * have their own test (tests/drawer_smoke.ts) that turns it on.
+   */
+  constructor(private readonly capital: CapitalRepository, private readonly profit: ProfitRepository, private readonly tx?: TransactionManager, private readonly opts: { strictDrawer?: boolean } = {}) {}
+
+  /**
+   * Call INSIDE the transaction, right before posting a stock purchase / supplier payment of `amount`.
+   * The drawer covers it → nothing happens. Short and no `fundFrom` → refused (409 INSUFFICIENT_BALANCE with DrawerShortDetails), so the money
+   * cycle can never go negative by accident. Short and `fundFrom` given → the MISSING part only is brought in as visible rows:
+   *   'external' → a capital deposit «تمويل من خارج الدرج» · 'profit' → a profit→capital transfer (refused if the profits do not cover it).
+   */
+  ensureDrawerCovers(amount: Piastres, fundFrom: FundSource | undefined, what: string): void {
+    if (!this.opts.strictDrawer || amount <= 0) return;
+    const drawer = this.capital.balance();
+    const shortfall = amount - drawer;
+    if (shortfall <= 0) return;
+    if (!fundFrom) {
+      const details: DrawerShortDetails = { reason: 'drawer_short', shortfall, drawer, profit: this.profit.balance() };
+      throw new AppError('INSUFFICIENT_BALANCE', `الدرج فيه ${egp(Math.max(drawer, 0))} والمطلوب ${egp(amount)}: ناقص ${egp(shortfall)}`, 409, details);
+    }
+    if (fundFrom === 'external') {
+      this.capital.append({ amount: shortfall, kind: 'deposit', note: `تمويل من خارج الدرج (${what})` });
+      return;
+    }
+    this.assertProfitCovers(shortfall);
+    const profitId = this.profit.append({ amount: -shortfall, kind: 'transfer_to_capital', note: `تمويل ${what}` });
+    this.capital.append({ amount: shortfall, kind: 'profit_transfer', note: `تمويل ${what} من الأرباح`, refType: 'profit_transaction', refId: profitId });
+  }
 
   postedForRepair(repairId: number): { capital: Piastres; profit: Piastres } {
     return { capital: this.capital.sumByRef('repair', repairId), profit: this.profit.sumByRef('repair', repairId) };

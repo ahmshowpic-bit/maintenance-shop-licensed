@@ -2,6 +2,7 @@ import type {
   AdjustStockBody, Category, CreateInventoryItem, DeviceModel, InventoryItem, ItemListQuery, ItemSearchQuery, ItemSearchResult,
   PurchaseFromCapitalBody, StockAlert, StockMovementRow, StockStats, UpdateInventoryItem,
 } from '@shared/types/inventory';
+import { fundField } from '@/modules/treasury/lib/drawerFunding';
 import { request } from './client';
 
 const items = '/inventory/items';
@@ -19,7 +20,7 @@ export const inventoryApi = {
   update: async (id: number, body: UpdateInventoryItem) => (await request<InventoryItem>({ method: 'PATCH', url: `${items}/${id}`, data: body })).data,
   remove: async (id: number) => { await request({ method: 'DELETE', url: `${items}/${id}` }); },
   adjust: async (id: number, body: AdjustStockBody) => (await request<InventoryItem>({ method: 'POST', url: `${items}/${id}/adjust`, data: body })).data,
-  purchase: async (id: number, body: PurchaseFromCapitalBody) => (await request<InventoryItem>({ method: 'POST', url: `${items}/${id}/purchase`, data: body })).data,
+  purchase: async (id: number, body: PurchaseFromCapitalBody) => (await request<InventoryItem>({ method: 'POST', url: `${items}/${id}/purchase`, data: { ...body, ...fundField() } })).data,
   async movements(id: number, page: number, pageSize = 20) {
     const r = await request<StockMovementRow[]>({ method: 'GET', url: `${items}/${id}/movements`, params: { page, pageSize } });
     return { rows: r.data, total: r.meta.total ?? 0 };

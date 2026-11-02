@@ -1,3 +1,4 @@
+import type { FundSource } from './treasury';
 import type { Piastres } from './common';
 import type { ItemCondition, ItemOrigin, StockReason, StockStatus } from './enums';
 
@@ -34,7 +35,7 @@ export interface CreateInventoryItem {
 export type UpdateInventoryItem = Partial<Omit<CreateInventoryItem, 'openingQuantity'>>;
 
 export interface AdjustStockBody { newQuantity: number; note?: string | null }
-export interface PurchaseFromCapitalBody { quantity: number; unitCost: Piastres; updatePurchasePrice: boolean; note?: string | null }
+export interface PurchaseFromCapitalBody { quantity: number; unitCost: Piastres; updatePurchasePrice: boolean; note?: string | null; fundFrom?: FundSource }
 
 export interface StockMovementRow {
   id: number; itemId: number; changeQty: number; reason: StockReason; priceAtTime: Piastres | null;

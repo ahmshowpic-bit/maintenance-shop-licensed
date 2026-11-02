@@ -1,6 +1,7 @@
 import { AppError } from '../../core/errors';
 import type { TransactionManager } from '../../core/database/transaction';
 import type { Piastres } from '../../core/utils/money';
+import type { FundSource } from '../../../../shared/types/treasury';
 import type { TreasuryService } from '../treasury/treasury.service';
 import type { CategoryRepository, DeviceModelRepository, ItemRepository, StockMovementRepository } from './inventory.repository';
 import type {
@@ -20,7 +21,7 @@ export class InventoryService {
     private readonly stock: StockMovementRepository,
     private readonly categories: CategoryRepository,
     private readonly tx: TransactionManager,
-    private readonly treasury: Pick<TreasuryService, 'postStockPurchase'>,
+    private readonly treasury: Pick<TreasuryService, 'postStockPurchase' | 'ensureDrawerCovers'>,
     private readonly models: DeviceModelRepository,
   ) {}
 
@@ -81,14 +82,17 @@ export class InventoryService {
   }
 
   /** Rule 2a: stock bought straight from capital (no supplier). One transaction: stock movement + capital row. */
-  purchaseFromCapital(id: number, a: { quantity: number; unitCost: Piastres; updatePurchasePrice: boolean; note?: string | null }): Item {
+  purchaseFromCapital(id: number, a: { quantity: number; unitCost: Piastres; updatePurchasePrice: boolean; note?: string | null; fundFrom?: FundSource }): Item {
     this.tx.run(() => {
       if (!this.items.getById(id, false)) throw NOT_FOUND();
       const movementId = this.stock.append({
         itemId: id, changeQty: a.quantity, reason: 'purchase_receipt', priceAtTime: a.unitCost, refType: null, refId: null, note: a.note ?? null,
       });
       const total = a.quantity * a.unitCost;
-      if (total > 0) this.treasury.postStockPurchase({ stockMovementId: movementId, amount: total, note: a.note ?? null });
+      if (total > 0) {
+        this.treasury.ensureDrawerCovers(total, a.fundFrom, 'شراء مخزون');
+        this.treasury.postStockPurchase({ stockMovementId: movementId, amount: total, note: a.note ?? null });
+      }
       if (a.updatePurchasePrice) this.items.update(id, { purchasePrice: a.unitCost });
     });
     return this.getItem(id);

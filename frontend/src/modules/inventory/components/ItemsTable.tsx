@@ -75,7 +75,7 @@ export function ItemsTable({ rows, actions }: { rows: InventoryItem[]; actions: 
                 <td className={`${td} text-[17px] font-bold text-info`}>{formatEgp(it.sellPrice)}</td>
                 <td className={td}>
                   <div className="flex items-center gap-0.5">
-                    <Button size="icon" variant="ghost" title="شراء من رأس المال" aria-label={`شراء ${itemLabel(it.name, it.brand)} من رأس المال`} onClick={() => actions.onBuy(it)}><ShoppingCart size={16} /></Button>
+                    <Button size="icon" variant="ghost" title="شراء من الدرج" aria-label={`شراء ${itemLabel(it.name, it.brand)} من الدرج`} onClick={() => actions.onBuy(it)}><ShoppingCart size={16} /></Button>
                     <ActionMenu label={`المزيد لـ ${itemLabel(it.name, it.brand)}`} entries={[
                       { label: 'جرد / تسوية الكمية', icon: <ClipboardCheck size={16} />, onSelect: () => actions.onAdjust(it) },
                       { label: 'سجل الحركات', icon: <History size={16} />, onSelect: () => actions.onHistory(it) },

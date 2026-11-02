@@ -109,7 +109,7 @@ function startBackend(profile: Profile, license: LicenseService): Promise<{ port
   });
 
   // portable backups need the database key (to wrap it with the owner's password) and the folder next to the data
-  const c = buildContainer({ db: db.db, capabilities: db.capabilities, backup: {
+  const c = buildContainer({ db: db.db, capabilities: db.capabilities, strictDrawer: true, backup: {
       dbPath, dir: path.join(dataDir, 'backups'), key,
       sealKey: (k) => keys.sealExisting(k),
       onRestoreStaged: () => { setTimeout(() => { app.relaunch(); app.quit(); }, 800); },   // restart: the swap happens before the database opens

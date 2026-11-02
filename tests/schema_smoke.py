@@ -61,6 +61,12 @@ assert q("SELECT COUNT(*) FROM repairs WHERE is_quick=1")[0][0] == 1
 fails("INSERT INTO repairs(repair_number,device_code,customer_id,total,is_quick) VALUES(10,'DV-0010',1,0,2)", contains="CHECK")
 print("  is_quick flag ok")
 
+print("-- customer pin (012)")
+assert q("SELECT pinned_at FROM customers WHERE id=1")[0][0] is None
+db.execute("UPDATE customers SET pinned_at='2026-11-01T00:00:00.000Z' WHERE id=1")
+assert q("SELECT COUNT(*) FROM customers WHERE pinned_at IS NOT NULL")[0][0] == 1
+print("  pinned_at ok")
+
 print("-- treasury")
 db.execute("INSERT INTO capital_transactions(amount,kind) VALUES(100000,'deposit')")
 fails("INSERT INTO capital_transactions(amount,kind) VALUES(-5,'deposit')", contains="CHECK")

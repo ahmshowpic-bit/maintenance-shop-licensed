@@ -47,7 +47,7 @@ function Inner({ item, installAfter, onClose, onPickSupplier, onBought }: {
 
   const buy = useInventoryWrite(
     (v: { quantity: number; unitCost: Piastres }) => inventoryApi.purchase(item.id, { ...v, updatePurchasePrice: updatePrice, note: note.trim() || null }),
-    (r, v) => { toast.success(`تم شراء ${v.quantity} من «${r.name}» وخُصم ${formatEgp(v.quantity * v.unitCost)} من رأس المال`); onBought(r, v.quantity); },
+    (r, v) => { toast.success(`تم شراء ${v.quantity} من «${r.name}» وخُصم ${formatEgp(v.quantity * v.unitCost)} من الدرج`); onBought(r, v.quantity); },
   );
 
   const submit = () => {
@@ -81,7 +81,7 @@ function Inner({ item, installAfter, onClose, onPickSupplier, onBought }: {
       </>}
     >
       <div className="space-y-4">
-        <div className="flex gap-2" role="group" aria-label="مصدر الشراء">{tab('capital', 'من رأس المال')}{tab('supplier', 'من مورد')}</div>
+        <div className="flex gap-2" role="group" aria-label="مصدر الشراء">{tab('capital', 'من الدرج')}{tab('supplier', 'من مورد')}</div>
 
         {source === 'capital' ? (
           <>
@@ -89,7 +89,7 @@ function Inner({ item, installAfter, onClose, onPickSupplier, onBought }: {
               <Input id="pu-qty" autoFocus inputMode="numeric" dir="ltr" className="text-right" value={qtyText} onChange={(e) => { setQtyText(e.target.value); setError(''); }} />
             </Field>
             <Field label="سعر الوحدة (ج.م)" htmlFor="pu-cost" required><MoneyInput id="pu-cost" value={cost} onChange={setCost} /></Field>
-            {total !== null && <p className="rounded-lg bg-primary-soft p-3 text-sm font-semibold text-primary">الإجمالي {formatEgp(total)} سيُخصم من رأس المال.</p>}
+            {total !== null && <p className="rounded-lg bg-primary-soft p-3 text-sm font-semibold text-primary">الإجمالي {formatEgp(total)} سيُخصم من الدرج.</p>}
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" className="size-4 accent-primary" checked={updatePrice} onChange={(e) => setUpdatePrice(e.target.checked)} />
               تحديث سعر الجملة للصنف بهذا السعر

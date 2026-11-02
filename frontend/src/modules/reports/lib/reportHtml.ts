@@ -154,8 +154,8 @@ export function buildReportHtml(s: ReportSummary, shop: ReportShop, now: Date = 
 <div class="kpis">${kpis}</div>${note}
 ${section('يوم بيوم', '#2f55d4', s.daily.length === 0 ? '<div class="empty">لا توجد أيام</div>' : `<div class="chartbox">${dailyChartSvg(s.daily)}<div class="legend"><span><i style="background:#9db4f0"></i>المحصَّل</span><span><i style="background:#168a52"></i>الربح</span></div></div>`)}
 <div class="cols">
-${section('حركة رأس المال', '#0f8b8d', money([['إيداعات', formatEgp(tc.deposits), 'pos'], ['سحوبات', formatEgp(tc.withdrawals)], ['مشتريات ودفعات موردين', formatEgp(tc.stockSpend)]]))}
-${section('حركة الأرباح', '#168a52', money([['أرباح محصَّلة', formatEgp(tp.earned), 'pos'], ['سحوبات أرباح', formatEgp(tp.withdrawn)], ['محوَّل لرأس المال', formatEgp(tp.transferred)]]))}
+${section('حركة الدرج', '#0f8b8d', money([['إيداعات', formatEgp(tc.deposits), 'pos'], ['سحوبات', formatEgp(tc.withdrawals)], ['مشتريات ودفعات موردين', formatEgp(tc.stockSpend)]]))}
+${section('حركة الأرباح', '#168a52', money([['أرباح محصَّلة', formatEgp(tp.earned), 'pos'], ['سحوبات أرباح', formatEgp(tp.withdrawn)], ['محوَّل للدرج', formatEgp(tp.transferred)]]))}
 </div>
 ${section('أكثر القطع استخداماً في الصيانة', '#7a4fd1', topTable)}
 <div class="cols3">

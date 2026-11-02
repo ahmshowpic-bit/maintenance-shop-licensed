@@ -34,3 +34,11 @@ export interface TreasurySummary {
 export interface MoneyBody { amount: Piastres; note?: string | null }
 export interface AdjustBalanceBody { newBalance: Piastres; note?: string | null }
 export interface TreasuryResult { entryId: number; capital: Piastres; profit: Piastres }
+
+/**
+ * The drawer (رأس المال السائل) pays for stock and suppliers. When it does not cover a spend the server refuses with
+ * INSUFFICIENT_BALANCE + these details; the owner then picks where the missing money comes from and the SAME request is sent again with `fundFrom`.
+ *  'external' = money from outside the shop (booked as a visible deposit) · 'profit' = moved from the profits balance (booked as a transfer).
+ */
+export type FundSource = 'external' | 'profit';
+export interface DrawerShortDetails { reason: 'drawer_short'; shortfall: Piastres; drawer: Piastres; profit: Piastres }

@@ -63,12 +63,12 @@ export function HomePage() {
       {empty && (
         <Card className="border-primary/40 bg-primary-soft/40 p-5 text-sm">
           <p className="font-bold text-primary">أهلاً بك! لسه ما فيش بيانات.</p>
-          <p className="mt-1 text-muted">ابدأ بإيداع رأس المال من <Link to="/capital" className="font-semibold text-primary underline">رأس المال</Link>، وأضف أصناف <Link to="/inventory" className="font-semibold text-primary underline">المخزون</Link>، وبعدها سجّل أول عملية <Link to="/repairs" className="font-semibold text-primary underline">صيانة</Link>.</p>
+          <p className="mt-1 text-muted">ابدأ بإيداع في الدرج من <Link to="/capital" className="font-semibold text-primary underline">الدرج</Link>، وأضف أصناف <Link to="/inventory" className="font-semibold text-primary underline">المخزون</Link>، وبعدها سجّل أول عملية <Link to="/repairs" className="font-semibold text-primary underline">صيانة</Link>.</p>
         </Card>
       )}
 
       <div className={cn('grid grid-cols-2 gap-3', isManager ? 'lg:grid-cols-5' : 'lg:grid-cols-3')}>
-        {isManager && <Tile to="/capital" icon={<PiggyBank size={14} />} title="رأس المال" value={formatEgp(d.treasury.capital)} tone={d.treasury.capital < 0 ? 'text-danger' : undefined} />}
+        {isManager && <Tile to="/capital" icon={<PiggyBank size={14} />} title="الدرج" value={formatEgp(d.treasury.capital)} tone={d.treasury.capital < 0 ? 'text-danger' : undefined} sub={`رأس المال الكلي ${formatEgp(d.treasury.capital + d.stock.inventoryValue)}`} />}
         {isManager && <Tile to="/profits" icon={<Coins size={14} />} title="الأرباح" value={formatEgp(d.treasury.profit)} tone="text-success" sub={`هذا الشهر ${formatEgp(d.treasury.monthProfit)}`} />}
         <Tile to="/inventory" icon={<Boxes size={14} />} title="قيمة المخزون" value={formatEgp(d.stock.inventoryValue)} sub={`${d.stock.totalPieces} قطعة · ${d.stock.distinctItems} صنف`} />
         <Tile to="/customers?owing=1" icon={<Users size={14} />} title="متبقي عند العملاء" value={formatEgp(r.outstanding)} tone={r.outstanding > 0 ? 'text-warning' : undefined} />

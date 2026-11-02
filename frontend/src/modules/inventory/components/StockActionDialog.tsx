@@ -28,7 +28,7 @@ function Inner({ mode, item, onClose }: { mode: StockMode; item: InventoryItem; 
   const qty = parseCount(qtyText);
   const done = (msg: string) => { toast.success(msg); onClose(); };
   const adjust = useInventoryWrite((v: { newQuantity: number }) => inventoryApi.adjust(item.id, { newQuantity: v.newQuantity, note: note.trim() || null }), (r) => done(`تم ضبط كمية «${r.name}» على ${r.quantity}`));
-  const buy = useInventoryWrite((v: { quantity: number; unitCost: Piastres }) => inventoryApi.purchase(item.id, { ...v, updatePurchasePrice: updatePrice, note: note.trim() || null }), (r, v) => done(`تم شراء ${v.quantity} من «${r.name}» وخُصم ${formatEgp(v.quantity * v.unitCost)} من رأس المال`));
+  const buy = useInventoryWrite((v: { quantity: number; unitCost: Piastres }) => inventoryApi.purchase(item.id, { ...v, updatePurchasePrice: updatePrice, note: note.trim() || null }), (r, v) => done(`تم شراء ${v.quantity} من «${r.name}» وخُصم ${formatEgp(v.quantity * v.unitCost)} من الدرج`));
   const pending = adjust.isPending || buy.isPending;
 
   const diff = mode === 'adjust' && typeof qty === 'number' ? qty - item.quantity : 0;
@@ -48,8 +48,8 @@ function Inner({ mode, item, onClose }: { mode: StockMode; item: InventoryItem; 
   return (
     <DialogShell
       open onOpenChange={(o) => !o && onClose()} size="md"
-      title={mode === 'adjust' ? `جرد: ${itemLabel(item.name, item.brand)}` : `شراء من رأس المال: ${itemLabel(item.name, item.brand)}`}
-      description={mode === 'adjust' ? `الكمية المسجلة الآن ${item.quantity}. اكتب الكمية الفعلية الموجودة.` : 'شراء مباشر بدون مورد: يزيد المخزون ويخصم من رأس المال.'}
+      title={mode === 'adjust' ? `جرد: ${itemLabel(item.name, item.brand)}` : `شراء من الدرج: ${itemLabel(item.name, item.brand)}`}
+      description={mode === 'adjust' ? `الكمية المسجلة الآن ${item.quantity}. اكتب الكمية الفعلية الموجودة.` : 'شراء مباشر بدون مورد: يزيد المخزون ويخصم من الدرج.'}
       footer={<>
         <Button disabled={pending} onClick={submit}>{pending ? 'جارٍ الحفظ…' : mode === 'adjust' ? 'حفظ الجرد' : 'تسجيل الشراء'}</Button>
         <Button variant="outline" onClick={onClose}>إلغاء</Button>
@@ -67,7 +67,7 @@ function Inner({ mode, item, onClose }: { mode: StockMode; item: InventoryItem; 
         {mode === 'purchase' && (
           <>
             <Field label="سعر الوحدة (ج.م)" htmlFor="sa-cost" required><MoneyInput id="sa-cost" value={cost} onChange={setCost} /></Field>
-            {total !== null && <p className="rounded-lg bg-primary-soft p-3 text-sm font-semibold text-primary">الإجمالي {formatEgp(total)} سيُخصم من رأس المال.</p>}
+            {total !== null && <p className="rounded-lg bg-primary-soft p-3 text-sm font-semibold text-primary">الإجمالي {formatEgp(total)} سيُخصم من الدرج.</p>}
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" className="size-4 accent-primary" checked={updatePrice} onChange={(e) => setUpdatePrice(e.target.checked)} />
               تحديث سعر الجملة للصنف بهذا السعر

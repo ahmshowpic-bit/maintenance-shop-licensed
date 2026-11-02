@@ -1,5 +1,5 @@
 import type { CustomerRow } from '@shared/types/parties';
-import { AlertCircle, CheckCircle2, Copy, Pencil, Trash2 } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Copy, Pencil, Pin, PinOff, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { ActionMenu } from '@/components/ActionMenu';
 import { Badge } from '@/components/ui/badge';
@@ -13,7 +13,7 @@ import { devicesLabel } from '../lib/devicesLabel';
 const REGULAR_AT = 2;
 
 /** One customer, raised off the page in his own colour: name and number on the coloured band, the balance in one clear line below. */
-export function CustomerCard({ c, onOpen, onEdit, onDelete }: { c: CustomerRow; onOpen: () => void; onEdit: () => void; onDelete: () => void }) {
+export function CustomerCard({ c, onOpen, onEdit, onDelete, onPin }: { c: CustomerRow; onOpen: () => void; onEdit: () => void; onDelete: () => void; onPin: () => void }) {
   const color = customerColor(c.name);
   const owes = c.remaining > 0;
   const copy = () => { void copyText(c.phone ?? '').then((ok) => (ok ? toast.success('تم نسخ الرقم، الصقه في «عملية صيانة جديدة»') : toast.error('تعذّر النسخ، انسخ الرقم يدوياً'))); };
@@ -25,7 +25,10 @@ export function CustomerCard({ c, onOpen, onEdit, onDelete }: { c: CustomerRow; 
       <div style={{ backgroundImage: `linear-gradient(135deg, ${color.from}, ${color.to})` }} className="flex items-center gap-2.5 px-3.5 pb-4 pt-3.5 text-white">
         <span aria-hidden="true" className="flex size-11 shrink-0 items-center justify-center rounded-full bg-white/20 text-lg font-bold shadow-[inset_0_0_0_2px_rgba(255,255,255,0.55)]">{customerInitial(c.name)}</span>
         <div className="min-w-0 flex-1">
-          <button type="button" onClick={(e) => { e.stopPropagation(); onOpen(); }} className="block max-w-full truncate text-start text-base font-bold hover:underline" aria-label={`فتح ملف ${c.name}`}>{c.name}</button>
+          <span className="flex min-w-0 items-center gap-1">
+            {c.pinnedAt && <Pin size={14} className="shrink-0 fill-white" aria-label="مثبّت" role="img" />}
+            <button type="button" onClick={(e) => { e.stopPropagation(); onOpen(); }} className="block min-w-0 max-w-full truncate text-start text-base font-bold hover:underline" aria-label={`فتح ملف ${c.name}`}>{c.name}</button>
+          </span>
           {c.phone ? (
             <span className="flex items-center gap-1">
               <span className="ltr text-xs text-white/90">{c.phone}</span>
@@ -36,6 +39,7 @@ export function CustomerCard({ c, onOpen, onEdit, onDelete }: { c: CustomerRow; 
         </div>
         <div onClick={(e) => e.stopPropagation()}>
           <ActionMenu label={`المزيد لـ ${c.name}`} triggerClassName="text-white hover:bg-white/20 hover:text-white" entries={[
+            { label: c.pinnedAt ? 'إلغاء التثبيت' : 'تثبيت العميل', icon: c.pinnedAt ? <PinOff size={16} /> : <Pin size={16} />, onSelect: onPin },
             { label: 'تعديل', icon: <Pencil size={16} />, onSelect: onEdit },
             { label: 'حذف', icon: <Trash2 size={16} />, onSelect: onDelete, danger: true },
           ]} />

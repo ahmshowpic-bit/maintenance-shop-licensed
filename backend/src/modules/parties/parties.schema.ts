@@ -33,6 +33,7 @@ export const C = {
   create: { body: z.strictObject(partyFields) },
   update: { params: idParams.params, body: partyPatch },
   remove: idParams,
+  pin: { params: idParams.params, body: z.strictObject({ pinned: z.boolean({ error: 'قيمة التثبيت غير صالحة' }) }) },
 } as const;
 
 const invoiceLine = z.strictObject({
@@ -66,6 +67,7 @@ export const SUP = {
       paidNow: piastres('المدفوع الآن').default(0),
       purchasedAt: isoDate.optional(),
       note: optText(300, 'الملاحظة'),
+      fundFrom: z.enum(['external', 'profit'], { error: 'مصدر التمويل غير صالح' }).optional(),
     }).refine((b) => b.itemId != null || !!b.itemName, { message: 'اسم الصنف مطلوب', path: ['itemName'] }),
   },
   invoice: {
@@ -75,6 +77,7 @@ export const SUP = {
       paidNow: piastres('المدفوع الآن').default(0),
       purchasedAt: isoDate.optional(),
       note: optText(300, 'الملاحظة'),
+      fundFrom: z.enum(['external', 'profit'], { error: 'مصدر التمويل غير صالح' }).optional(),
     }),
   },
   deletePurchase: { params: z.strictObject({ id: paramId, purchaseId: paramId }) },
@@ -84,6 +87,7 @@ export const SUP = {
       amount: piastres('المبلغ').min(1, 'المبلغ يجب أن يكون أكبر من صفر'),
       note: optText(300, 'الملاحظة'),
       paidAt: isoDate.optional(),
+      fundFrom: z.enum(['external', 'profit'], { error: 'مصدر التمويل غير صالح' }).optional(),
     }),
   },
 } as const;

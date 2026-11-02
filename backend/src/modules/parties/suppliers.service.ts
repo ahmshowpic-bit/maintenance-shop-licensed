@@ -3,6 +3,7 @@ import type { Db } from '../../core/database/connection';
 import type { TransactionManager } from '../../core/database/transaction';
 import { nowIso } from '../../core/utils/dates';
 import type { InventoryService } from '../inventory/inventory.service';
+import type { FundSource } from '../../../../shared/types/treasury';
 import type { TreasuryService } from '../treasury/treasury.service';
 import { SupplierPaymentRepository, SupplierPurchaseRepository, SupplierRepository } from './parties.repository';
 import type { PartyInput, Supplier, SupplierBalance, SupplierPayment, SupplierPurchase, SupplierWithBalance } from './types';
@@ -11,13 +12,13 @@ export interface SupplierServiceDeps { db: Db; tx: TransactionManager; inventory
 
 export interface SupplierStatement { supplier: SupplierWithBalance; purchases: SupplierPurchase[]; payments: SupplierPayment[] }
 export interface PurchaseInput {
-  itemId?: number | null; itemName?: string; quantity: number; unitCost: number; paidNow: number; purchasedAt?: string; note?: string | null;
+  itemId?: number | null; itemName?: string; quantity: number; unitCost: number; paidNow: number; purchasedAt?: string; note?: string | null; fundFrom?: FundSource;
 }
 export interface InvoiceLineInput {
   itemId?: number | null; itemName?: string; quantity: number; unitCost: number;
   newItem?: { name: string; categoryId: number; brand?: string | null; sellPrice: number; minQuantity?: number };
 }
-export interface InvoiceInput { lines: InvoiceLineInput[]; paidNow: number; purchasedAt?: string; note?: string | null }
+export interface InvoiceInput { lines: InvoiceLineInput[]; paidNow: number; purchasedAt?: string; note?: string | null; fundFrom?: FundSource }
 export interface PaymentResult { payment: SupplierPayment; allocations: Array<{ purchaseId: number; itemName: string; amount: number }>; outstanding: number }
 
 const egp = (piastres: number): string => (piastres / 100).toLocaleString('en-US', { maximumFractionDigits: 2 });
@@ -121,6 +122,7 @@ export class SupplierService {
           if (take > 0) { this.payments.allocate(paymentId, r.id, take); left -= take; }
           if (left === 0) break;
         }
+        this.deps.treasury.ensureDrawerCovers(input.paidNow, input.fundFrom, 'دفعة فاتورة مورد');
         this.deps.treasury.postSupplierPayment({ paymentId, amount: input.paidNow, note: rows.length === 1 ? `دفعة فاتورة: ${rows[0]!.itemName}` : `دفعة فاتورة (${rows.length} أصناف)` });
         payment = this.payments.listBySupplier(supplierId).find((p) => p.id === paymentId) ?? null;
       }
@@ -133,6 +135,7 @@ export class SupplierService {
     const r = this.addInvoice(supplierId, {
       lines: [{ ...(input.itemId != null ? { itemId: input.itemId } : {}), ...(input.itemName ? { itemName: input.itemName } : {}), quantity: input.quantity, unitCost: input.unitCost }],
       paidNow: input.paidNow, ...(input.purchasedAt ? { purchasedAt: input.purchasedAt } : {}), note: input.note ?? null,
+      ...(input.fundFrom ? { fundFrom: input.fundFrom } : {}),
     });
     return { purchase: r.purchases[0]!, payment: r.payment };
   }
@@ -150,7 +153,7 @@ export class SupplierService {
 
   // ---- payments (rule 3) --------------------------------------------------------------------------------
   /** One amount spread over the unpaid invoices, OLDEST FIRST; more than the debt is refused. The money leaves capital. */
-  pay(supplierId: number, a: { amount: number; note?: string | null; paidAt?: string }): PaymentResult {
+  pay(supplierId: number, a: { amount: number; note?: string | null; paidAt?: string; fundFrom?: FundSource }): PaymentResult {
     return this.deps.tx.run(() => {
       if (!this.suppliers.getById(supplierId)) throw NOT_FOUND();
       const debt = this.suppliers.getBalance(supplierId).outstanding;
@@ -167,6 +170,7 @@ export class SupplierService {
         allocations.push({ purchaseId: inv.id, itemName: inv.itemName, amount: take });
         left -= take;
       }
+      this.deps.treasury.ensureDrawerCovers(a.amount, a.fundFrom, 'سداد مورد');
       this.deps.treasury.postSupplierPayment({ paymentId, amount: a.amount, note: a.note ?? 'سداد مورد' });
       const payment = this.payments.listBySupplier(supplierId).find((p) => p.id === paymentId)!;
       return { payment, allocations, outstanding: this.suppliers.getBalance(supplierId).outstanding };

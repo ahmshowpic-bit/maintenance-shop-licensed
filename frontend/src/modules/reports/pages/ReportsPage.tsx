@@ -109,7 +109,7 @@ export function ReportsPage() {
             <Panel title="يوم بيوم">{s.daily.length === 0 ? <Empty text="لا توجد أيام" /> : <div className="p-4"><DailyChart daily={s.daily} /></div>}</Panel>
 
             <div className="grid gap-5 lg:grid-cols-2">
-              <Panel title="حركة رأس المال">
+              <Panel title="حركة الدرج">
                 <dl className="divide-y divide-border text-sm">
                   <div className="flex justify-between px-4 py-2.5"><dt>إيداعات</dt><dd className="font-bold text-success">{formatEgp(s.treasury.capital.deposits)}</dd></div>
                   <div className="flex justify-between px-4 py-2.5"><dt>سحوبات</dt><dd className="font-bold">{formatEgp(s.treasury.capital.withdrawals)}</dd></div>
@@ -120,7 +120,7 @@ export function ReportsPage() {
                 <dl className="divide-y divide-border text-sm">
                   <div className="flex justify-between px-4 py-2.5"><dt>أرباح محصَّلة</dt><dd className="font-bold text-success">{formatEgp(s.treasury.profit.earned)}</dd></div>
                   <div className="flex justify-between px-4 py-2.5"><dt>سحوبات أرباح</dt><dd className="font-bold">{formatEgp(s.treasury.profit.withdrawn)}</dd></div>
-                  <div className="flex justify-between px-4 py-2.5"><dt>محوَّل لرأس المال</dt><dd className="font-bold">{formatEgp(s.treasury.profit.transferred)}</dd></div>
+                  <div className="flex justify-between px-4 py-2.5"><dt>محوَّل للدرج</dt><dd className="font-bold">{formatEgp(s.treasury.profit.transferred)}</dd></div>
                 </dl>
               </Panel>
             </div>

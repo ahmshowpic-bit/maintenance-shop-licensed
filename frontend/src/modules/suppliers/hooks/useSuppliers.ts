@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { withDrawerFunding } from '@/modules/treasury/lib/drawerFunding';
 import type { SupplierListQuery } from '@shared/types/parties';
 import { suppliersApi } from '@/api/suppliers';
 
@@ -18,7 +19,7 @@ export const useStatement = (id: number | null) =>
 export function useSupplierWrite<V, R>(fn: (v: V) => Promise<R>, onSuccess?: (r: R, v: V) => void) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: fn,
+    mutationFn: withDrawerFunding(fn),
     onSuccess: (r, v) => {
       onSuccess?.(r, v);
       for (const k of ['suppliers', 'inventory', 'treasury']) void qc.invalidateQueries({ queryKey: [k] });

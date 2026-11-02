@@ -61,7 +61,7 @@ function Inner({ supplier, onClose }: { supplier: SupplierRow; onClose: () => vo
 
   const save = useSupplierWrite((body: ReturnType<typeof toInvoiceBody>) => suppliersApi.addInvoice(supplier.id, body), (r) => {
     const created = lines.filter((l) => l.mode === 'new').length;
-    toast.success(`تمت إضافة الفاتورة (${r.purchases.length} صنف، ${formatEgp(r.purchases.reduce((s, p) => s + p.totalCost, 0))})${created ? ` وأُضيف ${created} صنف جديد للمخزون` : ''}${r.payment ? ' وخُصم المدفوع من رأس المال' : ' على الحساب'}`);
+    toast.success(`تمت إضافة الفاتورة (${r.purchases.length} صنف، ${formatEgp(r.purchases.reduce((s, p) => s + p.totalCost, 0))})${created ? ` وأُضيف ${created} صنف جديد للمخزون` : ''}${r.payment ? ' وخُصم المدفوع من الدرج' : ' على الحساب'}`);
     onClose();
   });
   const submit = () => {
@@ -76,7 +76,7 @@ function Inner({ supplier, onClose }: { supplier: SupplierRow; onClose: () => vo
   return (
     <DialogShell
       open onOpenChange={(o) => !o && onClose()} size="xl" title={`فاتورة شراء من ${supplier.name}`}
-      description="أضف الأصناف واحداً تلو الآخر. تُسجَّل الفاتورة بقيمتها كاملة كمديونية، وما تدفعه الآن يخرج من رأس المال، وكل صنف يدخل المخزون."
+      description="أضف الأصناف واحداً تلو الآخر. تُسجَّل الفاتورة بقيمتها كاملة كمديونية، وما تدفعه الآن يخرج من الدرج، وكل صنف يدخل المخزون."
       footer={<>
         <Button disabled={save.isPending} onClick={submit}>{save.isPending ? 'جارٍ الحفظ…' : `تسجيل الفاتورة${total > 0 ? ` (${formatEgp(total)})` : ''}`}</Button>
         <Button variant="outline" onClick={onClose}>إلغاء</Button>

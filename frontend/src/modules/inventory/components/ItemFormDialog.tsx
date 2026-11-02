@@ -122,7 +122,7 @@ function Inner({ onOpenChange, item }: { onOpenChange: (o: boolean) => void; ite
             )}
           </Field>
           {!editing && (
-            <Field label="الكمية الموجودة الآن" htmlFor="it-open" error={errors.openingQuantity} hint="رصيد افتتاحي، لا يُخصم من رأس المال">
+            <Field label="الكمية الموجودة الآن" htmlFor="it-open" error={errors.openingQuantity} hint="رصيد افتتاحي، لا يُخصم من الدرج">
               <Input id="it-open" inputMode="numeric" dir="ltr" className="text-right" value={f.openingQuantity} onChange={(e) => set('openingQuantity', e.target.value)} placeholder="0" />
             </Field>
           )}

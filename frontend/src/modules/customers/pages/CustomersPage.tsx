@@ -1,7 +1,9 @@
-import type { CustomerRow } from '@shared/types/parties';
-import { ChevronLeft, ChevronRight, Plus } from 'lucide-react';
+import { PIN_LIMIT, type CustomerRow } from '@shared/types/parties';
+import { ChevronLeft, ChevronRight, Pin, Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { toast } from 'sonner';
+import { customersApi } from '@/api/customers';
 import { Kbd } from '@/components/Kbd';
 import { Button } from '@/components/ui/button';
 import { useQuickActions } from '@/layouts/QuickActions';
@@ -14,7 +16,7 @@ import { CustomerCard } from '../components/CustomerCard';
 import { CustomerDetailsDialog } from '../components/CustomerDetailsDialog';
 import { CustomerFormDialog } from '../components/CustomerFormDialog';
 import { DeleteCustomerDialog } from '../components/DeleteCustomerDialog';
-import { useCustomerList, useCustomerSummary } from '../hooks/useCustomers';
+import { useCustomerList, useCustomerSummary, useCustomerWrite } from '../hooks/useCustomers';
 
 const PAGE_SIZE = 24;      // divides evenly into 2 and 3 columns
 
@@ -42,6 +44,7 @@ export function CustomersPage() {
   const debounced = useDebounced(text, 300);
   useEffect(() => { if (debounced.trim() !== q) patch({ q: debounced.trim() || null }); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [debounced]);
 
+  const pinMut = useCustomerWrite((v: { id: number; pinned: boolean }) => customersApi.pin(v.id, v.pinned), (r) => toast.success(r.pinnedAt ? `تم تثبيت ${r.name}` : `تم إلغاء تثبيت ${r.name}`));
   const summary = useCustomerSummary();
   const list = useCustomerList({ ...(q ? { q } : {}), ...(owing ? { owing: true } : {}), page, pageSize: PAGE_SIZE });
   const rows = list.data?.rows ?? [];
@@ -49,6 +52,11 @@ export function CustomersPage() {
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const filtered = !!(q || owing);
   const s = summary.data;
+  // pinned customers get their own row at the top of the unfiltered first page; a search or filter shows just its matches (pinned ones still first)
+  const pinnedRows = rows.filter((c) => c.pinnedAt);
+  const sections = !filtered && page === 1 && pinnedRows.length > 0
+    ? [{ title: `المثبّتون (${pinnedRows.length}/${PIN_LIMIT})`, pinned: true, rows: pinnedRows }, { title: 'باقي العملاء', pinned: false, rows: rows.filter((c) => !c.pinnedAt) }]
+    : [{ title: '', pinned: false, rows }];
   const card = 'flex flex-col gap-1 rounded-xl border bg-card px-4 py-3 text-start shadow-[0_1px_2px_rgba(16,24,40,0.04)]';
 
   return (
@@ -84,8 +92,15 @@ export function CustomersPage() {
               <p className="mt-1 text-sm text-muted">{filtered ? 'جرّب تغيير البحث أو مسح الفلاتر' : 'العملاء يُضافون تلقائياً مع أول عملية صيانة، أو اضغط «عميل جديد»'}</p>
             </div>
           ) : (
-            <div className="grid gap-5 bg-background/60 p-5 sm:grid-cols-2 lg:grid-cols-3">
-              {rows.map((c) => <CustomerCard key={c.id} c={c} onOpen={() => setDetails(c)} onEdit={() => setForm(c)} onDelete={() => setDeleting(c)} />)}
+            <div className="space-y-4 bg-background/60 p-5">
+              {sections.map((sec) => (
+                <section key={sec.title} aria-label={sec.title || 'العملاء'} className="space-y-3">
+                  {sec.title && <h2 className="flex items-center gap-1.5 text-sm font-bold text-muted">{sec.pinned && <Pin size={14} aria-hidden="true" />}{sec.title}</h2>}
+                  <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+                    {sec.rows.map((c) => <CustomerCard key={c.id} c={c} onOpen={() => setDetails(c)} onEdit={() => setForm(c)} onDelete={() => setDeleting(c)} onPin={() => pinMut.mutate({ id: c.id, pinned: !c.pinnedAt })} />)}
+                  </div>
+                </section>
+              ))}
             </div>
           )}
 

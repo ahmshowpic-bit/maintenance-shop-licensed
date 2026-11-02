@@ -11,11 +11,11 @@ import { useTreasuryWrite } from '../hooks/useTreasury';
 export type MoneyAction = 'deposit' | 'withdraw' | 'adjustCapital' | 'withdrawProfit' | 'transferProfit' | 'adjustProfit';
 
 const CFG: Record<MoneyAction, { title: string; desc: string; confirm: string; label: string; adjust: boolean; sign: 1 | -1 | 0; balanceOf: 'capital' | 'profit'; ok: string }> = {
-  deposit: { title: 'إيداع في رأس المال', desc: 'مبلغ يضيفه صاحب المحل إلى رأس المال.', confirm: 'تأكيد الإيداع', label: 'مبلغ الإيداع (ج.م)', adjust: false, sign: 1, balanceOf: 'capital', ok: 'تم الإيداع' },
-  withdraw: { title: 'سحب من رأس المال', desc: 'لا يمكن سحب أكثر من رصيد رأس المال.', confirm: 'تأكيد السحب', label: 'مبلغ السحب (ج.م)', adjust: false, sign: -1, balanceOf: 'capital', ok: 'تم السحب' },
-  adjustCapital: { title: 'ضبط رصيد رأس المال', desc: 'اكتب الرصيد الفعلي، ويُسجَّل الفرق كحركة تصحيح.', confirm: 'تأكيد الضبط', label: 'الرصيد الفعلي (ج.م)', adjust: true, sign: 0, balanceOf: 'capital', ok: 'تم ضبط الرصيد' },
+  deposit: { title: 'إيداع في الدرج', desc: 'مبلغ يضيفه صاحب المحل إلى الدرج.', confirm: 'تأكيد الإيداع', label: 'مبلغ الإيداع (ج.م)', adjust: false, sign: 1, balanceOf: 'capital', ok: 'تم الإيداع' },
+  withdraw: { title: 'سحب من الدرج', desc: 'لا يمكن سحب أكثر من رصيد الدرج.', confirm: 'تأكيد السحب', label: 'مبلغ السحب (ج.م)', adjust: false, sign: -1, balanceOf: 'capital', ok: 'تم السحب' },
+  adjustCapital: { title: 'ضبط رصيد الدرج', desc: 'اكتب الرصيد الفعلي، ويُسجَّل الفرق كحركة تصحيح.', confirm: 'تأكيد الضبط', label: 'الرصيد الفعلي (ج.م)', adjust: true, sign: 0, balanceOf: 'capital', ok: 'تم ضبط الرصيد' },
   withdrawProfit: { title: 'سحب أرباح', desc: 'لا يمكن سحب أكثر من رصيد الأرباح.', confirm: 'تأكيد السحب', label: 'مبلغ السحب (ج.م)', adjust: false, sign: -1, balanceOf: 'profit', ok: 'تم سحب الأرباح' },
-  transferProfit: { title: 'تحويل أرباح إلى رأس المال', desc: 'يُخصم من الأرباح ويُضاف لرأس المال في عملية واحدة.', confirm: 'تأكيد التحويل', label: 'المبلغ المحوَّل (ج.م)', adjust: false, sign: -1, balanceOf: 'profit', ok: 'تم التحويل إلى رأس المال' },
+  transferProfit: { title: 'تحويل أرباح إلى الدرج', desc: 'يُخصم من الأرباح ويُضاف للدرج في عملية واحدة.', confirm: 'تأكيد التحويل', label: 'المبلغ المحوَّل (ج.م)', adjust: false, sign: -1, balanceOf: 'profit', ok: 'تم التحويل إلى الدرج' },
   adjustProfit: { title: 'ضبط رصيد الأرباح', desc: 'اكتب الرصيد الفعلي، ويُسجَّل الفرق كحركة تصحيح.', confirm: 'تأكيد الضبط', label: 'الرصيد الفعلي (ج.م)', adjust: true, sign: 0, balanceOf: 'profit', ok: 'تم ضبط الرصيد' },
 };
 

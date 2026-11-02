@@ -24,7 +24,7 @@ function Inner({ supplier, onClose }: { supplier: SupplierRow; onClose: () => vo
   const total = purchaseTotal(f);
 
   const save = useSupplierWrite((body: ReturnType<typeof toPurchaseBody>) => suppliersApi.addPurchase(supplier.id, body), (r) => {
-    toast.success(`تمت إضافة الفاتورة (${formatEgp(r.purchase.totalCost)})${r.payment ? ' وخُصم المدفوع من رأس المال' : ' على الحساب'}`);
+    toast.success(`تمت إضافة الفاتورة (${formatEgp(r.purchase.totalCost)})${r.payment ? ' وخُصم المدفوع من الدرج' : ' على الحساب'}`);
     onClose();
   });
   const submit = () => {
@@ -35,7 +35,7 @@ function Inner({ supplier, onClose }: { supplier: SupplierRow; onClose: () => vo
 
   return (
     <DialogShell
-      open onOpenChange={(o) => !o && onClose()} size="lg" title={`فاتورة شراء من ${supplier.name}`} description="تُسجَّل بقيمتها كاملة كمديونية، وما تدفعه الآن يخرج من رأس المال."
+      open onOpenChange={(o) => !o && onClose()} size="lg" title={`فاتورة شراء من ${supplier.name}`} description="تُسجَّل بقيمتها كاملة كمديونية، وما تدفعه الآن يخرج من الدرج."
       footer={<>
         <Button disabled={save.isPending} onClick={submit}>{save.isPending ? 'جارٍ الحفظ…' : 'تسجيل الفاتورة'}</Button>
         <Button variant="outline" onClick={onClose}>إلغاء</Button>
