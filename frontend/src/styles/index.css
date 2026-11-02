@@ -35,10 +35,8 @@ input, textarea, [contenteditable="true"], .selectable { user-select: text; -web
 input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 :focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
 
-/* Cards the owner was sent to by a notification: blink for a few seconds, then keep a steady red outline until the highlight is cleared. */
-@keyframes flash-card {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(214, 64, 58, 0); }
-  50% { box-shadow: 0 0 0 5px rgba(214, 64, 58, 0.45), 0 0 20px 4px rgba(214, 64, 58, 0.35); }
-}
-.flash-card { outline: 2px solid var(--color-danger); outline-offset: 1px; animation: flash-card 0.9s ease-in-out 6; }
-@media (prefers-reduced-motion: reduce) { .flash-card { animation: none; } }
+/* Cards the owner was sent to by a notification: a translucent blue layer over the whole card that pulses for a few seconds, then stays steady. */
+@keyframes flash-card { 0%, 100% { opacity: 0.45; } 50% { opacity: 1; } }
+.flash-card { position: relative; outline: 2px solid var(--color-primary); outline-offset: 1px; }
+.flash-card::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; background: rgba(47, 85, 212, 0.30); animation: flash-card 0.9s ease-in-out 6 forwards; }
+@media (prefers-reduced-motion: reduce) { .flash-card::after { animation: none; } }
