@@ -17,10 +17,11 @@ const MAX_MONTHS_BACK = 36;
 
 const tile = 'flex flex-col gap-1 rounded-xl border border-border bg-card px-4 py-3 text-start shadow-[0_1px_2px_rgba(16,24,40,0.04)] transition-colors hover:border-primary/60';
 
-function Tile({ to, icon, title, value, tone, sub }: { to: string; icon: ReactNode; title: string; value: string; tone?: string; sub?: string }) {
+/** `now` marks a figure that is "right now" (a balance), shown next to the title while an older month is on screen. */
+function Tile({ to, icon, title, value, tone, sub, now }: { to: string; icon: ReactNode; title: string; value: string; tone?: string; sub?: string; now?: boolean }) {
   return (
     <Link to={to} className={tile} aria-label={`${title}: ${value}`}>
-      <span className="flex items-center gap-2 text-xs text-muted">{icon}{title}</span>
+      <span className="flex items-center gap-2 text-xs text-muted">{icon}{title}{now && <span className="rounded bg-primary-soft px-1.5 py-0.5 text-[10px] font-bold text-primary">الآن</span>}</span>
       <span className={cn('text-xl font-extrabold', tone)}>{value}</span>
       {sub && <span className="text-xs text-muted">{sub}</span>}
     </Link>
@@ -93,11 +94,11 @@ export function HomePage() {
       )}
 
       <div className={cn('grid grid-cols-2 gap-3', isManager ? 'lg:grid-cols-5' : 'lg:grid-cols-3')}>
-        {isManager && <Tile to="/capital" icon={<PiggyBank size={14} />} title="الدرج" value={formatEgp(d.treasury.capital)} tone={d.treasury.capital < 0 ? 'text-danger' : undefined} sub={`رأس المال الكلي ${formatEgp(d.treasury.capital + d.stock.inventoryValue)}${viewing.isCurrent ? '' : ' (الآن)'}`} />}
-        {isManager && <Tile to="/profits" icon={<Coins size={14} />} title="الأرباح" value={formatEgp(d.treasury.profit)} tone="text-success" sub={`${viewing.isCurrent ? 'هذا الشهر' : monthLabel(viewing.key)} ${formatEgp(d.treasury.monthProfit)}`} />}
-        <Tile to="/inventory" icon={<Boxes size={14} />} title="قيمة المخزون" value={formatEgp(d.stock.inventoryValue)} sub={`${d.stock.totalPieces} قطعة · ${d.stock.distinctItems} صنف`} />
+        {isManager && <Tile to="/capital" icon={<PiggyBank size={14} />} title="الدرج" value={formatEgp(d.treasury.capital)} tone={d.treasury.capital < 0 ? 'text-danger' : undefined} sub={`رأس المال الكلي ${formatEgp(d.treasury.capital + d.stock.inventoryValue)}`} now={!viewing.isCurrent} />}
+        {isManager && <Tile to="/profits" icon={<Coins size={14} />} title={viewing.isCurrent ? 'الأرباح' : `أرباح ${monthLabel(viewing.key)}`} value={formatEgp(viewing.isCurrent ? d.treasury.profit : d.treasury.monthProfit)} tone="text-success" sub={viewing.isCurrent ? `هذا الشهر ${formatEgp(d.treasury.monthProfit)}` : `رصيد الأرباح الآن ${formatEgp(d.treasury.profit)}`} />}
+        <Tile to="/inventory" icon={<Boxes size={14} />} title="قيمة المخزون" value={formatEgp(d.stock.inventoryValue)} sub={`${d.stock.totalPieces} قطعة · ${d.stock.distinctItems} صنف`} now={!viewing.isCurrent} />
         <Tile to="/customers?owing=1" icon={<Users size={14} />} title="متبقي عند العملاء" value={formatEgp(r.outstanding)} tone={r.outstanding > 0 ? 'text-warning' : undefined} />
-        <Tile to="/suppliers?owing=1" icon={<Truck size={14} />} title="مستحقات الموردين" value={formatEgp(d.suppliers.outstanding)} tone={d.suppliers.outstanding > 0 ? 'text-warning' : undefined} sub={d.suppliers.owingCount ? `${d.suppliers.owingCount} مورد` : undefined} />
+        <Tile to="/suppliers?owing=1" icon={<Truck size={14} />} title="مستحقات الموردين" value={formatEgp(d.suppliers.outstanding)} tone={d.suppliers.outstanding > 0 ? 'text-warning' : undefined} sub={d.suppliers.owingCount ? `${d.suppliers.owingCount} مورد` : undefined} now={!viewing.isCurrent} />
       </div>
 
       <Section title="الصيانة" to="/repairs">
@@ -113,6 +114,11 @@ export function HomePage() {
           <span>سلّمت <strong className="text-foreground">{viewing.isCurrent ? r.deliveredToday : d.activity.delivered}</strong></span>
           <span>حصّلت <strong className="text-success">{formatEgp(viewing.isCurrent ? r.collectedToday : d.activity.collected)}</strong></span>
         </div>
+        {!viewing.isCurrent && (
+          <p className="border-t border-border px-4 py-2 text-xs text-muted">
+            الأعداد بالأعلى = أجهزة استُلمت في {monthLabel(viewing.key)} وحالتها الآن، فقد يزيد «تم التسليم» عن «سلّمت» لأن بعضها سُلّم في شهر لاحق. «سلّمت» = ما سُلّم خلال هذا الشهر فعلاً.
+          </p>
+        )}
       </Section>
 
       <div className="grid gap-5 lg:grid-cols-2">
