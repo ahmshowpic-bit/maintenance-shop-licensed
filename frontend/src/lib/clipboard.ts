@@ -10,3 +10,11 @@ export async function copyText(text: string): Promise<boolean> {
   document.body.appendChild(ta); ta.select();
   try { return document.execCommand('copy'); } catch { return false; } finally { ta.remove(); }
 }
+
+/** Reads plain text from the clipboard (the paste button). In the desktop app the main process does it; in a browser the normal API. Resolves null when it can't. */
+export async function pasteText(): Promise<string | null> {
+  try {
+    if (window.shopShell?.readClipboardText) return await window.shopShell.readClipboardText();
+    return await navigator.clipboard.readText();
+  } catch { return null; }
+}

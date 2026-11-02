@@ -5,7 +5,7 @@
  *   -> local API on 127.0.0.1:<random port> guarded by a random session token -> app://shop protocol (serves frontend/dist)
  *   -> sandboxed window whose preload receives { apiBaseUrl, apiToken }.
  */
-import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, safeStorage, session, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, net, protocol, safeStorage, session, shell } from 'electron';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import type { Server } from 'node:http';
@@ -324,6 +324,11 @@ if (!app.requestSingleInstanceLock()) {
       if (!copied) shell.showItemInFolder(file);
       const channel = await openWhatsAppChat(typeof phone === 'string' ? phone : null, text);
       return { path: file, copied, channel };
+    });
+    /** Paste button: the page cannot read the clipboard itself (browser permissions are denied), so the main process hands over the plain text (capped). */
+    ipcMain.handle('shop:clipboard-read', (event) => {
+      if (!event.senderFrame?.url.startsWith(`${APP_ORIGIN}/`)) throw new Error('مرفوض');
+      return clipboard.readText().slice(0, 500);
     });
     ipcMain.handle('shop:website', async (event) => {
       if (!event.senderFrame?.url.startsWith(`${APP_ORIGIN}/`)) throw new Error('مرفوض');

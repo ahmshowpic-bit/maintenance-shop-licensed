@@ -1,9 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
+import { ClipboardPaste } from 'lucide-react';
 import { toast } from 'sonner';
 import { customersApi } from '@/api/customers';
 import { Button } from '@/components/ui/button';
 import { DialogShell } from '@/components/ui/dialog';
+import { cn } from '@/lib/cn';
+import { pasteText } from '@/lib/clipboard';
 import { Field, Input, Textarea } from '@/components/ui/input';
 import type { CreateRepairInput } from '@shared/types/repairs';
 import { useDebounced } from '../hooks/useDebounced';
@@ -16,6 +19,11 @@ const emptyIntake = (): IntakeForm => ({ phone: '', name: '', deviceModel: '', p
 /** "٠١١٤٥…" → "01145…" and keep digits only, the same way the server compares phones. */
 const phoneDigits = (s: string): string => s.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/\D/g, '');
 const MIN_LOOKUP_DIGITS = 8;
+
+/** Ready-made faults: one tap adds it to the box, tapping again removes it. The box stays free text (several faults are joined with « + »). */
+const COMMON_PROBLEMS = ['شاشة', 'بطارية', 'مش بيشحن', 'سوكت', 'مايك', 'سماعة المكالمات', 'صوت (سبيكر)', 'سوفت وير', 'فورمات', 'تعليق / بطء', 'ماء / رطوبة', 'كاميرا', 'ويفي / شبكة', 'بصمة', 'لا يعمل'];
+const SEP = ' + ';
+const splitProblems = (s: string): string[] => s.split(/\s*[+،,]\s*/).map((x) => x.trim()).filter(Boolean);
 
 export function NewRepairDialog({ open, onOpenChange, onCreated }: {
   open: boolean; onOpenChange: (o: boolean) => void; onCreated: (repairId: number, deviceCode: string) => void;
@@ -56,6 +64,21 @@ export function NewRepairDialog({ open, onOpenChange, onCreated }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [match?.id]);
 
+  const pastePhone = async () => {
+    const text = await pasteText();
+    if (text === null) { toast.error('تعذّر قراءة الحافظة، اضغط Ctrl+V'); return; }
+    const pasted = phoneDigits(text);
+    if (!pasted) { toast.info('الحافظة مفيهاش رقم'); return; }
+    setForm((f) => ({ ...f, phone: pasted }));
+    document.getElementById('nr-phone')?.focus();
+  };
+  const toggleProblem = (p: string) => setForm((f) => {
+    const parts = splitProblems(f.problem);
+    const next = parts.includes(p) ? parts.filter((x) => x !== p) : [...parts, p];
+    return { ...f, problem: next.join(SEP) };
+  });
+  const chosenProblems = splitProblems(form.problem);
+
   const set = <K extends keyof IntakeForm>(k: K, v: IntakeForm[K]) => setForm((f) => ({ ...f, [k]: v }));
   const nameError = showErrors && !form.name.trim() ? 'اسم العميل مطلوب' : undefined;
 
@@ -87,7 +110,12 @@ export function NewRepairDialog({ open, onOpenChange, onCreated }: {
         <section className="grid gap-4 sm:grid-cols-2" aria-label="العميل">
           <Field label="رقم الهاتف" htmlFor="nr-phone"
             hint={match ? undefined : 'اكتب الرقم أولاً: لو العميل مسجَّل يظهر اسمه تلقائياً'}>
-            <Input id="nr-phone" autoFocus dir="ltr" inputMode="tel" className="text-right" value={form.phone} onChange={(e) => set('phone', e.target.value)} />
+            <div className="flex gap-2">
+              <Input id="nr-phone" autoFocus dir="ltr" inputMode="tel" className="text-right" value={form.phone} onChange={(e) => set('phone', e.target.value)} />
+              <Button type="button" variant="outline" onClick={pastePhone} title="لصق الرقم المنسوخ" aria-label="لصق الرقم المنسوخ" className="shrink-0 gap-1.5">
+                <ClipboardPaste className="size-4" aria-hidden />لصق
+              </Button>
+            </div>
             {match && <p role="status" className="text-xs font-semibold text-success">✓ عميل مسجَّل سابقاً — سيُربط به ({match.repairsCount} عملية سابقة)</p>}
           </Field>
           <Field label="اسم العميل" htmlFor="nr-name" required error={nameError}>
@@ -97,7 +125,20 @@ export function NewRepairDialog({ open, onOpenChange, onCreated }: {
 
         <section className="grid gap-4 sm:grid-cols-2" aria-label="الجهاز">
           <Field label="موديل الجهاز" htmlFor="nr-model"><Input id="nr-model" value={form.deviceModel} onChange={(e) => set('deviceModel', e.target.value)} /></Field>
-          <Field label="العطل (اختياري)" htmlFor="nr-problem" hint="ممكن يتحدد بعد الفحص"><Input id="nr-problem" value={form.problem} onChange={(e) => set('problem', e.target.value)} /></Field>
+          <Field label="العطل (اختياري)" htmlFor="nr-problem" hint="اختار من الجاهز أو اكتب بنفسك. ممكن يتحدد بعد الفحص">
+            <Input id="nr-problem" value={form.problem} onChange={(e) => set('problem', e.target.value)} />
+            <div aria-label="أعطال شائعة" className="flex flex-wrap gap-1.5">
+              {COMMON_PROBLEMS.map((p) => {
+                const on = chosenProblems.includes(p);
+                return (
+                  <button key={p} type="button" aria-pressed={on} onClick={() => toggleProblem(p)}
+                    className={cn('rounded-full border px-2.5 py-1 text-xs font-semibold transition-colors',
+                      on ? 'border-primary bg-primary text-white' : 'border-border bg-card text-foreground hover:border-primary/60 hover:bg-primary-soft/50')}
+                  >{p}</button>
+                );
+              })}
+            </div>
+          </Field>
         </section>
 
         {showNotes ? (

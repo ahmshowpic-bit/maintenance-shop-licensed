@@ -58,6 +58,7 @@ declare global {
   interface Window {
     shopShell?: {
       openWhatsApp(phone: string, text: string): Promise<'app' | 'web'>; openWebsite(): Promise<void>;
+      readClipboardText(): Promise<string>;
       saveReportPdf(html: string, name: string): Promise<string | null>;
       sendReportWhatsApp(html: string, name: string, phone: string | null, text: string): Promise<{ path: string; copied: boolean; channel: 'app' | 'web' }>;
     };

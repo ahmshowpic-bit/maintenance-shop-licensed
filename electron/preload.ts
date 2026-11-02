@@ -8,6 +8,8 @@ if (runtime) contextBridge.exposeInMainWorld('shopRuntime', runtime);
 contextBridge.exposeInMainWorld('shopShell', {
   openWhatsApp: (phone: string, text: string): Promise<'app' | 'web'> => ipcRenderer.invoke('shop:whatsapp', phone, text) as Promise<'app' | 'web'>,
   openWebsite: (): Promise<void> => ipcRenderer.invoke('shop:website') as Promise<void>,
+  /** Plain text currently on the clipboard (for the paste button). */
+  readClipboardText: (): Promise<string> => ipcRenderer.invoke('shop:clipboard-read') as Promise<string>,
   /** Report page → PDF. `saveReportPdf` asks where to save (null = cancelled); `sendReportWhatsApp` saves it in Documents and opens WhatsApp (number optional). */
   saveReportPdf: (html: string, name: string): Promise<string | null> => ipcRenderer.invoke('shop:report-save', html, name) as Promise<string | null>,
   sendReportWhatsApp: (html: string, name: string, phone: string | null, text: string): Promise<{ path: string; copied: boolean; channel: 'app' | 'web' }> =>
