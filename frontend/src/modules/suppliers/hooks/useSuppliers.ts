@@ -18,7 +18,7 @@ export const useStatement = (id: number | null) =>
 /** Invoices change the stock; payments and paid invoices move capital — so every write refreshes suppliers, inventory and treasury. */
 export function useSupplierWrite<V, R>(fn: (v: V) => Promise<R>, onSuccess?: (r: R, v: V) => void) {
   const qc = useQueryClient();
-  return useMutation({
+  return useMutation<R, Error, V>({
     mutationFn: withDrawerFunding(fn),
     onSuccess: (r, v) => {
       onSuccess?.(r, v);

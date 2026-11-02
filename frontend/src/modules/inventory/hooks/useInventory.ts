@@ -28,7 +28,7 @@ export const useModelSuggestions = (q: string) =>
 /** Every write refreshes the whole inventory cache (lists, stats, alerts, the repairs part picker) and the treasury (purchases move capital). */
 export function useInventoryWrite<V, R>(fn: (v: V) => Promise<R>, onSuccess?: (r: R, v: V) => void) {
   const qc = useQueryClient();
-  return useMutation({
+  return useMutation<R, Error, V>({
     mutationFn: withDrawerFunding(fn),
     onSuccess: (r, v) => {
       onSuccess?.(r, v);
