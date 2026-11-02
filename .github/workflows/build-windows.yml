@@ -39,3 +39,24 @@ jobs:
           tag_name: v${{ steps.ver.outputs.v }}
           name: AHMED FIX PRO v${{ steps.ver.outputs.v }}
           files: release/*.exe
+      # publish the same exe to the public store repo under a FIXED file name, so the store page's link never changes:
+      # https://github.com/ahmshowpic-bit/AHMED-STORE/releases/latest/download/AhmedPro-Repair-Setup.exe
+      # needs the repo secret STORE_TOKEN (a token with "Contents: read & write" on AHMED-STORE). Skipped when the secret is not set.
+      - name: Prepare store file
+        if: env.STORE_TOKEN != ''
+        shell: bash
+        env: { STORE_TOKEN: '${{ secrets.STORE_TOKEN }}' }
+        run: |
+          mkdir store
+          cp release/*Setup*.exe store/AhmedPro-Repair-Setup.exe
+      - name: Publish to AHMED-STORE
+        if: env.STORE_TOKEN != ''
+        uses: softprops/action-gh-release@v2
+        env: { STORE_TOKEN: '${{ secrets.STORE_TOKEN }}' }
+        with:
+          repository: ahmshowpic-bit/AHMED-STORE
+          token: ${{ secrets.STORE_TOKEN }}
+          tag_name: repair-v${{ steps.ver.outputs.v }}
+          name: AhmedPro Repair ${{ steps.ver.outputs.v }}
+          make_latest: true
+          files: store/AhmedPro-Repair-Setup.exe
