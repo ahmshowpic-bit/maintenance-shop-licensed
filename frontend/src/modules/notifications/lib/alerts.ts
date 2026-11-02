@@ -40,7 +40,7 @@ export function buildAlerts({ inRepair, ready, readyAllLoaded, debtors }: AlertI
     const days = oldest(stuck);
     const n = stuck.length;
     out.push({
-      id: 'stuck', tone: days >= URGENT_AFTER_DAYS ? 'danger' : 'warning', count: n, to: '/repairs?status=in_repair',
+      id: 'stuck', tone: days >= URGENT_AFTER_DAYS ? 'danger' : 'warning', count: n, to: '/repairs?status=in_repair&hl=late',
       title: `${devicesWord(n)} ${adj(n, 'متأخر', 'متأخران', 'متأخرة')}`,
       detail: since(days),
     });
@@ -51,7 +51,7 @@ export function buildAlerts({ inRepair, ready, readyAllLoaded, debtors }: AlertI
     const n = ready.length;
     const owed = readyAllLoaded ? ready.reduce((s, r) => s + r.remaining, 0) : 0;
     out.push({
-      id: 'ready', tone: days >= URGENT_AFTER_DAYS ? 'danger' : days >= STUCK_AFTER_DAYS ? 'warning' : 'success', count: n, to: '/repairs?status=ready',
+      id: 'ready', tone: days >= URGENT_AFTER_DAYS ? 'danger' : days >= STUCK_AFTER_DAYS ? 'warning' : 'success', count: n, to: '/repairs?status=ready&hl=all',
       title: `${devicesWord(n)} ${adj(n, 'جاهز', 'جاهزان', 'جاهزة')} للتسليم`,
       detail: owed > 0 ? `${since(days)} · مستحق ${formatEgp(owed)}` : since(days),
     });

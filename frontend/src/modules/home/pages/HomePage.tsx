@@ -2,6 +2,7 @@ import { itemLabel } from '@/lib/itemName';
 import { AlertTriangle, Boxes, ChevronLeft, ChevronRight, Coins, PiggyBank, Truck, Users } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { AppLink as Link } from '@/components/AppLink';
+import { monthQuery } from '@/modules/devices/lib/highlight';
 import { StatusBadge } from '@/components/StatusBadge';
 import { Card } from '@/components/ui/card';
 import { cn } from '@/lib/cn';
@@ -104,7 +105,7 @@ export function HomePage() {
       <Section title="الصيانة" to="/repairs">
         <div className="grid grid-cols-3 divide-x divide-x-reverse divide-border">
           {([['in_repair', r.inRepair], ['ready', r.ready], ['delivered', r.delivered]] as const).map(([st, n]) => (
-            <Link key={st} to={`/repairs?status=${st}`} className="flex flex-col items-center gap-2 px-3 py-4 hover:bg-primary-soft/40" aria-label={`عمليات ${st}: ${n}`}>
+            <Link key={st} to={`/repairs?status=${st}&${monthQuery(viewing)}`} className="flex flex-col items-center gap-2 px-3 py-4 hover:bg-primary-soft/40" aria-label={`عمليات ${st}: ${n}`}>
               <span className="text-3xl font-extrabold">{n}</span><StatusBadge status={st} />
             </Link>
           ))}

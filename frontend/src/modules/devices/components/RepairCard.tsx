@@ -20,8 +20,8 @@ export function ageLabel(days: number): string {
 /** A device that sits in the shop gets noticed: calm for 2 days, amber from 3, red from 7. */
 const ageTone = (days: number): string => (days >= 7 ? 'bg-danger-soft text-danger' : days >= 3 ? 'bg-warning-soft text-warning' : 'bg-background text-muted');
 
-export function RepairCard({ r, shopName, shopPhone, onOpen, onReady, onFailed }: {
-  r: RepairListRow; shopName: string; shopPhone: string; onOpen: (id: number) => void; onReady: (id: number) => void; onFailed: (id: number) => void;
+export function RepairCard({ r, shopName, shopPhone, onOpen, onReady, onFailed, flash = false }: {
+  r: RepairListRow; /** blink: the owner came here from a notification about this device */ flash?: boolean; shopName: string; shopPhone: string; onOpen: (id: number) => void; onReady: (id: number) => void; onFailed: (id: number) => void;
 }) {
   const days = ageInDays(r.receivedAt);
   const waiting = r.status !== 'delivered';
@@ -47,7 +47,7 @@ export function RepairCard({ r, shopName, shopPhone, onOpen, onReady, onFailed }
   const who = r.customer ? `${r.customer.name}${r.customer.phone ? ` · ${r.customer.phone}` : ''}` : '';
 
   return (
-    <Card className={cn('cursor-pointer space-y-2.5 border-s-4 p-3 transition-shadow hover:shadow-md', theme.edge, theme.cardBg)} onClick={() => onOpen(r.id)}>
+    <Card data-flash={flash ? '1' : undefined} className={cn('cursor-pointer space-y-2.5 border-s-4 p-3 transition-shadow hover:shadow-md', theme.edge, theme.cardBg, flash && 'flash-card')} onClick={() => onOpen(r.id)}>
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <span className={cn('flex size-7 shrink-0 items-center justify-center rounded-full', theme.chip)} aria-hidden="true"><theme.Icon size={15} /></span>

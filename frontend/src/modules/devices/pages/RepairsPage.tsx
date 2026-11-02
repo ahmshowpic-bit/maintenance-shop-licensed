@@ -1,5 +1,5 @@
 import { REPAIR_STATUSES } from '@shared/types/enums';
-import { Hash, Plus, Zap } from 'lucide-react';
+import { Hash, Plus, X, Zap } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
@@ -15,6 +15,7 @@ import { RepairDetailsDialog } from '../components/RepairDetailsDialog';
 import { RepairsBoard } from '../components/RepairsBoard';
 import { OwingFilter } from '../components/OwingFilter';
 import { useDebounced } from '../hooks/useDebounced';
+import { parseHighlight } from '../lib/highlight';
 
 /** Filters and the open repair live in the URL (?q=&status=&owing=1&quick=1&open=), so Back works and a state can be bookmarked. */
 export function RepairsPage() {
@@ -39,6 +40,7 @@ export function RepairsPage() {
   const debounced = useDebounced(text, 300);
   useEffect(() => { if (debounced.trim() !== q) patch({ q: debounced.trim() || null }); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [debounced]);
 
+  const highlight = parseHighlight(params);
   const filtered = !!(status || owing || quick || q);
 
   // F2 / F3 are app-wide (layouts/QuickActions). Here: Ctrl+F or / search (single "/" never fires while typing; see useHotkey)
@@ -69,7 +71,14 @@ export function RepairsPage() {
         {filtered && <Button variant="ghost" onClick={() => { setText(''); setParams({}, { replace: true }); }}>مسح الفلاتر</Button>}
       </Card>
 
-      <RepairsBoard status={status} owing={owing} quick={quick} q={q} onOpen={(id) => patch({ open: String(id) })} />
+      {highlight && (
+        <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-danger/40 bg-danger-soft px-4 py-2.5 text-sm">
+          <span className="font-semibold text-danger">الأجهزة الوامضة بالأحمر: {highlight.label}</span>
+          <button type="button" onClick={() => patch({ hl: null, hlMonth: null, hlFrom: null, hlTo: null })} className="inline-flex items-center gap-1 font-bold text-danger hover:underline"><X size={14} aria-hidden />إلغاء التمييز</button>
+        </div>
+      )}
+
+      <RepairsBoard status={status} highlight={highlight} owing={owing} quick={quick} q={q} onOpen={(id) => patch({ open: String(id) })} />
 
       <RepairDetailsDialog repairId={open} onClose={() => patch({ open: null })} />
     </div>

@@ -1,11 +1,12 @@
 import { REPAIR_STATUSES, type RepairStatus } from '@shared/types/enums';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/cn';
 import { REPAIR_STATUS_LABEL } from '@/lib/labels';
 import { formatEgp } from '@/lib/money';
 import { useSettings } from '@/modules/settings/hooks/useSettings';
 import { useRepair, useRepairList } from '../hooks/useRepairs';
+import type { Highlight } from '../lib/highlight';
 import { STATUS_THEME } from '../lib/statusTheme';
 import { FailedRepairDialog } from './FailedRepairDialog';
 import { ReadyDialog } from './ReadyDialog';
@@ -33,8 +34,8 @@ function FailedHost({ id, onClose }: { id: number; onClose: () => void }) {
   return q.data ? <FailedRepairDialog details={q.data} open onOpenChange={(o) => { if (!o) onClose(); }} /> : null;
 }
 
-function Column({ status, owing, quick, q, wide, shop, onOpen, onReady, onFailed }: {
-  status: RepairStatus; owing: boolean; quick: boolean; q: string; wide: boolean; shop: { name: string; phone: string };
+function Column({ status, owing, quick, q, wide, shop, highlight, onOpen, onReady, onFailed }: {
+  status: RepairStatus; owing: boolean; quick: boolean; q: string; wide: boolean; shop: { name: string; phone: string }; highlight: Highlight | null;
   onOpen: (id: number) => void; onReady: (id: number) => void; onFailed: (id: number) => void;
 }) {
   const theme = STATUS_THEME[status];
@@ -46,6 +47,13 @@ function Column({ status, owing, quick, q, wide, shop, onOpen, onReady, onFailed
     return status === 'delivered' ? r : [...r].sort((a, b) => Date.parse(a.receivedAt) - Date.parse(b.receivedAt) || a.id - b.id);
   }, [list.data, status]);
   const total = list.data?.total ?? 0;
+  // sent here by a notification: bring the first blinking card into view once the cards are on screen
+  const flashCount = highlight ? rows.filter(highlight.test).length : 0;
+  useEffect(() => {
+    if (flashCount === 0) return undefined;
+    const t = setTimeout(() => document.querySelector('[data-flash="1"]')?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 150);
+    return () => clearTimeout(t);
+  }, [flashCount, highlight]);
   const owed = rows.length === total ? rows.reduce((s, r) => s + r.remaining, 0) : 0;   // only when every row is loaded, so the sum is exact
   const filtered = !!(owing || quick || q);
 
@@ -63,7 +71,7 @@ function Column({ status, owing, quick, q, wide, shop, onOpen, onReady, onFailed
         : list.isPending ? <p className="p-4 text-center text-sm text-muted">جارٍ التحميل…</p>
         : rows.length === 0 ? <p className="rounded-xl border border-dashed border-border bg-card/60 p-6 text-center text-sm text-muted">{filtered ? 'لا توجد نتائج مطابقة' : EMPTY[status]}</p>
         : <div className={cn('gap-3', wide ? 'grid sm:grid-cols-2 xl:grid-cols-3' : 'space-y-3')}>
-            {rows.map((r) => <RepairCard key={r.id} r={r} shopName={shop.name} shopPhone={shop.phone} onOpen={onOpen} onReady={onReady} onFailed={onFailed} />)}
+            {rows.map((r) => <RepairCard key={r.id} r={r} flash={!!highlight && highlight.test(r)} shopName={shop.name} shopPhone={shop.phone} onOpen={onOpen} onReady={onReady} onFailed={onFailed} />)}
           </div>}
 
       {total > rows.length && limit < MAX_LIMIT && (
@@ -74,8 +82,8 @@ function Column({ status, owing, quick, q, wide, shop, onOpen, onReady, onFailed
 }
 
 /** The repairs as cards, one colored column per stage. A chosen status shows just its column (wider); search and «owing» apply to every column. */
-export function RepairsBoard({ status, owing, quick, q, onOpen }: {
-  status: RepairStatus | undefined; owing: boolean; /** only «طياري» jobs (they all live in the delivered column) */ quick: boolean; q: string; onOpen: (id: number) => void;
+export function RepairsBoard({ status, owing, quick, q, highlight, onOpen }: {
+  status: RepairStatus | undefined; highlight: Highlight | null; owing: boolean; /** only «طياري» jobs (they all live in the delivered column) */ quick: boolean; q: string; onOpen: (id: number) => void;
 }) {
   const settings = useSettings();
   const shop = { name: settings.data?.shopName ?? '', phone: settings.data?.shopPhone ?? '' };
@@ -85,7 +93,7 @@ export function RepairsBoard({ status, owing, quick, q, onOpen }: {
   return (
     <>
       <div className={cn('grid items-start gap-4', shown.length === 1 ? 'grid-cols-1' : 'grid-cols-1 lg:grid-cols-3')}>
-        {shown.map((s) => <Column key={`${s}-${shown.length}`} status={s} owing={owing} quick={quick} q={q} wide={shown.length === 1} shop={shop} onOpen={onOpen} onReady={setReadyId} onFailed={setFailedId} />)}
+        {shown.map((s) => <Column key={`${s}-${shown.length}`} status={s} owing={owing} quick={quick} q={q} wide={shown.length === 1} shop={shop} highlight={highlight} onOpen={onOpen} onReady={setReadyId} onFailed={setFailedId} />)}
       </div>
       {readyId !== null && <ReadyHost key={readyId} id={readyId} onClose={() => setReadyId(null)} />}
       {failedId !== null && <FailedHost key={failedId} id={failedId} onClose={() => setFailedId(null)} />}
