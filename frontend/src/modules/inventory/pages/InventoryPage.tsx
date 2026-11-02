@@ -1,5 +1,5 @@
 import type { InventoryItem } from '@shared/types/inventory';
-import { ChevronLeft, ChevronRight, Plus, Search, Tags } from 'lucide-react';
+import { ChevronLeft, ChevronRight, MessageCircle, Plus, Search, Tags } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
@@ -12,6 +12,7 @@ import { CategoriesDialog } from '../components/CategoriesDialog';
 import { DeleteItemDialog } from '../components/DeleteItemDialog';
 import { ItemFormDialog } from '../components/ItemFormDialog';
 import { ItemsTable } from '../components/ItemsTable';
+import { SendShortagesDialog } from '../components/SendShortagesDialog';
 import { MovementsDialog } from '../components/MovementsDialog';
 import { StockActionDialog, type StockMode } from '../components/StockActionDialog';
 import { StockSummary } from '../components/StockSummary';
@@ -34,6 +35,7 @@ export function InventoryPage() {
   const [history, setHistory] = useState<InventoryItem | null>(null);
   const [deleting, setDeleting] = useState<InventoryItem | null>(null);
   const [catsOpen, setCatsOpen] = useState(false);
+  const [shortagesOpen, setShortagesOpen] = useState(false);
 
   const patch = (changes: Record<string, string | null>, resetPage = true) =>
     setParams((p) => {
@@ -59,6 +61,7 @@ export function InventoryPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-extrabold">المخزون</h1>
         <div className="flex gap-2">
+          <Button variant="outline" onClick={() => setShortagesOpen(true)}><MessageCircle size={18} />تقرير النواقص</Button>
           <Button variant="outline" onClick={() => setCatsOpen(true)}><Tags size={18} />التصنيفات</Button>
           <Button title="صنف جديد (F4)" onClick={openNewItem}><Plus size={18} />صنف جديد<Kbd>F4</Kbd></Button>
         </div>
@@ -114,6 +117,7 @@ export function InventoryPage() {
       <StockActionDialog mode={stock?.mode ?? null} item={stock?.item ?? null} onClose={() => setStock(null)} />
       <MovementsDialog item={history} onClose={() => setHistory(null)} />
       <DeleteItemDialog item={deleting} onClose={() => setDeleting(null)} />
+      <SendShortagesDialog open={shortagesOpen} onOpenChange={setShortagesOpen} />
       <CategoriesDialog open={catsOpen} onOpenChange={setCatsOpen} />
     </div>
   );

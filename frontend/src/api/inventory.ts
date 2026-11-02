@@ -35,3 +35,16 @@ export const inventoryApi = {
   renameCategory: async (id: number, name: string) => (await request<Category>({ method: 'PATCH', url: `/inventory/categories/${id}`, data: { name } })).data,
   removeCategory: async (id: number) => { await request({ method: 'DELETE', url: `/inventory/categories/${id}` }); },
 };
+
+/** Every out-of-stock and low-stock item (the list endpoint caps a page at 200, so this walks the pages). Used by the shortages report. */
+export async function fetchAllShortages(): Promise<InventoryItem[]> {
+  const all: InventoryItem[] = [];
+  for (const status of ['out', 'low'] as const) {
+    for (let page = 1; page <= 50; page++) {
+      const r = await inventoryApi.list({ status, page, pageSize: 200 });
+      all.push(...r.rows);
+      if (r.rows.length === 0 || page * 200 >= r.total) break;
+    }
+  }
+  return all;
+}

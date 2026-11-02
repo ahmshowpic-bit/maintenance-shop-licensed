@@ -12,7 +12,7 @@ export const FONT_MARKER = '/*FONT_FACES*/';
 
 export interface ReportShop { name: string; phone: string; address: string }
 
-const esc = (v: string | number): string => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] ?? c));
+export const esc = (v: string | number): string => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] ?? c));
 
 /** First and last Cairo day the report covers ("to" is the start of the day AFTER the last one). */
 export function reportDays(s: ReportSummary): { from: string; to: string } {
@@ -41,7 +41,7 @@ export function reportWhatsAppText(s: ReportSummary, shopName: string): string {
   ].join('\n');
 }
 
-const CSS = `
+export const CSS = `
 ${FONT_MARKER}
 @page { size: A4; margin: 0; }
 * { box-sizing: border-box; margin: 0; padding: 0; }
