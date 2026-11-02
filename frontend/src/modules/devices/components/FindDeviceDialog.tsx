@@ -62,13 +62,13 @@ export function FindDeviceDialog({ open, onOpenChange, onOpenDetails }: {
   return (
     <DialogShell
       open={open} onOpenChange={onOpenChange} size="md" title="فتح جهاز برقمه"
-      description="اكتب الرقم المكتوب على الجهاز (25 يفتح DV-0025) واضغط Enter"
+      description="اكتب الرقم المكتوب على الجهاز واضغط Enter"
     >
       <div className="space-y-4">
         <form className="flex items-start gap-2" onSubmit={(e) => { e.preventDefault(); void lookup(); }}>
           <div className="flex-1 space-y-1">
             <Input
-              ref={inputRef} aria-label="رقم الجهاز" inputMode="numeric" autoComplete="off" dir="ltr" placeholder="25"
+              ref={inputRef} aria-label="رقم الجهاز" inputMode="numeric" autoComplete="off" dir="ltr" placeholder="رقم الجهاز"
               className="h-12 text-center text-2xl font-extrabold tracking-wider" value={text}
               onChange={(e) => { setText(e.target.value); setError(null); }} aria-invalid={error ? true : undefined}
             />
