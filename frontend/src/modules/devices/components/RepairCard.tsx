@@ -25,7 +25,8 @@ export function RepairCard({ r, shopName, shopPhone, onOpen, onReady, onFailed, 
 }) {
   const days = ageInDays(r.receivedAt);
   const waiting = r.status !== 'delivered';
-  const theme = STATUS_THEME[r.status];
+  const failed = r.status === 'delivered' && r.isFailed;
+  const theme = failed ? { ...STATUS_THEME.delivered, Icon: RotateCcw, edge: 'border-s-danger', chip: 'bg-danger-soft text-danger' } : STATUS_THEME[r.status];
   const canWhatsApp = r.status === 'ready' && !!r.customer && waNumber(r.customer.phone) !== null;
   const send = () => {
     if (!r.customer) return;
@@ -55,6 +56,7 @@ export function RepairCard({ r, shopName, shopPhone, onOpen, onReady, onFailed, 
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           {waiting && <span className={cn('rounded-full px-2 py-0.5 text-xs font-semibold', ageTone(days))} title={`الاستلام: ${formatDate(r.receivedAt)}`}>{ageLabel(days)}</span>}
+          {failed && <span className="rounded-full bg-danger-soft px-1.5 py-0.5 text-[11px] font-bold text-danger" title="سُلّم للعميل من غير إصلاح">تعذّر الإصلاح</span>}
           {r.isQuick && <span className="inline-flex items-center gap-0.5 rounded-full bg-warning-soft px-1.5 py-0.5 text-[11px] font-bold text-warning" title="عملية طياري"><Zap size={11} aria-hidden="true" />طياري</span>}
           <span className="ltr text-[11px] text-muted">{r.deviceCode}</span>
         </div>
@@ -67,7 +69,7 @@ export function RepairCard({ r, shopName, shopPhone, onOpen, onReady, onFailed, 
         {r.customer?.phone && <div className="ltr text-xs text-muted">{r.customer.phone}</div>}
       </div>
 
-      {r.status === 'delivered' && <div className="text-xs text-muted">سُلّم {formatDate(r.deliveredAt ?? r.receivedAt)} · {formatEgp(r.total)}</div>}
+      {r.status === 'delivered' && <div className={cn('text-xs', failed ? 'font-semibold text-danger' : 'text-muted')}>{failed ? 'سُلّم بدون إصلاح' : 'سُلّم'} {formatDate(r.deliveredAt ?? r.receivedAt)} · {formatEgp(r.total)}</div>}
       {r.remaining > 0 && <div className="rounded-md bg-warning-soft px-2 py-1 text-xs font-bold text-warning">المتبقي {formatEgp(r.remaining)}</div>}
 
       {canRemind && (

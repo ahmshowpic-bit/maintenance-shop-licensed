@@ -1,13 +1,17 @@
 import { BaseRepository, mapRow, mapRows } from '../../core/database/baseRepository';
+import { isFailedSql } from '../../core/database/repairSql';
 import type { DebtorRow, StockAlertRow, SupplierDebtRow } from '../../../../shared/types/reports';
 
 /** READ-ONLY queries for the dashboard and the reports (SELECT only; reports may join across modules, nothing here writes). */
 export class ReportRepository extends BaseRepository {
   /** Status counts of the repairs RECEIVED in [from, to) (a device stays in the month it came in, whatever its status is now). No range = all of them. */
-  repairCounts(from?: string, to?: string): { inRepair: number; ready: number; delivered: number } {
-    const r = this.stmt(`SELECT COALESCE(SUM(status='in_repair'),0) AS in_repair, COALESCE(SUM(status='ready'),0) AS ready, COALESCE(SUM(status='delivered'),0) AS delivered
-                         FROM repairs WHERE deleted_at IS NULL AND (? IS NULL OR received_at >= ?) AND (? IS NULL OR received_at < ?)`).get(from ?? null, from ?? null, to ?? null, to ?? null) as { in_repair: number; ready: number; delivered: number };
-    return { inRepair: r.in_repair, ready: r.ready, delivered: r.delivered };
+  repairCounts(from?: string, to?: string): { inRepair: number; ready: number; delivered: number; failed: number } {
+    // «delivered» = handed back repaired; «failed» = handed back unrepaired (تعذّر الإصلاح). Each device is in exactly one of the three.
+    const r = this.stmt(`SELECT COALESCE(SUM(r.status='in_repair'),0) AS in_repair, COALESCE(SUM(r.status='ready'),0) AS ready,
+                                COALESCE(SUM(r.status='delivered' AND ${isFailedSql('r')} = 0),0) AS delivered,
+                                COALESCE(SUM(r.status='delivered' AND ${isFailedSql('r')} = 1),0) AS failed
+                         FROM repairs r WHERE r.deleted_at IS NULL AND (? IS NULL OR r.received_at >= ?) AND (? IS NULL OR r.received_at < ?)`).get(from ?? null, from ?? null, to ?? null, to ?? null) as { in_repair: number; ready: number; delivered: number; failed: number };
+    return { inRepair: r.in_repair, ready: r.ready, delivered: r.delivered, failed: r.failed };
   }
   outstandingRepairs(from?: string, to?: string): number {
     return (this.stmt(`SELECT COALESCE(SUM(MAX(f.remaining,0)),0) AS n FROM v_repair_financials f JOIN repairs r ON r.id = f.repair_id
@@ -51,11 +55,11 @@ export class ReportRepository extends BaseRepository {
       GROUP BY ri.item_id ORDER BY quantity DESC, revenue DESC LIMIT ?`).all(from, to, limit));
   }
   recentRepairs(limit: number, from?: string, to?: string) {
-    return mapRows<{ id: number; deviceCode: string; customerName: string | null; deviceModel: string | null; deviceType: string; status: 'in_repair' | 'ready' | 'delivered'; total: number; remaining: number; receivedAt: string }>(this.stmt(`
-      SELECT r.id, r.device_code, c.name AS customer_name, r.device_model, r.device_type, r.status, r.total, f.remaining, r.received_at
+    return mapRows<{ id: number; deviceCode: string; customerName: string | null; deviceModel: string | null; deviceType: string; status: 'in_repair' | 'ready' | 'delivered'; isFailed: boolean; total: number; remaining: number; receivedAt: string }>(this.stmt(`
+      SELECT r.id, r.device_code, c.name AS customer_name, r.device_model, r.device_type, r.status, r.total, f.remaining, r.received_at, ${isFailedSql('r')} AS is_failed
       FROM repairs r JOIN v_repair_financials f ON f.repair_id = r.id LEFT JOIN customers c ON c.id = r.customer_id
       WHERE r.deleted_at IS NULL AND (? IS NULL OR r.received_at >= ?) AND (? IS NULL OR r.received_at < ?)
-      ORDER BY r.received_at DESC, r.id DESC LIMIT ?`).all(from ?? null, from ?? null, to ?? null, to ?? null, limit));
+      ORDER BY r.received_at DESC, r.id DESC LIMIT ?`).all(from ?? null, from ?? null, to ?? null, to ?? null, limit), ['isFailed']);
   }
   debtors(limit: number, from?: string, to?: string): DebtorRow[] {
     return mapRows<DebtorRow>(this.stmt(`

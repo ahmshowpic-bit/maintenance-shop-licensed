@@ -17,6 +17,8 @@ export interface Repair {
   isQuick: boolean;
 }
 export interface RepairWithFinancials extends Repair {
+  /** Delivered without being repaired («تعذّر الإصلاح»): derived from the status history, so it is true for old devices too. */
+  isFailed: boolean;
   paidTotal: Piastres; remaining: Piastres; partsCost: Piastres; operationProfit: Piastres;
 }
 export interface RepairItem {

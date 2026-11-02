@@ -12,7 +12,7 @@ export interface DashboardData {
   month: { key: string; isCurrent: boolean; from: IsoDateTime; to: IsoDateTime };
   /** Work and money of the whole month: devices received, devices delivered (by delivery date), payments collected. */
   activity: { received: number; delivered: number; collected: Piastres };
-  repairs: { inRepair: number; ready: number; delivered: number; outstanding: Piastres; receivedToday: number; deliveredToday: number; collectedToday: Piastres };
+  repairs: { inRepair: number; ready: number; delivered: number; /** delivered without being repaired («تعذّر الإصلاح»); not counted in `delivered` */ failed: number; outstanding: Piastres; receivedToday: number; deliveredToday: number; collectedToday: Piastres };
   stock: { distinctItems: number; totalPieces: number; inventoryValue: Piastres; outOfStock: number; lowStock: number };
   alerts: StockAlertRow[];
   treasury: { capital: Piastres; profit: Piastres; monthProfit: Piastres };  // monthProfit = profit of the shown month; capital / profit are balances right now
@@ -20,7 +20,7 @@ export interface DashboardData {
   suppliers: { outstanding: Piastres; owingCount: number };
   /** When the last portable backup was taken (null = never). The home screen nags when it is old. */
   lastBackupAt: IsoDateTime | null;
-  recent: Array<{ id: number; deviceCode: string; customerName: string | null; device: string; status: RepairStatus; total: Piastres; remaining: Piastres; receivedAt: IsoDateTime }>;
+  recent: Array<{ id: number; deviceCode: string; customerName: string | null; device: string; status: RepairStatus; isFailed: boolean; total: Piastres; remaining: Piastres; receivedAt: IsoDateTime }>;
 }
 
 export const PERIOD_KINDS = ['today', 'yesterday', 'last7', 'month', 'last_month', 'custom'] as const;

@@ -129,7 +129,7 @@ function FoundCard({ details, onChange, onDone, onOpenDetails }: {
           <span className="text-xl font-extrabold" dir="ltr">{repair.deviceCode}</span>
           {repair.isQuick && <span className="inline-flex items-center gap-1 rounded-full bg-warning-soft px-2 py-0.5 text-xs font-bold text-warning"><Zap size={12} />طياري</span>}
         </div>
-        <StatusBadge status={repair.status} />
+        <StatusBadge status={repair.status} failed={repair.isFailed} />
       </div>
 
       <dl className="space-y-1 text-sm">

@@ -2,6 +2,7 @@ import { AppError } from '../../core/errors';
 import { BaseRepository, mapRow, mapRows } from '../../core/database/baseRepository';
 import type { Db } from '../../core/database/connection';
 import type { SequenceRepository } from '../../core/database/coreRepositories';
+import { isFailedSql } from '../../core/database/repairSql';
 import { nowIso } from '../../core/utils/dates';
 import { assertPiastres } from '../../core/utils/money';
 import { REPAIR_STATUSES, type RepairStatus } from '../../../../shared/types/enums';
@@ -10,10 +11,10 @@ import type {
   RepairListParams, RepairPayment, RepairStats, RepairStatusHistoryRow, RepairWithFinancials,
 } from './types';
 
-const FIN_SELECT = `SELECT r.*, f.paid_total, f.remaining, f.parts_cost, f.operation_profit
+const FIN_SELECT = `SELECT r.*, f.paid_total, f.remaining, f.parts_cost, f.operation_profit, ${isFailedSql('r')} AS is_failed
                     FROM repairs r JOIN v_repair_financials f ON f.repair_id = r.id`;
 
-const BOOLS = ['isQuick'] as const;
+const BOOLS = ['isQuick', 'isFailed'] as const;
 
 export class RepairRepository extends BaseRepository {
   constructor(db: Db, private readonly sequences: SequenceRepository) { super(db); }

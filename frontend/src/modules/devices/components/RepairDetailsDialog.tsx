@@ -174,7 +174,7 @@ export function RepairDetailsDialog({ repairId, onClose }: { repairId: number | 
   return (
     <DialogShell
       open={repairId !== null} onOpenChange={(o) => !o && onClose()} size="xl"
-      title={d ? <span className="flex items-center gap-3"><span className="ltr">{d.repair.deviceCode}</span><StatusBadge status={d.repair.status} />{d.repair.isQuick && <span className="inline-flex items-center gap-1 rounded-full bg-warning-soft px-2.5 py-0.5 text-xs font-bold text-warning"><Zap size={12} aria-hidden="true" />طياري</span>}</span> : 'تفاصيل العملية'}
+      title={d ? <span className="flex items-center gap-3"><span className="ltr">{d.repair.deviceCode}</span><StatusBadge status={d.repair.status} failed={d.repair.isFailed} />{d.repair.isQuick && <span className="inline-flex items-center gap-1 rounded-full bg-warning-soft px-2.5 py-0.5 text-xs font-bold text-warning"><Zap size={12} aria-hidden="true" />طياري</span>}</span> : 'تفاصيل العملية'}
       description={d ? `${d.customer?.name ?? 'عميل غير معروف'}${d.customer?.phone ? ` · ${d.customer.phone}` : ''}` : undefined}
       footer={d && <DeliveryFooter details={d} delivery={delivery} onClose={onClose} onDelete={() => setDeleting(true)} onReady={() => setReadying(true)} onConvert={() => setConverting(true)} />}
     >

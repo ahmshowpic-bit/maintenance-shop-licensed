@@ -29,7 +29,7 @@ export function RepairsTable({ rows, onOpen }: { rows: RepairListRow[]; onOpen: 
               </td>
               <td className={td}><div>{r.deviceModel || '—'}</div><div className="text-xs text-muted">{r.deviceType}</div></td>
               <td className={`${td} max-w-44 truncate text-muted`} title={r.problem ?? undefined}>{r.problem || '—'}</td>
-              <td className={td}><StatusBadge status={r.status} /></td>
+              <td className={td}><StatusBadge status={r.status} failed={r.isFailed} /></td>
               <td className={`${td} font-semibold`}>{formatEgp(r.total)}</td>
               <td className={`${td} text-success`}>{formatEgp(r.paidTotal)}</td>
               <td className={`${td} font-bold ${r.remaining > 0 ? 'text-warning' : 'text-muted'}`}>{formatEgp(r.remaining)}</td>

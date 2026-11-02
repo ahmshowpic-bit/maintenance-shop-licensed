@@ -45,7 +45,7 @@ export function CustomerDetailsDialog({ customer, onClose, onEdit }: { customer:
                       <tr key={r.id} className="cursor-pointer hover:bg-primary-soft/40" onClick={() => { onClose(); navigate(`/repairs?open=${r.id}`); }}>
                         <td className="px-3 py-2.5 font-bold text-primary ltr">{r.deviceCode}</td>
                         <td className="px-3 py-2.5">{r.deviceModel || r.deviceType}</td>
-                        <td className="px-3 py-2.5"><StatusBadge status={r.status} /></td>
+                        <td className="px-3 py-2.5"><StatusBadge status={r.status} failed={r.isFailed} /></td>
                         <td className="px-3 py-2.5">{formatEgp(r.total)}</td>
                         <td className={`px-3 py-2.5 font-bold ${r.remaining > 0 ? 'text-warning' : 'text-muted'}`}>{formatEgp(r.remaining)}</td>
                         <td className="whitespace-nowrap px-3 py-2.5 text-xs text-muted">{formatDate(r.receivedAt)}</td>

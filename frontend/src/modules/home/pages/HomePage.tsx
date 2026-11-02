@@ -57,7 +57,7 @@ export function HomePage() {
   const canGoBack = currentKey !== null && shiftMonth(viewing.key, -1) >= shiftMonth(currentKey, -MAX_MONTHS_BACK);
   const goBack = () => setMonth(shiftMonth(viewing.key, -1));
   const goForward = () => { const n = shiftMonth(viewing.key, 1); setMonth(n === currentKey ? undefined : n); };
-  const empty = d.stock.distinctItems === 0 && r.inRepair + r.ready + r.delivered === 0;
+  const empty = d.stock.distinctItems === 0 && r.inRepair + r.ready + r.delivered + r.failed === 0;
 
   return (
     <div className={cn('space-y-5', q.isPlaceholderData && 'opacity-60 transition-opacity')}>
@@ -103,10 +103,10 @@ export function HomePage() {
       </div>
 
       <Section title="الصيانة" to="/repairs">
-        <div className="grid grid-cols-3 divide-x divide-x-reverse divide-border">
-          {([['in_repair', r.inRepair], ['ready', r.ready], ['delivered', r.delivered]] as const).map(([st, n]) => (
-            <Link key={st} to={`/repairs?status=${st}&${monthQuery(viewing)}`} className="flex flex-col items-center gap-2 px-3 py-4 hover:bg-primary-soft/40" aria-label={`عمليات ${st}: ${n}`}>
-              <span className="text-3xl font-extrabold">{n}</span><StatusBadge status={st} />
+        <div className="grid grid-cols-2 divide-x divide-x-reverse divide-border sm:grid-cols-4">
+          {([['in_repair', r.inRepair, false], ['ready', r.ready, false], ['delivered', r.delivered, false], ['delivered', r.failed, true]] as const).map(([st, n, failed]) => (
+            <Link key={failed ? 'failed' : st} to={`/repairs?status=${st}&${monthQuery(viewing, st === 'delivered' ? failed : undefined)}`} className="flex flex-col items-center gap-2 px-3 py-4 hover:bg-primary-soft/40" aria-label={`عمليات ${failed ? 'تعذّر الإصلاح' : st}: ${n}`}>
+              <span className={cn('text-3xl font-extrabold', failed && n > 0 && 'text-danger')}>{n}</span><StatusBadge status={st} failed={failed} />
             </Link>
           ))}
         </div>
@@ -164,7 +164,7 @@ export function HomePage() {
                     <td className="px-4 py-2.5"><Link to={`/repairs?open=${x.id}`} className="font-bold text-primary ltr hover:underline">{x.deviceCode}</Link></td>
                     <td className="px-3 py-2.5">{x.device}</td>
                     <td className="px-3 py-2.5 text-muted">{x.customerName ?? '—'}</td>
-                    <td className="px-3 py-2.5"><StatusBadge status={x.status} /></td>
+                    <td className="px-3 py-2.5"><StatusBadge status={x.status} failed={x.isFailed} /></td>
                     <td className="px-3 py-2.5 font-semibold">{formatEgp(x.total)}</td>
                     <td className={cn('px-3 py-2.5 font-bold', x.remaining > 0 ? 'text-warning' : 'text-muted')}>{x.remaining > 0 ? `متبقي ${formatEgp(x.remaining)}` : 'مدفوع'}</td>
                     <td className="whitespace-nowrap px-4 py-2.5 text-xs text-muted">{formatDate(x.receivedAt)}</td>

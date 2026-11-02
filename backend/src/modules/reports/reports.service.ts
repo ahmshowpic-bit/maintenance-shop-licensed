@@ -42,7 +42,7 @@ export class ReportService {
       lastBackupAt: this.repo.lastBackupAt(),
       recent: this.repo.recentRepairs(6, month.from, month.to).map((r) => ({
         id: r.id, deviceCode: r.deviceCode, customerName: r.customerName, device: r.deviceModel || r.deviceType,
-        status: r.status, total: r.total, remaining: r.remaining, receivedAt: r.receivedAt,
+        status: r.status, isFailed: r.isFailed, total: r.total, remaining: r.remaining, receivedAt: r.receivedAt,
       })),
     };
   }

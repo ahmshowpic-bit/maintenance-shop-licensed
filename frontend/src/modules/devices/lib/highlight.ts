@@ -8,13 +8,13 @@ import { ageInDays } from '../components/RepairCard';
  * board blinks exactly the devices that were counted:
  *   hl=late                      still in repair for STUCK_AFTER_DAYS or more (the «متأخر» notification)
  *   hl=all                       every device shown (the «جاهز للتسليم» notification counts all of them)
- *   hl=month&hlMonth=&hlFrom=&hlTo=   received in that month — [from, to) exactly like the dashboard's counters
+ *   hl=month&hlMonth=&hlFrom=&hlTo=[&hlFailed=0|1]   received in that month — [from, to) exactly like the dashboard's counters
  */
 export interface Highlight { test: (r: RepairListRow) => boolean }
 
 /** The dashboard's month range (from inclusive, to exclusive; ISO) as a link query. */
-export const monthQuery = (m: { key: string; from: string; to: string }): string =>
-  `hl=month&hlMonth=${encodeURIComponent(m.key)}&hlFrom=${encodeURIComponent(m.from)}&hlTo=${encodeURIComponent(m.to)}`;
+export const monthQuery = (m: { key: string; from: string; to: string }, failed?: boolean): string =>
+  `hl=month&hlMonth=${encodeURIComponent(m.key)}&hlFrom=${encodeURIComponent(m.from)}&hlTo=${encodeURIComponent(m.to)}${failed === undefined ? '' : `&hlFailed=${failed ? 1 : 0}`}`;
 
 export function parseHighlight(p: URLSearchParams): Highlight | null {
   switch (p.get('hl')) {
@@ -27,7 +27,8 @@ export function parseHighlight(p: URLSearchParams): Highlight | null {
       const from = Date.parse(p.get('hlFrom') ?? '');
       const to = Date.parse(p.get('hlTo') ?? '');
       if (!/^\d{4}-\d{2}$/.test(key) || Number.isNaN(from) || Number.isNaN(to)) return null;
-      return { test: (r) => { const t = Date.parse(r.receivedAt); return t >= from && t < to; } };
+      const failed = p.get('hlFailed');   // delivered tile = repaired ones (0), «تعذّر الإصلاح» tile = unrepaired ones (1)
+      return { test: (r) => { const t = Date.parse(r.receivedAt); return t >= from && t < to && (failed === null || r.isFailed === (failed === '1')); } };
     }
     default:
       return null;
