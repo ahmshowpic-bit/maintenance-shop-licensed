@@ -1,5 +1,5 @@
 import { REPAIR_STATUSES } from '@shared/types/enums';
-import { Plus, Zap } from 'lucide-react';
+import { Hash, Plus, Zap } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
@@ -24,7 +24,7 @@ export function RepairsPage() {
   const quick = params.get('quick') === '1';
   const q = params.get('q') ?? '';
   const open = Number(params.get('open')) || null;
-  const { openQuick, openNew } = useQuickActions();
+  const { openQuick, openNew, openFind } = useQuickActions();
   const searchRef = useRef<HTMLInputElement>(null);
 
   const patch = (changes: Record<string, string | null>) =>
@@ -51,6 +51,7 @@ export function RepairsPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-extrabold">الصيانة</h1>
         <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" title="افتح جهاز برقمه: اكتب 25 يفتح DV-0025 (F6)" onClick={openFind}><Hash size={18} />فتح برقم<Kbd>F6</Kbd></Button>
           <Button variant="outline" className="border-warning/50 text-warning hover:bg-warning-soft" title="شغل سريع على الماشي (F2)" onClick={openQuick}><Zap size={18} />طياري<Kbd>F2</Kbd></Button>
           <Button title="استلام جهاز جديد (F3)" onClick={openNew}><Plus size={18} />عملية صيانة جديدة<Kbd>F3</Kbd></Button>
         </div>

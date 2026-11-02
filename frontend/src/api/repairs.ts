@@ -20,6 +20,8 @@ export const repairsApi = {
   },
   summary: async () => (await request<RepairSummary>({ method: 'GET', url: `${base}/summary` })).data,
   get: async (id: number) => (await request<RepairDetails>({ method: 'GET', url: `${base}/${id}` })).data,
+  /** The number on the sticker: "25", "dv25" or "DV-0025" (404 if there is none, or it was deleted). */
+  byCode: async (code: string) => (await request<RepairDetails>({ method: 'GET', url: `${base}/by-code/${encodeURIComponent(code)}` })).data,
 
   create: (body: CreateRepairInput) => write<RepairDetails>({ method: 'POST', url: base, data: body }),
   /** «طياري»: record + deliver a walk-in job in one request. */

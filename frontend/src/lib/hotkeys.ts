@@ -23,7 +23,7 @@ export function isSaveKey(e: KeyLike): boolean {
 
 export const KEYS = {
   help: { code: 'F1' }, helpAlt: { code: 'Slash', shift: true },
-  quick: { code: 'F2' }, newRepair: { code: 'F3' }, newItem: { code: 'F4' }, newCustomer: { code: 'F5' },
+  quick: { code: 'F2' }, newRepair: { code: 'F3' }, newItem: { code: 'F4' }, newCustomer: { code: 'F5' }, findDevice: { code: 'F6' },
   search: { code: 'KeyF', ctrl: true }, searchAlt: { code: 'Slash' },
   lock: { code: 'KeyL', ctrl: true },
 } as const satisfies Record<string, Combo>;
@@ -36,6 +36,7 @@ export const SHORTCUT_GROUPS: Array<{ title: string; items: ShortcutInfo[] }> = 
     { keys: ['F3'], label: 'عملية صيانة جديدة (استلام جهاز)' },
     { keys: ['F4'], label: 'صنف جديد في المخزون' },
     { keys: ['F5'], label: 'عميل جديد' },
+    { keys: ['F6'], label: 'فتح جهاز برقمه (اكتب 25 يفتح DV-0025) وتسليمه' },
   ] },
   { title: 'الصيانة', items: [
     { keys: ['Ctrl', 'F'], label: 'التركيز على خانة البحث (أو زر /)' },

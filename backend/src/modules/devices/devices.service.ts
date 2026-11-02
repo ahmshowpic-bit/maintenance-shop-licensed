@@ -24,11 +24,21 @@ export const QUICK_CUSTOMER_NAME = 'عميل طياري';
 
 interface PreparedPart { itemId: number; itemName: string; quantity: number; priceAtTime: Piastres; costAtTime: Piastres }
 
+/** Arabic-Indic digits → Latin ("٢٥" → "25"), so a number typed on an Arabic keyboard finds the same rows. */
+export function latinDigits(s: string): string {
+  return s.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+}
+
 /** "12", "dv12", "DV-12", "١٢" → "DV-0012" (so the owner can type a short number). Anything else is returned upper-cased. */
 export function normalizeDeviceCode(raw: string): string {
-  const s = raw.trim().toUpperCase().replace(/\s+/g, '').replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+  const s = latinDigits(raw.trim().toUpperCase().replace(/\s+/g, ''));
   const m = /^(?:DV-?)?(\d{1,9})$/.exec(s);
   return m ? `DV-${(m[1] as string).padStart(4, '0')}` : s;
+}
+
+/** The device code a search text stands for, when the text is only a number ("25", "dv 25", "DV-0025"); otherwise undefined. */
+export function exactCodeOf(q: string): string | undefined {
+  return /^(?:DV-?)?\d{1,9}$/.test(latinDigits(q.trim().toUpperCase().replace(/\s+/g, ''))) ? normalizeDeviceCode(q) : undefined;
 }
 
 /**
@@ -41,9 +51,9 @@ export class DevicesService {
 
   // =========================================================== reads
   list(p: RepairListParams): { rows: RepairListRow[]; total: number } {
-    const q = (p.q ?? '').trim();
+    const q = latinDigits((p.q ?? '').trim());
     const customerIds = q ? this.d.customers.searchIds(q, 200) : undefined;
-    const { rows, total } = this.d.repairs.list({ ...p, q, customerIds });
+    const { rows, total } = this.d.repairs.list({ ...p, q, customerIds, exactCode: exactCodeOf(q) });
     const names = this.d.customers.getMany([...new Set(rows.map((r) => r.customerId))]);
     return { rows: rows.map((r) => ({ ...r, customer: names.get(r.customerId) ?? null })), total };
   }
@@ -55,8 +65,11 @@ export class DevicesService {
   getDetails(id: number): RepairDetails { return this.loadDetails(id); }
 
   getByCode(code: string): RepairDetails {
-    const r = this.d.repairs.getByDeviceCode(normalizeDeviceCode(code));
-    if (!r) throw new AppError('NOT_FOUND', 'لا توجد عملية بهذا الكود', 404);
+    const normalized = normalizeDeviceCode(code);
+    const r = this.d.repairs.getByDeviceCode(normalized);
+    if (!r) {
+      throw new AppError('NOT_FOUND', this.d.repairs.isDeletedCode(normalized) ? `العملية ${normalized} اتحذفت` : `مفيش جهاز بالرقم ${normalized}`, 404);
+    }
     return this.loadDetails(r.id);
   }
 

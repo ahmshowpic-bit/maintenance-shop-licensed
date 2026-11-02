@@ -86,6 +86,11 @@ export class RepairRepository extends BaseRepository {
     return r ? mapRow<RepairWithFinancials>(r, BOOLS) : undefined;
   }
 
+  /** True when a repair with this DV code existed but was deleted (so "not found" can say so). */
+  isDeletedCode(code: string): boolean {
+    return this.stmt(`SELECT 1 AS x FROM repairs WHERE device_code = ? AND deleted_at IS NOT NULL`).get(code.trim().toUpperCase()) !== undefined;
+  }
+
   /**
    * Filters: status, customer, free text (device code / repair number / model / problem / matching customers),
    * owingOnly (remaining > 0) and a received_at range [from, to). The model match ignores spaces/dashes/case
@@ -112,8 +117,10 @@ export class RepairRepository extends BaseRepository {
       q, qLike: esc(q), qCompactLike: esc(q.replace(/[\s-]+/g, '') || q), customerIdsJson: JSON.stringify(p.customerIds ?? []),
     };
     const total = (this.stmt(`SELECT COUNT(*) AS n FROM repairs r JOIN v_repair_financials f ON f.repair_id = r.id WHERE ${where}`).get(named) as { n: number }).n;
-    const rows = this.stmt(`${FIN_SELECT} WHERE ${where} ORDER BY r.received_at DESC, r.id DESC LIMIT @limit OFFSET @offset`)
-      .all({ ...named, limit: Math.min(p.limit ?? 50, 500), offset: p.offset ?? 0 });
+    // a query that is just a number ("25") puts DV-0025 first, ahead of DV-0125 / DV-0250 which merely contain it
+    const rows = this.stmt(`${FIN_SELECT} WHERE ${where}
+      ORDER BY (@exactCode IS NOT NULL AND r.device_code = @exactCode) DESC, r.received_at DESC, r.id DESC LIMIT @limit OFFSET @offset`)
+      .all({ ...named, exactCode: p.exactCode ?? null, limit: Math.min(p.limit ?? 50, 500), offset: p.offset ?? 0 });
     return { rows: mapRows<RepairWithFinancials>(rows, BOOLS), total };
   }
 
