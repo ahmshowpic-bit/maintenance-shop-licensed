@@ -1,6 +1,6 @@
 import { localDateKey } from '../../core/utils/dates';
 import type { DashboardData, PeriodKind, ReportSummary } from '../../../../shared/types/reports';
-import { cairoDayRange, cairoToday, dayKeys, resolvePeriod } from './periods';
+import { cairoDayRange, cairoToday, dayKeys, resolveMonth, resolvePeriod } from './periods';
 import type { ReportRepository } from './reports.repository';
 
 const REPAIR_PROFIT_KINDS = ['repair_collection', 'repair_adjustment', 'repair_reversal'];
@@ -8,15 +8,25 @@ const REPAIR_PROFIT_KINDS = ['repair_collection', 'repair_adjustment', 'repair_r
 export class ReportService {
   constructor(private readonly repo: ReportRepository) {}
 
-  /** The home screen: today's work, balances, stock alerts, who owes money, latest repairs. */
-  dashboard(now: Date = new Date()): DashboardData {
+  /**
+   * The home screen for one Cairo month (`monthKey` "YYYY-MM"; none = the current month).
+   * Month-scoped: the repair counts, what customers still owe, the debtors list, the latest repairs (all by the month the device was RECEIVED —
+   * a device never leaves its month) and the month's profit (by the month the money was collected). Balances (drawer, profit balance, stock,
+   * suppliers) are "right now" figures and are the same whichever month is shown. Nothing here writes.
+   */
+  dashboard(now: Date = new Date(), monthKey?: string): DashboardData {
     const today = cairoDayRange(cairoToday(now));
-    const month = resolvePeriod('month', now);
-    const counts = this.repo.repairCounts();
+    const month = resolveMonth(monthKey, now);
+    const counts = this.repo.repairCounts(month.from, month.to);
     return {
       generatedAt: now.toISOString(),
+      month: { key: month.key, isCurrent: month.isCurrent, from: month.from, to: month.to },
+      activity: {
+        received: this.repo.receivedBetween(month.from, month.to), delivered: this.repo.deliveredBetween(month.from, month.to),
+        collected: this.repo.collectedBetween(month.from, month.to),
+      },
       repairs: {
-        ...counts, outstanding: this.repo.outstandingRepairs(),
+        ...counts, outstanding: this.repo.outstandingRepairs(month.from, month.to),
         receivedToday: this.repo.receivedBetween(today.from, today.to), deliveredToday: this.repo.deliveredBetween(today.from, today.to),
         collectedToday: this.repo.collectedBetween(today.from, today.to),
       },
@@ -26,10 +36,10 @@ export class ReportService {
         capital: this.repo.balance('capital_transactions'), profit: this.repo.balance('profit_transactions'),
         monthProfit: this.repo.sumKind('profit_transactions', REPAIR_PROFIT_KINDS, month.from, month.to),
       },
-      debtors: this.repo.debtors(5),
+      debtors: this.repo.debtors(5, month.from, month.to),
       suppliers: this.repo.suppliersOwed(),
       lastBackupAt: this.repo.lastBackupAt(),
-      recent: this.repo.recentRepairs(6).map((r) => ({
+      recent: this.repo.recentRepairs(6, month.from, month.to).map((r) => ({
         id: r.id, deviceCode: r.deviceCode, customerName: r.customerName, device: r.deviceModel || r.deviceType,
         status: r.status, total: r.total, remaining: r.remaining, receivedAt: r.receivedAt,
       })),

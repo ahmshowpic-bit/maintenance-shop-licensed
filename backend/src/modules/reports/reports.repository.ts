@@ -3,13 +3,15 @@ import type { DebtorRow, StockAlertRow, SupplierDebtRow } from '../../../../shar
 
 /** READ-ONLY queries for the dashboard and the reports (SELECT only; reports may join across modules, nothing here writes). */
 export class ReportRepository extends BaseRepository {
-  repairCounts(): { inRepair: number; ready: number; delivered: number } {
+  /** Status counts of the repairs RECEIVED in [from, to) (a device stays in the month it came in, whatever its status is now). No range = all of them. */
+  repairCounts(from?: string, to?: string): { inRepair: number; ready: number; delivered: number } {
     const r = this.stmt(`SELECT COALESCE(SUM(status='in_repair'),0) AS in_repair, COALESCE(SUM(status='ready'),0) AS ready, COALESCE(SUM(status='delivered'),0) AS delivered
-                         FROM repairs WHERE deleted_at IS NULL`).get() as { in_repair: number; ready: number; delivered: number };
+                         FROM repairs WHERE deleted_at IS NULL AND (? IS NULL OR received_at >= ?) AND (? IS NULL OR received_at < ?)`).get(from ?? null, from ?? null, to ?? null, to ?? null) as { in_repair: number; ready: number; delivered: number };
     return { inRepair: r.in_repair, ready: r.ready, delivered: r.delivered };
   }
-  outstandingRepairs(): number {
-    return (this.stmt('SELECT COALESCE(SUM(MAX(remaining,0)),0) AS n FROM v_repair_financials WHERE deleted_at IS NULL').get() as { n: number }).n;
+  outstandingRepairs(from?: string, to?: string): number {
+    return (this.stmt(`SELECT COALESCE(SUM(MAX(f.remaining,0)),0) AS n FROM v_repair_financials f JOIN repairs r ON r.id = f.repair_id
+                       WHERE f.deleted_at IS NULL AND (? IS NULL OR r.received_at >= ?) AND (? IS NULL OR r.received_at < ?)`).get(from ?? null, from ?? null, to ?? null, to ?? null) as { n: number }).n;
   }
   receivedBetween(from: string, to: string): number {
     return (this.stmt('SELECT COUNT(*) AS n FROM repairs WHERE deleted_at IS NULL AND received_at >= ? AND received_at < ?').get(from, to) as { n: number }).n;
@@ -48,17 +50,19 @@ export class ReportRepository extends BaseRepository {
       WHERE r.deleted_at IS NULL AND r.received_at >= ? AND r.received_at < ?
       GROUP BY ri.item_id ORDER BY quantity DESC, revenue DESC LIMIT ?`).all(from, to, limit));
   }
-  recentRepairs(limit: number) {
+  recentRepairs(limit: number, from?: string, to?: string) {
     return mapRows<{ id: number; deviceCode: string; customerName: string | null; deviceModel: string | null; deviceType: string; status: 'in_repair' | 'ready' | 'delivered'; total: number; remaining: number; receivedAt: string }>(this.stmt(`
       SELECT r.id, r.device_code, c.name AS customer_name, r.device_model, r.device_type, r.status, r.total, f.remaining, r.received_at
       FROM repairs r JOIN v_repair_financials f ON f.repair_id = r.id LEFT JOIN customers c ON c.id = r.customer_id
-      WHERE r.deleted_at IS NULL ORDER BY r.received_at DESC, r.id DESC LIMIT ?`).all(limit));
+      WHERE r.deleted_at IS NULL AND (? IS NULL OR r.received_at >= ?) AND (? IS NULL OR r.received_at < ?)
+      ORDER BY r.received_at DESC, r.id DESC LIMIT ?`).all(from ?? null, from ?? null, to ?? null, to ?? null, limit));
   }
-  debtors(limit: number): DebtorRow[] {
+  debtors(limit: number, from?: string, to?: string): DebtorRow[] {
     return mapRows<DebtorRow>(this.stmt(`
       SELECT f.customer_id, c.name, SUM(MAX(f.remaining, 0)) AS outstanding, COUNT(*) AS repairs_count
-      FROM v_repair_financials f JOIN customers c ON c.id = f.customer_id
-      WHERE f.deleted_at IS NULL GROUP BY f.customer_id HAVING outstanding > 0 ORDER BY outstanding DESC LIMIT ?`).all(limit));
+      FROM v_repair_financials f JOIN customers c ON c.id = f.customer_id JOIN repairs r ON r.id = f.repair_id
+      WHERE f.deleted_at IS NULL AND (? IS NULL OR r.received_at >= ?) AND (? IS NULL OR r.received_at < ?)
+      GROUP BY f.customer_id HAVING outstanding > 0 ORDER BY outstanding DESC LIMIT ?`).all(from ?? null, from ?? null, to ?? null, to ?? null, limit));
   }
   supplierDebts(limit: number): SupplierDebtRow[] {
     return mapRows<SupplierDebtRow>(this.stmt(`

@@ -101,8 +101,10 @@ assert.deepEqual(s.debtors.map((x: any) => x.name), ['أحمد']); assert.deepEq
 assert.equal(s.lowStock.length, 2);
 t('report for today: repairs, sales/cost/profit, collections, ledger movement, daily row, top parts, debts, low stock');
 
+const nowKeyForDays = ok(await api('GET', '/dashboard')).month.key as string;
 const month = ok(await api('GET', '/reports/summary?period=month'));
-assert.equal(month.period.days, 31); assert.equal(month.daily.length, 31);
+const monthDays = new Date(Date.UTC(Number(nowKeyForDays.slice(0, 4)), Number(nowKeyForDays.slice(5, 7)), 0)).getUTCDate();   // 28–31, whatever month the suite runs in
+assert.equal(month.period.days, monthDays); assert.equal(month.daily.length, monthDays);
 assert.equal(month.daily.reduce((n: number, x: any) => n + x.collected, 0), 60000);              // the same money, spread over the month's days
 assert.equal(month.repairs.received, 2);
 const prev = ok(await api('GET', '/reports/summary?period=last_month'));
@@ -135,6 +137,24 @@ ok(await api('DELETE', `/repairs/${(gone.repair ?? gone).id}?restoreStock=true&r
 assert.equal(ok(await api('GET', '/reports/summary?period=today')).repairs.received, 2);
 assert.equal(ok(await api('GET', '/dashboard')).debtors.length, 1);
 t('deleted repairs leave the reports and the dashboard');
+
+// month filter: this month = the default; a past month is its own (empty) page; bad / future months are refused
+const nowKey = ok(await api('GET', '/dashboard')).month.key as string;
+const curD = ok(await api('GET', `/dashboard?month=${nowKey}`));
+assert.equal(curD.month.isCurrent, true); assert.equal(curD.repairs.inRepair, 1); assert.equal(curD.activity.received, 2); assert.equal(curD.activity.delivered, 1);
+const [yy, mm] = nowKey.split('-').map(Number) as [number, number];
+const pastKey = mm === 1 ? `${yy - 1}-12` : `${yy}-${String(mm - 1).padStart(2, '0')}`;
+const pastD = ok(await api('GET', `/dashboard?month=${pastKey}`));
+assert.equal(pastD.month.isCurrent, false);
+assert.deepEqual(pastD.repairs, { inRepair: 0, ready: 0, delivered: 0, outstanding: 0, receivedToday: 2, deliveredToday: 1, collectedToday: 60000 });
+assert.deepEqual(pastD.activity, { received: 0, delivered: 0, collected: 0 });
+assert.equal(pastD.treasury.monthProfit, 0); assert.equal(pastD.treasury.profit, curD.treasury.profit);      // the month's profit is empty, the balance is "now"
+assert.deepEqual([pastD.debtors, pastD.recent], [[], []]);
+const nextKey = mm === 12 ? `${yy + 1}-01` : `${yy}-${String(mm + 1).padStart(2, '0')}`;
+fail(await api('GET', `/dashboard?month=${nextKey}`), 422, 'VALIDATION_ERROR');
+fail(await api('GET', '/dashboard?month=2026-13'), 422, 'VALIDATION_ERROR');
+fail(await api('GET', '/dashboard?month=abc'), 422, 'VALIDATION_ERROR');
+t('dashboard month filter: current = default, past month is empty and read-only, future/bad refused');
 
 server.close();
 console.log(`\nreports_smoke: ALL ${passed} GROUPS PASSED`);

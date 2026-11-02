@@ -8,10 +8,14 @@ export interface SupplierDebtRow { supplierId: number; name: string; outstanding
 /** The home screen. "Today" and "this month" are Africa/Cairo calendar periods; money in piastres. */
 export interface DashboardData {
   generatedAt: IsoDateTime;
+  /** The Cairo month the month-scoped figures describe ("2026-10"); `isCurrent` = it is the month we are in. */
+  month: { key: string; isCurrent: boolean; from: IsoDateTime; to: IsoDateTime };
+  /** Work and money of the whole month: devices received, devices delivered (by delivery date), payments collected. */
+  activity: { received: number; delivered: number; collected: Piastres };
   repairs: { inRepair: number; ready: number; delivered: number; outstanding: Piastres; receivedToday: number; deliveredToday: number; collectedToday: Piastres };
   stock: { distinctItems: number; totalPieces: number; inventoryValue: Piastres; outOfStock: number; lowStock: number };
   alerts: StockAlertRow[];
-  treasury: { capital: Piastres; profit: Piastres; monthProfit: Piastres };
+  treasury: { capital: Piastres; profit: Piastres; monthProfit: Piastres };  // monthProfit = profit of the shown month; capital / profit are balances right now
   debtors: DebtorRow[];
   suppliers: { outstanding: Piastres; owingCount: number };
   /** When the last portable backup was taken (null = never). The home screen nags when it is old. */

@@ -53,3 +53,19 @@ export function dayKeys(from: string, to: string): string[] {
   for (let i = 0; i <= MAX_DAYS && d <= end; i++) { out.push(d); d = addDays(d, 1); }
   return out;
 }
+
+/** "2026-10" for the Cairo month that contains `now`. */
+export const cairoMonthKey = (now: Date = new Date()): string => cairoToday(now).slice(0, 7);
+
+const isMonthKey = (s: string | undefined): s is string => !!s && /^\d{4}-(0[1-9]|1[0-2])$/.test(s);
+
+/** [from, to) of the Cairo calendar month `YYYY-MM`. Future months are refused (nothing can have happened in them yet). */
+export function resolveMonth(key: string | undefined, now: Date = new Date()): { key: string; isCurrent: boolean; from: string; to: string } {
+  const current = cairoMonthKey(now);
+  const k = key ?? current;
+  if (!isMonthKey(k)) throw new AppError('VALIDATION_ERROR', 'شهر غير صالح (YYYY-MM)', 422);
+  if (k > current) throw new AppError('VALIDATION_ERROR', 'لا يمكن عرض شهر لم يأتِ بعد', 422);
+  const [y, m] = k.split('-').map(Number) as [number, number];
+  const next = m === 12 ? `${y + 1}-01-01` : `${y}-${pad(m + 1)}-01`;
+  return { key: k, isCurrent: k === current, from: cairoDayStart(`${k}-01`), to: cairoDayStart(next) };
+}

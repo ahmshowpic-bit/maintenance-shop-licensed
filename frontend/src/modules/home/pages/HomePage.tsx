@@ -1,6 +1,6 @@
 import { itemLabel } from '@/lib/itemName';
-import { AlertTriangle, Boxes, Coins, PiggyBank, Truck, Users } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { AlertTriangle, Boxes, ChevronLeft, ChevronRight, Coins, PiggyBank, Truck, Users } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
 import { AppLink as Link } from '@/components/AppLink';
 import { StatusBadge } from '@/components/StatusBadge';
 import { Card } from '@/components/ui/card';
@@ -10,6 +10,10 @@ import { formatEgp } from '@/lib/money';
 import { useIsManager } from '@/modules/auth/role';
 import { backupIsStale, daysSince } from '@/modules/settings/lib/backupForm';
 import { useDashboard } from '../hooks/useDashboard';
+import { monthLabel, shiftMonth } from '../lib/months';
+
+/** How far back the month picker goes. */
+const MAX_MONTHS_BACK = 36;
 
 const tile = 'flex flex-col gap-1 rounded-xl border border-border bg-card px-4 py-3 text-start shadow-[0_1px_2px_rgba(16,24,40,0.04)] transition-colors hover:border-primary/60';
 
@@ -37,21 +41,42 @@ function Section({ title, to, linkLabel, children }: { title: string; to?: strin
 
 export function HomePage() {
   const isManager = useIsManager();
-  const q = useDashboard();
+  const [month, setMonth] = useState<string | undefined>(undefined);   // undefined = the current month
+  const q = useDashboard(month);
   const d = q.data;
+  const [currentKey, setCurrentKey] = useState<string | null>(null);   // "this month" as the server sees it (Cairo calendar)
+  if (d?.month.isCurrent && d.month.key !== currentKey) setCurrentKey(d.month.key);
 
   if (q.isError) return <p role="alert" className="p-10 text-center text-danger">تعذّر تحميل اللوحة: {q.error.message}</p>;
   if (!d) return <p className="p-10 text-center text-muted">جارٍ التحميل…</p>;
 
   const r = d.repairs;
+  const viewing = d.month;
+  const canGoBack = currentKey !== null && shiftMonth(viewing.key, -1) >= shiftMonth(currentKey, -MAX_MONTHS_BACK);
+  const goBack = () => setMonth(shiftMonth(viewing.key, -1));
+  const goForward = () => { const n = shiftMonth(viewing.key, 1); setMonth(n === currentKey ? undefined : n); };
   const empty = d.stock.distinctItems === 0 && r.inRepair + r.ready + r.delivered === 0;
 
   return (
-    <div className="space-y-5">
+    <div className={cn('space-y-5', q.isPlaceholderData && 'opacity-60 transition-opacity')}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h1 className="text-2xl font-extrabold">الرئيسية</h1>
-        <span className="text-sm text-muted">{formatDate(d.generatedAt)}</span>
+        <div className="flex items-center gap-3">
+          <div className="flex items-center gap-1 rounded-lg border border-border bg-card px-1 py-1" role="group" aria-label="اختيار الشهر">
+            <button type="button" onClick={goBack} disabled={!canGoBack} aria-label="الشهر السابق" className="rounded-md p-1.5 hover:bg-primary-soft/60 disabled:opacity-30"><ChevronRight size={16} /></button>
+            <span className="min-w-28 text-center text-sm font-bold">{monthLabel(viewing.key)}</span>
+            <button type="button" onClick={goForward} disabled={viewing.isCurrent} aria-label="الشهر التالي" className="rounded-md p-1.5 hover:bg-primary-soft/60 disabled:opacity-30"><ChevronLeft size={16} /></button>
+          </div>
+          <span className="text-sm text-muted">{formatDate(d.generatedAt)}</span>
+        </div>
       </div>
+
+      {!viewing.isCurrent && (
+        <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/40 bg-primary-soft/50 px-4 py-3 text-sm">
+          <span className="font-semibold text-primary">تعرض الآن شهر {monthLabel(viewing.key)}: الأجهزة والديون والأرباح تخصّ هذا الشهر. الدرج والمخزون والموردون أرصدة الآن.</span>
+          <button type="button" onClick={() => setMonth(undefined)} className="font-bold text-primary underline">العودة للشهر الحالي</button>
+        </div>
+      )}
 
       {isManager && !empty && backupIsStale(d.lastBackupAt) && (
         <Link to="/settings" role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning/50 bg-warning-soft px-4 py-3 text-sm font-semibold text-warning hover:border-warning">
@@ -68,8 +93,8 @@ export function HomePage() {
       )}
 
       <div className={cn('grid grid-cols-2 gap-3', isManager ? 'lg:grid-cols-5' : 'lg:grid-cols-3')}>
-        {isManager && <Tile to="/capital" icon={<PiggyBank size={14} />} title="الدرج" value={formatEgp(d.treasury.capital)} tone={d.treasury.capital < 0 ? 'text-danger' : undefined} sub={`رأس المال الكلي ${formatEgp(d.treasury.capital + d.stock.inventoryValue)}`} />}
-        {isManager && <Tile to="/profits" icon={<Coins size={14} />} title="الأرباح" value={formatEgp(d.treasury.profit)} tone="text-success" sub={`هذا الشهر ${formatEgp(d.treasury.monthProfit)}`} />}
+        {isManager && <Tile to="/capital" icon={<PiggyBank size={14} />} title="الدرج" value={formatEgp(d.treasury.capital)} tone={d.treasury.capital < 0 ? 'text-danger' : undefined} sub={`رأس المال الكلي ${formatEgp(d.treasury.capital + d.stock.inventoryValue)}${viewing.isCurrent ? '' : ' (الآن)'}`} />}
+        {isManager && <Tile to="/profits" icon={<Coins size={14} />} title="الأرباح" value={formatEgp(d.treasury.profit)} tone="text-success" sub={`${viewing.isCurrent ? 'هذا الشهر' : monthLabel(viewing.key)} ${formatEgp(d.treasury.monthProfit)}`} />}
         <Tile to="/inventory" icon={<Boxes size={14} />} title="قيمة المخزون" value={formatEgp(d.stock.inventoryValue)} sub={`${d.stock.totalPieces} قطعة · ${d.stock.distinctItems} صنف`} />
         <Tile to="/customers?owing=1" icon={<Users size={14} />} title="متبقي عند العملاء" value={formatEgp(r.outstanding)} tone={r.outstanding > 0 ? 'text-warning' : undefined} />
         <Tile to="/suppliers?owing=1" icon={<Truck size={14} />} title="مستحقات الموردين" value={formatEgp(d.suppliers.outstanding)} tone={d.suppliers.outstanding > 0 ? 'text-warning' : undefined} sub={d.suppliers.owingCount ? `${d.suppliers.owingCount} مورد` : undefined} />
@@ -84,9 +109,9 @@ export function HomePage() {
           ))}
         </div>
         <div className="flex flex-wrap gap-x-6 gap-y-1 border-t border-border px-4 py-3 text-sm text-muted">
-          <span>اليوم: استلمت <strong className="text-foreground">{r.receivedToday}</strong></span>
-          <span>سلّمت <strong className="text-foreground">{r.deliveredToday}</strong></span>
-          <span>حصّلت <strong className="text-success">{formatEgp(r.collectedToday)}</strong></span>
+          <span>{viewing.isCurrent ? 'اليوم' : 'الشهر'}: استلمت <strong className="text-foreground">{viewing.isCurrent ? r.receivedToday : d.activity.received}</strong></span>
+          <span>سلّمت <strong className="text-foreground">{viewing.isCurrent ? r.deliveredToday : d.activity.delivered}</strong></span>
+          <span>حصّلت <strong className="text-success">{formatEgp(viewing.isCurrent ? r.collectedToday : d.activity.collected)}</strong></span>
         </div>
       </Section>
 
