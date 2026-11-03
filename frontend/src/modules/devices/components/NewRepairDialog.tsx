@@ -116,7 +116,6 @@ export function NewRepairDialog({ open, onOpenChange, onCreated }: {
                 <ClipboardPaste className="size-4" aria-hidden />لصق
               </Button>
             </div>
-            {match && <p role="status" className="text-xs font-semibold text-success">✓ عميل مسجَّل سابقاً — سيُربط به ({match.repairsCount} عملية سابقة)</p>}
           </Field>
           <Field label="اسم العميل" htmlFor="nr-name" required error={nameError}>
             <Input id="nr-name" aria-invalid={!!nameError} readOnly={!!match} value={form.name} onChange={(e) => set('name', e.target.value)} />
