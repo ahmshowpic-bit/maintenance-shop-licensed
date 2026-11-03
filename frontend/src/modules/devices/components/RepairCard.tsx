@@ -3,7 +3,7 @@ import { Bell, MessageCircle, RotateCcw, Zap } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { cn } from '@/lib/cn';
-import { formatDate } from '@/lib/dates';
+import { formatDate, monthTag } from '@/lib/dates';
 import { formatEgp } from '@/lib/money';
 import { toast } from 'sonner';
 import { STATUS_THEME } from '../lib/statusTheme';
@@ -18,12 +18,14 @@ export function ageLabel(days: number): string {
   return days <= 10 ? `${days} أيام` : `${days} يوم`;
 }
 /** A device that sits in the shop gets noticed: calm for 2 days, amber from 3, red from 7. */
+const MONTH_TONE = { current: 'bg-success-soft text-success', previous: 'bg-info-soft text-info', older: 'bg-background text-muted' } as const;
 const ageTone = (days: number): string => (days >= 7 ? 'bg-danger-soft text-danger' : days >= 3 ? 'bg-warning-soft text-warning' : 'bg-background text-muted');
 
 export function RepairCard({ r, shopName, shopPhone, onOpen, onReady, onFailed, flash = false }: {
   r: RepairListRow; /** blink: the owner came here from a notification about this device */ flash?: boolean; shopName: string; shopPhone: string; onOpen: (id: number) => void; onReady: (id: number) => void; onFailed: (id: number) => void;
 }) {
   const days = ageInDays(r.receivedAt);
+  const month = monthTag(r.receivedAt);
   const waiting = r.status !== 'delivered';
   const failed = r.status === 'delivered' && r.isFailed;
   const theme = failed ? { ...STATUS_THEME.delivered, Icon: RotateCcw, edge: 'border-s-danger', chip: 'bg-danger-soft text-danger' } : STATUS_THEME[r.status];
@@ -62,7 +64,10 @@ export function RepairCard({ r, shopName, shopPhone, onOpen, onReady, onFailed, 
         </div>
       </div>
 
-      <div className="truncate text-xs text-muted" title={r.problem ?? undefined}>{r.problem ? `${r.isQuick ? 'الشغل' : 'العطل'}: ${r.problem}` : r.isQuick ? 'شغل سريع' : 'العطل لم يُحدَّد بعد'}</div>
+      <div className="flex items-center justify-between gap-2">
+        <div className="min-w-0 truncate text-xs text-muted" title={r.problem ?? undefined}>{r.problem ? `${r.isQuick ? 'الشغل' : 'العطل'}: ${r.problem}` : r.isQuick ? 'شغل سريع' : 'العطل لم يُحدَّد بعد'}</div>
+        <span className={cn('shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold', MONTH_TONE[month.kind])} title={`تاريخ الاستلام: ${formatDate(r.receivedAt)}`}>{month.label}</span>
+      </div>
 
       <div className="text-sm">
         <div className="font-semibold">{r.customer?.name ?? '—'}</div>
