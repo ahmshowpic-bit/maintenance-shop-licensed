@@ -50,6 +50,15 @@ export function modelFromPart(item: Pick<ItemSearchResult, 'name' | 'categoryNam
 }
 
 /**
+ * The fault a part implies: a screen can only mean a screen fault, so choosing one fills "شاشة" into the fault / work box.
+ * Returns '' for parts that say nothing certain (a charging port could be a dirty port or a broken one…).
+ */
+export function problemFromPart(item: Pick<ItemSearchResult, 'name' | 'categoryName'>): string {
+  const norm = (s: string) => s.replace(/ة/g, 'ه').trim();
+  return norm(item.categoryName) === 'شاشه' ? 'شاشة' : '';
+}
+
+/**
  * Choosing a part also fills the device model when the owner has not typed one, so the usual repair needs no typing
  * beyond the customer and the part. A model typed by hand is never overwritten.
  */

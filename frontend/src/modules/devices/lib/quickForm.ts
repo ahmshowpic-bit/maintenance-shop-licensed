@@ -1,7 +1,7 @@
 import type { ItemSearchResult } from '@shared/types/inventory';
 import type { QuickRepairInput } from '@shared/types/repairs';
 import type { Piastres } from '@/lib/money';
-import { modelFromPart } from './repairForm';
+import { modelFromPart, problemFromPart } from './repairForm';
 
 /** The customer a «طياري» is booked on when the owner gives no name (must match the server's default). */
 export const QUICK_CUSTOMER_NAME = 'عميل طياري';
@@ -14,22 +14,23 @@ export const QUICK_CUSTOMER_NAME = 'عميل طياري';
 export interface QuickFormState {
   part: ItemSearchResult | null; quantity: number;
   deviceModel: string; modelEdited: boolean;
-  customerName: string; customerPhone: string; work: string;
+  customerName: string; customerPhone: string; work: string; workEdited: boolean;
   price: Piastres | null; priceEdited: boolean;
   discount: Piastres | null;
   paidNow: Piastres | null; paidEdited: boolean;
 }
 export const emptyQuick = (): QuickFormState => ({
-  part: null, quantity: 1, deviceModel: '', modelEdited: false, customerName: '', customerPhone: '', work: '',
+  part: null, quantity: 1, deviceModel: '', modelEdited: false, customerName: '', customerPhone: '', work: '', workEdited: false,
   price: null, priceEdited: false, discount: null, paidNow: null, paidEdited: false,
 });
 
 const partPrice = (f: Pick<QuickFormState, 'part' | 'quantity'>): Piastres => (f.part ? f.part.sellPrice * f.quantity : 0);
 
-/** Choosing a part fills the device name ("شاشة SAM A14" → "SAM A14") and the price (the part's sell price) unless the owner already typed them. */
+/** Choosing a part fills the device name ("شاشة SAM A14" → "SAM A14"), the work (a screen → "شاشة") and the price (the part's sell price) unless the owner already typed them. */
 export function pickPart(f: QuickFormState, item: ItemSearchResult): QuickFormState {
   const next: QuickFormState = { ...f, part: item, quantity: 1 };
   if (!f.modelEdited && !f.deviceModel.trim()) next.deviceModel = modelFromPart(item);
+  if (!f.workEdited && !f.work.trim()) next.work = problemFromPart(item);   // a screen → the work is «شاشة»
   if (!f.priceEdited) next.price = item.sellPrice;
   return next;
 }
@@ -42,6 +43,7 @@ export function setQuantity(f: QuickFormState, quantity: number): QuickFormState
 export function clearPart(f: QuickFormState): QuickFormState {
   const next: QuickFormState = { ...f, part: null, quantity: 1 };
   if (!f.modelEdited && f.part && f.deviceModel === modelFromPart(f.part)) next.deviceModel = '';
+  if (!f.workEdited && f.part && f.work === problemFromPart(f.part)) next.work = '';
   if (!f.priceEdited) next.price = null;
   return next;
 }

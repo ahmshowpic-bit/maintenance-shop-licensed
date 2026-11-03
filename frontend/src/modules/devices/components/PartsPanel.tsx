@@ -8,6 +8,7 @@ import { Field, Input } from '@/components/ui/input';
 import { itemLabel } from '@/lib/itemName';
 import { formatEgp, type Piastres } from '@/lib/money';
 import { useRepairActions } from '../hooks/useRepairs';
+import { problemFromPart } from '../lib/repairForm';
 import { PartPicker } from './PartPicker';
 
 function PartRowView({ line, repairId }: { line: RepairItemLine; repairId: number }) {
@@ -46,7 +47,7 @@ function PartRowView({ line, repairId }: { line: RepairItemLine; repairId: numbe
 /** Parts of an existing repair: list, remove (back to stock or consumed), and add more through the same picker. */
 export function PartsPanel({ details, bare }: { details: RepairDetails; bare?: boolean }) {
   const { repair, items } = details;
-  const { addParts } = useRepairActions(repair.id);
+  const { addParts, updateInfo } = useRepairActions(repair.id);
   const [staged, setStaged] = useState<ItemSearchResult | null>(null);
   const [qty, setQty] = useState(1);
   const [price, setPrice] = useState<Piastres | null>(null);
@@ -71,7 +72,11 @@ export function PartsPanel({ details, bare }: { details: RepairDetails; bare?: b
           </div>
           <div className="flex gap-2">
             <Button size="sm" disabled={!!qtyError || price === null || addParts.isPending}
-              onClick={() => addParts.mutate([{ itemId: staged.id, quantity: qty, unitPrice: price as number }], { onSuccess: () => setStaged(null) })}>إضافة للعملية</Button>
+              onClick={() => addParts.mutate([{ itemId: staged.id, quantity: qty, unitPrice: price as number }], { onSuccess: () => {
+                const implied = problemFromPart(staged);   // a screen on a repair with no fault written yet → the fault is «شاشة»
+                if (implied && !repair.problem?.trim()) updateInfo.mutate({ problem: implied });
+                setStaged(null);
+              } })}>إضافة للعملية</Button>
             <Button size="sm" variant="outline" onClick={() => setStaged(null)}>إلغاء</Button>
           </div>
         </div>

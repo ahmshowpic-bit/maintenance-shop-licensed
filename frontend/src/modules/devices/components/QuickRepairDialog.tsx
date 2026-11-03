@@ -112,7 +112,7 @@ export function QuickRepairDialog({ open, onOpenChange }: { open: boolean; onOpe
             <Input id="qk-model" placeholder={f.part ? '' : 'مثال: SAM A14'} value={f.deviceModel} onChange={(e) => set({ deviceModel: e.target.value, modelEdited: e.target.value.trim() !== '' })} />
           </Field>
           <Field label="وصف الشغل" htmlFor="qk-work">
-            <Input id="qk-work" placeholder="مثال: تغيير سوكت" value={f.work} onChange={(e) => set({ work: e.target.value })} />
+            <Input id="qk-work" placeholder="مثال: تغيير سوكت" value={f.work} onChange={(e) => set({ work: e.target.value, workEdited: e.target.value.trim() !== '' })} />
           </Field>
           <Field label="رقم التليفون" htmlFor="qk-phone" required={owing} error={shown('customerPhone')}>
             <Input id="qk-phone" dir="ltr" inputMode="tel" className="text-right" aria-invalid={!!shown('customerPhone')} value={f.customerPhone} onChange={(e) => set({ customerPhone: e.target.value })} />

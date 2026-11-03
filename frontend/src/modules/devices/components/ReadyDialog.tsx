@@ -7,7 +7,7 @@ import { DialogShell } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/input';
 import { formatEgp, type Piastres } from '@/lib/money';
 import { useRepairActions } from '../hooks/useRepairs';
-import { addPart, unitPriceOf, type PartRow } from '../lib/repairForm';
+import { addPart, problemFromPart, unitPriceOf, type PartRow } from '../lib/repairForm';
 import { PartPicker } from './PartPicker';
 import { PartsEditor } from './PartsEditor';
 
@@ -18,7 +18,7 @@ import { PartsEditor } from './PartsEditor';
  */
 export function ReadyDialog({ details, open, onOpenChange }: { details: RepairDetails; open: boolean; onOpenChange: (o: boolean) => void }) {
   const { repair } = details;
-  const { addParts, updatePricing, changeStatus } = useRepairActions(repair.id);
+  const { addParts, updatePricing, changeStatus, updateInfo } = useRepairActions(repair.id);
   const [parts, setParts] = useState<PartRow[]>([]);
   const [labor, setLabor] = useState<Piastres | null>(repair.laborCost || null);
   const [discount, setDiscount] = useState<Piastres | null>(repair.discount || null);
@@ -48,6 +48,9 @@ export function ReadyDialog({ details, open, onOpenChange }: { details: RepairDe
         await addParts.mutateAsync(parts.map((p) => ({ itemId: p.itemId, quantity: p.quantity, ...(p.unitPrice !== null ? { unitPrice: p.unitPrice } : {}) })));
         setParts([]);   // saved: a retry after a later failure must not add them again
       }
+      // the fault was still unknown at intake: a screen among the parts says it («شاشة»); a fault already written is never touched
+      const implied = parts.map((p) => problemFromPart({ name: p.name, categoryName: p.categoryName })).find(Boolean);
+      if (implied && !repair.problem?.trim()) await updateInfo.mutateAsync({ problem: implied });
       if (l !== repair.laborCost || d !== repair.discount) await updatePricing.mutateAsync({ laborCost: l, discount: d });
       await changeStatus.mutateAsync({ status: 'ready' });
       toast.success(`الجهاز ${repair.deviceCode} جاهز`);

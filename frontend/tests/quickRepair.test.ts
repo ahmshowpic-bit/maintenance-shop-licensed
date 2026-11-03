@@ -9,6 +9,18 @@ const screen: ItemSearchResult = {
 };
 const withScreen = (): QuickFormState => pickPart(emptyQuick(), screen);
 
+describe('a screen means the work is «شاشة»', () => {
+  it('fills the work when a screen is picked, takes it back, and never overwrites the owner', () => {
+    const f = withScreen();
+    expect(f.work).toBe('شاشة');
+    expect(clearPart(f).work).toBe('');
+    expect(pickPart({ ...emptyQuick(), work: 'تغيير سوكت', workEdited: true }, screen).work).toBe('تغيير سوكت');
+    expect(pickPart(emptyQuick(), { ...screen, name: 'بطارية SAM A14', categoryName: 'بطارية' }).work).toBe('');
+    expect(pickPart(emptyQuick(), { ...screen, categoryName: 'شاشه' }).work).toBe('شاشة');
+    expect(toQuickPayload(f, null).work).toBe('شاشة');
+  });
+});
+
 describe('quick repair form', () => {
   it('a part fills the device name and the price; hand-work needs nothing', () => {
     const f = withScreen();
