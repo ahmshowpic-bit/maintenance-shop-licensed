@@ -21,3 +21,11 @@ export function parseNotes(body: string, max = 12): string[] {
     .filter((l) => l !== '')
     .slice(0, max);
 }
+
+/** The sidebar (alerts panel) asks the dialog to open without sharing state: a tiny window event keeps the two pieces independent. */
+const OPEN_EVENT = 'app-update:open';
+export const openUpdateDialog = (): void => { window.dispatchEvent(new Event(OPEN_EVENT)); };
+export const onOpenUpdateDialog = (cb: () => void): (() => void) => {
+  window.addEventListener(OPEN_EVENT, cb);
+  return () => window.removeEventListener(OPEN_EVENT, cb);
+};

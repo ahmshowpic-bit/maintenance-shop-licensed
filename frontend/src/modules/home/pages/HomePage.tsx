@@ -1,5 +1,5 @@
 import { itemLabel } from '@/lib/itemName';
-import { AlertTriangle, Boxes, ChevronLeft, ChevronRight, Coins, Wallet, Truck, Users } from 'lucide-react';
+import { AlertTriangle, Boxes, CalendarDays, ChevronLeft, ChevronRight, Coins, Wallet, Truck, Users } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { AppLink as Link } from '@/components/AppLink';
 import { monthQuery } from '@/modules/devices/lib/highlight';
@@ -29,12 +29,16 @@ function Tile({ to, icon, title, value, tone, sub, now }: { to: string; icon: Re
   );
 }
 
-function Section({ title, to, linkLabel, children }: { title: string; to?: string; linkLabel?: string; children: ReactNode }) {
+/** `badge` sits right after the title (between the title and the «عرض الكل» link). */
+function Section({ title, to, linkLabel, badge, children }: { title: string; to?: string; linkLabel?: string; badge?: ReactNode; children: ReactNode }) {
   return (
     <Card className="overflow-hidden">
-      <div className="flex items-center justify-between border-b border-border px-4 py-3">
-        <h2 className="font-bold">{title}</h2>
-        {to && <Link to={to} className="text-sm font-semibold text-primary hover:underline">{linkLabel ?? 'عرض الكل'}</Link>}
+      <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <h2 className="font-bold">{title}</h2>
+          {badge}
+        </div>
+        {to && <Link to={to} className="shrink-0 text-sm font-semibold text-primary hover:underline">{linkLabel ?? 'عرض الكل'}</Link>}
       </div>
       {children}
     </Card>
@@ -102,11 +106,14 @@ export function HomePage() {
         <Tile to="/suppliers?owing=1" icon={<Truck size={14} />} title="مستحقات الموردين" value={formatEgp(d.suppliers.outstanding)} tone={d.suppliers.outstanding > 0 ? 'text-warning' : undefined} sub={d.suppliers.owingCount ? `${d.suppliers.owingCount} مورد` : undefined} now={!viewing.isCurrent} />
       </div>
 
-      <Section title="الصيانة" to="/repairs">
+      <Section
+        title="الصيانة" to="/repairs"
+        badge={<span className="inline-flex items-center gap-1 rounded-full border border-primary/25 bg-primary-soft px-2.5 py-0.5 text-xs font-bold text-primary" title={`الأعداد تخص الأجهزة اللي استُلمت في ${viewing.isCurrent ? 'هذا الشهر' : monthLabel(viewing.key)} فقط، وقد يكون في قسم الصيانة أجهزة أقدم`}><CalendarDays size={13} aria-hidden="true" />{viewing.isCurrent ? 'هذا الشهر' : monthLabel(viewing.key)}</span>}
+      >
         <div className="grid grid-cols-2 divide-x divide-x-reverse divide-border sm:grid-cols-4">
           {([['in_repair', r.inRepair, false], ['ready', r.ready, false], ['delivered', r.delivered, false], ['delivered', r.failed, true]] as const).map(([st, n, failed]) => (
             <Link key={failed ? 'failed' : st} to={`/repairs?status=${st}&${monthQuery(viewing, st === 'delivered' ? failed : undefined)}`} className="flex flex-col items-center gap-2 px-3 py-4 hover:bg-primary-soft/40" aria-label={`عمليات ${failed ? 'تعذّر الإصلاح' : st}: ${n}`}>
-              <span className={cn('text-3xl font-extrabold', failed && n > 0 && 'text-danger')}>{n}</span><StatusBadge status={st} failed={failed} /><span className="rounded-full bg-primary-soft px-2 py-0.5 text-[11px] font-bold text-primary" title={`أجهزة استُلمت في ${viewing.isCurrent ? 'هذا الشهر' : monthLabel(viewing.key)} فقط، وقد يكون في قسم الصيانة أجهزة أقدم`}>{viewing.isCurrent ? 'هذا الشهر' : monthLabel(viewing.key)}</span>
+              <span className={cn('text-3xl font-extrabold', failed && n > 0 && 'text-danger')}>{n}</span><StatusBadge status={st} failed={failed} />
             </Link>
           ))}
         </div>
