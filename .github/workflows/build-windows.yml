@@ -38,6 +38,7 @@ jobs:
         with:
           tag_name: v${{ steps.ver.outputs.v }}
           name: AHMED FIX PRO v${{ steps.ver.outputs.v }}
+          body_path: release-notes.md
           files: release/*.exe
       # publish the same exe to the public store repo under a FIXED file name, so the store page's link never changes:
       # https://github.com/ahmshowpic-bit/AHMED-STORE/releases/latest/download/AhmedPro-Repair-Setup.exe
@@ -58,5 +59,6 @@ jobs:
           token: ${{ secrets.STORE_TOKEN }}
           tag_name: repair-v${{ steps.ver.outputs.v }}
           name: AhmedPro Repair ${{ steps.ver.outputs.v }}
+          body_path: release-notes.md
           make_latest: true
           files: store/AhmedPro-Repair-Setup.exe
