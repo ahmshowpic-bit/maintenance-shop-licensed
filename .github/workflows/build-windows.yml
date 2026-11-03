@@ -7,6 +7,12 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+      # the version bumps itself on every build: MAJOR.MINOR come from package.json, the last number is this run's number (always higher than the last build).
+      - name: Set version from run number
+        shell: bash
+        env: { RUN: '${{ github.run_number }}' }
+        run: |
+          node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json','utf8'));const [a,b]=p.version.split('.');p.version=a+'.'+b+'.'+process.env.RUN;fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n');console.log('version',p.version)"
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - run: npm run install:all
