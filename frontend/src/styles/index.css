@@ -38,6 +38,8 @@ input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-o
 :focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
 
 /* Cards the owner was sent to by a notification: a translucent blue layer over the whole card that pulses for a few seconds, then stays steady. */
+@keyframes notice-flip-in { from { opacity: 0; transform: rotateX(-90deg); } to { opacity: 1; transform: rotateX(0); } }
+@keyframes notice-flip-out { from { opacity: 1; transform: rotateX(0); } to { opacity: 0; transform: rotateX(90deg); } }
 @keyframes notice-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
 @keyframes flash-card { 0%, 100% { opacity: 0.45; } 50% { opacity: 1; } }
 .flash-card { position: relative; outline: 2px solid var(--color-primary); outline-offset: 1px; }
