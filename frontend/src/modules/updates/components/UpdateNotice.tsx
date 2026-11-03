@@ -6,13 +6,12 @@ import { useAppUpdate } from '../hooks/useAppUpdate';
 import { markUpdateSeen, onOpenUpdateDialog, parseNotes, seenUpdate } from '../lib/updates';
 
 /**
- * The «what's new» popup for a newer version (desktop app only). It opens by itself once per new version, shortly after the app opens, and again
- * whenever the sidebar's update card / icon is pressed (see SmartAlertsPanel). It takes no room in the sidebar. Offline = nothing shows.
+ * The «what's new» popup for a newer version (desktop app only). It opens by itself ONCE per new version, and again only when the sidebar's update card is pressed (that card shows up in the hourly notice rotation, see SmartAlertsPanel). It takes no room in the sidebar. Offline = nothing shows.
  */
 export function UpdateNotice() {
   const u = useAppUpdate();
   const [open, setOpen] = useState(false);
-  useEffect(() => { if (u && seenUpdate() !== u.version) setOpen(true); }, [u]);
+  useEffect(() => { if (u && seenUpdate() !== u.version) { markUpdateSeen(u.version); setOpen(true); } }, [u]);   // marked on open (not on close), so quitting the app with the popup still open never brings it back
   useEffect(() => onOpenUpdateDialog(() => setOpen(true)), []);
   if (!u) return null;
 
