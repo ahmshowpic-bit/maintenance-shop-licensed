@@ -1,5 +1,5 @@
 import { itemLabel } from '@/lib/itemName';
-import { AlertTriangle, Boxes, ChevronLeft, ChevronRight, Coins, PiggyBank, Truck, Users } from 'lucide-react';
+import { AlertTriangle, Boxes, ChevronLeft, ChevronRight, Coins, Wallet, Truck, Users } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { AppLink as Link } from '@/components/AppLink';
 import { monthQuery } from '@/modules/devices/lib/highlight';
@@ -95,7 +95,7 @@ export function HomePage() {
       )}
 
       <div className={cn('grid grid-cols-2 gap-3', isManager ? 'lg:grid-cols-5' : 'lg:grid-cols-3')}>
-        {isManager && <Tile to="/capital" icon={<PiggyBank size={14} />} title="الدرج" value={formatEgp(d.treasury.capital)} tone={d.treasury.capital < 0 ? 'text-danger' : undefined} sub={`رأس المال الكلي ${formatEgp(d.treasury.capital + d.stock.inventoryValue)}`} now={!viewing.isCurrent} />}
+        {isManager && <Tile to="/capital" icon={<Wallet size={14} />} title="الدرج" value={formatEgp(d.treasury.capital)} tone={d.treasury.capital < 0 ? 'text-danger' : undefined} sub={`رأس المال الكلي ${formatEgp(d.treasury.capital + d.stock.inventoryValue)}`} now={!viewing.isCurrent} />}
         {isManager && <Tile to="/profits" icon={<Coins size={14} />} title={viewing.isCurrent ? 'الأرباح' : `أرباح ${monthLabel(viewing.key)}`} value={formatEgp(viewing.isCurrent ? d.treasury.profit : d.treasury.monthProfit)} tone="text-success" sub={viewing.isCurrent ? `هذا الشهر ${formatEgp(d.treasury.monthProfit)}` : `رصيد الأرباح الآن ${formatEgp(d.treasury.profit)}`} />}
         <Tile to="/inventory" icon={<Boxes size={14} />} title="قيمة المخزون" value={formatEgp(d.stock.inventoryValue)} sub={`${d.stock.totalPieces} قطعة · ${d.stock.distinctItems} صنف`} now={!viewing.isCurrent} />
         <Tile to="/customers?owing=1" icon={<Users size={14} />} title="متبقي عند العملاء" value={formatEgp(r.outstanding)} tone={r.outstanding > 0 ? 'text-warning' : undefined} />

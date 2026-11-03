@@ -1,4 +1,4 @@
-import { BarChart3, Boxes, Coins, Home, Keyboard, Lock, LogIn, ShieldCheck, UserRound, PiggyBank, Settings, Truck, Users, Wrench, type LucideIcon } from 'lucide-react';
+import { BarChart3, Boxes, Coins, Home, Keyboard, Lock, LogIn, ShieldCheck, UserRound, Wallet, Settings, Truck, Users, Wrench, type LucideIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { AppLink } from '@/components/AppLink';
@@ -22,7 +22,7 @@ const NAV: Array<{ to: string; label: string; icon: LucideIcon; ready: boolean }
   { to: '/repairs', label: 'الصيانة', icon: Wrench, ready: true },
   { to: '/customers', label: 'العملاء', icon: Users, ready: true },
   { to: '/suppliers', label: 'الموردين', icon: Truck, ready: true },
-  { to: '/capital', label: 'الدرج', icon: PiggyBank, ready: true },
+  { to: '/capital', label: 'الدرج', icon: Wallet, ready: true },
   { to: '/profits', label: 'الأرباح', icon: Coins, ready: true },
   { to: '/reports', label: 'التقارير', icon: BarChart3, ready: true },
   { to: '/settings', label: 'الإعدادات', icon: Settings, ready: true },
@@ -88,7 +88,7 @@ export function AppLayout() {
           </div>
         )}
       </aside>
-      <main className="min-w-0 flex-1 overflow-y-auto p-6"><LicenseBanner /><Outlet /></main>
+      <main className="relative min-w-0 flex-1 overflow-y-auto p-6"><LicenseBanner /><Outlet /></main>
       <GlobalHotkeys paths={nav.map((n) => n.to)} canLock={pinEnabled} onLock={() => setRole(null)} onHelp={() => setHelpOpen(true)} />
       <ShortcutsDialog open={helpOpen} onOpenChange={setHelpOpen} />
       <FundShortfallHost />

@@ -25,6 +25,8 @@
 }
 
 html, body, #root { height: 100%; }
+/* A desktop app: only <main> scrolls, never the window itself (stray absolute/sr-only elements must not create a second scrollbar). Print keeps normal flow. */
+@media screen { html, body, #root { overflow: hidden; } }
 body { background: var(--color-background); color: var(--color-foreground); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
 /* A desktop app, not a web page: dragging or Ctrl+A must not highlight the screen. Typing fields stay selectable (so editing, copy and
    paste work), and anything that must be copyable by hand can opt back in with the "selectable" class. */
