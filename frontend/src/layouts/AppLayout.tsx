@@ -1,8 +1,7 @@
-import { BarChart3, Boxes, Coins, Home, Keyboard, Lock, LogIn, ShieldCheck, UserRound, Wallet, Settings, Truck, Users, Wrench, type LucideIcon } from 'lucide-react';
+import { BarChart3, Boxes, Coins, Home, Lock, LogIn, ShieldCheck, UserRound, Wallet, Settings, Truck, Users, Wrench, type LucideIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { AppLink } from '@/components/AppLink';
-import { Kbd } from '@/components/Kbd';
 import { installRewardSounds } from '@/modules/feedback/lib/installRewardSounds';
 import { cn } from '@/lib/cn';
 import { isBlockedFor, ROLE_LABEL, RoleContext, TECHNICIAN_BLOCKED, type Role } from '@/modules/auth/role';
@@ -77,11 +76,6 @@ export function AppLayout() {
         </nav>
         <UpdateNotice />
         <SmartAlertsPanel />
-        <div className="flex flex-col px-3 pb-1">
-          <button type="button" onClick={() => setHelpOpen(true)} title="اختصارات الكيبورد (F1)" className="flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-semibold text-white/80 transition-colors hover:bg-sidebar-hover hover:text-white">
-            <Keyboard size={18} />الاختصارات<Kbd className="ms-auto">F1</Kbd>
-          </button>
-        </div>
         {pinEnabled && (
           <div className="flex flex-col px-3 pb-4">
             <button type="button" onClick={() => setRole(null)} className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold text-white/80 transition-colors hover:bg-sidebar-hover hover:text-white">

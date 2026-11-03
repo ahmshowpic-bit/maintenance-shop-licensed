@@ -19,14 +19,14 @@ function AlertCard({ a }: { a: SmartAlert }) {
   const Icon = ICON[a.id];
   const t = TONE[a.tone];
   return (
-    <Link to={a.to} className={cn('group flex items-center gap-2 rounded-lg border px-2 py-1.5 text-white transition-colors', t.card)}>
-      <span className={cn('relative flex size-7 shrink-0 items-center justify-center rounded-md', t.chip)} aria-hidden="true">
-        <Icon size={15} />
+    <Link to={a.to} title={`${a.title} — ${a.detail}`} className={cn('group flex items-center gap-2 rounded-lg border px-2 py-1 text-white transition-colors', t.card)}>
+      <span className={cn('relative flex size-6 shrink-0 items-center justify-center rounded-md', t.chip)} aria-hidden="true">
+        <Icon size={13} />
         {a.tone === 'danger' && <span className="absolute -top-0.5 -end-0.5 size-2 animate-pulse rounded-full bg-white ring-2 ring-danger" />}
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block text-xs leading-4 font-bold">{a.title}</span>
-        <span className="block text-[10px] leading-3.5 text-white/75">{a.detail}</span>
+        <span className="block truncate text-[11px] leading-4 font-bold">{a.title}</span>
+        <span className="block truncate text-[10px] leading-3.5 text-white/75">{a.detail}</span>
       </span>
       <ChevronLeft size={13} className="shrink-0 text-white/50 transition-transform group-hover:-translate-x-0.5" aria-hidden="true" />
     </Link>
@@ -36,11 +36,11 @@ function AlertCard({ a }: { a: SmartAlert }) {
 /** The «new version» card: same size as an alert card, opens the what's-new popup. */
 function UpdateCard({ u }: { u: AppUpdate }) {
   return (
-    <button type="button" onClick={openUpdateDialog} className="group flex h-full w-full items-center gap-2 rounded-lg border border-emerald-400/50 bg-success/25 px-2 py-1.5 text-start text-white transition-colors hover:bg-success/35">
-      <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-success" aria-hidden="true"><Sparkles size={15} /></span>
+    <button type="button" onClick={openUpdateDialog} className="group flex h-full w-full items-center gap-2 rounded-lg border border-emerald-400/50 bg-success/25 px-2 py-1 text-start text-white transition-colors hover:bg-success/35">
+      <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-success" aria-hidden="true"><Sparkles size={13} /></span>
       <span className="min-w-0 flex-1">
-        <span className="block text-xs leading-4 font-bold">تحديث جديد متاح</span>
-        <span className="block text-[10px] leading-3.5 text-white/75"><span dir="ltr">v{u.version}</span> · اضغط لمعرفة الجديد</span>
+        <span className="block truncate text-[11px] leading-4 font-bold">تحديث جديد متاح</span>
+        <span className="block truncate text-[10px] leading-3.5 text-white/75"><span dir="ltr">v{u.version}</span> · اضغط لمعرفة الجديد</span>
       </span>
       <ChevronLeft size={13} className="shrink-0 text-white/50 transition-transform group-hover:-translate-x-0.5" aria-hidden="true" />
     </button>
@@ -105,7 +105,7 @@ export function SmartAlertsPanel() {
         </button>
       </header>
 
-      <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pb-2 [perspective:700px]" role="status" aria-live="polite">
+      <div className="min-h-0 flex-1 space-y-1 overflow-hidden pb-1 [perspective:700px]" role="status" aria-live="polite">
         {expanded && (items.length === 0
           ? <Flip i={0} out={phase === 'closing'}><p className="flex items-center gap-2 rounded-lg border border-emerald-400/30 bg-success/15 p-2.5 text-xs font-semibold text-emerald-100"><BadgeCheck size={16} />كل شيء تحت السيطرة، لا توجد تنبيهات</p></Flip>
           : items.map((n, i) => <Flip key={n.key} i={i} out={phase === 'closing'}>{n.kind === 'update' ? <UpdateCard u={n.u} /> : <AlertCard a={n.a} />}</Flip>))}
