@@ -106,7 +106,7 @@ export function HomePage() {
         <div className="grid grid-cols-2 divide-x divide-x-reverse divide-border sm:grid-cols-4">
           {([['in_repair', r.inRepair, false], ['ready', r.ready, false], ['delivered', r.delivered, false], ['delivered', r.failed, true]] as const).map(([st, n, failed]) => (
             <Link key={failed ? 'failed' : st} to={`/repairs?status=${st}&${monthQuery(viewing, st === 'delivered' ? failed : undefined)}`} className="flex flex-col items-center gap-2 px-3 py-4 hover:bg-primary-soft/40" aria-label={`عمليات ${failed ? 'تعذّر الإصلاح' : st}: ${n}`}>
-              <span className={cn('text-3xl font-extrabold', failed && n > 0 && 'text-danger')}>{n}</span><StatusBadge status={st} failed={failed} />
+              <span className={cn('text-3xl font-extrabold', failed && n > 0 && 'text-danger')}>{n}</span><StatusBadge status={st} failed={failed} /><span className="rounded-full bg-primary-soft px-2 py-0.5 text-[11px] font-bold text-primary" title={`أجهزة استُلمت في ${viewing.isCurrent ? 'هذا الشهر' : monthLabel(viewing.key)} فقط، وقد يكون في قسم الصيانة أجهزة أقدم`}>{viewing.isCurrent ? 'هذا الشهر' : monthLabel(viewing.key)}</span>
             </Link>
           ))}
         </div>
