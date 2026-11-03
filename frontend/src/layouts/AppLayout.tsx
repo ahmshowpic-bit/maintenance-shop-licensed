@@ -8,6 +8,7 @@ import { cn } from '@/lib/cn';
 import { isBlockedFor, ROLE_LABEL, RoleContext, TECHNICIAN_BLOCKED, type Role } from '@/modules/auth/role';
 import { SmartAlertsPanel } from '@/modules/notifications/components/SmartAlertsPanel';
 import { LicenseBanner } from '@/modules/license/components/LicenseBanner';
+import { UpdateNotice } from '@/modules/updates/components/UpdateNotice';
 import { LockScreen } from '@/modules/settings/components/LockScreen';
 import { useSettings } from '@/modules/settings/hooks/useSettings';
 import { DEFAULT_SHOP_NAME } from '@/modules/settings/lib/pinForm';
@@ -74,6 +75,7 @@ export function AppLayout() {
             ),
           )}
         </nav>
+        <UpdateNotice />
         <SmartAlertsPanel />
         <div className="flex flex-col px-3 pb-1">
           <button type="button" onClick={() => setHelpOpen(true)} title="اختصارات الكيبورد (F1)" className="flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-semibold text-white/80 transition-colors hover:bg-sidebar-hover hover:text-white">

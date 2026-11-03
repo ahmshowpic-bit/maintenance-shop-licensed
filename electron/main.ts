@@ -26,6 +26,7 @@ import { hasUsableLicense, LicenseService } from '../backend/src/core/license/li
 import { licenseGuard } from '../backend/src/core/middleware/licenseGuard';
 import { createLicenseRouter } from '../backend/src/modules/license/license.routes';
 import { runActivation } from './activation';
+import { pickUpdate, RELEASES_URL, type UpdateInfo } from './update-check';
 import { copyFileToClipboard, MAX_REPORT_HTML, renderReportPdf, reportsDir, safeFileName, uniquePath } from './report-pdf';
 import { FileLicenseStorage } from './license-storage';
 import { readDeviceId } from './machine-id';
@@ -213,6 +214,20 @@ async function fetchTrustedTime(): Promise<number | null> {
   return ok[0] ?? null;
 }
 
+/** Update check: asks the public store repo for the newest `repair-v…` release (at most once every 6 hours, 8 s timeout). Offline or any error = no notice, silently. */
+let lastUpdate: UpdateInfo | null = null;
+let lastUpdateCheck = 0;
+async function checkForUpdate(): Promise<UpdateInfo | null> {
+  if (Date.now() - lastUpdateCheck < 6 * 3_600_000) return lastUpdate;
+  try {
+    const res = await net.fetch(RELEASES_URL, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'AhmedPro-Repair' }, signal: AbortSignal.timeout(8000) });
+    if (!res.ok) return lastUpdate;
+    lastUpdate = pickUpdate(await res.json(), app.getVersion());
+    lastUpdateCheck = Date.now();
+  } catch { /* offline: try again next time */ }
+  return lastUpdate;
+}
+
 function createWindow(profile: Profile): void {
   const title = profile === 'demo' ? `${TITLE}${DEMO_SUFFIX}` : TITLE;
   const win = new BrowserWindow({
@@ -329,6 +344,15 @@ if (!app.requestSingleInstanceLock()) {
     ipcMain.handle('shop:clipboard-read', (event) => {
       if (!event.senderFrame?.url.startsWith(`${APP_ORIGIN}/`)) throw new Error('مرفوض');
       return clipboard.readText().slice(0, 500);
+    });
+    ipcMain.handle('shop:update-check', async (event) => {
+      if (!event.senderFrame?.url.startsWith(`${APP_ORIGIN}/`)) throw new Error('مرفوض');
+      return checkForUpdate();
+    });
+    // the page cannot choose the address: only the one found by the last check (always on github.com/<store repo>/releases/) is opened
+    ipcMain.handle('shop:update-open', async (event) => {
+      if (!event.senderFrame?.url.startsWith(`${APP_ORIGIN}/`)) throw new Error('مرفوض');
+      if (lastUpdate) await shell.openExternal(lastUpdate.downloadUrl);
     });
     ipcMain.handle('shop:website', async (event) => {
       if (!event.senderFrame?.url.startsWith(`${APP_ORIGIN}/`)) throw new Error('مرفوض');

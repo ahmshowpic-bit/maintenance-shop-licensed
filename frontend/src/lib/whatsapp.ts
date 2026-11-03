@@ -59,6 +59,7 @@ declare global {
     shopShell?: {
       openWhatsApp(phone: string, text: string): Promise<'app' | 'web'>; openWebsite(): Promise<void>;
       readClipboardText(): Promise<string>;
+      checkForUpdate?(): Promise<{ version: string; notes: string; publishedAt: string | null } | null>; openUpdate?(): Promise<void>;
       saveReportPdf(html: string, name: string): Promise<string | null>;
       sendReportWhatsApp(html: string, name: string, phone: string | null, text: string): Promise<{ path: string; copied: boolean; channel: 'app' | 'web' }>;
     };
