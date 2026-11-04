@@ -1,6 +1,6 @@
 import type { Router } from 'express';
 import type { Db, DbCapabilities } from './core/database/connection';
-import { SequenceRepository } from './core/database/coreRepositories';
+import { SequenceRepository, SettingsRepository } from './core/database/coreRepositories';
 import { TransactionManager } from './core/database/transaction';
 import { createDevicesModule } from './modules/devices/devices.module';
 import { InventoryController } from './modules/inventory/inventory.controller';
@@ -32,7 +32,7 @@ export function buildContainer(args: {
   const tx = new TransactionManager(db);
   const sequences = new SequenceRepository(db);
 
-  const treasury = new TreasuryService(new CapitalRepository(db), new ProfitRepository(db), tx, { strictDrawer: args.strictDrawer ?? false });
+  const treasury = new TreasuryService(new CapitalRepository(db), new ProfitRepository(db), tx, { strictDrawer: args.strictDrawer ?? false, settings: new SettingsRepository(db) });
   const inventory = new InventoryService(new ItemRepository(db, capabilities), new StockMovementRepository(db), new CategoryRepository(db), tx, treasury, new DeviceModelRepository(db));
   const customers = new CustomerService(new CustomerRepository(db), tx);
   const devices = createDevicesModule({ db, tx, sequences, inventory, treasury, customers });

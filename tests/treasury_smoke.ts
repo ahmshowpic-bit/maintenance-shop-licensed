@@ -121,5 +121,25 @@ s = await summary();
 assert.equal(s.capital.balance, sumOf('capital_transactions')); assert.equal(s.profit.balance, sumOf('profit_transactions'));
 t('balances == ledger sums');
 
+const sumOf2 = (tbl: string) => (db.prepare(`SELECT COALESCE(SUM(amount),0) n FROM ${tbl}`).get() as any).n;
+// fixed capital figure: stored apart from the ledgers, validated, clearable, never a money movement
+{
+  const before = await summary();
+  assert.equal(before.capital.target, null);
+  const ledgerRows = sumOf2('capital_transactions');
+  ok(await api('PUT', '/treasury/capital/target', { amount: 2_000_000 }));
+  assert.equal((await summary()).capital.target, 2_000_000);
+  assert.equal((await summary()).capital.balance, before.capital.balance);
+  fail(await api('PUT', '/treasury/capital/target', { amount: 0 }), 422, 'VALIDATION_ERROR');
+  fail(await api('PUT', '/treasury/capital/target', { amount: -5 }), 422, 'VALIDATION_ERROR');
+  fail(await api('PUT', '/treasury/capital/target', { amount: 10.5 }), 422, 'VALIDATION_ERROR');
+  fail(await api('PUT', '/treasury/capital/target', { amount: 1, extra: 1 }), 422, 'VALIDATION_ERROR');
+  assert.equal((await summary()).capital.target, 2_000_000);
+  assert.equal(sumOf2('capital_transactions'), ledgerRows);
+  ok(await api('PUT', '/treasury/capital/target', { amount: null }));
+  assert.equal((await summary()).capital.target, null);
+  t('capital target: set / validated / cleared, ledgers untouched');
+}
+
 server.close();
 console.log(`\ntreasury_smoke: ALL ${passed} GROUPS PASSED`);

@@ -1,4 +1,5 @@
 import { AppError } from '../../core/errors';
+import type { SettingsRepository } from '../../core/database/coreRepositories';
 import type { TransactionManager } from '../../core/database/transaction';
 import type { Piastres } from '../../core/utils/money';
 import type { CapitalEntry, DrawerShortDetails, FundSource, ProfitEntry, TreasurySummary } from '../../../../shared/types/treasury';
@@ -6,6 +7,7 @@ import { cairoMonthRange } from './monthRange';
 import type { CapitalRepository, ProfitRepository } from './treasury.repository';
 import type { LedgerListParams } from './types';
 
+const CAPITAL_TARGET_KEY = 'capital_target';
 const egp = (p: number): string => (p / 100).toLocaleString('en-US', { maximumFractionDigits: 2 });
 
 /**
@@ -18,7 +20,7 @@ export class TreasuryService {
    * It is a switch because the older ledger tests deliberately spend from an empty drawer to check the arithmetic; the drawer rules
    * have their own test (tests/drawer_smoke.ts) that turns it on.
    */
-  constructor(private readonly capital: CapitalRepository, private readonly profit: ProfitRepository, private readonly tx?: TransactionManager, private readonly opts: { strictDrawer?: boolean } = {}) {}
+  constructor(private readonly capital: CapitalRepository, private readonly profit: ProfitRepository, private readonly tx?: TransactionManager, private readonly opts: { strictDrawer?: boolean; settings?: SettingsRepository } = {}) {}
 
   /**
    * Call INSIDE the transaction, right before posting a stock purchase / supplier payment of `amount`.
@@ -98,6 +100,7 @@ export class TreasuryService {
         monthDeposits: this.capital.sumByKind('deposit', from, to),
         monthWithdrawals: abs(this.capital.sumByKind('withdraw', from, to)),
         monthStockSpend: abs(this.capital.sumByKind('stock_purchase', from, to) + this.capital.sumByKind('supplier_payment', from, to)),
+        target: this.capitalTarget(),
       },
       profit: {
         balance: this.profit.balance(),
@@ -106,6 +109,25 @@ export class TreasuryService {
         monthTransferred: abs(this.profit.sumByKind('transfer_to_capital', from, to)),
       },
     };
+  }
+
+  /**
+   * The FIXED capital the owner decided on (piastres), or null when none is set. It is a number the owner states, not a sum:
+   * the real money (drawer + stock at cost) is compared against it, and the difference shows as a deficit or a surplus
+   * until the owner settles it (deposit / withdraw) or moves the number itself.
+   */
+  capitalTarget(): Piastres | null {
+    const raw = this.opts.settings?.get(CAPITAL_TARGET_KEY);
+    if (raw === undefined || raw === '') return null;
+    const n = Number(raw);
+    return Number.isSafeInteger(n) && n > 0 ? n : null;
+  }
+
+  /** Sets (or, with null, clears) the fixed capital. Not a money movement, so it never touches the ledgers. */
+  setCapitalTarget(a: { amount: Piastres | null }): { target: Piastres | null } {
+    if (!this.opts.settings) throw new Error('TreasuryService needs a SettingsRepository to keep the capital target');
+    this.opts.settings.set(CAPITAL_TARGET_KEY, a.amount === null ? '' : String(a.amount));
+    return { target: this.capitalTarget() };
   }
 
   capitalPage(p: LedgerListParams): { rows: CapitalEntry[]; total: number } { return this.capital.page(p); }

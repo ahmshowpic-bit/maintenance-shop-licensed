@@ -11,6 +11,8 @@ const isoDate = z.string({ error: 'تاريخ غير صالح' }).refine(isIso, 
 const money = z.strictObject({ amount: piastres('المبلغ').min(1, 'المبلغ يجب أن يكون أكبر من صفر'), note: optText(300, 'الملاحظة') });
 const adjust = z.strictObject({ newBalance: piastres('الرصيد الجديد'), note: optText(300, 'الملاحظة') });
 
+const target = z.strictObject({ amount: piastres('رأس المال').min(1, 'رأس المال يجب أن يكون أكبر من صفر').nullable() });
+
 const ledgerQuery = (kinds: readonly string[]) => z.strictObject({
   kind: z.enum(kinds as [string, ...string[]], { error: 'نوع الحركة غير صالح' }).optional(),
   from: isoDate.optional(),
@@ -27,4 +29,5 @@ export const T = {
   profitList: { query: ledgerQuery(PROFIT_KINDS) },
   money: { body: money },
   adjust: { body: adjust },
+  target: { body: target },
 } as const;
