@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AHMEDPRO REPAIR — برنامج إدارة محلات الصيانة</title>
+<meta name="description" content="برنامج عربي لإدارة محل الصيانة على ويندوز: العملاء، الأجهزة، المخزون وقطع الغيار، الموردين، الدرج والأرباح، وتقارير واتساب. يعمل بدون إنترنت وبياناتك مشفّرة على جهازك.">
+<meta name="theme-color" content="#f6f4ff">
+<meta property="og:title" content="AHMEDPRO REPAIR — برنامج إدارة محلات الصيانة">
+<meta property="og:description" content="اعرف أرباحك الحقيقية، وراقب مخزون القطع، وتابع ديون العملاء والموردين. بدون إنترنت.">
+<meta property="og:image" content="ahmedpro-icon.png?v=2">
+<link rel="icon" href="ahmedpro-icon.png?v=2">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Unbounded:wght@500;700;900&display=swap" rel="stylesheet">
+<script>document.documentElement.className+=" js"</script>
+<style>
+:root{
+  --ink:#f6f4ff; --panel:#ffffff; --panel-2:#f0ecff; --line:#e2dcf7;
+  --text:#1b1740; --muted:#625f80; --gold:#c27d00; --gold-deep:#f5b324; --gold-light:#ffd166;
+  --violet:#5b3df0; --sky:#2f80ff; --mint:#10a569; --wa:#25d366;
+  --shadow:0 14px 34px -22px rgba(60,40,160,.35);
+  --brand:'Unbounded','IBM Plex Sans Arabic',sans-serif;
+  --body:'IBM Plex Sans Arabic','Segoe UI',Tahoma,sans-serif;
+  --r-lg:24px; --r-md:16px;
+}
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth;color-scheme:light;scroll-padding-top:76px}
+body{font-family:var(--body);background:var(--ink);color:var(--text);line-height:1.75;overflow-x:hidden;
+  background-image:radial-gradient(900px 480px at 85% -10%,rgba(106,76,240,.13),transparent 60%),radial-gradient(700px 420px at 0% 0%,rgba(255,209,102,.22),transparent 60%);
+  background-repeat:no-repeat}
+a{color:inherit}
+:focus-visible{outline:2px solid var(--gold);outline-offset:3px;border-radius:8px}
+.wrap{width:min(1040px,100% - 32px);margin-inline:auto}
+section{padding:56px 0 8px}
+.eyebrow{color:var(--gold);font-weight:600;font-size:.85rem;letter-spacing:.3px;margin-bottom:6px}
+h2.title{font-size:clamp(1.4rem,3.4vw,1.9rem);line-height:1.35;margin-bottom:10px}
+.sub{color:var(--muted);max-width:60ch;margin-bottom:28px}
+
+/* nav */
+nav{position:sticky;top:0;z-index:10;background:rgba(255,255,255,.82);backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
+nav .wrap{display:flex;align-items:center;justify-content:space-between;gap:16px;height:60px}
+.logo{display:flex;align-items:center;gap:10px;text-decoration:none;font-family:var(--brand);font-weight:700;font-size:.95rem;direction:ltr}
+.logo img{width:30px;height:30px;border-radius:8px}
+.logo span{color:var(--violet)}
+.links{display:flex;gap:22px;font-size:.92rem;color:var(--muted)}
+.links a{text-decoration:none}.links a:hover{color:var(--violet)}
+
+/* buttons */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:50px;padding:12px 24px;border-radius:14px;font-weight:700;font-size:1rem;text-decoration:none;
+  transition:transform .18s,filter .18s,box-shadow .18s;-webkit-tap-highlight-color:transparent;border:0;cursor:pointer;font-family:inherit}
+.btn:hover{transform:translateY(-2px);filter:brightness(1.07)}
+.btn svg{width:20px;height:20px;flex:none}
+.btn-gold{background:linear-gradient(180deg,var(--gold-light),var(--gold-deep));color:#2a1c00;box-shadow:0 12px 26px -12px rgba(245,179,36,.8)}
+.btn-wa{background:var(--wa);color:#04210f}
+.btn-line{background:#fff;color:var(--violet);border:1px solid #cfc6f5}
+.btn-line:hover{border-color:var(--violet);background:#f6f3ff}
+.btn-sm{min-height:40px;padding:8px 16px;font-size:.9rem;border-radius:11px}
+.btn small{font-weight:500;opacity:.7;font-size:.8rem}
+#dl-size{direction:ltr;unicode-bidi:isolate;display:inline-block}
+
+/* hero */
+.hero{padding:64px 0 24px;display:grid;grid-template-columns:1.1fr .9fr;gap:40px;align-items:center}
+.hero h1{font-size:clamp(1.9rem,5vw,3rem);line-height:1.25;font-weight:700;margin-bottom:16px}
+.hero h1 em{font-style:normal;color:var(--violet)}
+.hero p.lead{color:#4b4870;font-size:1.08rem;max-width:48ch;margin-bottom:26px}
+.cta{display:flex;flex-wrap:wrap;gap:12px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:22px}
+.chips span{font-size:.82rem;color:#4b4870;background:#fff;border:1px solid var(--line);padding:4px 12px;border-radius:999px}
+.hero-card{background:linear-gradient(160deg,#fff,var(--panel-2));border:1px solid var(--line);box-shadow:var(--shadow);border-radius:var(--r-lg);padding:26px;position:relative;overflow:hidden}
+.hero-card::before{content:"";position:absolute;inset-inline:0;top:0;height:3px;background:linear-gradient(90deg,var(--violet),var(--sky))}
+.hc-head{display:flex;align-items:center;gap:14px;margin-bottom:18px}
+.hc-head img{width:60px;height:60px;border-radius:16px}
+.hc-head b{display:block;font-family:var(--brand);font-size:1rem;direction:ltr;text-align:right}
+.hc-head small{color:var(--muted)}
+.hc-list{list-style:none;display:grid;gap:10px;font-size:.95rem;margin-bottom:20px}
+.hc-list li{display:flex;gap:10px;align-items:flex-start}
+.hc-list svg{flex:none;width:18px;height:18px;margin-top:5px;color:var(--mint)}
+.hc-meta{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
+.hc-meta span{font-size:.78rem;color:#4b4870;background:#fff;border:1px solid var(--line);padding:3px 11px;border-radius:999px}
+.hc-card-btn{width:100%}
+
+/* features */
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.feat{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-md);padding:22px;box-shadow:var(--shadow)}
+.feat .ic{width:42px;height:42px;border-radius:12px;display:grid;place-items:center;background:rgba(91,61,240,.10);color:var(--violet);margin-bottom:14px}
+.feat .ic svg{width:22px;height:22px}
+.feat h3{font-size:1.02rem;margin-bottom:6px}
+.feat p{color:var(--muted);font-size:.92rem}
+.feat.star{border-color:rgba(245,179,36,.65);background:linear-gradient(160deg,#fff6dc,#fff)}
+.feat.star .ic{background:rgba(245,179,36,.22);color:var(--gold)}
+
+/* steps */
+.steps{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;counter-reset:s}
+.step{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-md);padding:22px;position:relative;box-shadow:var(--shadow)}
+.step::before{counter-increment:s;content:counter(s);display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:linear-gradient(180deg,var(--gold-light),var(--gold-deep));color:#2a1c00;font-family:var(--brand);font-weight:700;margin-bottom:14px}
+.step h3{font-size:1rem;margin-bottom:6px}
+.step p{color:var(--muted);font-size:.9rem}
+.note{margin-top:16px;color:var(--muted);font-size:.9rem;border-inline-start:3px solid var(--mint);padding:4px 14px}
+
+/* trust */
+.trust{display:grid;grid-template-columns:repeat(2,1fr);gap:16px}
+.trust .feat .ic{background:rgba(16,165,105,.12);color:var(--mint)}
+
+/* faq */
+.faq{display:grid;gap:10px}
+details{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-md);padding:0 20px;box-shadow:var(--shadow)}
+summary{cursor:pointer;list-style:none;padding:16px 0;font-weight:600;display:flex;justify-content:space-between;align-items:center;gap:12px}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"+";font-size:1.4rem;color:var(--violet);line-height:1;transition:transform .2s}
+details[open] summary::after{transform:rotate(45deg)}
+details .a{padding:0 0 16px;color:#4b4870;font-size:.94rem}
+details ol{padding:0 22px 16px 0;color:#4b4870;font-size:.94rem}
+
+/* cta band */
+.band{margin-top:56px;background:linear-gradient(135deg,#4b35d6,#2f80ff);color:#fff;border-radius:var(--r-lg);padding:36px;text-align:center;box-shadow:0 24px 50px -28px rgba(75,53,214,.7)}
+.band h2{font-size:1.5rem;margin-bottom:8px}
+.band p{color:rgba(255,255,255,.88);margin-bottom:22px}
+.band .cta{justify-content:center}
+
+/* other apps */
+.apps{display:grid;grid-template-columns:repeat(2,1fr);gap:16px}
+.app{display:flex;align-items:center;gap:16px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-md);padding:18px;box-shadow:var(--shadow)}
+.app img{width:56px;height:56px;border-radius:14px;flex:none}
+.app div{flex:1;min-width:0}
+.app b{font-family:var(--brand);font-size:.92rem;direction:ltr;display:block;text-align:right}
+.app small{color:var(--muted);display:block}
+
+footer{margin-top:56px;padding:26px 0 40px;border-top:1px solid var(--line);color:var(--muted);font-size:.85rem;text-align:center}
+footer b{color:var(--violet);font-weight:600}
+
+.wa-float{position:fixed;inset-inline-start:18px;bottom:18px;z-index:20;width:54px;height:54px;border-radius:50%;background:var(--wa);display:grid;place-items:center;box-shadow:0 12px 26px -8px rgba(18,140,70,.55)}
+.wa-float svg{width:28px;height:28px;color:#04210f}
+
+@keyframes rise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+.hero{animation:rise .7s cubic-bezier(.2,.7,.2,1) both}
+
+@media (max-width:860px){
+  .hero{grid-template-columns:1fr;gap:28px;padding-top:40px}
+  .grid3{grid-template-columns:1fr 1fr}
+  .steps{grid-template-columns:1fr 1fr}
+}
+@media (max-width:600px){
+  .links{display:none}
+  .grid3,.steps,.trust,.apps{grid-template-columns:1fr}
+  .cta .btn{width:100%}
+  .band{padding:28px 20px}
+}
+
+/* ───────── showcase: لقطات من البرنامج ───────── */
+.js [data-reveal]{opacity:0;transform:translateY(28px);transition:opacity .8s cubic-bezier(.2,.7,.2,1),transform .8s cubic-bezier(.2,.7,.2,1)}
+.js [data-reveal].in{opacity:1;transform:none}
+#screens{padding-top:64px}
+.showcase{position:relative;isolation:isolate}
+.showcase::before{content:"";position:absolute;inset:14% 2% -6%;z-index:-1;filter:blur(46px);
+  background:radial-gradient(55% 60% at 28% 40%,rgba(91,61,240,.30),transparent 70%),radial-gradient(50% 55% at 76% 62%,rgba(47,128,255,.26),transparent 70%),radial-gradient(35% 40% at 55% 100%,rgba(245,179,36,.22),transparent 70%)}
+.sc-tabs{display:flex;gap:8px;overflow-x:auto;padding:4px 2px 18px;scrollbar-width:none;scroll-snap-type:x proximity}
+.sc-tabs::-webkit-scrollbar{display:none}
+.sc-tab:first-child{margin-inline-start:auto}.sc-tab:last-child{margin-inline-end:auto}
+.sc-tab{position:relative;overflow:hidden;flex:none;scroll-snap-align:center;font:inherit;font-weight:600;font-size:.92rem;color:var(--muted);background:#fff;border:1px solid var(--line);border-radius:999px;padding:8px 18px;cursor:pointer;transition:color .2s,background .2s,border-color .2s,box-shadow .2s}
+.sc-tab:hover{color:var(--violet);border-color:#cfc6f5}
+.sc-tab[aria-selected=true]{color:#fff;background:linear-gradient(135deg,#5b3df0,#2f80ff);border-color:transparent;box-shadow:0 12px 24px -12px rgba(75,53,214,.8)}
+.sc-tab .pg{position:absolute;inset-inline-start:0;bottom:0;height:3px;width:0;background:rgba(255,255,255,.8)}
+@keyframes pg{to{width:100%}}
+.showcase.playing .sc-tab[aria-selected=true] .pg{animation:pg 5.4s linear forwards}
+.showcase.paused .sc-tab .pg{animation-play-state:paused!important}
+.sc-frame{border-radius:16px;background:#fff;border:1px solid #d9d2f2;overflow:hidden;
+  box-shadow:0 44px 80px -44px rgba(60,40,160,.6),0 14px 30px -20px rgba(60,40,160,.4);transition:transform .35s ease-out;will-change:transform}
+.sc-bar{direction:ltr;display:flex;align-items:center;justify-content:space-between;height:34px;padding-left:12px;background:#eeeaff;border-bottom:1px solid #ddd6f6;color:#1b1740;font-size:.78rem;font-weight:600}
+.sc-bar .t{display:flex;align-items:center;gap:8px}
+.sc-bar .t img{width:16px;height:16px;border-radius:4px}
+.sc-bar .t em{font-style:normal;opacity:.6;font-weight:500}
+.sc-bar .wc{display:flex;height:100%;color:#4b4870}
+.sc-bar .wc span{width:44px;display:grid;place-items:center}
+.sc-bar .wc svg{width:10px;height:10px}
+.sc-stage{position:relative;aspect-ratio:1152/801;background:#f4f6fb;overflow:hidden}
+.sc-stage img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transform:scale(1.025);transition:opacity .6s ease,transform 1s cubic-bezier(.2,.7,.2,1);pointer-events:none}
+.sc-stage img.on{opacity:1;transform:none}
+.sc-open{position:absolute;inset:0;width:100%;height:100%;background:transparent;border:0;cursor:zoom-in;z-index:2}
+.sc-hint{position:absolute;inset-inline-end:14px;bottom:14px;z-index:3;display:inline-flex;align-items:center;gap:6px;font-size:.78rem;font-weight:600;color:#fff;background:rgba(27,23,64,.72);backdrop-filter:blur(6px);padding:6px 12px;border-radius:999px;opacity:0;transform:translateY(6px);transition:opacity .25s,transform .25s;pointer-events:none}
+.sc-hint svg{width:14px;height:14px}
+.sc-frame:hover .sc-hint,.sc-open:focus-visible~.sc-hint{opacity:1;transform:none}
+.sc-cap{text-align:center;margin:20px auto 0;max-width:62ch;color:var(--muted);min-height:3.6em;transition:opacity .25s,transform .25s}
+.sc-cap.swap{opacity:0;transform:translateY(6px)}
+.sc-cap b{display:block;color:var(--text);font-size:1.08rem;margin-bottom:2px}
+.sc-priv{display:flex;justify-content:center;align-items:center;gap:6px;margin-top:6px;font-size:.8rem;color:var(--muted)}
+.sc-priv svg{width:14px;height:14px;color:var(--mint)}
+.lb{position:fixed;inset:0;z-index:50;background:rgba(18,12,48,.86);backdrop-filter:blur(6px);display:grid;place-items:center;padding:20px;animation:lbin .25s ease}
+.lb[hidden]{display:none}
+@keyframes lbin{from{opacity:0}to{opacity:1}}
+.lb-scroll{width:min(1152px,100%);max-height:100%;overflow:auto;border-radius:14px;box-shadow:0 40px 90px -30px #000;background:#fff;-webkit-overflow-scrolling:touch}
+.lb img{display:block;width:100%;min-width:900px;height:auto}
+@media (min-width:960px){.lb img{min-width:0}}
+.lb-x{position:absolute;top:14px;inset-inline-start:14px;width:44px;height:44px;border-radius:50%;border:0;background:#fff;color:#1b1740;font-size:1.6rem;line-height:1;cursor:pointer;box-shadow:0 8px 20px -8px #000}
+@media (max-width:600px){
+  .sc-tab{padding:7px 14px;font-size:.86rem}
+  .sc-bar{height:28px}.sc-bar .wc span{width:34px}
+  .sc-hint{display:none}
+}
+
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="wrap">
+    <a class="logo" href="#top" dir="ltr"><img src="ahmedpro-icon.png?v=2" alt="" width="30" height="30"><span>AHMEDPRO</span> REPAIR</a>
+    <div class="links"><a href="#screens">لقطات</a><a href="#features">المميزات</a><a href="#how">طريقة التفعيل</a><a href="#faq">أسئلة شائعة</a><a href="#apps">تطبيقات أخرى</a></div>
+    <a class="btn btn-wa btn-sm" data-wa="أهلاً، عايز أعرف أكتر عن برنامج AHMEDPRO REPAIR" href="#">واتساب</a>
+  </div>
+</nav>
+
+<main class="wrap" id="top">
+
+  <div class="hero">
+    <div>
+      <h1>اعرف <em>ربحك الحقيقي</em> في محل الصيانة، وقطعك وفلوسك تحت عينك</h1>
+      <p class="lead">برنامج عربي كامل لإدارة محلات الصيانة: العملاء والأجهزة وأوامر الشغل، المخزون وقطع الغيار، الموردين، الدرج والأرباح. يشتغل بدون إنترنت وبياناتك مشفّرة على جهازك.</p>
+      <div class="cta">
+        <a id="dl" class="btn btn-gold" href="https://github.com/ahmshowpic-bit/AHMED-STORE/releases/latest/download/AhmedPro-Repair-Setup.exe">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3m0 12-4-4m4 4 4-4"/><path d="M2 17l.621 2.485A2 2 0 0 0 4.561 21h14.878a2 2 0 0 0 1.94-1.515L22 17"/></svg>
+          تحميل للويندوز <small id="dl-size"></small>
+        </a>
+        <a class="btn btn-line" data-wa="أهلاً، عايز ترخيص تجريبي لبرنامج AHMEDPRO REPAIR" href="#">اطلب ترخيص تجريبي</a>
+      </div>
+      <div class="chips"><span>بدون إنترنت</span><span>قاعدة بيانات مشفّرة</span><span>قفل بكود سري</span><span>تحديثات مستمرة</span></div>
+    </div>
+
+    <aside class="hero-card" aria-label="بطاقة البرنامج">
+      <div class="hc-head"><img src="ahmedpro-icon.png?v=2" alt="" width="60" height="60"><div><b>AHMEDPRO REPAIR</b><small id="ver">أحدث إصدار</small></div></div>
+      <ul class="hc-list">
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5L20 7"/></svg>لوحة أجهزة الصيانة بحالاتها: مستلم، جاري، جاهز، تم التسليم</li>
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5L20 7"/></svg>قطع الغيار تتخصم تلقائياً من المخزون مع كل أمر شغل</li>
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5L20 7"/></svg>تقرير النواقص PDF يوصل للمورد على واتساب</li>
+      </ul>
+      <div class="hc-meta"><span>Windows 10 / 11</span><span>ملف EXE</span></div>
+      <a class="btn btn-wa hc-card-btn" data-wa="أهلاً، عايز أسأل عن أسعار برنامج AHMEDPRO REPAIR" href="#">اسأل عن الأسعار</a>
+    </aside>
+  </div>
+
+  <section id="screens" aria-labelledby="screens-title">
+    <div class="eyebrow">من جوه البرنامج</div>
+    <h2 class="title" id="screens-title">دي شاشات البرنامج الحقيقية</h2>
+    <p class="sub">لقطات من نسخة شغّالة في محل فعلي، وبيانات العملاء مغطّاة حفاظاً على خصوصيتهم.</p>
+
+    <div class="showcase" id="showcase" data-reveal>
+      <div class="sc-tabs" role="tablist" aria-label="أقسام البرنامج">
+        <button class="sc-tab" role="tab" id="sc-t0" aria-controls="sc-panel" aria-selected="true">الرئيسية<i class="pg"></i></button>
+        <button class="sc-tab" role="tab" id="sc-t1" aria-controls="sc-panel" aria-selected="false" tabindex="-1">الصيانة<i class="pg"></i></button>
+        <button class="sc-tab" role="tab" id="sc-t2" aria-controls="sc-panel" aria-selected="false" tabindex="-1">المخزون<i class="pg"></i></button>
+        <button class="sc-tab" role="tab" id="sc-t3" aria-controls="sc-panel" aria-selected="false" tabindex="-1">التقارير<i class="pg"></i></button>
+        <button class="sc-tab" role="tab" id="sc-t4" aria-controls="sc-panel" aria-selected="false" tabindex="-1">قفل الرمز<i class="pg"></i></button>
+        <button class="sc-tab" role="tab" id="sc-t5" aria-controls="sc-panel" aria-selected="false" tabindex="-1">الصلاحيات<i class="pg"></i></button>
+      </div>
+
+      <div class="sc-frame" id="sc-frame">
+        <div class="sc-bar" aria-hidden="true">
+          <div class="t"><img src="ahmedpro-icon.png?v=2" alt="" width="16" height="16"><span>AHMEDPRO REPAIR</span><em id="sc-bar-t">الرئيسية</em></div>
+          <div class="wc">
+            <span><svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1"><path d="M0 5h10"/></svg></span>
+            <span><svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1"><rect x=".5" y=".5" width="9" height="9"/></svg></span>
+            <span><svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1"><path d="M0 0l10 10M10 0L0 10"/></svg></span>
+          </div>
+        </div>
+        <div class="sc-stage" id="sc-panel" role="tabpanel" aria-labelledby="sc-t0">
+          <img class="on" src="screens/02-home.webp" width="1152" height="801" alt="الشاشة الرئيسية: الدرج والأرباح وقيمة المخزون ومستحقات الموردين وحالة أجهزة الصيانة">
+          <img src="screens/04-maintenance.webp" width="1152" height="801" loading="lazy" alt="لوحة الصيانة بثلاث حالات: تحت الصيانة وجاهز وتم التسليم">
+          <img src="screens/03-inventory.webp" width="1152" height="801" loading="lazy" alt="شاشة المخزون بالكميات والأسعار وحالة كل قطعة">
+          <img src="screens/05-reports.webp" width="1152" height="801" loading="lazy" alt="شاشة التقارير بالأرباح والفواتير ورسم بياني يوم بيوم">
+          <img src="screens/01-lock.webp" width="1152" height="801" loading="lazy" alt="شاشة قفل البرنامج بكود من أربعة أرقام">
+          <img src="screens/06-roles.webp" width="1152" height="801" loading="lazy" alt="وضع المدير ووضع الفني في قفل البرنامج">
+          <button class="sc-open" type="button" aria-label="تكبير اللقطة"></button>
+          <span class="sc-hint" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4M11 8v6M8 11h6"/></svg>اضغط للتكبير</span>
+        </div>
+      </div>
+
+      <p class="sc-cap" id="sc-cap" aria-live="polite"><b></b><span></span></p>
+      <p class="sc-priv"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>أسماء العملاء وأرقام تليفوناتهم مغطّاة في كل اللقطات</p>
+    </div>
+  </section>
+
+  <section id="features">
+    <div class="eyebrow">المميزات</div>
+    <h2 class="title">كل اللي محل الصيانة محتاجه في برنامج واحد</h2>
+    <p class="sub">مصمم على طريقة شغل المحلات المصرية: سريع، بالعربي، ومن غير تعقيد.</p>
+    <div class="grid3">
+      <div class="feat star"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/></svg></div>
+        <h3>مخزون قطع الغيار</h3><p>كل قطعة بسعر الجملة وسعر البيع والحد الأدنى والموديلات اللي بتناسبها. كل حركة (شراء، استخدام، جرد) بتتسجل في سجل ثابت لا يتعدل.</p></div>
+      <div class="feat star"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></div>
+        <h3>تنبيهات النواقص</h3><p>بيعرفك إيه اللي خلص وإيه اللي قرّب يخلص، ويطلع لك تقرير PDF مرتب حسب التصنيف تبعته للمورد بضغطة.</p></div>
+      <div class="feat star"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></div>
+        <h3>الربح الحقيقي لكل جهاز</h3><p>سعر القطعة وقت الاستخدام بيتثبت على أمر الشغل، فالربح بيتحسب صح حتى لو الأسعار اتغيرت بعدها.</p></div>
+      <div class="feat"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg></div>
+        <h3>أوامر الصيانة</h3><p>استلام جهاز بكود ثابت، متابعة الحالة، دفعات مقدمة، وصيانة سريعة لشغل الدقيقتين من غير إجراءات طويلة.</p></div>
+      <div class="feat"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg></div>
+        <h3>العملاء والمديونيات</h3><p>ملف لكل عميل بأجهزته ومدفوعاته، وتعرف مين عليه فلوس بنظرة واحدة.</p></div>
+      <div class="feat"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 17h4V5H2v12h3"/><path d="M14 9h4l4 4v4h-3"/><circle cx="7.5" cy="17.5" r="2.5"/><circle cx="17.5" cy="17.5" r="2.5"/></svg></div>
+        <h3>الموردين والفواتير</h3><p>فاتورة المورد بتضيف القطع للمخزون وتتسجل كدين، وتسدد على دفعات وتطلع كشف حساب.</p></div>
+      <div class="feat"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></svg></div>
+        <h3>الدرج والأرباح</h3><p>رأس المال والمصروفات والمقارنة بين الشهور، عشان تعرف المحل بيكسب كام فعلاً.</p></div>
+      <div class="feat"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 14l4-4 4 4 5-6"/></svg></div>
+        <h3>تقارير شهرية</h3><p>تقرير PDF جاهز للإرسال على واتساب، مع رسوم يومية وتوقع للشهر.</p></div>
+      <div class="feat"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div>
+        <h3>صلاحيات وقفل</h3><p>وضع المدير ووضع الفني، وقفل بكود سري من 4 أرقام عشان الأرباح متتفتحش لأي حد.</p></div>
+    </div>
+  </section>
+
+  <section id="how">
+    <div class="eyebrow">التفعيل</div>
+    <h2 class="title">من التحميل للتشغيل في 4 خطوات</h2>
+    <p class="sub">التفعيل بيتم بكود مرتبط بجهازك، ومش محتاج إنترنت وقت الاستخدام.</p>
+    <div class="steps">
+      <div class="step"><h3>حمّل وثبّت</h3><p>حمّل ملف التثبيت من الزر فوق وشغّله على ويندوز 10 أو 11.</p></div>
+      <div class="step"><h3>ابعت كود جهازك</h3><p>أول ما تفتح البرنامج بيظهر لك كود جهازك. اضغط «طلب التفعيل عبر واتساب».</p></div>
+      <div class="step"><h3>استلم كود التفعيل</h3><p>هنبعتلك كود تفعيل خاص بجهازك على واتساب بمدة الاشتراك.</p></div>
+      <div class="step"><h3>الصقه واشتغل</h3><p>الصق الكود في خانة التفعيل واضغط «تفعيل». البرنامج جاهز.</p></div>
+    </div>
+    <p class="note">الكود شغال على الجهاز اللي اتفعّل عليه بس. وعند التجديد بنبعتلك كود جديد بنفس الطريقة، وبياناتك بتفضل زي ما هي.</p>
+  </section>
+
+  <section id="trust">
+    <div class="eyebrow">الأمان</div>
+    <h2 class="title">بياناتك ملكك</h2>
+    <div class="trust">
+      <div class="feat"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div>
+        <h3>مشفّرة على جهازك</h3><p>قاعدة البيانات مشفّرة بتشفير AES-256، ومحدش بيشوف بيانات عملائك غيرك.</p></div>
+      <div class="feat"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 1l22 22M16.72 11.06A10.94 10.94 0 0 1 19 12.55M5 12.55a10.94 10.94 0 0 1 5.17-2.39M10.71 5.05A16 16 0 0 1 22.58 9M1.42 9a15.91 15.91 0 0 1 4.7-2.88M8.53 16.11a6 6 0 0 1 6.95 0M12 20h.01"/></svg></div>
+        <h3>بدون إنترنت</h3><p>مفيش حاجة بتترفع على سيرفر. البرنامج بيشتغل حتى لو النت واقع.</p></div>
+    </div>
+  </section>
+
+  <section id="faq">
+    <div class="eyebrow">أسئلة شائعة</div>
+    <h2 class="title">اللي بيتسأل عنه دايماً</h2>
+    <div class="faq">
+      <details><summary>إيه اللي بيحصل لما مدة الترخيص تخلص؟</summary><div class="a">البرنامج بيقفل عن الاستخدام الكامل ويطلب منك كود جديد، لكن بياناتك بتفضل موجودة وتقدر تعرضها. بعد التجديد بترجع تكمل من حيث وقفت.</div></details>
+      <details><summary>لو غيّرت الجهاز أو نزّلت ويندوز جديد؟</summary><div class="a">الكود مرتبط بالجهاز، فابعتلنا كود الجهاز الجديد وهنفعّلك عليه. وعشان بياناتك متضيعش، خد نسخة احتياطية من الإعدادات بشكل دوري، وبعد تثبيت ويندوز جديد استرجعها.</div></details>
+      <details><summary>محتاج إنترنت؟</summary><div class="a">لا. البرنامج بيشتغل بالكامل بدون إنترنت. الإنترنت بتفيد بس في إرسال التقارير على واتساب وفحص التحديثات.</div></details>
+      <details><summary>ممكن أجرّب قبل ما أشتري؟</summary><div class="a">أكيد. اطلب ترخيص تجريبي من الزر فوق وهنفعّله لك على جهازك.</div></details>
+      <details><summary>ظهرت رسالة حماية على ويندوز؟</summary><ol><li>اضغط «مزيد من المعلومات» (More info).</li><li>اضغط «تشغيل على أي حال» (Run anyway) وكمّل التثبيت.</li></ol></details>
+      <details><summary>إزاي أثبّت تطبيقات أندرويد؟</summary><ol><li>حمّل ملف الـ APK من القسم الأخير.</li><li>افتح الملف من إشعارات التحميل أو مدير الملفات.</li><li>لو الموبايل سأل، اسمح بالتثبيت من هذا المصدر ثم اضغط «تثبيت».</li></ol></details>
+    </div>
+  </section>
+
+  <div class="band">
+    <h2>جاهز تبدأ؟</h2>
+    <p>حمّل البرنامج وجرّبه على محلك، أو كلمنا واتساب ونفعّلك في دقايق.</p>
+    <div class="cta">
+      <a class="btn btn-gold" href="#top" onclick="document.getElementById('dl').click();return false;">تحميل للويندوز</a>
+      <a class="btn btn-wa" data-wa="أهلاً، عايز أبدأ مع برنامج AHMEDPRO REPAIR" href="#">كلمنا على واتساب</a>
+    </div>
+  </div>
+
+  <section id="apps">
+    <div class="eyebrow">تطبيقات أخرى</div>
+    <h2 class="title">تطبيقات أندرويد من AHMED STORE</h2>
+    <div class="apps">
+      <div class="app"><img src="icon-192A.png" alt="" width="56" height="56" loading="lazy"><div><b>AHMED PULSE</b><small>أندرويد · 1.3 MB</small></div><a class="btn btn-line btn-sm" href="app1.apk" download>تحميل</a></div>
+      <div class="app"><img src="logo.png" alt="" width="56" height="56" loading="lazy"><div><b>AHMED &amp; MONEY</b><small>أندرويد · 5.6 MB</small></div><a class="btn btn-line btn-sm" href="app-debug.apk" download>تحميل</a></div>
+    </div>
+  </section>
+</main>
+
+<footer><div class="wrap">جميع الحقوق محفوظة © 2026 — <b>AHMED STORE</b></div></footer>
+
+<a class="wa-float" data-wa="أهلاً، عايز أسأل عن برنامج AHMEDPRO REPAIR" href="#" aria-label="تواصل معنا على واتساب">
+  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12.04 2a9.9 9.9 0 0 0-8.5 14.95L2 22l5.2-1.5A9.9 9.9 0 1 0 12.04 2Zm5.8 14.1c-.25.7-1.45 1.35-2 1.4-.5.05-1.15.07-1.85-.12a10.6 10.6 0 0 1-4.6-3.1 8.4 8.4 0 0 1-1.8-3.2c-.1-.9.4-1.6 1-1.9.2-.1.45-.1.6.1l.9 2c.1.2 0 .45-.1.6l-.4.5c-.15.15-.1.4.05.6a7 7 0 0 0 2.6 2.4c.25.1.45.1.6-.1l.6-.8c.15-.2.35-.25.55-.15l1.9.9c.2.1.3.2.3.4.05.3 0 .7-.35 1.45Z"/></svg>
+</a>
+
+<div class="lb" id="lb" hidden role="dialog" aria-modal="true" aria-label="عرض اللقطة بحجم كبير">
+  <button class="lb-x" type="button" aria-label="إغلاق">×</button>
+  <div class="lb-scroll"><img id="lb-img" alt=""></div>
+</div>
+
+<script>
+(function () {
+  /* ═══ غيّر رقم الواتساب هنا (بصيغة دولية بدون + ولا مسافات، مثال مصر: 201012345678) ═══ */
+  var WHATSAPP = '201145194588';
+  var GH_REPO = 'ahmshowpic-bit/AHMED-STORE';
+
+  document.querySelectorAll('[data-wa]').forEach(function (a) {
+    a.href = 'https://wa.me/' + WHATSAPP + '?text=' + encodeURIComponent(a.getAttribute('data-wa'));
+    a.target = '_blank'; a.rel = 'noopener';
+  });
+
+  /* أحدث إصدار ورابط التحميل وحجمه من GitHub Releases (لو فشل الطلب يفضل الرابط الثابت) */
+  fetch('https://api.github.com/repos/' + GH_REPO + '/releases?per_page=30')
+    .then(function (r) { if (!r.ok) throw 0; return r.json(); })
+    .then(function (list) {
+      for (var i = 0; i < list.length; i++) {
+        var rel = list[i]; if (rel.draft) continue;
+        var a = (rel.assets || []).filter(function (x) { return /\.exe$/i.test(x.name); })[0];
+        if (!a) continue;
+        document.getElementById('dl').href = a.browser_download_url;
+        document.getElementById('dl-size').textContent = '(' + Math.round(a.size / 1048576) + ' MB)';
+        if (rel.tag_name) document.getElementById('ver').textContent = 'الإصدار ' + rel.tag_name.replace(/^repair-/, '');
+        break;
+      }
+    }).catch(function () {});
+})();
+
+/* ═══ معرض لقطات البرنامج ═══ */
+(function () {
+  var root = document.getElementById('showcase'); if (!root) return;
+  var tabs = [].slice.call(root.querySelectorAll('[role=tab]'));
+  var imgs = [].slice.call(root.querySelectorAll('.sc-stage img'));
+  var panel = document.getElementById('sc-panel'), cap = document.getElementById('sc-cap');
+  var barT = document.getElementById('sc-bar-t'), frame = document.getElementById('sc-frame');
+  var capB = cap.querySelector('b'), capS = cap.querySelector('span');
+  var DATA = [
+    ['الرئيسية', 'كل أرقام محلك في شاشة واحدة: الدرج والأرباح وقيمة المخزون ومستحقات الموردين، وتنبيهات القطع اللي خلصت.'],
+    ['الصيانة', 'لوحة أجهزة بحالاتها: تحت الصيانة، جاهز، تم التسليم. وبضغطة تبلّغ العميل على واتساب.'],
+    ['المخزون', 'كمية كل قطعة وسعر الجملة والبيع، وتنبيه فوري لما تقل أو تخلص، مع الموديلات المتوافقة.'],
+    ['التقارير', 'تقرير أي فترة بالفواتير والأرباح ورسم يوم بيوم. صدّره PDF أو Excel أو ابعته واتساب.'],
+    ['قفل الرمز', 'البرنامج بيتقفل بكود من 4 أرقام عند كل تشغيل، وبياناتك مشفّرة على جهازك.'],
+    ['الصلاحيات', 'وضع المدير بصلاحيات كاملة، ووضع الفني بيخفي الدرج والأرباح والتقارير والإعدادات.']
+  ];
+  var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var cur = 0, auto = !reduce, inView = false, hover = false;
+
+  function sync() {
+    var run = auto && inView && !document.hidden;
+    root.classList.toggle('playing', auto);
+    root.classList.toggle('paused', !run || hover);
+  }
+  function show(i, user) {
+    i = (i + tabs.length) % tabs.length;
+    if (user) { auto = false; }
+    cur = i;
+    tabs.forEach(function (t, k) {
+      var on = k === i;
+      t.setAttribute('aria-selected', on ? 'true' : 'false');
+      t.tabIndex = on ? 0 : -1;
+    });
+    imgs.forEach(function (im, k) { im.classList.toggle('on', k === i); });
+    panel.setAttribute('aria-labelledby', tabs[i].id);
+    barT.textContent = DATA[i][0];
+    cap.classList.add('swap');
+    setTimeout(function () { capB.textContent = DATA[i][0]; capS.textContent = DATA[i][1]; cap.classList.remove('swap'); }, 160);
+    var t = tabs[i], box = t.parentNode;
+    if (box.scrollWidth > box.clientWidth) box.scrollTo({ left: t.offsetLeft - (box.clientWidth - t.offsetWidth) / 2, behavior: reduce ? 'auto' : 'smooth' });
+    sync();
+  }
+  capB.textContent = DATA[0][0]; capS.textContent = DATA[0][1];
+
+  tabs.forEach(function (t, k) {
+    t.addEventListener('click', function () { show(k, true); });
+    t.addEventListener('keydown', function (e) {
+      var d = { ArrowLeft: 1, ArrowRight: -1 }[e.key];
+      if (d) { e.preventDefault(); show(cur + d, true); tabs[cur].focus(); }
+      else if (e.key === 'Home') { e.preventDefault(); show(0, true); tabs[0].focus(); }
+      else if (e.key === 'End') { e.preventDefault(); show(tabs.length - 1, true); tabs[cur].focus(); }
+    });
+  });
+  root.addEventListener('animationend', function (e) { if (e.animationName === 'pg' && auto) show(cur + 1, false); });
+  root.addEventListener('mouseenter', function () { hover = true; sync(); });
+  root.addEventListener('mouseleave', function () { hover = false; sync(); });
+  document.addEventListener('visibilitychange', sync);
+
+  /* ظهور تدريجي + تشغيل تلقائي وهو ظاهر على الشاشة */
+  if ('IntersectionObserver' in window) {
+    new IntersectionObserver(function (es) {
+      es.forEach(function (e) { if (e.isIntersecting) root.classList.add('in'); inView = e.isIntersecting; sync(); });
+    }, { threshold: .35 }).observe(root);
+  } else { root.classList.add('in'); inView = true; sync(); }
+
+  /* سحب على الموبايل */
+  var x0 = null;
+  panel.addEventListener('touchstart', function (e) { x0 = e.touches[0].clientX; }, { passive: true });
+  panel.addEventListener('touchend', function (e) {
+    if (x0 === null) return;
+    var dx = e.changedTouches[0].clientX - x0; x0 = null;
+    if (Math.abs(dx) > 45) show(cur + (dx > 0 ? 1 : -1), true);
+  }, { passive: true });
+
+  /* ميلان خفيف مع الماوس */
+  if (!reduce && window.matchMedia('(hover:hover)').matches) {
+    frame.addEventListener('pointermove', function (e) {
+      var r = frame.getBoundingClientRect();
+      var px = (e.clientX - r.left) / r.width - .5, py = (e.clientY - r.top) / r.height - .5;
+      frame.style.transform = 'perspective(1400px) rotateY(' + (px * 3) + 'deg) rotateX(' + (-py * 2.4) + 'deg)';
+    });
+    frame.addEventListener('pointerleave', function () { frame.style.transform = ''; });
+  }
+
+  /* تكبير اللقطة */
+  var lb = document.getElementById('lb'), lbImg = document.getElementById('lb-img'), opener = null;
+  function openLb() {
+    opener = document.activeElement; lbImg.src = imgs[cur].src; lbImg.alt = imgs[cur].alt;
+    lb.hidden = false; document.body.style.overflow = 'hidden'; lb.querySelector('.lb-x').focus();
+  }
+  function closeLb() { lb.hidden = true; document.body.style.overflow = ''; if (opener) opener.focus(); }
+  root.querySelector('.sc-open').addEventListener('click', openLb);
+  lb.addEventListener('click', function (e) { if (e.target === lb || e.target.className === 'lb-x') closeLb(); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !lb.hidden) closeLb(); });
+  sync();
+})();
+</script>
+</body>
+</html>
