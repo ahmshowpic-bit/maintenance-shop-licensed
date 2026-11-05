@@ -45,7 +45,6 @@ export function ProfitsPage() {
         <div className={cn('rounded-2xl border p-5', negative ? 'border-danger/30 bg-danger-soft text-danger' : 'border-success/30 bg-success-soft text-success')}>
           <div className="text-sm font-bold">رصيد أرباحك</div>
           <div className="my-1 text-4xl font-extrabold">{sum.isPending || !p ? '—' : formatEgp(p.balance)}</div>
-          <div className="text-xs opacity-80">اللي اتحصّل فعلاً من العمليات، ناقص اللي سحبته</div>
         </div>
 
         <div className="flex flex-col gap-2 rounded-2xl border border-border bg-card p-5 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
