@@ -110,6 +110,27 @@ fail(await api('GET', '/treasury/profits/transactions?kind=deposit'), 422, 'VALI
 assert.equal(ok(await api('GET', `/treasury/capital/transactions?from=${encodeURIComponent('2999-01-01T00:00:00Z')}`)).data.length, 0);
 t('lists: running balance, filters keep balances, repair label, paging, kind validation per ledger');
 
+// the shop's capital is a fixed number the owner sets: nothing but the owner changes it, and it moves no money
+{
+  const before = await summary();
+  assert.equal(before.shopCapital, null);                                                      // not set yet
+  assert.deepEqual(ok(await api('PUT', '/treasury/shop-capital', { amount: 2000000 })).data, { shopCapital: 2000000 });
+  let after = await summary();
+  assert.equal(after.shopCapital, 2000000);
+  assert.deepEqual([after.capital.balance, after.profit.balance], [before.capital.balance, before.profit.balance]);   // no ledger row, no balance moved
+  ok(await api('POST', '/treasury/capital/deposit', { amount: 100 }), 201);
+  assert.equal((await summary()).shopCapital, 2000000);                                         // a deposit does not touch it
+  ok(await api('PUT', '/treasury/shop-capital', { amount: 1950000 }));
+  assert.equal((await summary()).shopCapital, 1950000);                                         // only the owner lowers it
+  fail(await api('PUT', '/treasury/shop-capital', { amount: 0 }), 422, 'VALIDATION_ERROR');
+  fail(await api('PUT', '/treasury/shop-capital', { amount: -5 }), 422, 'VALIDATION_ERROR');
+  fail(await api('PUT', '/treasury/shop-capital', { amount: 10.5 }), 422, 'VALIDATION_ERROR');
+  fail(await api('PUT', '/treasury/shop-capital', { amount: 100, x: 1 }), 422, 'VALIDATION_ERROR');
+  assert.equal((await summary()).shopCapital, 1950000);                                         // refused values changed nothing
+  ok(await api('POST', '/treasury/capital/withdraw', { amount: 100 }), 201);                  // put the drawer back where it was, so the later checks stay exact
+}
+t('shop capital: fixed number, set by the owner only, moves no money, validated');
+
 // ledgers stay append-only
 assert.throws(() => db.prepare('DELETE FROM capital_transactions').run(), /LEDGER_IMMUTABLE/);
 assert.throws(() => db.prepare('UPDATE profit_transactions SET note = 1').run(), /LEDGER_IMMUTABLE/);
@@ -120,26 +141,6 @@ const sumOf = (tbl: string) => (db.prepare(`SELECT COALESCE(SUM(amount),0) n FRO
 s = await summary();
 assert.equal(s.capital.balance, sumOf('capital_transactions')); assert.equal(s.profit.balance, sumOf('profit_transactions'));
 t('balances == ledger sums');
-
-const sumOf2 = (tbl: string) => (db.prepare(`SELECT COALESCE(SUM(amount),0) n FROM ${tbl}`).get() as any).n;
-// fixed capital figure: stored apart from the ledgers, validated, clearable, never a money movement
-{
-  const before = await summary();
-  assert.equal(before.capital.target, null);
-  const ledgerRows = sumOf2('capital_transactions');
-  ok(await api('PUT', '/treasury/capital/target', { amount: 2_000_000 }));
-  assert.equal((await summary()).capital.target, 2_000_000);
-  assert.equal((await summary()).capital.balance, before.capital.balance);
-  fail(await api('PUT', '/treasury/capital/target', { amount: 0 }), 422, 'VALIDATION_ERROR');
-  fail(await api('PUT', '/treasury/capital/target', { amount: -5 }), 422, 'VALIDATION_ERROR');
-  fail(await api('PUT', '/treasury/capital/target', { amount: 10.5 }), 422, 'VALIDATION_ERROR');
-  fail(await api('PUT', '/treasury/capital/target', { amount: 1, extra: 1 }), 422, 'VALIDATION_ERROR');
-  assert.equal((await summary()).capital.target, 2_000_000);
-  assert.equal(sumOf2('capital_transactions'), ledgerRows);
-  ok(await api('PUT', '/treasury/capital/target', { amount: null }));
-  assert.equal((await summary()).capital.target, null);
-  t('capital target: set / validated / cleared, ledgers untouched');
-}
 
 server.close();
 console.log(`\ntreasury_smoke: ALL ${passed} GROUPS PASSED`);

@@ -27,13 +27,14 @@ export interface LedgerQuery { kind?: string; from?: IsoDateTime; to?: IsoDateTi
 /** The current month is in Africa/Cairo time; all money in piastres, positive numbers (direction is in the name). */
 export interface TreasurySummary {
   monthStart: IsoDateTime;
-  capital: { balance: Piastres; monthDeposits: Piastres; monthWithdrawals: Piastres; monthStockSpend: Piastres;
-    /** The FIXED capital the owner set (null = not set yet). Compared with drawer + stock to show a deficit or surplus. */
-    target: Piastres | null };
+  capital: { balance: Piastres; monthDeposits: Piastres; monthWithdrawals: Piastres; monthStockSpend: Piastres };
   profit: { balance: Piastres; monthEarned: Piastres; monthWithdrawn: Piastres; monthTransferred: Piastres };
+  /** The shop's capital as a FIXED number the owner sets (رأس المال). null until it is set. Not a ledger: the drawer + the goods are compared with it on the screen. */
+  shopCapital: Piastres | null;
 }
 
-export interface CapitalTargetBody { amount: Piastres | null }
+export interface ShopCapitalBody { amount: Piastres }
+
 export interface MoneyBody { amount: Piastres; note?: string | null }
 export interface AdjustBalanceBody { newBalance: Piastres; note?: string | null }
 export interface TreasuryResult { entryId: number; capital: Piastres; profit: Piastres }

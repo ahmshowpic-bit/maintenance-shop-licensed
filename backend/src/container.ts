@@ -1,6 +1,6 @@
 import type { Router } from 'express';
 import type { Db, DbCapabilities } from './core/database/connection';
-import { SequenceRepository, SettingsRepository } from './core/database/coreRepositories';
+import { SequenceRepository } from './core/database/coreRepositories';
 import { TransactionManager } from './core/database/transaction';
 import { createDevicesModule } from './modules/devices/devices.module';
 import { InventoryController } from './modules/inventory/inventory.controller';
@@ -11,6 +11,7 @@ import { createCustomersRouter } from './modules/parties/customers.routes';
 import { CustomerRepository } from './modules/parties/parties.repository';
 import { CustomerService } from './modules/parties/parties.service';
 import { createSuppliersModule } from './modules/parties/suppliers.module';
+import { SettingsRepository } from './core/database/coreRepositories';
 import { CapitalRepository, ProfitRepository } from './modules/treasury/treasury.repository';
 import { createSettingsModule } from './modules/settings/settings.module';
 import type { BackupOptions } from './modules/settings/backup.service';

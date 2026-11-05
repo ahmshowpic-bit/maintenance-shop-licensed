@@ -1,5 +1,5 @@
 import type {
-  AdjustBalanceBody, CapitalEntry, CapitalTargetBody, LedgerQuery, MoneyBody, ProfitEntry, TreasuryResult, TreasurySummary,
+  AdjustBalanceBody, CapitalEntry, LedgerQuery, MoneyBody, ProfitEntry, ShopCapitalBody, TreasuryResult, TreasurySummary,
 } from '@shared/types/treasury';
 import { request } from './client';
 
@@ -15,7 +15,7 @@ export const treasuryApi = {
   deposit: async (b: MoneyBody) => (await request<TreasuryResult>({ method: 'POST', url: '/treasury/capital/deposit', data: b })).data,
   withdrawCapital: async (b: MoneyBody) => (await request<TreasuryResult>({ method: 'POST', url: '/treasury/capital/withdraw', data: b })).data,
   adjustCapital: async (b: AdjustBalanceBody) => (await request<TreasuryResult>({ method: 'POST', url: '/treasury/capital/adjust', data: b })).data,
-  setCapitalTarget: async (b: CapitalTargetBody) => (await request<{ target: number | null }>({ method: 'PUT', url: '/treasury/capital/target', data: b })).data,
+  setShopCapital: async (b: ShopCapitalBody) => (await request<{ shopCapital: number }>({ method: 'PUT', url: '/treasury/shop-capital', data: b })).data,
   withdrawProfit: async (b: MoneyBody) => (await request<TreasuryResult>({ method: 'POST', url: '/treasury/profits/withdraw', data: b })).data,
   transferProfit: async (b: MoneyBody) => (await request<TreasuryResult>({ method: 'POST', url: '/treasury/profits/transfer', data: b })).data,
   adjustProfit: async (b: AdjustBalanceBody) => (await request<TreasuryResult>({ method: 'POST', url: '/treasury/profits/adjust', data: b })).data,

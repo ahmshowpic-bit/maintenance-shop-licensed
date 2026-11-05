@@ -9,11 +9,11 @@ import type { TreasuryService } from './treasury.service';
 /**
  * Mounted at /api/treasury. Money = integer piastres; the ledgers are append-only (corrections are new rows).
  *  GET  /summary                       balances + this month's movement (Africa/Cairo month)
+ *  PUT  /shop-capital                  { amount }   the shop's capital as a fixed number (compared on screen with drawer + goods)
  *  GET  /capital/transactions          ?kind&from&to&page&pageSize  (newest first, with running balance)
  *  POST /capital/deposit               { amount, note? }
  *  POST /capital/withdraw              { amount, note? }   refused above the capital balance
  *  POST /capital/adjust                { newBalance, note? }   books the difference
- *  PUT  /capital/target               { amount | null }   the FIXED capital figure (null = none); not a money movement
  *  GET  /profits/transactions          same filters
  *  POST /profits/withdraw              { amount, note? }   refused above the profit balance (rule 6)
  *  POST /profits/transfer              { amount, note? }   profit → capital, one transaction
@@ -35,11 +35,11 @@ export function createTreasuryRouter(svc: TreasuryService): Router {
   };
 
   r.get('/summary', h((_req, res) => ok(res, svc.summary())));
+  r.put('/shop-capital', validate(T.shopCapital), h((_req, res) => ok(res, svc.setShopCapital(valid<typeof T.shopCapital>(res).body))));
   r.get('/capital/transactions', validate(T.capitalList), h(page('capital')));
   r.post('/capital/deposit', validate(T.money), h(money((b) => svc.deposit(b))));
   r.post('/capital/withdraw', validate(T.money), h(money((b) => svc.withdraw(b))));
   r.post('/capital/adjust', validate(T.adjust), h(adjust((b) => svc.adjustCapital(b))));
-  r.put('/capital/target', validate(T.target), h((_req, res) => ok(res, svc.setCapitalTarget(valid<typeof T.target>(res).body))));
   r.get('/profits/transactions', validate(T.profitList), h(page('profit')));
   r.post('/profits/withdraw', validate(T.money), h(money((b) => svc.withdrawProfit(b))));
   r.post('/profits/transfer', validate(T.money), h(money((b) => svc.transferProfitToCapital(b))));

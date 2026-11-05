@@ -31,9 +31,8 @@ const call = (a: MoneyAction, amount: Piastres, note: string | null) => {
 };
 
 /** One dialog for every manual money movement. It shows the balance before and after so nothing is a surprise. */
-/** `initialAmount` pre-fills the amount (e.g. the deficit when the owner settles it by a deposit); he can still change it. */
-export function MoneyActionDialog({ action, balance, onClose, initialAmount = null }: { action: MoneyAction | null; balance: Piastres; onClose: () => void; initialAmount?: Piastres | null }) {
-  return action ? <Inner key={action} action={action} balance={balance} onClose={onClose} initialAmount={initialAmount} /> : null;
+export function MoneyActionDialog({ action, balance, onClose, initialAmount }: { action: MoneyAction | null; balance: Piastres; onClose: () => void; initialAmount?: Piastres | null }) {
+  return action ? <Inner key={action} action={action} balance={balance} onClose={onClose} initialAmount={initialAmount ?? null} /> : null;
 }
 
 function Inner({ action, balance, onClose, initialAmount }: { action: MoneyAction; balance: Piastres; onClose: () => void; initialAmount: Piastres | null }) {

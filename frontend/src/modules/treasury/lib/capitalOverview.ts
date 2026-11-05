@@ -19,31 +19,19 @@ export function capitalShares(ov: CapitalOverview): { cash: number; goods: numbe
 }
 
 /**
- * The FIXED capital the owner decided on, against what the shop really holds (drawer + goods at cost = `total`).
- *  holds less than the figure → DEFICIT (عجز): settle it by depositing the missing cash, or lower the figure to what the shop holds.
- *  holds more than the figure → SURPLUS (زيادة): settle it by raising the figure, or taking the extra cash out.
- * No figure set (null) → no comparison at all.
+ * The fixed capital (set by the owner) against what the shop actually holds: the drawer plus the goods at cost.
+ * Holding less than the capital is a deficit (cover it with a deposit, or lower the capital); holding more is a surplus.
  */
-export interface CapitalGap { target: Piastres; deficit: Piastres; surplus: Piastres; balanced: boolean }
+export type CapitalGap =
+  | { state: 'unset'; held: Piastres }
+  | { state: 'balanced'; held: Piastres }
+  | { state: 'short'; held: Piastres; amount: Piastres }
+  | { state: 'over'; held: Piastres; amount: Piastres };
 
-export function capitalGap(total: Piastres, target: Piastres | null | undefined): CapitalGap | null {
-  if (target === null || target === undefined) return null;
-  const diff = target - total;
-  return { target, deficit: Math.max(0, diff), surplus: Math.max(0, -diff), balanced: diff === 0 };
-}
-
-/**
- * The bar for a fixed capital: cash | goods | missing part, in whole percent of whichever is larger (the figure or what the shop holds), so the three always add up to 100
- * (the last non-empty piece takes the rounding rest). A surplus has no missing part: cash + goods simply fill the bar.
- */
-export function capitalBarShares(ov: CapitalOverview, gap: CapitalGap | null): { cash: number; goods: number; missing: number } {
-  if (!gap) return { ...capitalShares(ov), missing: 0 };
-  const cash = Math.max(0, ov.drawer);
-  const goods = Math.max(0, ov.stock);
-  const whole = cash + goods + gap.deficit;
-  if (whole <= 0) return { cash: 0, goods: 0, missing: 0 };
-  const c = Math.round((cash / whole) * 100);
-  const g = Math.round((goods / whole) * 100);
-  const m = gap.deficit > 0 ? Math.max(0, 100 - c - g) : 0;
-  return { cash: c, goods: gap.deficit > 0 ? g : 100 - c, missing: m };
+export function capitalGap(target: Piastres | null, drawer: Piastres, stock: Piastres): CapitalGap {
+  const held = drawer + stock;
+  if (target === null) return { state: 'unset', held };
+  if (held < target) return { state: 'short', held, amount: target - held };
+  if (held > target) return { state: 'over', held, amount: held - target };
+  return { state: 'balanced', held };
 }
