@@ -1,11 +1,13 @@
 import type { RepairListRow } from '@shared/types/repairs';
-import { Bell, MessageCircle, RotateCcw, Zap } from 'lucide-react';
+import { Bell, MessageCircle, RotateCcw, UserPlus, Zap } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { cn } from '@/lib/cn';
 import { formatDate, monthTag } from '@/lib/dates';
 import { formatEgp } from '@/lib/money';
 import { toast } from 'sonner';
+import { useQuickActions } from '@/layouts/QuickActions';
+import { canRepeatFor } from '../lib/sameCustomer';
 import { STATUS_THEME } from '../lib/statusTheme';
 import { debtMessage, readyMessage, sendWhatsApp, waNumber } from '@/lib/whatsapp';
 
@@ -24,6 +26,7 @@ const ageTone = (days: number): string => (days >= 7 ? 'bg-danger-soft text-dang
 export function RepairCard({ r, shopName, shopPhone, onOpen, onReady, onFailed, flash = false }: {
   r: RepairListRow; /** blink: the owner came here from a notification about this device */ flash?: boolean; shopName: string; shopPhone: string; onOpen: (id: number) => void; onReady: (id: number) => void; onFailed: (id: number) => void;
 }) {
+  const { openNewFor } = useQuickActions();
   const days = ageInDays(r.receivedAt);
   const month = monthTag(r.receivedAt);
   const waiting = r.status !== 'delivered';
@@ -69,9 +72,16 @@ export function RepairCard({ r, shopName, shopPhone, onOpen, onReady, onFailed, 
         <span className={cn('shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold', MONTH_TONE[month.kind])} title={`تاريخ الاستلام: ${formatDate(r.receivedAt)}`}>{month.label}</span>
       </div>
 
-      <div className="text-sm">
-        <div className="font-semibold">{r.customer?.name ?? '—'}</div>
-        {r.customer?.phone && <div className="ltr text-xs text-muted">{r.customer.phone}</div>}
+      <div className="flex items-center justify-between gap-2 text-sm">
+        <div className="min-w-0">
+          <div className="truncate font-semibold">{r.customer?.name ?? '—'}</div>
+          {r.customer?.phone && <div className="ltr text-xs text-muted">{r.customer.phone}</div>}
+        </div>
+        {canRepeatFor(r.customer) && (
+          <button type="button" title={`جهاز جديد لنفس العميل (${r.customer.name})`} aria-label={`جهاز جديد لنفس العميل ${r.customer.name}`}
+            onClick={(e) => { e.stopPropagation(); if (r.customer) openNewFor(r.customer); }}
+            className="shrink-0 rounded-md border border-border p-1.5 text-primary hover:border-primary/60 hover:bg-primary-soft/50"><UserPlus size={15} aria-hidden="true" /></button>
+        )}
       </div>
 
       {r.status === 'delivered' && <div className={cn('text-xs', failed ? 'font-semibold text-danger' : 'text-muted')}>{failed ? 'سُلّم بدون إصلاح' : 'سُلّم'} {formatDate(r.deliveredAt ?? r.receivedAt)} · {formatEgp(r.total)}</div>}

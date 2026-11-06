@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
+import type { CustomerBrief } from '@shared/types/repairs';
 import { KEYS } from '@/lib/hotkeys';
 import { useHotkey } from '@/lib/useHotkey';
 import { NewRepairDialog } from '@/modules/devices/components/NewRepairDialog';
@@ -9,8 +10,8 @@ import { QuickRepairDialog } from '@/modules/devices/components/QuickRepairDialo
 import { FindDeviceDialog } from '@/modules/devices/components/FindDeviceDialog';
 import { DeviceReceivedDialog } from '@/modules/devices/components/DeviceReceivedDialog';
 
-interface QuickActions { openQuick: () => void; openNew: () => void; openNewItem: () => void; openNewCustomer: () => void; openFind: () => void }
-const Ctx = createContext<QuickActions>({ openQuick: () => undefined, openNew: () => undefined, openNewItem: () => undefined, openNewCustomer: () => undefined, openFind: () => undefined });
+interface QuickActions { openQuick: () => void; openNew: () => void; openNewFor: (customer: CustomerBrief) => void; openNewItem: () => void; openNewCustomer: () => void; openFind: () => void }
+const Ctx = createContext<QuickActions>({ openQuick: () => undefined, openNew: () => undefined, openNewFor: () => undefined, openNewItem: () => undefined, openNewCustomer: () => undefined, openFind: () => undefined });
 /** Open «طياري» / «عملية صيانة جديدة» / «صنف جديد» / «عميل جديد» / «فتح جهاز برقمه» from anywhere (the buttons on their own pages use this too). */
 export const useQuickActions = (): QuickActions => useContext(Ctx);
 
@@ -23,13 +24,16 @@ export function QuickActionsProvider({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
   const [quickOpen, setQuickOpen] = useState(false);
   const [newOpen, setNewOpen] = useState(false);
+  /** «جهاز جديد لنفس العميل»: the customer the intake form is pre-filled with (the device stays empty) */
+  const [newFor, setNewFor] = useState<CustomerBrief | null>(null);
   const [itemOpen, setItemOpen] = useState(false);
   const [customerOpen, setCustomerOpen] = useState(false);
   const [findOpen, setFindOpen] = useState(false);
   /** A device was just received: show its number first, then go on to its details. */
   const [received, setReceived] = useState<{ id: number; code: string } | null>(null);
   const openQuick = () => setQuickOpen(true);
-  const openNew = () => setNewOpen(true);
+  const openNew = () => { setNewFor(null); setNewOpen(true); };
+  const openNewFor = (customer: CustomerBrief) => { setNewFor(customer); setNewOpen(true); };
   const openNewItem = () => setItemOpen(true);
   const openNewCustomer = () => setCustomerOpen(true);
   const openFind = () => setFindOpen(true);
@@ -39,13 +43,13 @@ export function QuickActionsProvider({ children }: { children: ReactNode }) {
   useHotkey(KEYS.newCustomer, openNewCustomer);
   useHotkey(KEYS.findDevice, openFind);
   return (
-    <Ctx.Provider value={{ openQuick, openNew, openNewItem, openNewCustomer, openFind }}>
+    <Ctx.Provider value={{ openQuick, openNew, openNewFor, openNewItem, openNewCustomer, openFind }}>
       {children}
       <QuickRepairDialog open={quickOpen} onOpenChange={setQuickOpen} />
       <CustomerFormDialog open={customerOpen} onOpenChange={setCustomerOpen} customer={null} />
       <ItemFormDialog open={itemOpen} onOpenChange={setItemOpen} item={null} />
       <FindDeviceDialog open={findOpen} onOpenChange={setFindOpen} onOpenDetails={(id) => { setFindOpen(false); navigate(`/repairs?open=${id}`); }} />
-      <NewRepairDialog open={newOpen} onOpenChange={setNewOpen} onCreated={(id, code) => setReceived({ id, code })} />
+      <NewRepairDialog open={newOpen} onOpenChange={setNewOpen} customer={newFor} onCreated={(id, code) => setReceived({ id, code })} />
       <DeviceReceivedDialog deviceCode={received?.code ?? null} onClose={() => { if (received) navigate(`/repairs?open=${received.id}`); setReceived(null); }} />
     </Ctx.Provider>
   );

@@ -1,6 +1,6 @@
 import type { RepairStatus } from '@shared/types/enums';
-import type { RepairDetails } from '@shared/types/repairs';
-import { Pencil, Trash2, Truck, Wrench, Zap } from 'lucide-react';
+import type { CustomerBrief, RepairDetails } from '@shared/types/repairs';
+import { Pencil, Trash2, Truck, UserPlus, Wrench, Zap } from 'lucide-react';
 import { useIsManager } from '@/modules/auth/role';
 import { useEffect, useState } from 'react';
 import { StatusBadge } from '@/components/StatusBadge';
@@ -12,7 +12,9 @@ import { formatDateTime } from '@/lib/dates';
 import { REPAIR_STATUS_LABEL } from '@/lib/labels';
 import { formatEgp } from '@/lib/money';
 import { toast } from 'sonner';
+import { useQuickActions } from '@/layouts/QuickActions';
 import { useRepair, useRepairActions } from '../hooks/useRepairs';
+import { canRepeatFor } from '../lib/sameCustomer';
 import { ConvertQuickDialog } from './ConvertQuickDialog';
 import { DeleteRepairDialog } from './DeleteRepairDialog';
 import { PartsPanel } from './PartsPanel';
@@ -124,6 +126,7 @@ function useDelivery(repairId: number, status: RepairStatus | undefined, remaini
 
 function DeliveryFooter({ details, delivery, onClose, onDelete, onReady, onConvert }: { details: RepairDetails; delivery: ReturnType<typeof useDelivery>; onClose: () => void; onDelete: () => void; onReady: () => void; onConvert: () => void }) {
   const { repair } = details;
+  const { openNewFor } = useQuickActions();
   const { changeStatus } = useRepairActions(repair.id);
   const { confirming, setConfirming, busy, deliver, deliverUncollected } = delivery;
   const delivered = repair.status === 'delivered';
@@ -152,6 +155,7 @@ function DeliveryFooter({ details, delivery, onClose, onDelete, onReady, onConve
       {repair.status === 'in_repair' && <Button variant="soft" disabled={changeStatus.isPending} onClick={onReady}>الجهاز جاهز؟</Button>}
       {delivered && <span className="text-sm font-semibold text-success">✓ تم التسليم{repair.deliveredAt ? ` · ${formatDateTime(repair.deliveredAt)}` : ''}</span>}
       {repair.isQuick && <Button variant="soft" title="الجهاز رجع أو محتاج شغل أكتر: يتحول لصيانة عادية بنفس الرقم" onClick={onConvert}><Wrench size={15} />ترحيل لصيانة عادية</Button>}
+      {canRepeatFor(details.customer) && <Button variant="outline" title="استلام جهاز آخر بنفس بيانات العميل" onClick={() => openNewFor(details.customer as CustomerBrief)}><UserPlus size={15} />جهاز جديد لنفس العميل</Button>}
       <Button variant="ghost" className="ms-auto text-danger" onClick={onDelete}><Trash2 size={15} />حذف العملية</Button>
       <Button variant="outline" onClick={onClose}>إغلاق</Button>
     </>

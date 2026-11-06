@@ -8,7 +8,7 @@ import { DialogShell } from '@/components/ui/dialog';
 import { cn } from '@/lib/cn';
 import { pasteText } from '@/lib/clipboard';
 import { Field, Input, Textarea } from '@/components/ui/input';
-import type { CreateRepairInput } from '@shared/types/repairs';
+import type { CreateRepairInput, CustomerBrief } from '@shared/types/repairs';
 import { useDebounced } from '../hooks/useDebounced';
 import { useCreateRepair } from '../hooks/useRepairs';
 
@@ -25,7 +25,8 @@ const COMMON_PROBLEMS = ['شاشة', 'بطارية', 'مش بيشحن', 'سوك�
 const SEP = ' + ';
 const splitProblems = (s: string): string[] => s.split(/\s*[+،,]\s*/).map((x) => x.trim()).filter(Boolean);
 
-export function NewRepairDialog({ open, onOpenChange, onCreated }: {
+export function NewRepairDialog({ open, onOpenChange, onCreated, customer = null }: {
+  /** a known customer to start from (the device fields stay empty) */ customer?: CustomerBrief | null;
   open: boolean; onOpenChange: (o: boolean) => void; onCreated: (repairId: number, deviceCode: string) => void;
 }) {
   const [form, setForm] = useState<IntakeForm>(emptyIntake);
@@ -33,13 +34,23 @@ export function NewRepairDialog({ open, onOpenChange, onCreated }: {
   const [showNotes, setShowNotes] = useState(false);
   /** The name currently in the box was filled by the phone lookup (so it may be replaced / cleared when the phone changes). */
   const [autoName, setAutoName] = useState<string | null>(null);
+  /** The customer this form was started for («جهاز جديد لنفس العميل»). It stays linked by id until the owner changes the phone or the name. */
+  const [linked, setLinked] = useState<CustomerBrief | null>(null);
 
   const create = useCreateRepair((d) => {
     toast.success(`تم تسجيل استلام الجهاز ${d.repair.deviceCode}`);
-    setForm(emptyIntake()); setAutoName(null); setShowErrors(false); setShowNotes(false);
+    setForm(emptyIntake()); setAutoName(null); setLinked(null); setShowErrors(false); setShowNotes(false);
     onOpenChange(false);
     onCreated(d.repair.id, d.repair.deviceCode);
   });
+
+  // opening for a known customer fills who; opening normally after that starts from a clean form
+  useEffect(() => {
+    if (!open) return;
+    if (customer) { setForm({ ...emptyIntake(), phone: customer.phone ?? '', name: customer.name }); setLinked(customer); setAutoName(null); setShowErrors(false); setShowNotes(false); }
+    else if (linked) { setForm(emptyIntake()); setLinked(null); setAutoName(null); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
 
   const digits = phoneDigits(form.phone);
   const debouncedDigits = useDebounced(digits, 250);
@@ -53,7 +64,11 @@ export function NewRepairDialog({ open, onOpenChange, onCreated }: {
     ? lookup.data?.rows.find((c) => phoneDigits(c.phone ?? '') === digits) ?? null
     : null;
 
+  const linkedIntact = !!linked && form.name === linked.name && digits === phoneDigits(linked.phone ?? '');
+  const otherCustomer = () => { setLinked(null); setAutoName(null); setForm((f) => ({ ...f, phone: '', name: '' })); document.getElementById('nr-phone')?.focus(); };
+
   useEffect(() => {
+    if (linkedIntact) return;
     if (match) {
       if (form.name !== match.name) { setAutoName(match.name); setForm((f) => ({ ...f, name: match.name })); }
     } else if (autoName !== null) {
@@ -88,7 +103,7 @@ export function NewRepairDialog({ open, onOpenChange, onCreated }: {
     if (digits.length >= MIN_LOOKUP_DIGITS && digits === debouncedDigits && lookup.isFetching) { toast.info('لحظة، جارٍ البحث عن رقم الهاتف…'); return; }
     const phone = form.phone.trim() ? digits || form.phone.trim() : '';
     const payload: CreateRepairInput = {
-      customer: match ? { id: match.id } : { name: form.name.trim(), ...(phone ? { phone } : {}) },
+      customer: linkedIntact && linked ? { id: linked.id } : match ? { id: match.id } : { name: form.name.trim(), ...(phone ? { phone } : {}) },
       deviceType: 'موبايل',
       deviceModel: form.deviceModel.trim() || null,
       problem: form.problem.trim() || null,
@@ -100,7 +115,7 @@ export function NewRepairDialog({ open, onOpenChange, onCreated }: {
 
   return (
     <DialogShell
-      open={open} onOpenChange={onOpenChange} size="lg" title="استلام جهاز جديد" description="تُسجَّل بحالة «قيد الإصلاح». القطع والأجرة والدفعات تُضاف لاحقاً من تفاصيل العملية"
+      open={open} onOpenChange={onOpenChange} size="lg" title="استلام جهاز جديد" description={linkedIntact && linked ? `جهاز جديد للعميل ${linked.name}: اكتب الجهاز والعطل فقط` : 'تُسجَّل بحالة «قيد الإصلاح». القطع والأجرة والدفعات تُضاف لاحقاً من تفاصيل العملية'}
       footer={<>
         <Button onClick={submit} disabled={create.isPending}>{create.isPending ? 'جارٍ الحفظ…' : 'حفظ العملية'}</Button>
         <Button variant="outline" onClick={() => onOpenChange(false)}>إلغاء</Button>
@@ -109,21 +124,22 @@ export function NewRepairDialog({ open, onOpenChange, onCreated }: {
       <form className="space-y-6" onSubmit={(e) => { e.preventDefault(); submit(); }} noValidate>
         <section className="grid gap-4 sm:grid-cols-2" aria-label="العميل">
           <Field label="رقم الهاتف" htmlFor="nr-phone"
-            hint={match ? undefined : 'اكتب الرقم أولاً: لو العميل مسجَّل يظهر اسمه تلقائياً'}>
+            hint={match || linkedIntact ? undefined : 'اكتب الرقم أولاً: لو العميل مسجَّل يظهر اسمه تلقائياً'}>
             <div className="flex gap-2">
-              <Input id="nr-phone" autoFocus dir="ltr" inputMode="tel" className="text-right" value={form.phone} onChange={(e) => set('phone', e.target.value)} />
+              <Input id="nr-phone" autoFocus={!customer} dir="ltr" inputMode="tel" className="text-right" value={form.phone} onChange={(e) => set('phone', e.target.value)} />
               <Button type="button" variant="outline" onClick={pastePhone} title="لصق الرقم المنسوخ" aria-label="لصق الرقم المنسوخ" className="shrink-0 gap-1.5">
                 <ClipboardPaste className="size-4" aria-hidden />لصق
               </Button>
             </div>
           </Field>
           <Field label="اسم العميل" htmlFor="nr-name" required error={nameError}>
-            <Input id="nr-name" aria-invalid={!!nameError} readOnly={!!match} value={form.name} onChange={(e) => set('name', e.target.value)} />
+            <Input id="nr-name" aria-invalid={!!nameError} readOnly={!!match || linkedIntact} value={form.name} onChange={(e) => set('name', e.target.value)} />
+            {linkedIntact && <button type="button" onClick={otherCustomer} className="text-xs font-semibold text-primary hover:underline">عميل آخر؟</button>}
           </Field>
         </section>
 
         <section className="grid gap-4 sm:grid-cols-2" aria-label="الجهاز">
-          <Field label="موديل الجهاز" htmlFor="nr-model"><Input id="nr-model" value={form.deviceModel} onChange={(e) => set('deviceModel', e.target.value)} /></Field>
+          <Field label="موديل الجهاز" htmlFor="nr-model"><Input id="nr-model" autoFocus={!!customer} value={form.deviceModel} onChange={(e) => set('deviceModel', e.target.value)} /></Field>
           <Field label="العطل (اختياري)" htmlFor="nr-problem" hint="اختار من الجاهز أو اكتب بنفسك. ممكن يتحدد بعد الفحص">
             <Input id="nr-problem" value={form.problem} onChange={(e) => set('problem', e.target.value)} />
             <div aria-label="أعطال شائعة" className="flex flex-wrap gap-1.5">
