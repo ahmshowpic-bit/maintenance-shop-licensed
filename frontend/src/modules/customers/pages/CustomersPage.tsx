@@ -27,7 +27,7 @@ export function CustomersPage() {
   const page = Math.max(1, Number(params.get('page')) || 1);
   const q = params.get('q') ?? '';
 
-  const { openNewCustomer } = useQuickActions();      // «عميل جديد» (F5) is opened by the app-wide dialog, from any page
+  const { openNewCustomer, openNewFor } = useQuickActions();      // «عميل جديد» (F5) is opened by the app-wide dialog, from any page
   const [form, setForm] = useState<CustomerRow | undefined>(undefined);   // the customer being edited (undefined = closed)
   const [details, setDetails] = useState<CustomerRow | null>(null);
   const [deleting, setDeleting] = useState<CustomerRow | null>(null);
@@ -97,7 +97,7 @@ export function CustomersPage() {
                 <section key={sec.title} aria-label={sec.title || 'العملاء'} className="space-y-3">
                   {sec.title && <h2 className="flex items-center gap-1.5 text-sm font-bold text-muted">{sec.pinned && <Pin size={14} aria-hidden="true" />}{sec.title}</h2>}
                   <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-                    {sec.rows.map((c) => <CustomerCard key={c.id} c={c} onOpen={() => setDetails(c)} onEdit={() => setForm(c)} onDelete={() => setDeleting(c)} onPin={() => pinMut.mutate({ id: c.id, pinned: !c.pinnedAt })} />)}
+                    {sec.rows.map((c) => <CustomerCard key={c.id} c={c} onOpen={() => setDetails(c)} onEdit={() => setForm(c)} onDelete={() => setDeleting(c)} onPin={() => pinMut.mutate({ id: c.id, pinned: !c.pinnedAt })} onNewDevice={() => openNewFor(c)} />)}
                   </div>
                 </section>
               ))}
@@ -117,7 +117,7 @@ export function CustomersPage() {
       </Card>
 
       <CustomerFormDialog open={form !== undefined} onOpenChange={(o) => !o && setForm(undefined)} customer={form ?? null} />
-      <CustomerDetailsDialog customer={details} onClose={() => setDetails(null)} onEdit={(c) => { setDetails(null); setForm(c); }} />
+      <CustomerDetailsDialog customer={details} onClose={() => setDetails(null)} onEdit={(c) => { setDetails(null); setForm(c); }} onNewDevice={(c) => { setDetails(null); openNewFor(c); }} />
       <DeleteCustomerDialog customer={deleting} onClose={() => setDeleting(null)} />
     </div>
   );

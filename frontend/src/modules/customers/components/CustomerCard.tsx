@@ -1,5 +1,5 @@
 import type { CustomerRow } from '@shared/types/parties';
-import { AlertCircle, CheckCircle2, Copy, Pencil, Pin, PinOff, Trash2 } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Copy, Pencil, Pin, PinOff, Trash2, UserPlus } from 'lucide-react';
 import { toast } from 'sonner';
 import { ActionMenu } from '@/components/ActionMenu';
 import { Badge } from '@/components/ui/badge';
@@ -7,16 +7,18 @@ import { cn } from '@/lib/cn';
 import { copyText } from '@/lib/clipboard';
 import { formatEgp } from '@/lib/money';
 import { customerColor, customerInitial, repairsLabel } from '../lib/customerColor';
+import { canRepeatFor } from '@/modules/devices/lib/sameCustomer';
 import { devicesLabel } from '../lib/devicesLabel';
 
 /** A customer who brought this many devices or more gets the «عميل له N أجهزة» badge. */
 const REGULAR_AT = 2;
 
 /** One customer, raised off the page in his own colour: name and number on the coloured band, the balance in one clear line below. */
-export function CustomerCard({ c, onOpen, onEdit, onDelete, onPin }: { c: CustomerRow; onOpen: () => void; onEdit: () => void; onDelete: () => void; onPin: () => void }) {
+export function CustomerCard({ c, onOpen, onEdit, onDelete, onPin, onNewDevice }: { c: CustomerRow; onOpen: () => void; onEdit: () => void; onDelete: () => void; onPin: () => void; onNewDevice: () => void }) {
   const color = customerColor(c.name);
   const owes = c.remaining > 0;
-  const copy = () => { void copyText(c.phone ?? '').then((ok) => (ok ? toast.success('تم نسخ الرقم، الصقه في «عملية صيانة جديدة»') : toast.error('تعذّر النسخ، انسخ الرقم يدوياً'))); };
+  const canAddDevice = canRepeatFor(c);
+  const copy = () => { void copyText(c.phone ?? '').then((ok) => (ok ? toast.success('تم نسخ الرقم') : toast.error('تعذّر النسخ، انسخ الرقم يدوياً'))); };
 
   return (
     <div onClick={onOpen}
@@ -39,6 +41,7 @@ export function CustomerCard({ c, onOpen, onEdit, onDelete, onPin }: { c: Custom
         </div>
         <div onClick={(e) => e.stopPropagation()}>
           <ActionMenu label={`المزيد لـ ${c.name}`} triggerClassName="text-white hover:bg-white/20 hover:text-white" entries={[
+            ...(canAddDevice ? [{ label: 'جهاز جديد', icon: <UserPlus size={16} />, onSelect: onNewDevice }] : []),
             { label: c.pinnedAt ? 'إلغاء التثبيت' : 'تثبيت العميل', icon: c.pinnedAt ? <PinOff size={16} /> : <Pin size={16} />, onSelect: onPin },
             { label: 'تعديل', icon: <Pencil size={16} />, onSelect: onEdit },
             { label: 'حذف', icon: <Trash2 size={16} />, onSelect: onDelete, danger: true },
@@ -64,6 +67,11 @@ export function CustomerCard({ c, onOpen, onEdit, onDelete, onPin }: { c: Custom
             <span>·</span><span>إجمالي {formatEgp(c.totalBilled)}</span>
             {owes && <><span>·</span><span className={cn('text-success')}>مدفوع {formatEgp(c.totalPaid)}</span></>}
           </div>
+        )}
+        {canAddDevice && (
+          <button type="button" aria-label={`جهاز جديد للعميل ${c.name}`} title={`استلام جهاز جديد للعميل ${c.name}`}
+            onClick={(e) => { e.stopPropagation(); onNewDevice(); }}
+            className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-primary/30 px-3 py-2 text-sm font-bold text-primary hover:border-primary/60 hover:bg-primary-soft/50"><UserPlus size={15} aria-hidden="true" />جهاز جديد</button>
         )}
       </div>
     </div>

@@ -1,25 +1,31 @@
 import type { CustomerRow } from '@shared/types/parties';
-import { Pencil } from 'lucide-react';
+import { Pencil, UserPlus } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { StatusBadge } from '@/components/StatusBadge';
 import { Button } from '@/components/ui/button';
 import { DialogShell } from '@/components/ui/dialog';
 import { formatDate } from '@/lib/dates';
 import { formatEgp } from '@/lib/money';
+import { canRepeatFor } from '@/modules/devices/lib/sameCustomer';
 import { useCustomerRepairs } from '../hooks/useCustomers';
 
 // the header stays pinned while the repairs scroll underneath it
 const th = 'sticky top-0 z-10 whitespace-nowrap border-b border-border bg-background px-3 py-2 text-start text-xs font-bold text-muted';
 
 /** The customer's file: contact data, money, and every repair (click one to open it in the repairs page). */
-export function CustomerDetailsDialog({ customer, onClose, onEdit }: { customer: CustomerRow | null; onClose: () => void; onEdit: (c: CustomerRow) => void }) {
+export function CustomerDetailsDialog({ customer, onClose, onEdit, onNewDevice }: { customer: CustomerRow | null; onClose: () => void; onEdit: (c: CustomerRow) => void; onNewDevice: (c: CustomerRow) => void }) {
   const navigate = useNavigate();
   const repairs = useCustomerRepairs(customer?.id ?? null);
   const rows = repairs.data?.rows ?? [];
 
   return (
     <DialogShell open={customer !== null} onOpenChange={(o) => !o && onClose()} size="lg" title={customer?.name ?? ''} description={customer?.phone ?? 'بدون رقم هاتف'}
-      footer={customer && <Button variant="outline" onClick={() => onEdit(customer)}><Pencil size={16} />تعديل البيانات</Button>}
+      footer={customer && (
+        <>
+          {canRepeatFor(customer) && <Button onClick={() => onNewDevice(customer)}><UserPlus size={16} />جهاز جديد</Button>}
+          <Button variant="outline" onClick={() => onEdit(customer)}><Pencil size={16} />تعديل البيانات</Button>
+        </>
+      )}
     >
       {customer && (
         <div className="space-y-4">
