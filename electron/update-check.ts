@@ -10,6 +10,8 @@ export const RELEASES_URL = `https://api.github.com/repos/${STORE_REPO}/releases
 const TAG = /^repair-v(\d+)\.(\d+)\.(\d+)$/;
 const INSTALLER = 'AhmedPro-Repair-Setup.exe';
 const DOWNLOAD_PREFIX = `https://github.com/${STORE_REPO}/releases/`;
+const MIN_INSTALLER_BYTES = 5 * 1024 * 1024;       // a real Electron installer is far bigger than this
+const MAX_INSTALLER_BYTES = 1024 * 1024 * 1024;
 
 export type UpdateInfo = {
   version: string;               // "0.5.5"
@@ -49,7 +51,12 @@ export function pickUpdate(releases: unknown, current: string): UpdateInfo | nul
   const assets = best.r.assets;
   if (Array.isArray(assets)) {
     for (const a of assets) {
-      if (isObj(a) && a.name === INSTALLER && typeof a.browser_download_url === 'string' && a.browser_download_url.startsWith(`${DOWNLOAD_PREFIX}download/`)) { downloadUrl = a.browser_download_url; break; }
+      if (!isObj(a) || a.name !== INSTALLER || typeof a.browser_download_url !== 'string') continue;
+      // The link must be exactly this release's installer on the store repo, and the file must have a plausible size.
+      if (a.browser_download_url !== `${DOWNLOAD_PREFIX}download/${best.tag}/${INSTALLER}`) continue;
+      if (typeof a.size !== 'number' || a.size < MIN_INSTALLER_BYTES || a.size > MAX_INSTALLER_BYTES) continue;
+      downloadUrl = a.browser_download_url;
+      break;
     }
   }
   return {

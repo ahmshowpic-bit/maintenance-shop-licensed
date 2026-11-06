@@ -39,7 +39,9 @@ export class FileLicenseStorage implements LicenseStorage {
         const n = Number(this.seal.decryptString(Buffer.from(o.v, 'base64')));
         return Number.isFinite(n) ? n : null;
       }
-      return typeof o.v === 'number' ? o.v : null;
+      // A plain-text marker is only accepted when DPAPI is unavailable on this machine; otherwise it is treated as tampered and ignored.
+      if (this.seal.isEncryptionAvailable()) return null;
+      return typeof o.v === 'number' && Number.isFinite(o.v) ? o.v : null;
     } catch { return null; }
   }
   writeLastSeen(ms: number): void {
