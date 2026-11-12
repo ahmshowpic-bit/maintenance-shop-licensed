@@ -65,7 +65,7 @@ export function buildAlerts({ inRepair, ready, readyAllLoaded, debtors }: AlertI
     out.push({
       id: 'ready', tone: days >= URGENT_AFTER_DAYS ? 'danger' : days >= STUCK_AFTER_DAYS ? 'warning' : 'success', count: n, to: '/repairs?status=ready&hl=all',
       title: `${devicesWord(n)} ${adj(n, 'جاهز', 'جاهزان', 'جاهزة')} للتسليم`,
-      label: n === 1 ? 'جهاز جاهز للتسليم' : 'أجهزة جاهزة للتسليم',
+      label: n === 1 ? 'جهاز جاهز' : 'أجهزة جاهزة',
       detail: owed > 0 ? `${oldestLine(ready)} · مستحق ${formatEgp(owed)}` : oldestLine(ready),
     });
   }
