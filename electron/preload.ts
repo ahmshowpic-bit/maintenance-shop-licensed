@@ -11,6 +11,8 @@ contextBridge.exposeInMainWorld('shopShell', {
   /** Newer version published on the store? (null = up to date or offline). `openUpdate` opens its download in the browser. */
   checkForUpdate: (): Promise<{ version: string; notes: string; publishedAt: string | null } | null> => ipcRenderer.invoke('shop:update-check') as Promise<{ version: string; notes: string; publishedAt: string | null } | null>,
   openUpdate: (): Promise<void> => ipcRenderer.invoke('shop:update-open') as Promise<void>,
+  /** Taskbar badge (red number) + an optional Windows notification for the sidebar alerts; the main process validates everything. */
+  setAttention: (state: { count: number; badge: string | null; notify: { title: string; body: string; silent: boolean } | null }): Promise<void> => ipcRenderer.invoke('shop:attention', state) as Promise<void>,
   /** Plain text currently on the clipboard (for the paste button). */
   readClipboardText: (): Promise<string> => ipcRenderer.invoke('shop:clipboard-read') as Promise<string>,
   /** Report page → PDF. `saveReportPdf` asks where to save (null = cancelled); `sendReportWhatsApp` saves it in Documents and opens WhatsApp (number optional). */

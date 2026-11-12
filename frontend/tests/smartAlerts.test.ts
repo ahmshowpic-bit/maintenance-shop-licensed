@@ -38,6 +38,24 @@ describe('card text', () => {
   });
 });
 
+describe('stock and suppliers cards', () => {
+  it('leaves them out when the numbers are unknown or zero', () => {
+    expect(buildAlerts({ inRepair: [], ready: [], readyAllLoaded: true, debtors: none, stock: { out: 0, low: 0 }, suppliers: { count: 0, total: 0 } })).toEqual([]);
+    expect(buildAlerts({ inRepair: [], ready: [], readyAllLoaded: true, debtors: none })).toEqual([]);
+  });
+  it('out of stock leads to the out filter and mentions the low ones; only low leads to the low filter', () => {
+    const [a] = buildAlerts({ inRepair: [], ready: [], readyAllLoaded: true, debtors: none, stock: { out: 7, low: 2 } });
+    expect(a).toMatchObject({ id: 'stock', count: 7, label: 'أصناف نافدة', to: '/inventory?status=out' });
+    expect(a?.detail).toContain('2');
+    const [b] = buildAlerts({ inRepair: [], ready: [], readyAllLoaded: true, debtors: none, stock: { out: 0, low: 3 } });
+    expect(b).toMatchObject({ id: 'stock', count: 3, to: '/inventory?status=low' });
+  });
+  it('shows suppliers we owe, opening the owing filter', () => {
+    const [a] = buildAlerts({ inRepair: [], ready: [], readyAllLoaded: true, debtors: none, suppliers: { count: 1, total: 364300 } });
+    expect(a).toMatchObject({ id: 'suppliers', count: 1, label: 'مورد له مبلغ', to: '/suppliers?owing=1' });
+  });
+});
+
 describe('gotWorse', () => {
   const cards = buildAlerts({ inRepair: [row(1, 4)], ready: [], readyAllLoaded: true, debtors: none });
   it('is quiet when nothing changed or things improved', () => {

@@ -1,11 +1,16 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { customersApi } from '@/api/customers';
+import { inventoryApi } from '@/api/inventory';
 import { repairsApi } from '@/api/repairs';
+import { suppliersApi } from '@/api/suppliers';
 import { custKeys } from '@/modules/customers/hooks/useCustomers';
 import { repairKeys } from '@/modules/devices/hooks/useRepairs';
+import { invKeys } from '@/modules/inventory/hooks/useInventory';
+import { supKeys } from '@/modules/suppliers/hooks/useSuppliers';
 import { buildAlerts, gotWorse, TONE_RANK, type SmartAlert } from '../lib/alerts';
 import { playChime, saveSoundEnabled, soundEnabled } from '../lib/alertSound';
+import { reportAttention } from '../lib/attention';
 
 const REFRESH_MS = 60_000;             // data refresh
 const PAGE = 100;                      // same query the Repairs board uses, so the cache is shared
@@ -22,6 +27,9 @@ export function useSmartAlerts() {
   const inRepair = useQuery(repairsQuery('in_repair'));
   const ready = useQuery(repairsQuery('ready'));
   const debtors = useQuery({ queryKey: custKeys.summary, queryFn: customersApi.summary, refetchInterval: REFRESH_MS });
+  // stock and suppliers are extras: if they fail (or are slow) the other cards still show
+  const stats = useQuery({ queryKey: invKeys.stats, queryFn: inventoryApi.stats, refetchInterval: REFRESH_MS, retry: false });
+  const suppliers = useQuery({ queryKey: supKeys.summary, queryFn: suppliersApi.summary, refetchInterval: REFRESH_MS, retry: false });
   const loaded = !!inRepair.data && !!ready.data && !!debtors.data;
 
   const alerts: SmartAlert[] = useMemo(() => {
@@ -29,8 +37,10 @@ export function useSmartAlerts() {
     return buildAlerts({
       inRepair: inRepair.data.rows, ready: ready.data.rows, readyAllLoaded: ready.data.rows.length === ready.data.total,
       debtors: { count: debtors.data.owingCount, total: debtors.data.totalRemaining },
+      ...(stats.data ? { stock: { out: stats.data.outOfStock, low: stats.data.lowStock } } : {}),
+      ...(suppliers.data ? { suppliers: { count: suppliers.data.owingCount, total: suppliers.data.outstanding } } : {}),
     });
-  }, [inRepair.data, ready.data, debtors.data]);
+  }, [inRepair.data, ready.data, debtors.data, stats.data, suppliers.data]);
 
   const [sound, setSound] = useState(soundEnabled);
   const soundRef = useRef(sound); soundRef.current = sound;
@@ -49,6 +59,10 @@ export function useSmartAlerts() {
     const worse = gotWorse(known ?? new Map(), alerts);
     known = new Map(alerts.map((a) => [a.id, { count: a.count, rank: TONE_RANK[a.tone] }]));
     if (worse && soundRef.current && (!first || worse.tone !== 'success')) playChime(worse.tone);
+    // taskbar badge always follows the number of cards that need attention; a Windows notification only for something NEW (never for what was already there when the app opened)
+    const needAttention = alerts.filter((a) => a.tone !== 'success').length;
+    const notice = worse && !first && worse.tone !== 'success' ? { title: 'تنبيه جديد', body: `${worse.title} — ${worse.detail}`, silent: !soundRef.current } : null;
+    reportAttention(needAttention, notice);
   }, [alerts, loaded]);
 
   return { alerts, loaded, error: inRepair.isError || ready.isError || debtors.isError, sound, toggleSound };

@@ -4,7 +4,7 @@ import { formatEgp } from '@/lib/money';
 
 export type AlertTone = 'danger' | 'warning' | 'success';
 export interface SmartAlert {
-  id: 'stuck' | 'ready' | 'debtors';
+  id: 'stuck' | 'ready' | 'stock' | 'suppliers' | 'debtors';
   tone: AlertTone;
   title: string;
   /** Short text shown next to the big number tile (no number in it): «أجهزة متأخرة». */
@@ -40,10 +40,13 @@ function oldestLine(rows: RepairListRow[]): string {
 export interface AlertInput {
   inRepair: RepairListRow[]; ready: RepairListRow[]; readyAllLoaded: boolean;
   debtors: { count: number; total: number };
+  /** Optional: when these numbers are not known (yet), their cards are simply left out. */
+  stock?: { out: number; low: number };
+  suppliers?: { count: number; total: number };
 }
 
 /** Pure: turns the shop's numbers into the cards worth showing, most urgent first. Nothing to report → empty list. */
-export function buildAlerts({ inRepair, ready, readyAllLoaded, debtors }: AlertInput): SmartAlert[] {
+export function buildAlerts({ inRepair, ready, readyAllLoaded, debtors, stock, suppliers }: AlertInput): SmartAlert[] {
   const out: SmartAlert[] = [];
 
   const stuck = inRepair.filter((r) => ageInDays(r.receivedAt) >= STUCK_AFTER_DAYS);
@@ -67,6 +70,27 @@ export function buildAlerts({ inRepair, ready, readyAllLoaded, debtors }: AlertI
       title: `${devicesWord(n)} ${adj(n, 'جاهز', 'جاهزان', 'جاهزة')} للتسليم`,
       label: n === 1 ? 'جهاز جاهز' : 'أجهزة جاهزة',
       detail: owed > 0 ? `${oldestLine(ready)} · مستحق ${formatEgp(owed)}` : oldestLine(ready),
+    });
+  }
+
+  if (stock && stock.out + stock.low > 0) {
+    const outOfStock = stock.out > 0;
+    const n = outOfStock ? stock.out : stock.low;
+    out.push({
+      id: 'stock', tone: 'warning', count: n, to: `/inventory?status=${outOfStock ? 'out' : 'low'}`,
+      title: outOfStock ? `${pick(n, 'صنف واحد نافد', 'صنفان نافدان', '# أصناف نافدة', '# صنفًا نافدًا')}` : `${pick(n, 'صنف واحد قارب على النفاد', 'صنفان قاربا على النفاد', '# أصناف قاربت على النفاد', '# صنفًا قارب على النفاد')}`,
+      label: outOfStock ? (n === 1 ? 'صنف نافد' : 'أصناف نافدة') : (n === 1 ? 'صنف قارب ينفد' : 'أصناف قاربت تنفد'),
+      detail: outOfStock && stock.low > 0 ? `و${stock.low} قاربت على النفاد` : 'المخزون محتاج تعبئة',
+    });
+  }
+
+  if (suppliers && suppliers.count > 0) {
+    const n = suppliers.count;
+    out.push({
+      id: 'suppliers', tone: 'warning', count: n, to: '/suppliers?owing=1',
+      title: pick(n, 'مورد واحد له مبلغ', 'موردان لهما مبالغ', '# موردين لهم مبالغ', '# موردًا لهم مبالغ'),
+      label: n === 1 ? 'مورد له مبلغ' : 'موردين لهم مبالغ',
+      detail: `الإجمالي ${formatEgp(suppliers.total)}`,
     });
   }
 

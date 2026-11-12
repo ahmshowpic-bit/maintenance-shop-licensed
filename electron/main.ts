@@ -5,7 +5,7 @@
  *   -> local API on 127.0.0.1:<random port> guarded by a random session token -> app://shop protocol (serves frontend/dist)
  *   -> sandboxed window whose preload receives { apiBaseUrl, apiToken }.
  */
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, net, protocol, safeStorage, session, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, Notification, protocol, safeStorage, session, shell } from 'electron';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import type { Server } from 'node:http';
@@ -353,6 +353,32 @@ if (!app.requestSingleInstanceLock()) {
     ipcMain.handle('shop:update-open', async (event) => {
       if (!event.senderFrame?.url.startsWith(`${APP_ORIGIN}/`)) throw new Error('مرفوض');
       if (lastUpdate) await shell.openExternal(lastUpdate.downloadUrl);
+    });
+    // Sidebar alerts → taskbar: a red number on the app's icon, and (only while the app is in the background) a Windows notification that brings the app back when clicked.
+    // The page sends a count, a small PNG and two short texts; everything is checked here.
+    let lastNotifyAt = 0;
+    ipcMain.handle('shop:attention', (event, state: unknown) => {
+      ownFrame(event);
+      const win = mainWindow;
+      if (!win || win.isDestroyed() || typeof state !== 'object' || state === null) return;
+      const { count, badge, notify } = state as { count?: unknown; badge?: unknown; notify?: unknown };
+      if (typeof count !== 'number' || !Number.isInteger(count) || count < 0 || count > 999) return;
+      if (process.platform === 'win32') {
+        const png = typeof badge === 'string' && badge.startsWith('data:image/png;base64,') && badge.length < 30_000 ? nativeImage.createFromDataURL(badge) : null;
+        if (count > 0 && png && !png.isEmpty()) win.setOverlayIcon(png, `${count} تنبيهات تحتاج متابعة`);
+        else win.setOverlayIcon(null, '');
+      }
+      if (typeof notify === 'object' && notify !== null && Notification.isSupported()) {
+        const { title, body, silent } = notify as { title?: unknown; body?: unknown; silent?: unknown };
+        if (typeof title !== 'string' || typeof body !== 'string' || title.length > 80 || body.length > 200) return;
+        const inBackground = !win.isFocused() || win.isMinimized() || !win.isVisible();
+        if (!inBackground || Date.now() - lastNotifyAt < 15_000) return;
+        lastNotifyAt = Date.now();
+        const n = new Notification({ title, body, silent: silent === true });
+        n.on('click', () => { if (win.isDestroyed()) return; if (win.isMinimized()) win.restore(); win.show(); win.focus(); });
+        n.show();
+        win.flashFrame(true);        // the taskbar button blinks until the app is opened
+      }
     });
     ipcMain.handle('shop:website', async (event) => {
       if (!event.senderFrame?.url.startsWith(`${APP_ORIGIN}/`)) throw new Error('مرفوض');

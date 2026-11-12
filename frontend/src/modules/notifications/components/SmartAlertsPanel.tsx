@@ -1,4 +1,4 @@
-import { BadgeCheck, Bell, PackageCheck, Sparkles, Users, Volume2, VolumeX, Wrench, type LucideIcon } from 'lucide-react';
+import { BadgeCheck, Bell, Boxes, PackageCheck, Sparkles, Truck, Users, Volume2, VolumeX, Wrench, type LucideIcon } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AppLink as Link } from '@/components/AppLink';
 import { cn } from '@/lib/cn';
@@ -7,7 +7,7 @@ import { openUpdateDialog, type AppUpdate } from '@/modules/updates/lib/updates'
 import { useSmartAlerts } from '../hooks/useSmartAlerts';
 import type { AlertTone, SmartAlert } from '../lib/alerts';
 
-const ICON: Record<SmartAlert['id'], LucideIcon> = { stuck: Wrench, ready: PackageCheck, debtors: Users };
+const ICON: Record<SmartAlert['id'], LucideIcon> = { stuck: Wrench, ready: PackageCheck, stock: Boxes, suppliers: Truck, debtors: Users };
 const TONE_CLASS: Record<AlertTone, string> = { danger: 'notice-danger', warning: 'notice-warning', success: 'notice-success' };
 
 /** Attention only: a big number on a glowing tile + a two-word label. The details live in the tooltip and on the page the card opens. */
