@@ -6,7 +6,7 @@ import { useAppUpdate } from '../hooks/useAppUpdate';
 import { markUpdateSeen, onOpenUpdateDialog, parseNotes, seenUpdate } from '../lib/updates';
 
 /**
- * The «what's new» popup for a newer version (desktop app only). It opens by itself ONCE per new version, and again only when the sidebar's update card is pressed (that card shows up in the hourly notice rotation, see SmartAlertsPanel). It takes no room in the sidebar. Offline = nothing shows.
+ * The «what's new» popup for a newer version (desktop app only). It opens by itself ONCE per new version, and again only when the sidebar's update card is pressed (that card is always shown in the sidebar notices, see SmartAlertsPanel). It takes no room in the sidebar. Offline = nothing shows.
  */
 export function UpdateNotice() {
   const u = useAppUpdate();

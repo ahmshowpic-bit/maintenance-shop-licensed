@@ -7,6 +7,8 @@ export interface SmartAlert {
   id: 'stuck' | 'ready' | 'debtors';
   tone: AlertTone;
   title: string;
+  /** Short text shown next to the big number tile (no number in it): «أجهزة متأخرة». */
+  label: string;
   detail: string;
   /** Where the card leads. */
   to: string;
@@ -25,6 +27,15 @@ const adj = (n: number, one: string, two: string, many: string) => (n === 1 ? on
 
 const since = (days: number) => (days === 0 ? 'استُلم اليوم' : `الأقدم: ${ageLabel(days)}`);
 const oldest = (rows: RepairListRow[]) => rows.reduce((m, r) => Math.max(m, ageInDays(r.receivedAt)), 0);
+const deviceName = (r: RepairListRow) => [r.deviceType, r.deviceModel].filter(Boolean).join(' ').trim();
+/** «الأقدم: OPPO A54 · 26 يوم» — names the device that has waited longest, so the card says what to open. */
+function oldestLine(rows: RepairListRow[]): string {
+  const top = rows.reduce((a, r) => (ageInDays(r.receivedAt) > ageInDays(a.receivedAt) ? r : a), rows[0]!);
+  const days = ageInDays(top.receivedAt);
+  const name = deviceName(top);
+  if (days === 0) return name ? `${name} · استُلم اليوم` : 'استُلم اليوم';
+  return name ? `الأقدم: ${name} · ${ageLabel(days)}` : since(days);
+}
 
 export interface AlertInput {
   inRepair: RepairListRow[]; ready: RepairListRow[]; readyAllLoaded: boolean;
@@ -42,7 +53,8 @@ export function buildAlerts({ inRepair, ready, readyAllLoaded, debtors }: AlertI
     out.push({
       id: 'stuck', tone: days >= URGENT_AFTER_DAYS ? 'danger' : 'warning', count: n, to: '/repairs?status=in_repair&hl=late',
       title: `${devicesWord(n)} ${adj(n, 'متأخر', 'متأخران', 'متأخرة')}`,
-      detail: since(days),
+      label: n === 1 ? 'جهاز متأخر' : 'أجهزة متأخرة',
+      detail: oldestLine(stuck),
     });
   }
 
@@ -53,7 +65,8 @@ export function buildAlerts({ inRepair, ready, readyAllLoaded, debtors }: AlertI
     out.push({
       id: 'ready', tone: days >= URGENT_AFTER_DAYS ? 'danger' : days >= STUCK_AFTER_DAYS ? 'warning' : 'success', count: n, to: '/repairs?status=ready&hl=all',
       title: `${devicesWord(n)} ${adj(n, 'جاهز', 'جاهزان', 'جاهزة')} للتسليم`,
-      detail: owed > 0 ? `${since(days)} · مستحق ${formatEgp(owed)}` : since(days),
+      label: n === 1 ? 'جهاز جاهز للتسليم' : 'أجهزة جاهزة للتسليم',
+      detail: owed > 0 ? `${oldestLine(ready)} · مستحق ${formatEgp(owed)}` : oldestLine(ready),
     });
   }
 
@@ -62,6 +75,7 @@ export function buildAlerts({ inRepair, ready, readyAllLoaded, debtors }: AlertI
     out.push({
       id: 'debtors', tone: 'warning', count: n, to: '/customers?owing=1',
       title: pick(n, 'عميل واحد عليه مبلغ', 'عميلان عليهما مبالغ', '# عملاء عليهم مبالغ', '# عميلًا عليهم مبالغ'),
+      label: n === 1 ? 'عميل عليه مبلغ' : 'عملاء عليهم مبالغ',
       detail: `الإجمالي ${formatEgp(debtors.total)}`,
     });
   }

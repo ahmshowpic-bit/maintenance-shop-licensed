@@ -25,6 +25,19 @@ describe('buildAlerts', () => {
   });
 });
 
+describe('card text', () => {
+  const named = (id: number, daysAgo: number, model: string) => ({ ...row(id, daysAgo), deviceType: 'موبايل', deviceModel: model }) as unknown as RepairListRow;
+  it('gives a short label (no number) and names the oldest device', () => {
+    const [a] = buildAlerts({ inRepair: [named(1, 4, 'OPPO A54'), named(2, 26, 'REALME C3')], ready: [], readyAllLoaded: true, debtors: none });
+    expect(a).toMatchObject({ label: 'أجهزة متأخرة', count: 2 });
+    expect(a?.detail).toContain('REALME C3');
+    expect(a?.detail).not.toContain('OPPO A54');
+  });
+  it('uses the singular label for one item', () => {
+    expect(buildAlerts({ inRepair: [], ready: [], readyAllLoaded: true, debtors: { count: 1, total: 100 } })[0]?.label).toBe('عميل عليه مبلغ');
+  });
+});
+
 describe('gotWorse', () => {
   const cards = buildAlerts({ inRepair: [row(1, 4)], ready: [], readyAllLoaded: true, debtors: none });
   it('is quiet when nothing changed or things improved', () => {
