@@ -77,7 +77,7 @@ export function AppLayout() {
         <UpdateNotice />
         <SmartAlertsPanel />
         {pinEnabled && (
-          <div className="flex flex-col px-3 pb-4">
+          <div className="mt-auto flex flex-col px-3 pb-4">
             <button type="button" onClick={() => setRole(null)} className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold text-white/80 transition-colors hover:bg-sidebar-hover hover:text-white">
               {current === 'technician' ? <><LogIn size={18} />دخول المدير</> : <><Lock size={18} />قفل البرنامج</>}
             </button>

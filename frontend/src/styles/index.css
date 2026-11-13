@@ -76,7 +76,7 @@ input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-o
 .notice-ball:hover { filter: brightness(1.2); }
 .notice-ball.nt-danger[data-off="center"] { animation: notice-glow 2.2s ease-in-out infinite; }
 .notice-ball-count { font-size: 0.95rem; line-height: 1; font-weight: 800; font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px rgb(0 0 0 / 0.3); }
-.notice-banner { box-sizing: border-box; position: relative; margin-top: 0.4rem; min-height: 4.25rem; display: flex; align-items: center; gap: 0.5rem; padding: 0.45rem 0.6rem; border-radius: 0.75rem; color: #fff; text-align: start; width: 100%;
+.notice-banner { box-sizing: border-box; position: relative; margin-top: 0.4rem; height: 5rem; overflow: hidden; display: flex; align-items: center; gap: 0.5rem; padding: 0.45rem 0.6rem; border-radius: 0.75rem; color: #fff; text-align: start; width: 100%;
   border: 1px solid rgb(var(--c) / 0.4); border-inline-start: 4px solid rgb(var(--c)); background: linear-gradient(to left, rgb(var(--c) / 0.3), rgb(var(--c) / 0.1)); transition: filter 0.15s ease; }
 .notice-banner::before { content: ""; position: absolute; top: -5px; left: 50%; width: 8px; height: 8px; margin-left: -4px; transform: rotate(45deg); background: rgb(var(--c) / 0.55); border-radius: 1px; }
 .notice-banner:hover { filter: brightness(1.12); }

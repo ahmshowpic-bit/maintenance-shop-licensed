@@ -10,8 +10,8 @@ import type { AlertTone, SmartAlert } from '../lib/alerts';
 const ICON: Record<SmartAlert['id'], LucideIcon> = { stuck: Wrench, ready: PackageCheck, stock: Boxes, suppliers: Truck, debtors: Users };
 const TONE_CLASS: Record<AlertTone, string> = { danger: 'nt-danger', warning: 'nt-warning', success: 'nt-success' };
 
-const SHOW_MS = 4_000;           // how long each notice stays in the banner (a little longer for long text, see showFor)
-const SHOW_MAX_MS = 6_000;
+const SHOW_MS = 6_500;           // how long each notice stays in the banner (a little longer for long text, see showFor)
+const SHOW_MAX_MS = 11_000;
 
 /** One notice, whatever it comes from (an alert or the «new version» card). */
 interface Notice {
@@ -21,7 +21,7 @@ interface Notice {
 }
 
 const shownCount = (n: number) => (n > 99 ? '99+' : String(n));
-const showFor = (n: Notice): number => Math.min(SHOW_MAX_MS, SHOW_MS + Math.max(0, n.title.length + n.detail.length - 40) * 40);
+const showFor = (n: Notice): number => Math.min(SHOW_MAX_MS, SHOW_MS + Math.max(0, n.title.length + n.detail.length - 30) * 70);
 
 /** Circular ball of the carousel. `off` = its distance from the centre ball (0 = centre, ±1 = next to it, ±2 = hidden, waiting to slide in). */
 function Ball({ n, off, jump, onPick }: { n: Notice; off: number; jump: boolean; onPick: () => void }) {
@@ -44,8 +44,8 @@ function Banner({ n }: { n: Notice }) {
   const body = (
     <>
       <span className="min-w-0 flex-1">
-        <span className="block text-xs font-extrabold leading-snug">{n.title}</span>
-        <span className="mt-0.5 block text-[11px] font-medium leading-snug text-white/80">{n.detail}</span>
+        <span className="line-clamp-2 block text-xs font-extrabold leading-snug">{n.title}</span>
+        <span className="mt-0.5 line-clamp-2 block text-[11px] font-medium leading-snug text-white/80">{n.detail}</span>
       </span>
       <Icon size={18} className="shrink-0 text-white/75" aria-hidden="true" />
     </>
@@ -57,7 +57,7 @@ function Banner({ n }: { n: Notice }) {
 /**
  * Smart notices in the sidebar: ONE row of round balls that slide sideways like a carousel (the most urgent first). The ball that reaches
  * the middle is enlarged and its full details show right under it (pressing the details opens what it is about). The row advances by itself
- * (about 4 s per notice); pressing a ball, swiping the row, or tabbing to a ball brings it to the middle. Pointing at the panel pauses it.
+ * (about 6-11 s per notice, longer for longer text); pressing a ball, swiping the row, or tabbing to a ball brings it to the middle. Pointing at the panel pauses it.
  * A sound plays only when something new or worse shows up (that logic lives in useSmartAlerts).
  */
 export function SmartAlertsPanel() {
