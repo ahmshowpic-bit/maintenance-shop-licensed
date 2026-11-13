@@ -93,6 +93,7 @@ export const updateInfoBody = z.strictObject({
   deviceModel: optText(120, 'موديل الجهاز'),
   problem: optText(1000, 'العطل'),
   notes: optText(2000, 'الملاحظات'),
+  warrantyDays: z.number().int('مدة الضمان بالأيام (رقم صحيح)').min(0, 'مدة الضمان لا تكون سالبة').max(3650, 'مدة الضمان طويلة جداً').optional(),
 }).refine(nonEmpty, NOTHING);
 
 /** Either {laborCost?, discount?} or {laborCost?, finalPrice}: finalPrice means "the price agreed with the customer". */

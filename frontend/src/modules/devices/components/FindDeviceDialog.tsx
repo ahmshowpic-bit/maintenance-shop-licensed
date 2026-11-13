@@ -9,6 +9,7 @@ import { DialogShell } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/cn';
 import { formatDateTime } from '@/lib/dates';
+import { warrantyLabel, warrantyState } from '../lib/warranty';
 import { parseDeviceNumber } from '@/lib/deviceCode';
 import { formatEgp } from '@/lib/money';
 import { useRepairActions } from '../hooks/useRepairs';
@@ -138,6 +139,7 @@ function FoundCard({ details, onChange, onDone, onOpenDetails }: {
         <div className="flex gap-2"><dt className="w-16 shrink-0 text-muted">العطل</dt><dd className="font-semibold">{repair.problem || '—'}</dd></div>
         <div className="flex gap-2"><dt className="w-16 shrink-0 text-muted">الاستلام</dt><dd className="font-semibold">{formatDateTime(repair.receivedAt)}</dd></div>
         {repair.deliveredAt && <div className="flex gap-2"><dt className="w-16 shrink-0 text-muted">التسليم</dt><dd className="font-semibold">{formatDateTime(repair.deliveredAt)}</dd></div>}
+        {repair.warrantyDays > 0 && (() => { const s = warrantyState(repair); return <div className="flex gap-2"><dt className="w-16 shrink-0 text-muted">الضمان</dt><dd className="font-semibold">{s.kind === 'active' ? `ساري · باقي ${s.daysLeft} يوم` : s.kind === 'expired' ? 'انتهى الضمان' : `${warrantyLabel(repair.warrantyDays)} (من التسليم)`}</dd></div>; })()}
       </dl>
 
       <div className="grid grid-cols-3 gap-2">

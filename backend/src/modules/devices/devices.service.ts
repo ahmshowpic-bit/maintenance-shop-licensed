@@ -171,7 +171,7 @@ export class DevicesService {
       this.mustGet(id);
       const customerId = patch.customer ? this.d.customers.resolve(patch.customer).id : undefined;
       this.d.repairs.updateInfo(id, {
-        customerId, deviceType: patch.deviceType, deviceModel: patch.deviceModel, problem: patch.problem, notes: patch.notes,
+        customerId, deviceType: patch.deviceType, deviceModel: patch.deviceModel, problem: patch.problem, notes: patch.notes, warrantyDays: patch.warrantyDays,
       });
       return { data: this.loadDetails(id), warnings: [] };
     });

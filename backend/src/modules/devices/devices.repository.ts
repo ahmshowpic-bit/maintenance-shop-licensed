@@ -44,9 +44,9 @@ export class RepairRepository extends BaseRepository {
     return { id, repairNumber, deviceCode };
   }
 
-  updateInfo(id: number, patch: { customerId?: number; deviceType?: string; deviceModel?: string | null; problem?: string | null; notes?: string | null }): boolean {
+  updateInfo(id: number, patch: { customerId?: number; deviceType?: string; deviceModel?: string | null; problem?: string | null; notes?: string | null; warrantyDays?: number }): boolean {
     return this.patchRow('repairs', id, patch, {
-      customerId: 'customer_id', deviceType: 'device_type', deviceModel: 'device_model', problem: 'problem', notes: 'notes',
+      customerId: 'customer_id', deviceType: 'device_type', deviceModel: 'device_model', problem: 'problem', notes: 'notes', warrantyDays: 'warranty_days',
     });
   }
 

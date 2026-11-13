@@ -18,18 +18,30 @@ import { canRepeatFor } from '../lib/sameCustomer';
 import { ConvertQuickDialog } from './ConvertQuickDialog';
 import { DeleteRepairDialog } from './DeleteRepairDialog';
 import { PartsPanel } from './PartsPanel';
+import { WarrantyPicker } from './WarrantyPicker';
+import { warrantyLabel, warrantyState } from '../lib/warranty';
 import { PaymentForm, PaymentsList } from './PaymentsPanel';
 import { PricingPanel } from './PricingPanel';
 import { QuickCustomerPanel } from './QuickCustomerPanel';
 import { ReadyDialog } from './ReadyDialog';
 import { StatusControl } from './StatusControl';
 
+function warrantyText(r: { warrantyDays: number; deliveredAt: string | null }): string {
+  const s = warrantyState(r);
+  switch (s.kind) {
+    case 'none': return 'بدون ضمان';
+    case 'pending': return `${warrantyLabel(s.days)} (تبدأ من التسليم)`;
+    case 'active': return `${warrantyLabel(s.days)} · ساري حتى ${s.until} (باقي ${s.daysLeft} يوم)`;
+    case 'expired': return `${warrantyLabel(s.days)} · انتهى في ${s.until}`;
+  }
+}
+
 function InfoPanel({ details }: { details: RepairDetails }) {
   const { repair } = details;
   const { updateInfo } = useRepairActions(repair.id);
   const [edit, setEdit] = useState(false);
-  const [f, setF] = useState({ deviceType: repair.deviceType, deviceModel: repair.deviceModel ?? '', problem: repair.problem ?? '', notes: repair.notes ?? '' });
-  const start = () => { setF({ deviceType: repair.deviceType, deviceModel: repair.deviceModel ?? '', problem: repair.problem ?? '', notes: repair.notes ?? '' }); setEdit(true); };
+  const [f, setF] = useState({ deviceType: repair.deviceType, deviceModel: repair.deviceModel ?? '', problem: repair.problem ?? '', notes: repair.notes ?? '', warrantyDays: repair.warrantyDays });
+  const start = () => { setF({ deviceType: repair.deviceType, deviceModel: repair.deviceModel ?? '', problem: repair.problem ?? '', notes: repair.notes ?? '', warrantyDays: repair.warrantyDays }); setEdit(true); };
 
   if (edit) {
     return (
@@ -41,9 +53,10 @@ function InfoPanel({ details }: { details: RepairDetails }) {
         </div>
         <Field label="العطل" htmlFor="ei-problem"><Input id="ei-problem" value={f.problem} onChange={(e) => setF({ ...f, problem: e.target.value })} /></Field>
         <Field label="ملاحظات" htmlFor="ei-notes"><Textarea id="ei-notes" rows={2} value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>
+        <Field label="الضمان (قطع + شغل يدوي)"><WarrantyPicker value={f.warrantyDays} onChange={(n) => setF({ ...f, warrantyDays: n })} /></Field>
         <div className="flex gap-2">
           <Button size="sm" disabled={!f.deviceType.trim() || updateInfo.isPending}
-            onClick={() => updateInfo.mutate({ deviceType: f.deviceType.trim(), deviceModel: f.deviceModel.trim() || null, problem: f.problem.trim() || null, notes: f.notes.trim() || null }, { onSuccess: () => setEdit(false) })}>حفظ</Button>
+            onClick={() => updateInfo.mutate({ deviceType: f.deviceType.trim(), deviceModel: f.deviceModel.trim() || null, problem: f.problem.trim() || null, notes: f.notes.trim() || null, warrantyDays: f.warrantyDays }, { onSuccess: () => setEdit(false) })}>حفظ</Button>
           <Button size="sm" variant="outline" onClick={() => setEdit(false)}>إلغاء</Button>
         </div>
       </section>
@@ -59,6 +72,7 @@ function InfoPanel({ details }: { details: RepairDetails }) {
       <dl className="space-y-1.5 text-sm">
         {row('النوع', repair.deviceType)}{row('الموديل', repair.deviceModel)}{row('العطل', repair.problem)}{row('ملاحظات', repair.notes)}
         {row('الاستلام', formatDateTime(repair.receivedAt))}{repair.deliveredAt && row('التسليم', formatDateTime(repair.deliveredAt))}
+        {row('الضمان', warrantyText(repair))}
       </dl>
     </section>
   );

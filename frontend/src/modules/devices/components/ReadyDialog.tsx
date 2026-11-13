@@ -10,6 +10,7 @@ import { useRepairActions } from '../hooks/useRepairs';
 import { addPart, problemFromPart, unitPriceOf, type PartRow } from '../lib/repairForm';
 import { PartPicker } from './PartPicker';
 import { PartsEditor } from './PartsEditor';
+import { WarrantyPicker } from './WarrantyPicker';
 
 /**
  * The step between «قيد الإصلاح» and «جاهز»: now the owner knows what was wrong, so he records the parts used, the labor and
@@ -22,6 +23,7 @@ export function ReadyDialog({ details, open, onOpenChange }: { details: RepairDe
   const [parts, setParts] = useState<PartRow[]>([]);
   const [labor, setLabor] = useState<Piastres | null>(repair.laborCost || null);
   const [discount, setDiscount] = useState<Piastres | null>(repair.discount || null);
+  const [warranty, setWarranty] = useState(repair.warrantyDays);
   const [showErrors, setShowErrors] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -52,6 +54,7 @@ export function ReadyDialog({ details, open, onOpenChange }: { details: RepairDe
       const implied = parts.map((p) => problemFromPart({ name: p.name, categoryName: p.categoryName })).find(Boolean);
       if (implied && !repair.problem?.trim()) await updateInfo.mutateAsync({ problem: implied });
       if (l !== repair.laborCost || d !== repair.discount) await updatePricing.mutateAsync({ laborCost: l, discount: d });
+      if (warranty !== repair.warrantyDays) await updateInfo.mutateAsync({ warrantyDays: warranty });   // covers parts AND labor; starts at delivery
       await changeStatus.mutateAsync({ status: 'ready' });
       toast.success(`الجهاز ${repair.deviceCode} جاهز`);
       onOpenChange(false);
@@ -79,6 +82,11 @@ export function ReadyDialog({ details, open, onOpenChange }: { details: RepairDe
         <section className="grid gap-4 sm:grid-cols-2" aria-label="الحساب">
           <Field label="أجرة اليد (ج.م)" htmlFor="rd-labor"><MoneyInput id="rd-labor" value={labor} onChange={setLabor} /></Field>
           <Field label="خصم للعميل (ج.م)" htmlFor="rd-discount" error={showErrors ? errors.discount : undefined}><MoneyInput id="rd-discount" value={discount} onChange={setDiscount} /></Field>
+        </section>
+
+        <section className="space-y-2" aria-label="الضمان">
+          <h3 className="text-sm font-bold text-primary">الضمان</h3>
+          <WarrantyPicker value={warranty} onChange={setWarranty} />
         </section>
 
         <dl className="grid grid-cols-2 gap-3 rounded-xl bg-primary-soft/60 p-4 text-sm sm:grid-cols-4" aria-label="ملخص الحساب">

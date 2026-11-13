@@ -3,6 +3,7 @@ import { Bell, MessageCircle, RotateCcw, UserPlus, Zap } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { cn } from '@/lib/cn';
+import { warrantyBadge, warrantyState } from '../lib/warranty';
 import { formatDate, monthTag } from '@/lib/dates';
 import { formatEgp } from '@/lib/money';
 import { toast } from 'sonner';
@@ -85,6 +86,7 @@ export function RepairCard({ r, shopName, shopPhone, onOpen, onReady, onFailed, 
       </div>
 
       {r.status === 'delivered' && <div className={cn('text-xs', failed ? 'font-semibold text-danger' : 'text-muted')}>{failed ? 'سُلّم بدون إصلاح' : 'سُلّم'} {formatDate(r.deliveredAt ?? r.receivedAt)} · {formatEgp(r.total)}</div>}
+      {r.status === 'delivered' && (() => { const b = warrantyBadge(warrantyState(r)); return b ? <div className={cn('w-fit rounded-full px-2 py-0.5 text-xs font-bold', b.tone === 'success' ? 'bg-success-soft text-success' : b.tone === 'warning' ? 'bg-warning-soft text-warning' : 'bg-border/50 text-muted')}>{b.text}</div> : null; })()}
       {r.remaining > 0 && <div className="rounded-md bg-warning-soft px-2 py-1 text-xs font-bold text-warning">المتبقي {formatEgp(r.remaining)}</div>}
 
       {canRemind && (

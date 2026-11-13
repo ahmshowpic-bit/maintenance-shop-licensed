@@ -15,6 +15,8 @@ export interface Repair {
   createdAt: IsoDateTime; updatedAt: IsoDateTime; deletedAt: IsoDateTime | null;
   /** «طياري»: a walk-in job delivered on the spot. Cleared when it is converted to a regular repair. */
   isQuick: boolean;
+  /** Warranty on the whole repair (parts + labor) in days, from the delivery day. 0 = none. */
+  warrantyDays: number;
 }
 export interface RepairWithFinancials extends Repair {
   /** Delivered without being repaired («تعذّر الإصلاح»): derived from the status history, so it is true for old devices too. */
@@ -65,7 +67,7 @@ export interface CreateRepairInput {
   status?: RepairStatus; notes?: string | null; receivedAt?: IsoDateTime;
 }
 export interface UpdateRepairInfoInput {
-  customer?: CustomerRefInput; deviceType?: string; deviceModel?: string | null; problem?: string | null; notes?: string | null;
+  customer?: CustomerRefInput; deviceType?: string; deviceModel?: string | null; problem?: string | null; notes?: string | null; warrantyDays?: number;
 }
 export interface UpdatePricingInput { laborCost?: Piastres; discount?: Piastres; finalPrice?: Piastres }
 export interface ChangeStatusInput { status: RepairStatus; note?: string | null }
