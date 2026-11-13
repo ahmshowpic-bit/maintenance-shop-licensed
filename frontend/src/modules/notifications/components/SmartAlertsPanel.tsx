@@ -1,5 +1,5 @@
 import { BadgeCheck, Bell, Boxes, PackageCheck, Sparkles, Truck, Users, Volume2, VolumeX, Wrench, type LucideIcon } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { AppLink as Link } from '@/components/AppLink';
 import { cn } from '@/lib/cn';
 import { useAppUpdate } from '@/modules/updates/hooks/useAppUpdate';
@@ -23,19 +23,19 @@ interface Notice {
 const shownCount = (n: number) => (n > 99 ? '99+' : String(n));
 const showFor = (n: Notice): number => Math.min(SHOW_MAX_MS, SHOW_MS + Math.max(0, n.title.length + n.detail.length - 40) * 40);
 
-function Chip({ n, active, onHover }: { n: Notice; active: boolean; onHover: () => void }) {
+/** Circular ball of the carousel. `off` = its distance from the centre ball (0 = centre, ±1 = next to it, ±2 = hidden, waiting to slide in). */
+function Ball({ n, off, jump, onPick }: { n: Notice; off: number; jump: boolean; onPick: () => void }) {
   const Icon = n.icon;
-  const body = (
-    <>
-      {n.count !== null ? <span className="notice-chip-count">{n.count}</span> : null}
-      <Icon size={n.count !== null ? 12 : 18} className="opacity-85" aria-hidden="true" />
-    </>
+  const style = { '--off': off, transition: jump ? 'none' : undefined } as CSSProperties;
+  return (
+    <button type="button" onClick={onPick} onFocus={onPick} style={style} tabIndex={Math.abs(off) > 1 ? -1 : 0}
+      data-off={Math.abs(off) > 1.5 ? 'far' : off === 0 ? 'center' : 'side'}
+      className={cn('notice-ball', TONE_CLASS[n.tone])}
+      title={`${n.title} — ${n.detail}`} aria-label={`${n.title}. ${n.detail}`} aria-current={off === 0 ? 'true' : undefined}>
+      {n.count !== null ? <span className="notice-ball-count">{n.count}</span> : null}
+      <Icon size={n.count !== null ? 11 : 18} className="opacity-85" aria-hidden="true" />
+    </button>
   );
-  const cls = cn('notice-chip', TONE_CLASS[n.tone], active && 'is-active');
-  const common = { title: `${n.title} — ${n.detail}`, 'aria-label': `${n.title}. ${n.detail}`, onMouseEnter: onHover, onFocus: onHover };
-  return n.to
-    ? <Link to={n.to} className={cls} {...common}>{body}</Link>
-    : <button type="button" onClick={n.onClick} className={cls} {...common}>{body}</button>;
 }
 
 /** The full text of one notice: what it is + the detail line. Pressing it opens what it is about. */
@@ -55,10 +55,10 @@ function Banner({ n }: { n: Notice }) {
 }
 
 /**
- * Smart notices in the sidebar, compact: a row of small chips (number + icon, always visible, the most urgent first) and ONE banner
- * under it that shows each notice in full, one after the other (about 4 s each). The chip of the notice being shown is outlined.
- * Pointing at the panel pauses the rotation; pointing at a chip shows that notice. A sound plays only when something new or worse
- * shows up (that logic lives in useSmartAlerts).
+ * Smart notices in the sidebar: ONE row of round balls that slide sideways like a carousel (the most urgent first). The ball that reaches
+ * the middle is enlarged and its full details show right under it (pressing the details opens what it is about). The row advances by itself
+ * (about 4 s per notice); pressing a ball, swiping the row, or tabbing to a ball brings it to the middle. Pointing at the panel pauses it.
+ * A sound plays only when something new or worse shows up (that logic lives in useSmartAlerts).
  */
 export function SmartAlertsPanel() {
   const { alerts, loaded, sound, toggleSound } = useSmartAlerts();
@@ -85,6 +85,17 @@ export function SmartAlertsPanel() {
 
   const current = items[at];
 
+  // Distance of each ball from the middle, going round the loop the short way (so the row keeps sliding in one direction).
+  const n = items.length;
+  const offsetOf = (i: number) => { let d = i - at; if (d > n / 2) d -= n; else if (d < -n / 2) d += n; return d; };
+  // A ball that wraps from one end to the other jumps without sliding across the others.
+  const prevOff = useRef<Record<string, number>>({});
+  const offs = items.map((it, i) => ({ it, i, off: offsetOf(i) }));
+  useEffect(() => { prevOff.current = Object.fromEntries(offs.map((o) => [o.it.key, o.off])); });
+
+  const go = (delta: number) => { if (n > 1) setIdx((((at + delta) % n) + n) % n); };
+  const swipe = useRef<{ x: number; moved: boolean } | null>(null);
+
   return (
     <section aria-label="التنبيهات الذكية" className="px-3 pt-3" onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)}>
       <header className="mb-2 flex items-center justify-between gap-1">
@@ -99,16 +110,18 @@ export function SmartAlertsPanel() {
       </header>
 
       {items.length > 0 && current && (
-        <div className="space-y-2 pb-2" aria-live="polite">
-          <div className="grid grid-cols-3 gap-1.5" role="list">
-            {items.map((n, i) => <div key={n.key} role="listitem"><Chip n={n} active={i === at} onHover={() => setIdx(i)} /></div>)}
+        <div className="pb-2" aria-live="polite">
+          <div className="notice-orbit" role="group" aria-label="التنبيهات"
+            onPointerDown={(e) => { swipe.current = { x: e.clientX, moved: false }; }}
+            onPointerUp={(e) => { const w = swipe.current; swipe.current = null; if (w && Math.abs(e.clientX - w.x) > 24) go(e.clientX < w.x ? 1 : -1); }}
+            onPointerCancel={() => { swipe.current = null; }}
+            onKeyDown={(e) => { if (e.key === 'ArrowLeft') go(1); else if (e.key === 'ArrowRight') go(-1); }}>
+            {offs.map(({ it, i, off }) => {
+              const before = prevOff.current[it.key];
+              return <Ball key={it.key} n={it} off={off} jump={before !== undefined && Math.abs(off - before) > 1.5} onPick={() => setIdx(i)} />;
+            })}
           </div>
           <Banner key={current.key} n={current} />
-          {items.length > 1 && (
-            <div className="flex justify-center gap-1.5" aria-hidden="true">
-              {items.map((n, i) => <span key={n.key} className={cn('h-1.5 rounded-full transition-all', i === at ? 'w-4 bg-white/80' : 'w-1.5 bg-white/30')} />)}
-            </div>
-          )}
         </div>
       )}
       {loaded && items.length === 0 && (

@@ -62,15 +62,22 @@ input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-o
 .flash-card::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; background: rgba(47, 85, 212, 0.30); animation: flash-card 0.9s ease-in-out 6 forwards; }
 @media (prefers-reduced-motion: reduce) { .flash-card::after { animation: none; } }
 
-/* Sidebar notices, compact form: a row of small count chips (always visible) + ONE banner under it that shows each notice in full, one after the other. */
+/* Sidebar notices: ONE row of round balls sliding like a carousel; the ball in the middle is enlarged and its details show under it. */
 .nt-danger { --c: 239 68 68; } .nt-warning { --c: 245 158 11; } .nt-success { --c: 16 185 129; }
-.notice-chip { box-sizing: border-box; height: 2.5rem; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; border-radius: 0.65rem; color: #fff; cursor: pointer;
-  border: 1px solid rgb(var(--c) / 0.55); background: linear-gradient(160deg, rgb(var(--c) / 0.42), rgb(var(--c) / 0.14)); transition: filter 0.15s ease; }
-.notice-chip:hover { filter: brightness(1.2); }
-.notice-chip.is-active { outline: 2px solid rgb(var(--c)); outline-offset: 1px; }
-.notice-chip.nt-danger { animation: notice-glow 2.2s ease-in-out infinite; }
-.notice-chip-count { font-size: 1rem; line-height: 1; font-weight: 800; font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px rgb(0 0 0 / 0.3); }
-.notice-banner { box-sizing: border-box; min-height: 4.25rem; display: flex; align-items: center; gap: 0.5rem; padding: 0.45rem 0.6rem; border-radius: 0.75rem; color: #fff; text-align: start; width: 100%;
+.notice-orbit { position: relative; direction: ltr; height: 3.6rem; overflow: hidden; touch-action: pan-y; user-select: none;
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 14%, #000 86%, transparent); mask-image: linear-gradient(to right, transparent, #000 14%, #000 86%, transparent); }
+.notice-ball { --off: 0; box-sizing: border-box; position: absolute; top: 50%; left: 50%; width: 2.5rem; height: 2.5rem; margin: -1.25rem 0 0 -1.25rem; padding: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; border-radius: 9999px; color: #fff; cursor: pointer;
+  border: 1.5px solid rgb(var(--c) / 0.6); background: radial-gradient(circle at 32% 28%, rgb(var(--c) / 0.75), rgb(var(--c) / 0.22) 75%);
+  transform: translateX(calc(var(--off) * -2.9rem)) scale(0.82); opacity: 0.75;
+  transition: transform 0.45s cubic-bezier(0.22, 0.8, 0.3, 1), opacity 0.45s ease, box-shadow 0.3s ease; }
+.notice-ball[data-off="center"] { transform: scale(1.18); opacity: 1; z-index: 2; border-color: rgb(var(--c)); box-shadow: 0 0 0 2px rgb(var(--c) / 0.35), 0 0 14px 2px rgb(var(--c) / 0.55); }
+.notice-ball[data-off="far"] { opacity: 0; pointer-events: none; }
+.notice-ball:hover { filter: brightness(1.2); }
+.notice-ball.nt-danger[data-off="center"] { animation: notice-glow 2.2s ease-in-out infinite; }
+.notice-ball-count { font-size: 0.95rem; line-height: 1; font-weight: 800; font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px rgb(0 0 0 / 0.3); }
+.notice-banner { box-sizing: border-box; position: relative; margin-top: 0.4rem; min-height: 4.25rem; display: flex; align-items: center; gap: 0.5rem; padding: 0.45rem 0.6rem; border-radius: 0.75rem; color: #fff; text-align: start; width: 100%;
   border: 1px solid rgb(var(--c) / 0.4); border-inline-start: 4px solid rgb(var(--c)); background: linear-gradient(to left, rgb(var(--c) / 0.3), rgb(var(--c) / 0.1)); transition: filter 0.15s ease; }
+.notice-banner::before { content: ""; position: absolute; top: -5px; left: 50%; width: 8px; height: 8px; margin-left: -4px; transform: rotate(45deg); background: rgb(var(--c) / 0.55); border-radius: 1px; }
 .notice-banner:hover { filter: brightness(1.12); }
-@media (prefers-reduced-motion: reduce) { .notice-chip.nt-danger { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .notice-ball { transition: none; } .notice-ball.nt-danger[data-off="center"] { animation: none; } }
