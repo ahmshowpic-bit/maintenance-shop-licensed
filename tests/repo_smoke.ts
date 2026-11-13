@@ -27,7 +27,7 @@ assert.equal(legacyPoundsToPiastres(10.005), 1001); assert.equal(legacyPoundsToP
 
 // ---- migrator
 const r1 = migrate({ db, dir: path.join(here, '../backend/src/migrations'), capabilities: caps });
-assert.equal(r1.applied.length, 9); assert.equal(r1.currentVersion, 12);
+assert.equal(r1.applied.length, 10); assert.equal(r1.currentVersion, 13);
 assert.equal(migrate({ db, dir: path.join(here, '../backend/src/migrations'), capabilities: caps }).applied.length, 0);
 const r2 = migrate({ db: new ShimDb() as any, dir: path.join(here, '../backend/src/migrations'), capabilities: { ...caps, fts5Trigram: false } });
 assert.deepEqual(r2.skipped, ['007_search_fts.sql']);   // optional FTS skipped without trigram support

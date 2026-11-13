@@ -13,6 +13,7 @@ import { playChime, saveSoundEnabled, soundEnabled } from '../lib/alertSound';
 import { reportAttention } from '../lib/attention';
 
 const REFRESH_MS = 60_000;             // data refresh
+const DEBTORS_REFRESH_MS = 5 * 60_000;   // the debtors total scans every repair: refreshed on every write (invalidateQueries) and every 5 min, not every minute
 const PAGE = 100;                      // same query the Repairs board uses, so the cache is shared
 
 const repairsQuery = (status: 'in_repair' | 'ready') => {
@@ -26,7 +27,7 @@ let known: Map<string, { count: number; rank: number }> | null = null;
 export function useSmartAlerts() {
   const inRepair = useQuery(repairsQuery('in_repair'));
   const ready = useQuery(repairsQuery('ready'));
-  const debtors = useQuery({ queryKey: custKeys.summary, queryFn: customersApi.summary, refetchInterval: REFRESH_MS });
+  const debtors = useQuery({ queryKey: custKeys.summary, queryFn: customersApi.summary, refetchInterval: DEBTORS_REFRESH_MS });
   // stock and suppliers are extras: if they fail (or are slow) the other cards still show
   const stats = useQuery({ queryKey: invKeys.stats, queryFn: inventoryApi.stats, refetchInterval: REFRESH_MS, retry: false });
   const suppliers = useQuery({ queryKey: supKeys.summary, queryFn: suppliersApi.summary, refetchInterval: REFRESH_MS, retry: false });
