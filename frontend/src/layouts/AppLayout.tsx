@@ -52,7 +52,7 @@ export function AppLayout() {
     <RoleContext.Provider value={current}>
     <QuickActionsProvider>
     <div className="flex h-full">
-      <aside className="flex w-56 shrink-0 flex-col overflow-hidden bg-sidebar text-white" aria-label="التنقل الرئيسي">
+      <aside className="flex w-44 shrink-0 flex-col overflow-hidden bg-sidebar text-white" aria-label="التنقل الرئيسي">
         <div className="flex items-center gap-2.5 px-4 py-5 text-base font-extrabold whitespace-nowrap"><Wrench size={20} className="shrink-0" /><span className="truncate" dir="auto" title={shopName}>{shopName}</span></div>
         <div className="mx-3 mb-3">
           <div className={cn('flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-bold', current === 'manager' ? 'bg-primary/25 text-white' : 'bg-warning/25 text-amber-200')} role="status" aria-label={`الوضع الحالي: ${ROLE_LABEL[current]}`}>
