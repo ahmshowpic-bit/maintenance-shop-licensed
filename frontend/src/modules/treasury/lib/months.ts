@@ -8,7 +8,7 @@ export interface MonthOption { key: string; name: string }
 const parse = (key: string): { y: number; m: number } => { const [y, m] = key.split('-').map(Number) as [number, number]; return { y, m }; };
 const keyOf = (y: number, m: number): string => `${y}-${String(m).padStart(2, '0')}`;
 export const monthKey = (day: string): string => day.slice(0, 7);
-const monthEnd = (key: string): string => { const { y, m } = parse(key); return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10); };
+export const monthEnd = (key: string): string => { const { y, m } = parse(key); return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10); };
 
 export function monthName(key: string, today: string): string {
   const { y, m } = parse(key);

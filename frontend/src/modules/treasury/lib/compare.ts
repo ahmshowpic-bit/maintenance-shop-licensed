@@ -33,8 +33,12 @@ export function compareEarned(current: Piastres, previous: Piastres): Trend | nu
 export interface MonthCompare { dir: 'up' | 'down' | 'same' | 'none'; text: string; detail?: string }
 
 /** This month so far against the same days of a month the owner picked. No earnings there → no percentage, just a plain sentence. */
-export function compareWithMonth(current: Piastres, previous: Piastres, name: string): MonthCompare {
-  if (previous <= 0) return { dir: 'none', text: `لا توجد أرباح في ${name} للمقارنة` };
+export function compareWithMonth(current: Piastres, previous: Piastres, name: string, wholeMonth: Piastres = 0, day = 0): MonthCompare {
+  if (previous <= 0) {
+    // the same days had nothing, but the month as a whole did (its earnings came later in the month): say so instead of "no earnings"
+    if (wholeMonth > 0) return { dir: 'none', text: `أرباح ${name} جاءت بعد اليوم ${day} منه`, detail: `(إجمالي الشهر ${formatEgp(wholeMonth)})` };
+    return { dir: 'none', text: `لا توجد أرباح في ${name} للمقارنة` };
+  }
   const detail = `(${formatEgp(previous)})`;
   const pct = Math.round(((current - previous) / previous) * 100);
   if (pct === 0) return { dir: 'same', text: `مثل ${name}`, detail };
