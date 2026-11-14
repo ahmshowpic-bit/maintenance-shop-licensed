@@ -10,11 +10,22 @@ export class ApiError extends Error {
   }
 }
 
+/** Who is using the program (set at the lock screen). The server checks it on every request: the lock, the technician limits, the activity log. */
+let actorToken = '';
+export const setActorToken = (t: string): void => { actorToken = t; };
+const sessionLostListeners = new Set<() => void>();
+/** Called when the server says the session is gone (program restarted, PIN changed, technician switched off): show the lock screen. */
+export function onSessionLost(fn: () => void): () => void {
+  sessionLostListeners.add(fn);
+  return () => { sessionLostListeners.delete(fn); };
+}
+
 const http = axios.create({ timeout: 20_000 });
 http.interceptors.request.use((cfg) => {
   const rt = getRuntime();
   cfg.baseURL = rt.apiBaseUrl;
   cfg.headers.set('Authorization', `Bearer ${rt.apiToken}`);
+  if (actorToken) cfg.headers.set('x-actor', actorToken);
   return cfg;
 });
 
@@ -38,7 +49,11 @@ export async function request<T>(config: AxiosRequestConfig): Promise<ApiResult<
   } catch (e) {
     if (e instanceof AxiosError) {
       const body = e.response?.data as Partial<ApiErr> | undefined;
-      if (body?.error) throw new ApiError(body.error.code, body.error.message, e.response!.status, body.error.details);
+      if (body?.error) {
+        const err = new ApiError(body.error.code, body.error.message, e.response!.status, body.error.details);
+        if (err.status === 401 && (err.details as { reason?: string } | undefined)?.reason === 'session') { actorToken = ''; for (const fn of sessionLostListeners) fn(); }
+        throw err;
+      }
       throw new ApiError('NETWORK_ERROR', 'تعذّر الاتصال بخدمة البرنامج المحلية. أعد تشغيل البرنامج.', 0);
     }
     throw e;

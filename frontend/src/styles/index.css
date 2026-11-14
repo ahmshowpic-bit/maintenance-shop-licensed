@@ -112,3 +112,8 @@ aside.bg-sidebar { position: relative; z-index: 10; box-shadow: -8px 0 24px -6px
 .notice-banner::before { content: ""; position: absolute; top: -5px; left: 50%; width: 8px; height: 8px; margin-left: -4px; transform: rotate(45deg); background: rgb(var(--c) / 0.55); border-radius: 1px; }
 .notice-banner:hover { filter: brightness(1.12); }
 @media (prefers-reduced-motion: reduce) { .notice-ball { transition: none; } .notice-ball.nt-danger[data-off="center"] { animation: none; } }
+
+/* Lock screen: a short shake when the PIN is wrong. (Append to the END of frontend/src/styles/index.css) */
+@keyframes lock-shake { 0%, 100% { transform: translateX(0); } 20%, 60% { transform: translateX(-9px); } 40%, 80% { transform: translateX(9px); } }
+.lock-shake { animation: lock-shake 0.4s ease-in-out; }
+@media (prefers-reduced-motion: reduce) { .lock-shake { animation: none; } }

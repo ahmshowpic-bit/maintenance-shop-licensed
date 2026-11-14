@@ -1,6 +1,8 @@
 import { LicenseCard } from '@/modules/license/components/LicenseCard';
 import { BackupCard } from '../components/BackupCard';
+import { LockOptionsCard } from '../components/LockOptionsCard';
 import { PinCard } from '../components/PinCard';
+import { StaffCard } from '../components/StaffCard';
 import { ShopInfoCard } from '../components/ShopInfoCard';
 import { useSettings } from '../hooks/useSettings';
 
@@ -19,7 +21,7 @@ export function SettingsPage() {
       <div className="grid items-start gap-4 md:grid-cols-2">
         <div className="min-w-0 space-y-4">
           <LicenseCard />
-          {q.data ? <PinCard settings={q.data} /> : null}
+          {q.data ? <><PinCard settings={q.data} /><LockOptionsCard settings={q.data} /><StaffCard settings={q.data} /></> : null}
         </div>
         <div className="min-w-0 space-y-4">
           {q.data

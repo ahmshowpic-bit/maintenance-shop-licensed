@@ -57,7 +57,7 @@ export function PinCard({ settings }: { settings: SettingsData }) {
         </div>
         <div className={`rounded-xl border p-3 ${enabled ? 'border-warning/40 bg-warning-soft/60' : 'border-border bg-background'}`}>
           <div className="flex items-center gap-2 text-sm font-bold text-warning"><UserRound size={18} />وضع الفني</div>
-          <p className="mt-1 text-xs text-muted">يدخل من زر «دخول كفني» بدون رمز، ويتعامل مع الصيانة والمخزون والعملاء والموردين بشكل عادي.</p>
+          <p className="mt-1 text-xs text-muted">يدخل باسمه ورمزه الخاص (تضيفه من «الفنيون» بالأسفل)، أو من زر «دخول كفني» بدون رمز لو لم تضف فنيين. يتعامل مع الصيانة والمخزون والعملاء والموردين بشكل عادي.</p>
           <p className="mt-1.5 flex items-start gap-1.5 text-xs font-semibold text-warning"><EyeOff size={14} className="mt-0.5 shrink-0" />تُخفى عنه البيانات المالية الحساسة: الدرج والأرباح والتقارير والإعدادات.</p>
         </div>
       </div>

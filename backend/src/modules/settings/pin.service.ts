@@ -10,11 +10,11 @@ const LOCKOUT_MS = 30_000;
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';        // no 0/O/1/I: easy to copy by hand
 
 const scrypt = (secret: string, salt: Buffer): Buffer => crypto.scryptSync(secret, salt, 32);
-function seal(secret: string): string {
+export function seal(secret: string): string {
   const salt = crypto.randomBytes(16);
   return `${salt.toString('hex')}:${scrypt(secret, salt).toString('hex')}`;
 }
-function matches(secret: string, stored: string | undefined): boolean {
+export function matches(secret: string, stored: string | undefined): boolean {
   if (!stored) return false;
   const [s, h] = stored.split(':');
   if (!s || !h) return false;

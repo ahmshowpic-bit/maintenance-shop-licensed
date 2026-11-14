@@ -1,10 +1,17 @@
 import { BarChart3, Boxes, Coins, Home, Lock, LogIn, ShieldCheck, UserRound, Wallet, Settings, Truck, Users, Wrench, type LucideIcon } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import type { LoginResult } from '@shared/types/staff';
+import { useQueryClient } from '@tanstack/react-query';
+import { useCallback, useEffect, useState } from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
+import { settingsApi } from '@/api/settings';
+import { onSessionLost } from '@/api/client';
 import { AppLink } from '@/components/AppLink';
 import { installRewardSounds } from '@/modules/feedback/lib/installRewardSounds';
 import { cn } from '@/lib/cn';
-import { isBlockedFor, ROLE_LABEL, RoleContext, TECHNICIAN_BLOCKED, type Role } from '@/modules/auth/role';
+import { SecurityAlert } from '@/modules/auth/components/SecurityAlert';
+import { ShiftSummaryDialog } from '@/modules/auth/components/ShiftSummaryDialog';
+import { ActorContext, isBlockedFor, MANAGER_ACTOR, ROLE_LABEL, RoleContext, TECHNICIAN_BLOCKED, type Actor, type Role } from '@/modules/auth/role';
+import { useIdleLock } from '@/modules/auth/useIdleLock';
 import { SmartAlertsPanel } from '@/modules/notifications/components/SmartAlertsPanel';
 import { LicenseBanner } from '@/modules/license/components/LicenseBanner';
 import { UpdateNotice } from '@/modules/updates/components/UpdateNotice';
@@ -35,28 +42,45 @@ export function AppLayout() {
   const pinEnabled = shop.data?.pinEnabled ?? false;
   // role for this session: null = locked. 'manager' enters with the PIN, 'technician' enters without it (restricted).
   // While the lock is off everyone is a manager, so turning it on in Settings does not lock you out mid-work.
-  const [role, setRole] = useState<Role | null>(null);
+  const qc = useQueryClient();
+  const [actor, setActor] = useState<Actor | null>(null);
+  const [alert, setAlert] = useState<LoginResult['alert']>(null);        // wrong-PIN attempts since the manager's last login (shown once)
+  const [summaryOpen, setSummaryOpen] = useState(false);
+  const role: Role | null = actor?.role ?? null;
   const [helpOpen, setHelpOpen] = useState(false);
   const { pathname } = useLocation();
-  useEffect(() => { if (shop.data && !shop.data.pinEnabled) setRole((r) => r ?? 'manager'); }, [shop.data]);
+  useEffect(() => { if (shop.data && !shop.data.pinEnabled) setActor((a) => a ?? MANAGER_ACTOR); }, [shop.data]);
+
+  /** Ends the session on the server, forgets what the last person saw, and shows the lock screen. */
+  const doLock = useCallback(async () => {
+    setSummaryOpen(false);
+    try { await settingsApi.logout(); } catch { /* locking must work even if the local service is unreachable */ }
+    setActor(null); setAlert(null);
+    qc.removeQueries({ predicate: (q) => q.queryKey[0] !== 'settings' });
+  }, [qc]);
+  const requestLock = useCallback(() => setSummaryOpen(true), []);           // a short «today» summary first, then the lock
+  useEffect(() => onSessionLost(() => { setActor(null); setAlert(null); }), []);   // program restarted / PIN changed / technician switched off
+  useIdleLock(shop.data?.autoLockMinutes ?? 0, pinEnabled && actor !== null, () => { void doLock(); });
   useEffect(() => installRewardSounds(), []);
   useEffect(() => { document.title = shopName; }, [shopName]);        // Electron shows the page title in the window's title bar
 
   if (!shop.data && !shop.isError) return <div className="h-full bg-sidebar" />;     // nothing is shown until we know whether the lock is on
-  if (pinEnabled && role === null) return <LockScreen shopName={shopName} onUnlock={() => setRole('manager')} onGuest={() => setRole('technician')} />;
+  if (pinEnabled && role === null) return <LockScreen shopName={shopName} onUnlock={(a, al) => { setActor(a); setAlert(al); }} allowGuest />;
   const current: Role = role ?? 'manager';
+  const modeLabel = current === 'manager' ? ROLE_LABEL.manager : actor && actor.name !== 'فني' ? `فني: ${actor.name}` : ROLE_LABEL.technician;
   if (isBlockedFor(current, pathname)) return <Navigate to="/" replace />;
   const nav = current === 'technician' ? NAV.filter((n) => !TECHNICIAN_BLOCKED.some((p) => p === n.to)) : NAV;
 
   return (
     <RoleContext.Provider value={current}>
+    <ActorContext.Provider value={actor ?? MANAGER_ACTOR}>
     <QuickActionsProvider>
     <div className="flex h-full">
       <aside className="flex w-44 shrink-0 flex-col overflow-hidden bg-sidebar text-white" aria-label="التنقل الرئيسي">
         <div className="flex items-center gap-2.5 px-4 py-5 text-base font-extrabold whitespace-nowrap"><Wrench size={20} className="shrink-0" /><span className="truncate" dir="auto" title={shopName}>{shopName}</span></div>
         <div className="mx-3 mb-3">
-          <div className={cn('flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-bold', current === 'manager' ? 'bg-primary/25 text-white' : 'bg-warning/25 text-amber-200')} role="status" aria-label={`الوضع الحالي: ${ROLE_LABEL[current]}`}>
-            {current === 'manager' ? <ShieldCheck size={16} /> : <UserRound size={16} />}{ROLE_LABEL[current]}
+          <div className={cn('flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-bold', current === 'manager' ? 'bg-primary/25 text-white' : 'bg-warning/25 text-amber-200')} role="status" aria-label={`الوضع الحالي: ${modeLabel}`}>
+            {current === 'manager' ? <ShieldCheck size={16} /> : <UserRound size={16} />}{modeLabel}
           </div>
         </div>
         <nav className="flex flex-col gap-1 px-3">
@@ -78,18 +102,20 @@ export function AppLayout() {
         <SmartAlertsPanel />
         {pinEnabled && (
           <div className="mt-auto flex flex-col px-3 pb-4">
-            <button type="button" onClick={() => setRole(null)} className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold text-white/80 transition-colors hover:bg-sidebar-hover hover:text-white">
-              {current === 'technician' ? <><LogIn size={18} />دخول المدير</> : <><Lock size={18} />قفل البرنامج</>}
+            <button type="button" onClick={requestLock} className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold text-white/80 transition-colors hover:bg-sidebar-hover hover:text-white">
+              {current === 'technician' ? <><LogIn size={18} />تبديل المستخدم</> : <><Lock size={18} />قفل البرنامج</>}
             </button>
           </div>
         )}
       </aside>
-      <main className="relative min-w-0 flex-1 overflow-y-auto p-6"><LicenseBanner /><Outlet /></main>
-      <GlobalHotkeys paths={nav.map((n) => n.to)} canLock={pinEnabled} onLock={() => setRole(null)} onHelp={() => setHelpOpen(true)} />
+      <main className="relative min-w-0 flex-1 overflow-y-auto p-6">{alert && current === 'manager' && <SecurityAlert alert={alert} onClose={() => setAlert(null)} />}<LicenseBanner /><Outlet /></main>
+      <GlobalHotkeys paths={nav.map((n) => n.to)} canLock={pinEnabled} onLock={requestLock} onHelp={() => setHelpOpen(true)} />
       <ShortcutsDialog open={helpOpen} onOpenChange={setHelpOpen} />
+      <ShiftSummaryDialog open={summaryOpen} onLock={() => void doLock()} onCancel={() => setSummaryOpen(false)} />
       <FundShortfallHost />
     </div>
     </QuickActionsProvider>
+    </ActorContext.Provider>
     </RoleContext.Provider>
   );
 }

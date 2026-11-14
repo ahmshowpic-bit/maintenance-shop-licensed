@@ -1,4 +1,4 @@
-import type { Router } from 'express';
+import { Router } from 'express';
 import type { Db, DbCapabilities } from './core/database/connection';
 import { SequenceRepository } from './core/database/coreRepositories';
 import { TransactionManager } from './core/database/transaction';
@@ -41,18 +41,21 @@ export function buildContainer(args: {
   const suppliers = createSuppliersModule({ db, tx, inventory, treasury });
   const reports = createReportsModule({ db });
   const settings = createSettingsModule({ db, ...(args.backup ? { backup: args.backup } : {}) });
+  // Every router sits behind the staff guard: session check while the lock is on, technician limits, and the who-did-what log.
+  const guarded = (r: Router): Router => { const w = Router(); w.use(settings.staff.guard); w.use(r); return w; };
 
   // FROZEN FILE: every section's router is already mounted here. Sections change only their own module files.
   const routers: Record<string, Router> = {
-    '/repairs': devices.router,
-    '/inventory': createInventoryRouter(new InventoryController(inventory)),
-    '/customers': createCustomersRouter(customers),
-    '/suppliers': suppliers.router,
-    '/treasury': createTreasuryRouter(treasury),
-    '/dashboard': reports.dashboardRouter,
-    '/reports': reports.reportsRouter,
-    '/settings': settings.router,
+    '/repairs': guarded(devices.router),
+    '/inventory': guarded(createInventoryRouter(new InventoryController(inventory))),
+    '/customers': guarded(createCustomersRouter(customers)),
+    '/suppliers': guarded(suppliers.router),
+    '/treasury': guarded(createTreasuryRouter(treasury)),
+    '/dashboard': guarded(reports.dashboardRouter),
+    '/reports': guarded(reports.reportsRouter),
+    '/settings': guarded(settings.router),
   };
+
   return { tx, services: { inventory, treasury, customers, suppliers: suppliers.service, devices: devices.service }, routers };
 }
 export type Container = ReturnType<typeof buildContainer>;
