@@ -33,7 +33,7 @@ const auth = { authorization: `Bearer ${TOKEN}` };
   r = await call('/repairs', { headers: { ...auth, origin: 'http://evil.example' } });                              // right token, wrong website
   assert.equal(r.status, 403); assert.equal(r.headers.get('access-control-allow-origin'), null);
   r = await call('/repairs', { method: 'OPTIONS', headers: { origin: UI, 'access-control-request-method': 'DELETE' } }); // preflight carries no token
-  assert.equal(r.status, 204); assert.match(r.headers.get('access-control-allow-methods') ?? '', /DELETE/); assert.match(r.headers.get('access-control-allow-headers') ?? '', /Authorization/i);
+  assert.equal(r.status, 204); assert.match(r.headers.get('access-control-allow-methods') ?? '', /DELETE/); assert.match(r.headers.get('access-control-allow-headers') ?? '', /Authorization/i); assert.match(r.headers.get('access-control-allow-headers') ?? '', /x-actor/i);
   assert.equal((await call('/repairs', { method: 'OPTIONS', headers: { origin: 'http://evil.example' } })).status, 403);
   r = await call('/inventory/items/search?q=%25', { headers: auth }); assert.equal(r.status, 200);
   assert.throws(() => sessionTokenGuard('short'), /16/);
