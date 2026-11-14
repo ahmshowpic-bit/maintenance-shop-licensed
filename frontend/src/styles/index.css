@@ -4,14 +4,14 @@
 @theme {
   --font-sans: "Cairo Variable", "Segoe UI", Tahoma, sans-serif;
 
-  --color-background: #f4f6fb;
-  --color-card: #ffffff;
-  --color-foreground: #1b2236;
-  --color-muted: #667085;
-  --color-border: #e0e4ee;
-  --color-primary: #2f55d4;
-  --color-primary-hover: #2446b6;
-  --color-primary-soft: #e9eefc;
+  --color-background: #eef5f4;
+  --color-card: #fafdfc;
+  --color-foreground: #17302d;
+  --color-muted: #55726e;
+  --color-border: #d5e5e2;
+  --color-primary: #0b8577;
+  --color-primary-hover: #096b60;
+  --color-primary-soft: #dff1ee;
   --color-danger: #d6403a;
   --color-danger-soft: #fdecea;
   --color-success: #168a52;
@@ -20,8 +20,8 @@
   --color-warning-soft: #fff4dc;
   --color-info: #1f6fb2;
   --color-info-soft: #e4f1fb;
-  --color-sidebar: #1c2541;
-  --color-sidebar-hover: #2a3560;
+  --color-sidebar: #161b22;
+  --color-sidebar-hover: #222a35;
 }
 
 html, body, #root { height: 100%; }
