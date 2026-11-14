@@ -124,7 +124,7 @@ export function ForecastView() {
         {noData ? <p className="p-6 text-center text-sm text-muted">لا توجد شهور بعد</p> : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[720px] text-sm">
-              <thead className="border-b border-border bg-primary-soft/30"><tr>
+              <thead className="border-b border-border bg-surface"><tr>
                 <th className={th}>الشهر</th><th className={th}>استلمت</th><th className={th}>سلّمت</th><th className={th}>المحصَّل</th><th className={th}>قيمة الفواتير</th><th className={th}>هامش الربح</th><th className={th}>الربح</th><th className={th}>التغيّر</th>
               </tr></thead>
               <tbody className="divide-y divide-border">

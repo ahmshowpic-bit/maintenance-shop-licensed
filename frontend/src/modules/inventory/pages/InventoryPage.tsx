@@ -73,7 +73,7 @@ export function InventoryPage() {
         <div className="flex flex-wrap items-center gap-3 border-b border-border p-3">
           <div className="relative min-w-64 flex-1">
             <Search size={18} className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-primary" />
-            <Input aria-label="بحث في المخزون" className="h-11 border-2 border-primary/40 bg-primary-soft ps-10 font-medium shadow-sm placeholder:text-primary/60 hover:border-primary/70 focus:border-primary focus:bg-card focus:shadow-[0_0_0_4px_rgba(47,85,212,0.15)] focus:outline-none" placeholder="بحث: اسم الصنف، الشركة، الكود، الموديل المتوافق" value={text} onChange={(e) => setText(e.target.value)} />
+            <Input aria-label="بحث في المخزون" className="h-11 search-field border-2 border-primary bg-search ps-10 font-medium text-search-text placeholder:text-search-text/70 focus:bg-card focus:outline-none" placeholder="بحث: اسم الصنف، الشركة، الكود، الموديل المتوافق" value={text} onChange={(e) => setText(e.target.value)} />
           </div>
           <Select aria-label="تصفية بالتصنيف" className="w-44" value={categoryId ?? ''} onChange={(e) => patch({ category: e.target.value || null })}>
             <option value="">كل التصنيفات</option>

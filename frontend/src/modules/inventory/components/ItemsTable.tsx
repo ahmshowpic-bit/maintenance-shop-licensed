@@ -45,7 +45,7 @@ export function ItemsTable({ rows, actions }: { rows: InventoryItem[]; actions: 
   return (
     <div className="overflow-x-auto">
       <table className="w-full min-w-[900px] text-sm">
-        <thead className="border-b-2 border-primary/25 bg-primary-soft">
+        <thead className="border-b border-border bg-surface">
           <tr>
             <th scope="col" className={th}>الصنف</th><th scope="col" className={th}>التصنيف</th><th scope="col" className={th}>الكمية</th>
             <th scope="col" className={th}>سعر الجملة</th><th scope="col" className={th}>سعر البيع</th><th scope="col" className={th}>إجراءات</th>
@@ -55,7 +55,7 @@ export function ItemsTable({ rows, actions }: { rows: InventoryItem[]; actions: 
           {rows.map((it) => {
             const st = stockStatusOf(it);
             return (
-              <tr key={it.id} className="hover:bg-primary-soft/40">
+              <tr key={it.id} className="hover:bg-surface">
                 <td className={td}>
                   <div className="flex flex-wrap items-center gap-2.5"><BrandBadge brand={it.brand} /><span className="text-[17px] font-bold text-foreground">{it.name}</span></div>
                   {it.internalCode && <div className="mt-0.5 text-xs font-semibold text-foreground/70">كود: {it.internalCode}</div>}

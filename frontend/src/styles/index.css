@@ -4,30 +4,33 @@
 @theme {
   --font-sans: "Cairo Variable", "Segoe UI", Tahoma, sans-serif;
 
-  --color-background: #eef5f4;
-  --color-card: #fafdfc;
-  --color-foreground: #17302d;
-  --color-muted: #55726e;
-  --color-border: #d5e5e2;
-  --color-primary: #0b8577;
-  --color-primary-hover: #096b60;
-  --color-primary-soft: #dff1ee;
-  --color-danger: #d6403a;
-  --color-danger-soft: #fdecea;
-  --color-success: #168a52;
-  --color-success-soft: #e3f6ec;
-  --color-warning: #c97d00;
-  --color-warning-soft: #fff4dc;
+  --color-background: #f4f6fa;
+  --color-card: #ffffff;
+  --color-surface: #f1f4f9;
+  --color-foreground: #0f172a;
+  --color-muted: #5a6578;
+  --color-border: #e1e6ee;
+  --color-primary: #4f46e5;
+  --color-primary-hover: #4338ca;
+  --color-primary-soft: #eef0fe;
+  --color-search: #e0e7ff;
+  --color-search-text: #3730a3;
+  --color-danger: #dc2626;
+  --color-danger-soft: #fee2e2;
+  --color-success: #15803d;
+  --color-success-soft: #dcfce7;
+  --color-warning: #b45309;
+  --color-warning-soft: #fef3c7;
   --color-info: #1f6fb2;
   --color-info-soft: #e4f1fb;
-  --color-sidebar: #161b22;
-  --color-sidebar-hover: #222a35;
+  --color-sidebar: #0f172a;
+  --color-sidebar-hover: #1e293b;
 }
 
 html, body, #root { height: 100%; }
 /* A desktop app: only <main> scrolls, never the window itself (stray absolute/sr-only elements must not create a second scrollbar). Print keeps normal flow. */
 @media screen { html, body, #root { overflow: hidden; } }
-body { background: var(--color-background); color: var(--color-foreground); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+body { background: var(--color-background) linear-gradient(180deg, #fafbfe 0, var(--color-background) 360px) no-repeat; color: var(--color-foreground); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
 /* A desktop app, not a web page: dragging or Ctrl+A must not highlight the screen. Typing fields stay selectable (so editing, copy and
    paste work), and anything that must be copyable by hand can opt back in with the "selectable" class. */
 body { user-select: none; -webkit-user-select: none; }
@@ -36,6 +39,34 @@ input, textarea, [contenteditable="true"], .selectable { user-select: text; -web
 .ltr { direction: ltr; unicode-bidi: isolate; display: inline-block; }
 input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 :focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+
+/* ---- Depth: raised cards, recessed fields, pressable buttons. Light comes from the top, so every raised thing has a bright top edge and a soft shadow below. ---- */
+:root {
+  --depth-card: inset 0 1px 0 rgb(255 255 255 / 0.9), 0 1px 2px rgb(15 23 42 / 0.06), 0 6px 14px -4px rgb(15 23 42 / 0.10), 0 16px 32px -14px rgb(15 23 42 / 0.12);
+  --depth-card-hover: inset 0 1px 0 rgb(255 255 255), 0 2px 4px rgb(15 23 42 / 0.06), 0 12px 24px -6px rgb(15 23 42 / 0.16), 0 24px 40px -16px rgb(15 23 42 / 0.16);
+  --depth-field: inset 0 2px 3px rgb(15 23 42 / 0.07);
+  --depth-button: inset 0 1px 0 rgb(255 255 255 / 0.28), inset 0 -2px 0 rgb(0 0 0 / 0.16), 0 4px 10px -3px rgb(15 23 42 / 0.35);
+  --depth-button-down: inset 0 2px 4px rgb(0 0 0 / 0.25), 0 1px 2px rgb(15 23 42 / 0.2);
+  --depth-light: 0 1px 0 rgb(255 255 255), 0 1px 2px rgb(15 23 42 / 0.10), 0 3px 8px -3px rgb(15 23 42 / 0.14);
+}
+/* Cards (floating menus and dialogs keep their own stronger shadow) */
+:is(.rounded-xl, .rounded-2xl).bg-card:not([class*="shadow-lg"], [class*="shadow-2xl"], [class*="0_8px_24px"], [class*="border-dashed"]) { box-shadow: var(--depth-card); }
+:is(.rounded-xl, .rounded-2xl).bg-card[class*="hover:-translate-y"]:hover { box-shadow: var(--depth-card-hover); }
+/* Text fields sink into the page */
+input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]), select, textarea { box-shadow: var(--depth-field); }
+/* The search box: tinted, clear border, glowing ring */
+input.search-field { box-shadow: 0 0 0 3px rgb(79 70 229 / 0.15), inset 0 2px 3px rgb(55 48 163 / 0.12); }
+input.search-field:focus { box-shadow: 0 0 0 4px rgb(79 70 229 / 0.28), 0 4px 12px -2px rgb(79 70 229 / 0.25); }
+/* Solid buttons look pressable */
+.bg-primary:is(button, a), button.bg-danger, button.bg-success { box-shadow: var(--depth-button); transition: transform 0.12s ease, box-shadow 0.12s ease, background-color 0.15s ease; }
+.bg-primary:is(button, a):hover, button.bg-danger:hover, button.bg-success:hover { transform: translateY(-1px); }
+.bg-primary:is(button, a):active, button.bg-danger:active, button.bg-success:active { transform: translateY(1px); box-shadow: var(--depth-button-down); }
+button.bg-card, button.bg-primary-soft { box-shadow: var(--depth-light); }
+button.bg-card:active, button.bg-primary-soft:active { box-shadow: var(--depth-field); }
+/* The sidebar sits above the page */
+aside.bg-sidebar { position: relative; z-index: 10; box-shadow: -8px 0 24px -6px rgb(15 23 42 / 0.35), inset -1px 0 0 rgb(255 255 255 / 0.06); }
+@media print { * { box-shadow: none !important; } body { background-image: none; } }
+@media (prefers-reduced-motion: reduce) { .bg-primary:is(button, a), button.bg-danger, button.bg-success { transition: none; transform: none !important; } }
 
 /* Sidebar notices: always on screen. Each card is a tinted glass panel with a bright edge and a glowing number tile; red ones pulse and shimmer. */
 @keyframes notice-glow { 0%, 100% { box-shadow: 0 0 0 0 rgb(239 68 68 / 0); } 50% { box-shadow: 0 0 16px 1px rgb(239 68 68 / 0.55); } }
@@ -59,7 +90,7 @@ input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-o
 /* Cards the owner was sent to by a notification: a translucent blue layer over the whole card that pulses for a few seconds, then stays steady. */
 @keyframes flash-card { 0%, 100% { opacity: 0.45; } 50% { opacity: 1; } }
 .flash-card { position: relative; outline: 2px solid var(--color-primary); outline-offset: 1px; }
-.flash-card::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; background: rgba(47, 85, 212, 0.30); animation: flash-card 0.9s ease-in-out 6 forwards; }
+.flash-card::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; background: rgba(79, 70, 229, 0.25); animation: flash-card 0.9s ease-in-out 6 forwards; }
 @media (prefers-reduced-motion: reduce) { .flash-card::after { animation: none; } }
 
 /* Sidebar notices: ONE row of round balls sliding like a carousel; the ball in the middle is enlarged and its details show under it. */
