@@ -15,11 +15,16 @@ export interface LockInfo { shopName: string; teaser: boolean; ready: number; la
 export interface TechnicianInfo { id: number; name: string; active: boolean; createdAt: IsoDateTime; opsToday: number; lastActionAt: IsoDateTime | null }
 export interface ActivityRow { at: IsoDateTime; actorName: string; action: string }
 
+/** What one person did today. «غير مسجّل» (unrecorded) holds what the log cannot attribute (before technicians existed, lock off). */
+export interface TeamRow { name: string; received: number; ready: number; delivered: number; collected: number | null; ops: number; unrecorded?: boolean }
 export interface ShiftSummary {
   date: string; role: StaffRole; name: string;
-  myOps: number;
-  devices: { received: number; delivered: number };
+  /** The whole shop today (counts only). */
+  devices: { received: number; ready: number; delivered: number };
+  /** The current person's own numbers (collected is null for a technician). */
+  mine: TeamRow;
+  /** Money and the other people's numbers: manager only. */
   collected: number | null;
+  team: TeamRow[] | null;
   logins: Array<{ name: string; at: IsoDateTime }> | null;
-  byActor: Array<{ name: string; ops: number }> | null;
 }

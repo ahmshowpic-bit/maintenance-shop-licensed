@@ -23,15 +23,18 @@ export interface LoginResult {
 }
 export interface TechnicianInfo { id: number; name: string; active: boolean; createdAt: string; opsToday: number; lastActionAt: string | null }
 export interface ActivityRow { at: string; actorName: string; action: string }
+/** What one person did today. «غير مسجّل» (unrecorded = true) holds what happened before technicians existed or while the lock was off. */
+export interface TeamRow { name: string; received: number; ready: number; delivered: number; collected: number | null; ops: number; unrecorded?: boolean }
 export interface ShiftSummary {
   date: string; role: Actor['role']; name: string;
-  /** What the current person did today (count of saved changes). */
-  myOps: number;
-  devices: { received: number; delivered: number };
-  /** Money and the other people's activity: the manager only (null for a technician). */
+  /** The whole shop today (counts only). */
+  devices: { received: number; ready: number; delivered: number };
+  /** The current person's own numbers (collected is null for a technician). */
+  mine: TeamRow;
+  /** Money and the other people's numbers: the manager only (null for a technician). */
   collected: number | null;
+  team: TeamRow[] | null;
   logins: Array<{ name: string; at: string }> | null;
-  byActor: Array<{ name: string; ops: number }> | null;
 }
 export interface LockInfo { teaser: boolean; ready: number; late: number }
 
@@ -72,8 +75,21 @@ export function technicianBlocked(method: string, path: string): boolean {
   }
   return false;
 }
+export type ActionKind = 'received' | 'ready' | 'delivered' | 'quick' | 'payment';
+/** What a saved request meant for the shift summary (null = any other change). Pure, so it is unit-testable. */
+export function classify(method: string, path: string, body: unknown): { kind: ActionKind | null; amount: number | null } {
+  const b = (body && typeof body === 'object' ? body : {}) as { status?: unknown; amount?: unknown };
+  if (method === 'POST' && path === '/repairs/quick') return { kind: 'quick', amount: null };
+  if (method === 'POST' && path === '/repairs') return { kind: 'received', amount: null };
+  if (method === 'PATCH' && /^\/repairs\/\d+\/status$/.test(path)) return { kind: b.status === 'ready' ? 'ready' : b.status === 'delivered' ? 'delivered' : null, amount: null };
+  if (method === 'POST' && /^\/repairs\/\d+\/payments$/.test(path)) return { kind: 'payment', amount: Number.isInteger(b.amount) ? (b.amount as number) : null };
+  return { kind: null, amount: null };
+}
+/** Shop work = repairs, stock, customers, suppliers, treasury (settings and staff changes are not «work»). */
+export const isShopWork = (path: string): boolean => /^\/(repairs|inventory|customers|suppliers|treasury)(\/|$)/.test(path);
 const isTracked = (path: string): boolean => !path.startsWith('/settings/auth') && !path.startsWith('/settings/pin');
 
+interface RecentRow { actor_id: number | null; actor_name: string; at: string; path: string; kind: ActionKind | null; amount: number | null }
 interface TechRow { id: number; name: string; pin_hash: string; active: number; created_at: string }
 
 /**
@@ -101,8 +117,8 @@ export class StaffService {
       if (actor?.role === 'technician' && technicianBlocked(method, full)) throw new AppError('UNAUTHORIZED', 'هذا الإجراء للمدير فقط', 403);
       res.locals.actor = actor;
       if (actor && this.pin.enabled && !READ.has(method) && isTracked(full)) {
-        const who = actor;
-        res.once('finish', () => { if (res.statusCode < 400) this.record(who, method, full); });
+        const who = actor; const body: unknown = req.body;
+        res.once('finish', () => { if (res.statusCode < 400) this.record(who, method, full, body); });
       }
       next();
     } catch (e) { next(e); }
@@ -189,7 +205,7 @@ export class StaffService {
     const last = new Map<number, string>(lastRows.map((r): [number, string] => [r.actor_id, r.at]));
     return rows.map((r) => ({
       id: r.id, name: r.name, active: r.active === 1, createdAt: r.created_at,
-      opsToday: recent.filter((a) => a.actor_id === r.id && localDateKey(a.at) === today).length,
+      opsToday: recent.filter((a) => a.actor_id === r.id && isShopWork(a.path) && localDateKey(a.at) === today).length,
       lastActionAt: last.get(r.id) ?? null,
     }));
   }
@@ -228,10 +244,11 @@ export class StaffService {
   }
 
   // ---------- activity log ----------
-  record(actor: Actor, method: string, path: string): void {
+  record(actor: Actor, method: string, path: string, body?: unknown): void {
     try {
-      this.db.prepare('INSERT INTO activity_log (at, actor_id, actor_name, action, method, path) VALUES (?, ?, ?, ?, ?, ?)')
-        .run(nowIso(), actor.id, actor.name, describeAction(method, path), method, path);
+      const { kind, amount } = classify(method, path, body);
+      this.db.prepare('INSERT INTO activity_log (at, actor_id, actor_name, action, method, path, kind, amount) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(nowIso(), actor.id, actor.name, describeAction(method, path), method, path, kind, amount);
     } catch { /* the log must never break a save */ }
   }
 
@@ -243,8 +260,8 @@ export class StaffService {
   }
 
   /** Rows of the last 2 days: enough to answer every «today» question in the Cairo calendar. */
-  private recent(): Array<{ actor_id: number | null; actor_name: string; at: string }> {
-    return this.db.prepare('SELECT actor_id, actor_name, at FROM activity_log WHERE at >= ?').all(new Date(Date.now() - 2 * DAY_MS).toISOString()) as Array<{ actor_id: number | null; actor_name: string; at: string }>;
+  private recent(): RecentRow[] {
+    return this.db.prepare('SELECT actor_id, actor_name, at, path, kind, amount FROM activity_log WHERE at >= ?').all(new Date(Date.now() - 2 * DAY_MS).toISOString()) as RecentRow[];
   }
 
   // ---------- lock screen teaser + end-of-shift summary ----------
@@ -263,25 +280,54 @@ export class StaffService {
     const today = localDateKey(nowIso());
     const since = new Date(Date.now() - 2 * DAY_MS).toISOString();
     const isToday = (iso: string | null): boolean => !!iso && localDateKey(iso) === today;
-    const repairs = this.db.prepare('SELECT received_at, delivered_at FROM repairs WHERE deleted_at IS NULL AND (received_at >= ? OR delivered_at >= ?)').all(since, since) as Array<{ received_at: string; delivered_at: string | null }>;
-    const recent = this.recent().filter((a) => isToday(a.at));
-    const mine = recent.filter((a) => a.actor_id === actor.id && (actor.id !== null || a.actor_name === actor.name)).length;
     const manager = actor.role === 'manager';
-    let collected: number | null = null; let logins: ShiftSummary['logins'] = null; let byActor: ShiftSummary['byActor'] = null;
+
+    // what each person did today, from the activity log
+    const rows = new Map<string, TeamRow>();
+    const rowOf = (name: string): TeamRow => {
+      let r = rows.get(name);
+      if (!r) { r = { name, received: 0, ready: 0, delivered: 0, collected: 0, ops: 0 }; rows.set(name, r); }
+      return r;
+    };
+    for (const a of this.recent().filter((x) => isToday(x.at))) {
+      const r = rowOf(a.actor_name);
+      if (isShopWork(a.path)) r.ops += 1;
+      if (a.kind === 'received') r.received += 1;
+      else if (a.kind === 'quick') { r.received += 1; r.delivered += 1; }
+      else if (a.kind === 'ready') r.ready += 1;
+      else if (a.kind === 'delivered') r.delivered += 1;
+      else if (a.kind === 'payment') r.collected = (r.collected ?? 0) + (a.amount ?? 0);
+    }
+
+    // what happened in the whole shop today, from the shop's own tables
+    const repairs = this.db.prepare('SELECT received_at, delivered_at FROM repairs WHERE deleted_at IS NULL AND (received_at >= ? OR delivered_at >= ?)').all(since, since) as Array<{ received_at: string; delivered_at: string | null }>;
+    const readyRows = this.db.prepare(`SELECT changed_at FROM repair_status_history WHERE to_status = 'ready' AND changed_at >= ?`).all(since) as Array<{ changed_at: string }>;
+    const total = {
+      received: repairs.filter((r) => isToday(r.received_at)).length,
+      ready: readyRows.filter((r) => isToday(r.changed_at)).length,
+      delivered: repairs.filter((r) => isToday(r.delivered_at)).length,
+    };
+    const empty: TeamRow = { name: actor.name, received: 0, ready: 0, delivered: 0, collected: 0, ops: 0 };
+    const mine: TeamRow = { ...(rows.get(actor.name) ?? empty), collected: manager ? (rows.get(actor.name)?.collected ?? 0) : null };
+
+    let collected: number | null = null; let team: TeamRow[] | null = null; let logins: ShiftSummary['logins'] = null;
     if (manager) {
       const pays = this.db.prepare('SELECT amount, paid_at FROM repair_payments WHERE deleted_at IS NULL AND paid_at >= ?').all(since) as Array<{ amount: number; paid_at: string }>;
-      collected = pays.filter((p) => isToday(p.paid_at)).reduce((s, p) => s + p.amount, 0);
+      collected = pays.filter((p) => isToday(p.paid_at)).reduce((sum, p) => sum + p.amount, 0);
+      team = [...rows.values()];
+      const sum = (k: 'received' | 'ready' | 'delivered' | 'collected'): number => team!.reduce((n, r) => n + (r[k] ?? 0), 0);
+      // whatever the log cannot attribute (before technicians existed, lock off, re-opened devices) is shown, never hidden
+      const rest: TeamRow = {
+        name: 'غير مسجّل', unrecorded: true, ops: 0,
+        received: Math.max(0, total.received - sum('received')), ready: Math.max(0, total.ready - sum('ready')),
+        delivered: Math.max(0, total.delivered - sum('delivered')), collected: Math.max(0, collected - sum('collected')),
+      };
+      team.sort((a, b) => (b.received + b.ready + b.delivered) - (a.received + a.ready + a.delivered) || b.ops - a.ops);
+      if (rest.received + rest.ready + rest.delivered + (rest.collected ?? 0) > 0) team.push(rest);
       const ev = this.db.prepare(`SELECT actor_name, at FROM security_events WHERE kind = 'login' AND at >= ? ORDER BY at`).all(since) as Array<{ actor_name: string; at: string }>;
       logins = ev.filter((e) => isToday(e.at)).map((e) => ({ name: e.actor_name, at: e.at }));
-      const m = new Map<string, number>();
-      for (const a of recent) m.set(a.actor_name, (m.get(a.actor_name) ?? 0) + 1);
-      byActor = [...m].map(([name, ops]) => ({ name, ops })).sort((a, b) => b.ops - a.ops);
     }
-    return {
-      date: today, role: actor.role, name: actor.name, myOps: mine,
-      devices: { received: repairs.filter((r) => isToday(r.received_at)).length, delivered: repairs.filter((r) => isToday(r.delivered_at)).length },
-      collected, logins, byActor,
-    };
+    return { date: today, role: actor.role, name: actor.name, devices: total, mine, collected, team, logins };
   }
 
   // ---------- internals ----------

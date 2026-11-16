@@ -100,9 +100,9 @@ t('every saved change is logged with the person\'s name (refused ones are not)')
 
 // ---------- shift summary + lock info ----------
 const sm = ok(await api('GET', '/settings/shift-summary', undefined, mgr.token));
-assert.equal(sm.role, 'manager'); assert.equal(sm.collected, 0); assert.ok(Array.isArray(sm.logins) && sm.logins.length >= 3); assert.ok(sm.byActor.some((x: any) => x.name === 'سامي'));
+assert.equal(sm.role, 'manager'); assert.equal(sm.collected, 0); assert.ok(Array.isArray(sm.logins) && sm.logins.length >= 3); assert.ok(sm.team.some((x: any) => x.name === 'سامي' && x.ops === 1));
 const st = ok(await api('GET', '/settings/shift-summary', undefined, tk.token));
-assert.deepEqual([st.role, st.myOps, st.collected, st.logins, st.byActor], ['technician', 1, null, null, null]);   // no money, no other people's data
+assert.deepEqual([st.role, st.mine.ops, st.mine.collected, st.collected, st.logins, st.team], ['technician', 1, null, null, null, null]);   // no money, no other people's data
 ok(await api('PUT', '/settings', { lockTeaser: false }, mgr.token));
 assert.equal(ok(await api('GET', '/settings/lock-info')).teaser, false);
 ok(await api('PUT', '/settings', { autoLockMinutes: 10, lockTeaser: true }, mgr.token));
