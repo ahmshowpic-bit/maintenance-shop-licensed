@@ -11,26 +11,84 @@ import { setKeys } from '../hooks/useSettings';
 import { PIN_LENGTH } from '../lib/pinForm';
 
 const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'] as const;
-type Who = 'manager' | { id: number; name: string };
+const PER_ROW = 4;                    // technicians per row of the hierarchy; more wrap to the next row
+type Tech = { id: number; name: string };
+type Who = 'manager' | Tech;
 
-const clockFmt = new Intl.DateTimeFormat('ar-EG', { hour: 'numeric', minute: '2-digit', timeZone: 'Africa/Cairo' });
-const dateFmt = new Intl.DateTimeFormat('ar-EG', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Africa/Cairo' });
+const TZ = 'Africa/Cairo';
+const timeFmt = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: TZ });
+const dateFmt = new Intl.DateTimeFormat('ar-EG-u-nu-latn', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: TZ });   // Arabic names, Latin digits
 
+/** Big clock in Latin digits: 11:31 with a soft blinking colon and AM/PM beside it. */
 function Clock() {
   const [now, setNow] = useState(() => new Date());
-  useEffect(() => { const id = window.setInterval(() => setNow(new Date()), 15_000); return () => window.clearInterval(id); }, []);
+  useEffect(() => { const id = window.setInterval(() => setNow(new Date()), 1000); return () => window.clearInterval(id); }, []);
+  const parts = timeFmt.formatToParts(now);
+  const get = (t: string): string => parts.find((p) => p.type === t)?.value ?? '';
   return (
     <div className="text-center" aria-hidden="true">
-      <div className="text-3xl font-extrabold tabular-nums">{clockFmt.format(now)}</div>
-      <div className="mt-0.5 text-xs text-white/60">{dateFmt.format(now)}</div>
+      <div dir="ltr" className="flex items-end justify-center gap-2 leading-none">
+        <span className="bg-linear-to-b from-white to-white/50 bg-clip-text text-7xl font-black tabular-nums tracking-tight text-transparent sm:text-8xl">
+          {get('hour')}<span className="mx-0.5 animate-pulse">:</span>{get('minute')}
+        </span>
+        <span className="mb-2 rounded-lg bg-white/10 px-2 py-1 text-sm font-bold tracking-widest text-white/80 sm:mb-3">{get('dayPeriod')}</span>
+      </div>
+      <div className="mt-3 text-sm text-white/60">{dateFmt.format(now)}</div>
+    </div>
+  );
+}
+
+/** One person in the hierarchy: the manager (big, indigo) or a technician (round, amber). */
+function PersonNode({ kind, name, on, dim, compact, onClick }: { kind: 'manager' | 'technician'; name: string; on: boolean; dim: boolean; compact: boolean; onClick: () => void }) {
+  const manager = kind === 'manager';
+  const size = manager ? (compact ? 'h-14 w-14' : 'h-24 w-24') : (compact ? 'h-12 w-12' : 'h-16 w-16');
+  return (
+    <button type="button" onClick={onClick} aria-pressed={on} aria-label={manager ? 'المدير' : `الفني ${name}`}
+      className={cn('group flex flex-col items-center outline-none transition-opacity duration-300', dim && 'opacity-40 hover:opacity-80')}>
+      <span className={cn('flex items-center justify-center rounded-full transition-all duration-300 group-focus-visible:ring-2 group-focus-visible:ring-white', size,
+        manager ? 'bg-linear-to-br from-indigo-400 to-primary text-white shadow-[0_0_0_5px_rgba(99,102,241,0.2),0_0_34px_rgba(99,102,241,0.5)] group-hover:scale-105'
+          : 'border-2 border-amber-400/60 bg-slate-800 text-amber-300 shadow-lg group-hover:scale-105 group-hover:border-amber-300',
+        on && !manager && 'border-amber-300 bg-amber-400/20 shadow-[0_0_0_4px_rgba(251,191,36,0.2),0_0_26px_rgba(251,191,36,0.45)]')}>
+        {manager ? <ShieldCheck size={compact ? 22 : 36} /> : <UserRound size={compact ? 20 : 26} />}
+      </span>
+      <span dir="auto" className={cn('mt-2 max-w-24 truncate font-bold', compact ? 'text-xs' : manager ? 'text-base' : 'text-sm', on && !manager && 'text-amber-200')}>{name}</span>
+      {!compact && <span className="text-[10px] text-white/50">{manager ? 'صلاحيات كاملة' : 'فني'}</span>}
+    </button>
+  );
+}
+
+const chunk = <T,>(list: T[], n: number): T[][] => Array.from({ length: Math.ceil(list.length / n) }, (_, i) => list.slice(i * n, i * n + n));
+
+/** The hierarchy: the manager on top (fixed), the technicians hanging below him on connector lines. After a choice it shrinks and dims the others. */
+function Hierarchy({ technicians, who, onPick }: { technicians: Tech[]; who: Who | null; onPick: (w: Who) => void }) {
+  const compact = who !== null;
+  const isOn = (w: Who): boolean => who !== null && (w === 'manager' ? who === 'manager' : who !== 'manager' && who.id === w.id);
+  return (
+    <div className="flex flex-col items-center">
+      <PersonNode kind="manager" name="المدير" on={isOn('manager')} dim={compact && !isOn('manager')} compact={compact} onClick={() => onPick('manager')} />
+      {chunk(technicians, PER_ROW).map((row, ri) => (
+        <div key={ri} className="flex flex-col items-center">
+          <span className={cn('w-0.5 bg-linear-to-b from-primary to-amber-400/60', compact ? 'mt-1 h-4' : 'mt-1.5 h-6')} aria-hidden="true" />
+          <div className="flex justify-center">
+            {row.map((t) => (
+              <div key={t.id} className={cn('relative flex flex-col items-center', compact ? 'px-3 pt-4' : 'px-4 pt-7',
+                'before:absolute before:inset-x-0 before:top-0 before:border-t-2 before:border-amber-400/40 first:before:start-1/2 last:before:end-1/2 only:before:hidden',
+                'after:absolute after:left-1/2 after:top-0 after:-ml-px after:border-l-2 after:border-amber-400/40', compact ? 'after:h-4' : 'after:h-7')}>
+                <PersonNode kind="technician" name={t.name} on={isOn(t)} dim={compact && !isOn(t)} compact={compact} onClick={() => onPick(t)} />
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
     </div>
   );
 }
 
 /**
  * Full-screen lock. With no technicians registered it is the old screen (manager PIN, plus «دخول كفني» without a PIN).
- * Once technicians exist, everyone picks their name first and types their OWN 4-digit PIN, so the program knows who is working.
- * Before the PIN it shows only counts of ready / late devices (never money), if the manager left that on.
+ * Once technicians exist, the screen shows a hierarchy: the manager on top, the technicians below; everyone taps their own node
+ * and types their OWN 4-digit PIN, so the program knows who is working. Before the PIN it shows only counts of ready / late
+ * devices (never money), if the manager left that on.
  */
 export function LockScreen({ shopName, onUnlock, allowGuest }: { shopName: string; onUnlock: (actor: Actor, alert: LoginResult['alert']) => void; allowGuest?: boolean }) {
   const qc = useQueryClient();
@@ -105,7 +163,8 @@ export function LockScreen({ shopName, onUnlock, allowGuest }: { shopName: strin
     catch (e) { setError(e instanceof Error ? e.message : 'تعذّر الدخول'); }
     finally { setBusy(false); }
   };
-  const choose = (w: Who | null): void => { reset(); setError(''); setForgot(false); setPicked(w); };
+
+  const choose = (w: Who): void => { reset(); setError(''); setForgot(false); setPicked(w); };
   const name = who && who !== 'manager' ? who.name : 'المدير';
   const showTeaser = !!info.data?.teaser && (info.data.ready > 0 || info.data.late > 0);
   const subtitle = forgot ? 'اكتب مفتاح الاسترجاع المحفوظ لإلغاء القفل'
@@ -114,13 +173,13 @@ export function LockScreen({ shopName, onUnlock, allowGuest }: { shopName: strin
     : hasTechs ? `أهلاً ${name}، أدخل رمزك المكوّن من 4 أرقام` : 'أدخل الرمز المكوّن من 4 أرقام';
 
   return (
-    <div className="flex h-full items-center justify-center overflow-y-auto bg-sidebar p-6 text-white" role="dialog" aria-label="قفل البرنامج">
-      <div className="flex w-full max-w-xs flex-col items-center gap-4">
+    <div className="relative flex h-full items-center justify-center overflow-y-auto bg-sidebar p-6 text-white" role="dialog" aria-label="قفل البرنامج">
+      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(120%_70%_at_50%_0%,rgba(99,102,241,0.25),transparent_60%)]" aria-hidden="true" />
+      <div className="relative flex w-full max-w-md flex-col items-center gap-4 py-4">
         <Clock />
-        <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-primary/30 text-white"><Lock size={26} /></div>
-        <div className="text-center">
+        <div className="mt-1 flex items-center gap-2.5">
+          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary text-white"><Lock size={18} /></span>
           <h1 className="text-xl font-extrabold" dir="auto">{shopName}</h1>
-          <p className="mt-1 min-h-5 text-sm text-white/70">{subtitle}</p>
         </div>
 
         {showTeaser && (
@@ -130,21 +189,13 @@ export function LockScreen({ shopName, onUnlock, allowGuest }: { shopName: strin
           </div>
         )}
 
-        {who === null && (
-          <div className="grid w-full grid-cols-2 gap-3">
-            <button type="button" onClick={() => choose('manager')} className="flex flex-col items-center gap-1.5 rounded-xl bg-white/10 py-4 text-sm font-bold transition-colors hover:bg-white/20">
-              <ShieldCheck size={22} className="text-white" />المدير
-            </button>
-            {technicians.map((t) => (
-              <button key={t.id} type="button" onClick={() => choose(t)} className="flex flex-col items-center gap-1.5 rounded-xl bg-white/10 px-2 py-4 text-sm font-bold transition-colors hover:bg-white/20">
-                <UserRound size={22} className="text-amber-300" /><span className="max-w-full truncate" dir="auto">{t.name}</span>
-              </button>
-            ))}
-          </div>
-        )}
+        <p className="min-h-5 text-sm text-white/70">{subtitle}</p>
+
+        {who !== undefined && <Hierarchy technicians={technicians} who={who} onPick={choose} />}
+        {who === null && <p className="text-xs text-white/50">اضغط على اسمك لإدخال الرمز</p>}
 
         {who && forgot && (
-          <div className="w-full space-y-3">
+          <div className="w-full max-w-xs space-y-3">
             <Input dir="ltr" className="text-center tracking-widest text-foreground" placeholder="XXXX-XXXX-XXXX-XXXX" aria-label="مفتاح الاسترجاع" autoFocus
               value={recoveryKey} onChange={(e) => setRecoveryKey(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && recoveryKey.trim()) void recover(); }} />
             <Button className="w-full" disabled={busy || !recoveryKey.trim()} onClick={() => void recover()}>{busy ? 'جارٍ التحقق…' : 'إلغاء القفل'}</Button>
@@ -168,11 +219,10 @@ export function LockScreen({ shopName, onUnlock, allowGuest }: { shopName: strin
             {who === 'manager'
               ? <button type="button" className="text-sm text-white/70 underline-offset-4 hover:text-white hover:underline" onClick={() => { reset(); setForgot(true); setError(''); }}>نسيت الرمز؟</button>
               : <p className="text-xs text-white/50">نسيت رمزك؟ اطلب من المدير تغييره.</p>}
-            {hasTechs && <button type="button" className="text-sm font-semibold text-white/80 hover:text-white" onClick={() => choose(null)}>تغيير الشخص</button>}
             {!hasTechs && allowGuest && (
               <>
-                <div className="h-px w-full bg-white/15" />
-                <button type="button" disabled={busy} onClick={() => void enterAsGuest()} className="w-full rounded-xl bg-white/10 py-3 text-sm font-bold transition-colors hover:bg-white/20">دخول كفني (بدون رمز)</button>
+                <div className="h-px w-full max-w-xs bg-white/15" />
+                <button type="button" disabled={busy} onClick={() => void enterAsGuest()} className="w-full max-w-xs rounded-xl bg-white/10 py-3 text-sm font-bold transition-colors hover:bg-white/20">دخول كفني (بدون رمز)</button>
               </>
             )}
           </>
