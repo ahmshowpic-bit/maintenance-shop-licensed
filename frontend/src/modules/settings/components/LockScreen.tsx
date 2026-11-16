@@ -20,7 +20,7 @@ const timeFmt = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-d
 const dateFmt = new Intl.DateTimeFormat('ar-EG-u-nu-latn', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: TZ });   // Arabic names, Latin digits
 
 /** Big clock in Latin digits: 11:31 with a soft blinking colon and AM/PM beside it. */
-function Clock() {
+function Clock({ compact }: { compact: boolean }) {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => { const id = window.setInterval(() => setNow(new Date()), 1000); return () => window.clearInterval(id); }, []);
   const parts = timeFmt.formatToParts(now);
@@ -28,12 +28,12 @@ function Clock() {
   return (
     <div className="text-center" aria-hidden="true">
       <div dir="ltr" className="flex items-end justify-center gap-2 leading-none">
-        <span className="bg-linear-to-b from-white to-white/50 bg-clip-text text-7xl font-black tabular-nums tracking-tight text-transparent sm:text-8xl">
+        <span className={cn('bg-linear-to-b from-white to-white/50 bg-clip-text font-black tabular-nums tracking-tight text-transparent', compact ? 'text-5xl' : 'text-7xl sm:text-8xl')}>
           {get('hour')}<span className="mx-0.5 animate-pulse">:</span>{get('minute')}
         </span>
-        <span className="mb-2 rounded-lg bg-white/10 px-2 py-1 text-sm font-bold tracking-widest text-white/80 sm:mb-3">{get('dayPeriod')}</span>
+        <span className={cn('rounded-lg bg-white/10 px-2 py-1 font-bold tracking-widest text-white/80', compact ? 'mb-1 text-xs' : 'mb-2 text-sm sm:mb-3')}>{get('dayPeriod')}</span>
       </div>
-      <div className="mt-3 text-sm text-white/60">{dateFmt.format(now)}</div>
+      <div className={cn('text-sm text-white/60', compact ? 'mt-1.5' : 'mt-3')}>{dateFmt.format(now)}</div>
     </div>
   );
 }
@@ -165,6 +165,7 @@ export function LockScreen({ shopName, onUnlock, allowGuest }: { shopName: strin
   };
 
   const choose = (w: Who): void => { reset(); setError(''); setForgot(false); setPicked(w); };
+  const compact = who !== undefined && who !== null;      // a person is chosen: the screen tightens so the keypad fits without scrolling
   const name = who && who !== 'manager' ? who.name : 'المدير';
   const showTeaser = !!info.data?.teaser && (info.data.ready > 0 || info.data.late > 0);
   const subtitle = forgot ? 'اكتب مفتاح الاسترجاع المحفوظ لإلغاء القفل'
@@ -173,10 +174,9 @@ export function LockScreen({ shopName, onUnlock, allowGuest }: { shopName: strin
     : hasTechs ? `أهلاً ${name}، أدخل رمزك المكوّن من 4 أرقام` : 'أدخل الرمز المكوّن من 4 أرقام';
 
   return (
-    <div className="relative flex h-full items-center justify-center overflow-y-auto bg-sidebar p-6 text-white" role="dialog" aria-label="قفل البرنامج">
-      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(120%_70%_at_50%_0%,rgba(99,102,241,0.25),transparent_60%)]" aria-hidden="true" />
-      <div className="relative flex w-full max-w-md flex-col items-center gap-4 py-4">
-        <Clock />
+    <div className="flex h-full overflow-y-auto bg-sidebar bg-[radial-gradient(120%_70%_at_50%_0%,rgba(99,102,241,0.25),transparent_60%)] bg-no-repeat text-white" role="dialog" aria-label="قفل البرنامج">
+      <div className={cn('m-auto flex w-full max-w-md flex-col items-center p-4', compact ? 'gap-2.5' : 'gap-4')}>
+        <Clock compact={compact} />
         <div className="mt-1 flex items-center gap-2.5">
           <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary text-white"><Lock size={18} /></span>
           <h1 className="text-xl font-extrabold" dir="auto">{shopName}</h1>
@@ -205,15 +205,15 @@ export function LockScreen({ shopName, onUnlock, allowGuest }: { shopName: strin
 
         {who && !forgot && (
           <>
-            <div className={cn('flex flex-col items-center gap-4', shake && 'lock-shake')}>
+            <div className={cn('flex flex-col items-center gap-3', shake && 'lock-shake')}>
               <div className="flex gap-3" aria-hidden="true" dir="ltr">
                 {Array.from({ length: PIN_LENGTH }, (_, i) => <span key={i} className={cn('h-3.5 w-3.5 rounded-full border-2 border-white/60 transition-colors', i < pin.length && 'border-white bg-white')} />)}
               </div>
-              <div className="grid grid-cols-3 gap-3" dir="ltr">
-                {KEYS.map((k) => <button key={k} type="button" disabled={busy} onClick={() => push(k)} className="h-14 w-16 rounded-xl bg-white/10 text-xl font-bold transition-colors hover:bg-white/20 active:bg-primary/60 disabled:opacity-50">{k}</button>)}
+              <div className="grid grid-cols-3 gap-2.5" dir="ltr">
+                {KEYS.map((k) => <button key={k} type="button" disabled={busy} onClick={() => push(k)} className="h-12 w-16 rounded-xl bg-white/10 text-xl font-bold transition-colors hover:bg-white/20 active:bg-primary/60 disabled:opacity-50">{k}</button>)}
                 <span />
-                <button type="button" disabled={busy} onClick={() => push('0')} className="h-14 w-16 rounded-xl bg-white/10 text-xl font-bold transition-colors hover:bg-white/20 active:bg-primary/60 disabled:opacity-50">0</button>
-                <button type="button" aria-label="مسح" disabled={busy} onClick={back} className="flex h-14 w-16 items-center justify-center rounded-xl bg-white/10 transition-colors hover:bg-white/20 disabled:opacity-50"><Delete size={20} /></button>
+                <button type="button" disabled={busy} onClick={() => push('0')} className="h-12 w-16 rounded-xl bg-white/10 text-xl font-bold transition-colors hover:bg-white/20 active:bg-primary/60 disabled:opacity-50">0</button>
+                <button type="button" aria-label="مسح" disabled={busy} onClick={back} className="flex h-12 w-16 items-center justify-center rounded-xl bg-white/10 transition-colors hover:bg-white/20 disabled:opacity-50"><Delete size={20} /></button>
               </div>
             </div>
             {who === 'manager'
