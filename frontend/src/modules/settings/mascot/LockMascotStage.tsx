@@ -1,12 +1,12 @@
-import { Bench, Counter, Door, Lamp } from './Props';
+import { Bench, Counter, Lamp } from './Props';
 import { A, baseWorld } from './story';
 
 /**
  * The lock-screen stage: a quiet little still world behind the lock UI (it never blocks a click).
- * The robot and his charger were removed; the real counts still show on the bench (late) and the counter (ready),
- * and the door sign shows the shop name from the settings.
+ * No robot, charger or door: just the lamp, the workbench (with a cup of coffee) and the counter.
+ * The real counts still show on the bench (late) and the counter (ready).
  */
-export function LockMascotStage({ counts, shopName }: { counts: { ready: number; late: number } | null; shopName: string }) {
+export function LockMascotStage({ counts }: { counts: { ready: number; late: number } | null }) {
   const c = counts ?? { ready: 0, late: 0 };
   const world = { ...baseWorld(true), bench: 'broken' as const };
   return (
@@ -15,7 +15,6 @@ export function LockMascotStage({ counts, shopName }: { counts: { ready: number;
       <div className="lm-floor" />
       <Bench phone={world.bench} late={c.late} at={A.bench} />
       <Counter ready={c.ready} take={world.take} counterPhone={world.counterPhone} ring={world.ring} at={A.counter} />
-      <Door open={false} glow={false} at={A.door} shopName={shopName} />
     </div>
   );
 }

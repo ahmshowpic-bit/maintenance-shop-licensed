@@ -14,6 +14,16 @@ export const Bench = memo(function Bench({ phone, late, at }: { phone: World['be
         <rect x="36" y="44" width="76" height="14" rx="2" fill="#262d58" /><rect x="66" y="49" width="16" height="3" rx="1.5" fill="#5a639a" />
         <rect x="0" y="38" width="170" height="6" rx="2" fill="#3a4272" />
         <rect x="62" y="26" width="38" height="12" rx="2" fill="#b45309" /><path d="M72 26 v-4 h18 v4" fill="none" stroke="#d97706" strokeWidth="2" />
+        <g>
+          <ellipse cx="47" cy="37.5" rx="10" ry="1.8" fill="#161d3f" />
+          <path d="M41 27 h12 l-1.6 10 h-8.8 z" fill="#f1f5f9" /><path d="M41.4 29.4 h11.2" stroke="#6d4c2f" strokeWidth="2.2" />
+          <ellipse cx="47" cy="27" rx="6" ry="1.5" fill="#6d4c2f" stroke="#e2e8f0" strokeWidth="0.8" />
+          <path d="M53 29 q4.5 0.5 3.2 4.4 q-1 2 -3.8 2" fill="none" stroke="#f1f5f9" strokeWidth="1.5" strokeLinecap="round" />
+          <g fill="none" stroke="#a5b4fc" strokeWidth="1.1" strokeLinecap="round" opacity="0.7">
+            <path d="M45 23 q-2 -3 0 -6 q2 -3 0 -6"><animate attributeName="opacity" values="0;0.8;0" dur="2.6s" repeatCount="indefinite" /><animateTransform attributeName="transform" type="translate" values="0 3;0 -4" dur="2.6s" repeatCount="indefinite" /></path>
+            <path d="M49.5 23 q-2 -3 0 -6 q2 -3 0 -6"><animate attributeName="opacity" values="0;0.8;0" dur="2.6s" begin="1.1s" repeatCount="indefinite" /><animateTransform attributeName="transform" type="translate" values="0 3;0 -4" dur="2.6s" begin="1.1s" repeatCount="indefinite" /></path>
+          </g>
+        </g>
         {phone !== 'none' && (
           <g>
             <rect x="12" y="12" width="18" height="26" rx="3" fill="#161d3f" stroke="#a5b4fc" strokeWidth="1.5" />
@@ -41,29 +51,6 @@ export const Counter = memo(function Counter({ ready, take, counterPhone, ring, 
           <g key={i}><rect x={70 + i * 22} y="-2" width="15" height="20" rx="3" fill="#161d3f" stroke="#a5b4fc" strokeWidth="1.3" /><rect x={72.5 + i * 22} y="1" width="10" height="14" rx="1.5" fill="#22c55e" /></g>
         ))}
         {counterPhone && <g><rect x="140" y="-2" width="15" height="20" rx="3" fill="#161d3f" stroke="#a5b4fc" strokeWidth="1.3" /><rect x="142.5" y="1" width="10" height="14" rx="1.5" fill="#22c55e" /></g>}
-      </svg>
-    </div>
-  );
-});
-
-export const Door = memo(function Door({ open, glow, at, shopName }: { open: boolean; glow: boolean; at: Pos; shopName: string }) {
-  const label = shopName.trim() || 'الورشة';      // the full shop name from the settings, never shortened: the sign grows (to the left) to hold it
-  return (
-    <div className="lm-prop" style={spot(at, 0.95)}>
-      <div dir="auto" style={{
-        position: 'absolute', right: 'calc(var(--u) * -0.05)', bottom: '100%', marginBottom: 'calc(var(--u) * 0.04)', width: 'max-content', maxWidth: '70vw',
-        padding: 'calc(var(--u) * 0.035) calc(var(--u) * 0.09)', borderRadius: 'calc(var(--u) * 0.06)', background: '#161d3f', border: '1px solid #3a4272',
-        color: '#c7cdf0', fontWeight: 700, fontSize: 'max(11px, calc(var(--u) * 0.1))', lineHeight: 1.35, textAlign: 'center', whiteSpace: 'normal',
-      }}>{label}</div>
-      <svg viewBox="0 0 95 130">
-        <rect x="4" y="6" width="87" height="124" fill="#0a0f22" stroke="#3a4272" strokeWidth="2" />
-        <rect x="8" y="10" width="79" height="120" fill="#f5c46b" opacity={glow ? 0.4 : 0.16} />
-        {glow && <g className="lm-led" fill="none" stroke="#fde68a" strokeWidth="2"><circle cx="47" cy="70" r="12" /><path d="M47 52 v-6 M47 94 v6 M29 70 h-6 M65 70 h6" /></g>}
-        <g className="lm-door" data-open={open ? '1' : '0'}>
-          <rect x="8" y="10" width="79" height="120" fill="#4f46e5" stroke="#818cf8" strokeWidth="1.5" />
-          <rect x="16" y="20" width="63" height="40" rx="3" fill="none" stroke="#818cf8" strokeWidth="1" opacity="0.6" />
-          <circle cx="20" cy="76" r="4" fill="#fbbf24" />
-        </g>
       </svg>
     </div>
   );

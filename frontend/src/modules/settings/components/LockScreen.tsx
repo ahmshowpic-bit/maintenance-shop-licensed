@@ -178,7 +178,7 @@ export function LockScreen({ shopName, onUnlock, allowGuest }: { shopName: strin
 
   return (
     <div className="flex h-full overflow-y-auto bg-sidebar bg-[radial-gradient(120%_70%_at_50%_0%,rgba(99,102,241,0.25),transparent_60%)] bg-no-repeat text-white" role="dialog" aria-label="قفل البرنامج">
-      {mascotOn && <LockMascotStage shopName={shopName} counts={info.data ? { ready: info.data.ready, late: info.data.late } : null} />}
+      {mascotOn && <LockMascotStage counts={info.data ? { ready: info.data.ready, late: info.data.late } : null} />}
       <div className={cn('relative z-10 m-auto flex w-full max-w-md flex-col items-center p-4', compact ? 'gap-2.5' : 'gap-4')}>
         <Clock compact={compact} />
         <div className="mt-1 flex items-center gap-2.5">
