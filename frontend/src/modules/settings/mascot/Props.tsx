@@ -2,17 +2,8 @@ import { Check, Clock, Heart, Moon, Search, Sparkles, TriangleAlert, Wrench, Bel
 import { memo, useMemo } from 'react';
 import { cssPos, type Pos, type Say, type World } from './story';
 
-/** Everything on the stage except the robot himself: the charger he sleeps on, the workbench, the counter with its bell, the workshop door, the lamp, the ball. */
+/** Everything on the stage: the workbench, the counter with its bell, the shop door (with the shop name on a small sign), the lamp, the ball. */
 const spot = (p: Pos, w: number): React.CSSProperties => ({ left: cssPos(p), width: `calc(var(--u) * ${w})`, marginLeft: `calc(var(--u) * ${-w / 2})` });
-
-export const Charger = memo(function Charger({ charging }: { charging: boolean }) {
-  return (
-    <div className="lm-prop" style={spot([6, 0], 1.1)}>
-      <svg viewBox="0 0 110 20"><rect x="0" y="8" width="110" height="12" rx="5" fill="#2a3263" /><rect x="10" y="3" width="90" height="7" rx="3.5" fill="#3a4272" />
-        <circle className={charging ? 'lm-led' : ''} cx="55" cy="6.5" r="2.5" fill={charging ? '#fbbf24' : '#22c55e'} /></svg>
-    </div>
-  );
-});
 
 export const Bench = memo(function Bench({ phone, late, at }: { phone: World['bench']; late: number; at: Pos }) {
   const piles = Math.min(3, late);
@@ -55,11 +46,16 @@ export const Counter = memo(function Counter({ ready, take, counterPhone, ring, 
   );
 });
 
-export const Door = memo(function Door({ open, glow, at }: { open: boolean; glow: boolean; at: Pos }) {
+export const Door = memo(function Door({ open, glow, at, shopName }: { open: boolean; glow: boolean; at: Pos; shopName: string }) {
+  const label = shopName.trim() || 'الورشة';      // the full shop name from the settings, never shortened: the sign grows (to the left) to hold it
   return (
     <div className="lm-prop" style={spot(at, 0.95)}>
+      <div dir="auto" style={{
+        position: 'absolute', right: 'calc(var(--u) * -0.05)', bottom: '100%', marginBottom: 'calc(var(--u) * 0.04)', width: 'max-content', maxWidth: '70vw',
+        padding: 'calc(var(--u) * 0.035) calc(var(--u) * 0.09)', borderRadius: 'calc(var(--u) * 0.06)', background: '#161d3f', border: '1px solid #3a4272',
+        color: '#c7cdf0', fontWeight: 700, fontSize: 'max(11px, calc(var(--u) * 0.1))', lineHeight: 1.35, textAlign: 'center', whiteSpace: 'normal',
+      }}>{label}</div>
       <svg viewBox="0 0 95 130">
-        <text x="47.5" y="-2" textAnchor="middle" fontSize="12" fill="#8b93b8">الورشة</text>
         <rect x="4" y="6" width="87" height="124" fill="#0a0f22" stroke="#3a4272" strokeWidth="2" />
         <rect x="8" y="10" width="79" height="120" fill="#f5c46b" opacity={glow ? 0.4 : 0.16} />
         {glow && <g className="lm-led" fill="none" stroke="#fde68a" strokeWidth="2"><circle cx="47" cy="70" r="12" /><path d="M47 52 v-6 M47 94 v6 M29 70 h-6 M65 70 h6" /></g>}
