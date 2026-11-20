@@ -7,6 +7,7 @@ const info = ipcRenderer.sendSync('license:info') as ActivationInfo | null;
 contextBridge.exposeInMainWorld('activation', {
   info,
   activate: (code: string) => ipcRenderer.invoke('license:activate', code) as Promise<{ ok: boolean; message: string }>,
+  pasteFromClipboard: () => ipcRenderer.invoke('license:paste') as Promise<string>,
   copyDeviceId: () => ipcRenderer.send('license:copy'),
   requestViaWhatsapp: () => ipcRenderer.send('license:whatsapp'),
 });

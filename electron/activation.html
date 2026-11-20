@@ -54,7 +54,7 @@
     <p class="muted">انسخ الرسالة التي وصلتك كما هي والصقها هنا، وسيتعرف البرنامج على الكود.</p>
     <label for="code" style="display:none">كود التفعيل</label>
     <textarea id="code" spellcheck="false" placeholder="LIC1...."></textarea>
-    <div class="row"><button id="go" class="primary">تفعيل</button></div>
+    <div class="row"><button id="paste">لصق من الحافظة</button><button id="go" class="primary">تفعيل</button></div>
     <div id="result" class="msg" hidden role="status"></div>
   </section>
 </main>
@@ -65,6 +65,7 @@
     var a = window.activation, info = a && a.info;
     var $ = function (id) { return document.getElementById(id); };
     if (!info) { $('notice').hidden = false; $('notice').textContent = 'تعذّر تحميل بيانات الجهاز. أغلق البرنامج وافتحه من جديد.'; return; }
+    $('code').focus();
     $('deviceId').textContent = info.deviceId;
     $('phone').textContent = info.phone;
     if (info.state !== 'none') { $('notice').hidden = false; $('notice').textContent = info.message; }
@@ -73,6 +74,14 @@
       a.copyDeviceId();
       $('copied').hidden = false;
       setTimeout(function () { $('copied').hidden = true; }, 2000);
+    });
+    $('paste').addEventListener('click', function () {
+      a.pasteFromClipboard().then(function (text) {
+        if (!text || !text.trim()) { show(false, 'الحافظة فارغة. انسخ رسالة كود التفعيل أولًا ثم اضغط لصق.'); return; }
+        $('code').value = text.trim();
+        $('result').hidden = true;
+        $('code').focus();
+      }, function () { show(false, 'تعذّر قراءة الحافظة، اضغط بزر الماوس الأيمن داخل المربع واختر لصق.'); });
     });
     $('wa').addEventListener('click', function () { a.requestViaWhatsapp(); });
 

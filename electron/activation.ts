@@ -1,4 +1,4 @@
-import { BrowserWindow, clipboard, ipcMain, shell, app, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
+import { BrowserWindow, Menu, clipboard, ipcMain, shell, app, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { LicenseError } from '../backend/src/core/license/license';
@@ -36,6 +36,8 @@ export function runActivation(license: LicenseService, title: string): Promise<b
       const text = `السلام عليكم، أرغب في تفعيل برنامج ${title}.\nكود الجهاز: ${license.deviceId}`;
       void shell.openExternal(`https://wa.me/${SUPPORT_WHATSAPP}?text=${encodeURIComponent(text)}`);
     };
+    // Paste button: the page cannot read the clipboard itself (sandbox), so the main process hands it the text.
+    const onPaste = async (e: IpcMainInvokeEvent): Promise<string> => (mine(e) ? String(await clipboard.readText()).slice(0, 4000) : '');
     const onActivate = (e: IpcMainInvokeEvent, code: unknown): { ok: boolean; message: string } => {
       if (!mine(e)) return { ok: false, message: 'مرفوض' };
       try {
@@ -54,6 +56,7 @@ export function runActivation(license: LicenseService, title: string): Promise<b
       ipcMain.removeListener('license:copy', onCopy);
       ipcMain.removeListener('license:whatsapp', onWhatsapp);
       ipcMain.removeHandler('license:activate');
+      ipcMain.removeHandler('license:paste');
       if (!win.isDestroyed()) win.destroy();
       resolve(result);
     };
@@ -62,9 +65,29 @@ export function runActivation(license: LicenseService, title: string): Promise<b
     ipcMain.on('license:copy', onCopy);
     ipcMain.on('license:whatsapp', onWhatsapp);
     ipcMain.handle('license:activate', onActivate);
+    ipcMain.handle('license:paste', onPaste);
 
     win.on('closed', () => finish(false));
     win.once('ready-to-show', () => win.show());
+    // setMenu(null) removes the Edit menu, and Ctrl+V / Ctrl+C / Ctrl+X / Ctrl+A only work through that menu in Electron.
+    // So handle them here. Using input.code (physical key) makes them work on an Arabic keyboard layout too.
+    win.webContents.on('before-input-event', (e, input) => {
+      if (input.type !== 'keyDown') return;
+      const mod = input.control || input.meta;
+      const wc = win.webContents;
+      if ((mod && input.code === 'KeyV') || (input.shift && input.code === 'Insert')) { e.preventDefault(); wc.paste(); }
+      else if (mod && input.code === 'KeyC') { e.preventDefault(); wc.copy(); }
+      else if (mod && input.code === 'KeyX') { e.preventDefault(); wc.cut(); }
+      else if (mod && input.code === 'KeyA') { e.preventDefault(); wc.selectAll(); }
+    });
+    // Right-click menu (paste / copy / cut / select all) for people who prefer the mouse.
+    win.webContents.on('context-menu', (_e, params) => {
+      if (!params.isEditable && !params.selectionText) return;
+      const items: Electron.MenuItemConstructorOptions[] = params.isEditable
+        ? [{ role: 'cut', label: 'قص' }, { role: 'copy', label: 'نسخ' }, { role: 'paste', label: 'لصق' }, { type: 'separator' }, { role: 'selectAll', label: 'تحديد الكل' }]
+        : [{ role: 'copy', label: 'نسخ' }];
+      Menu.buildFromTemplate(items).popup({ window: win });
+    });
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     win.webContents.on('will-navigate', (e) => e.preventDefault());
     // NOTE: do NOT use win.loadFile() here. package.json turns the fuse grantFileProtocolExtraPrivileges OFF, and with it off
