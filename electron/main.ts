@@ -6,10 +6,13 @@
  *   -> sandboxed window whose preload receives { apiBaseUrl, apiToken }.
  */
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, Notification, protocol, safeStorage, session, shell } from 'electron';
+import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import type { Server } from 'node:http';
 import https from 'node:https';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -228,6 +231,52 @@ async function checkForUpdate(): Promise<UpdateInfo | null> {
   return lastUpdate;
 }
 
+/**
+ * In-app update: downloads the installer found by the last check (never an address from the page), checks its size and SHA-256,
+ * then runs it silently and quits so it can replace the files and start the new version by itself (same flags electron-updater uses).
+ * The shop's data lives in AppData and is untouched. Returns false when anything fails, and the page falls back to the browser download.
+ */
+let installing = false;
+async function downloadAndInstallUpdate(onProgress: (pct: number) => void): Promise<boolean> {
+  const info = lastUpdate?.installer;
+  if (!lastUpdate || !info || installing) return false;
+  installing = true;
+  try {
+    const dir = path.join(app.getPath('temp'), 'AhmedPro-update');
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, `AhmedPro-Repair-Setup-${lastUpdate.version}.exe`);
+    const res = await net.fetch(info.url, { headers: { 'User-Agent': 'AhmedPro-Repair' }, signal: AbortSignal.timeout(15 * 60_000) });
+    if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
+    const hash = crypto.createHash('sha256');
+    let got = 0;
+    let lastPct = -1;
+    const counter = async function* (src: AsyncIterable<Buffer>): AsyncGenerator<Buffer> {
+      for await (const chunk of src) {
+        got += chunk.length;
+        if (got > info.size) throw new Error('file bigger than announced');
+        hash.update(chunk);
+        const pct = Math.min(99, Math.floor((got / info.size) * 100));
+        if (pct !== lastPct) { lastPct = pct; onProgress(pct); }
+        yield chunk;
+      }
+    };
+    await pipeline(Readable.fromWeb(res.body as never), counter, fs.createWriteStream(file));
+    if (got !== info.size) throw new Error('size mismatch');
+    if (info.sha256 && hash.digest('hex') !== info.sha256) throw new Error('checksum mismatch');
+    onProgress(100);
+    const child = spawn(file, ['--updated', '/S', '--force-run'], { detached: true, stdio: 'ignore' });
+    child.on('error', (e) => { log('WARN', 'update: installer did not start', e); });
+    child.unref();
+    setTimeout(() => app.quit(), 600);
+    return true;
+  } catch (e) {
+    log('WARN', 'update: in-app install failed', e);
+    installing = false;
+    return false;
+  }
+}
+
 function createWindow(profile: Profile): void {
   const title = profile === 'demo' ? `${TITLE}${DEMO_SUFFIX}` : TITLE;
   const win = new BrowserWindow({
@@ -348,6 +397,10 @@ if (!app.requestSingleInstanceLock()) {
     ipcMain.handle('shop:update-check', async (event) => {
       if (!event.senderFrame?.url.startsWith(`${APP_ORIGIN}/`)) throw new Error('مرفوض');
       return checkForUpdate();
+    });
+    ipcMain.handle('shop:update-install', async (event) => {
+      ownFrame(event);
+      return downloadAndInstallUpdate((pct) => { if (!event.sender.isDestroyed()) event.sender.send('shop:update-progress', pct); });
     });
     // the page cannot choose the address: only the one found by the last check (always on github.com/<store repo>/releases/) is opened
     ipcMain.handle('shop:update-open', async (event) => {

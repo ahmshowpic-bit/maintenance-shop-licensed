@@ -11,6 +11,14 @@ contextBridge.exposeInMainWorld('shopShell', {
   /** Newer version published on the store? (null = up to date or offline). `openUpdate` opens its download in the browser. */
   checkForUpdate: (): Promise<{ version: string; notes: string; publishedAt: string | null } | null> => ipcRenderer.invoke('shop:update-check') as Promise<{ version: string; notes: string; publishedAt: string | null } | null>,
   openUpdate: (): Promise<void> => ipcRenderer.invoke('shop:update-open') as Promise<void>,
+  /** Downloads the newer installer, runs it silently and restarts into the new version. Resolves false (nothing changed) when it could not. */
+  installUpdate: (): Promise<boolean> => ipcRenderer.invoke('shop:update-install') as Promise<boolean>,
+  /** Download progress (0-100) while `installUpdate` runs; returns the function that stops listening. */
+  onUpdateProgress: (cb: (pct: number) => void): (() => void) => {
+    const h = (_e: unknown, pct: unknown): void => { if (typeof pct === 'number') cb(pct); };
+    ipcRenderer.on('shop:update-progress', h);
+    return () => { ipcRenderer.removeListener('shop:update-progress', h); };
+  },
   /** Taskbar badge (red number) + an optional Windows notification for the sidebar alerts; the main process validates everything. */
   setAttention: (state: { count: number; badge: string | null; notify: { title: string; body: string; silent: boolean } | null }): Promise<void> => ipcRenderer.invoke('shop:attention', state) as Promise<void>,
   /** Plain text currently on the clipboard (for the paste button). */

@@ -8,7 +8,7 @@
 export const STORE_REPO = 'ahmshowpic-bit/AHMED-STORE';
 export const RELEASES_URL = `https://api.github.com/repos/${STORE_REPO}/releases?per_page=30`;
 const TAG = /^repair-v(\d+)\.(\d+)\.(\d+)$/;
-const INSTALLER = 'AhmedPro-Repair-Setup.exe';
+export const INSTALLER = 'AhmedPro-Repair-Setup.exe';
 const DOWNLOAD_PREFIX = `https://github.com/${STORE_REPO}/releases/`;
 const MIN_INSTALLER_BYTES = 5 * 1024 * 1024;       // a real Electron installer is far bigger than this
 const MAX_INSTALLER_BYTES = 1024 * 1024 * 1024;
@@ -18,6 +18,7 @@ export type UpdateInfo = {
   notes: string;                 // release text as written (plain / light markdown), capped
   publishedAt: string | null;
   downloadUrl: string;           // the installer itself, else the release page — always on github.com/<store repo>/releases/
+  installer: { url: string; size: number; sha256: string | null } | null;   // set only when downloadUrl really is the checked installer: the app may then download and run it by itself
 };
 
 export function parseVersion(s: string): [number, number, number] | null {
@@ -48,6 +49,7 @@ export function pickUpdate(releases: unknown, current: string): UpdateInfo | nul
   if (!best || compareVersions(best.v, cur) <= 0) return null;
 
   let downloadUrl = `${DOWNLOAD_PREFIX}tag/${best.tag}`;
+  let installer: UpdateInfo['installer'] = null;
   const assets = best.r.assets;
   if (Array.isArray(assets)) {
     for (const a of assets) {
@@ -56,6 +58,8 @@ export function pickUpdate(releases: unknown, current: string): UpdateInfo | nul
       if (a.browser_download_url !== `${DOWNLOAD_PREFIX}download/${best.tag}/${INSTALLER}`) continue;
       if (typeof a.size !== 'number' || a.size < MIN_INSTALLER_BYTES || a.size > MAX_INSTALLER_BYTES) continue;
       downloadUrl = a.browser_download_url;
+      const m = typeof a.digest === 'string' ? /^sha256:([0-9a-f]{64})$/i.exec(a.digest) : null;   // GitHub publishes each asset's checksum
+      installer = { url: a.browser_download_url, size: a.size, sha256: m ? m[1]!.toLowerCase() : null };
       break;
     }
   }
@@ -64,5 +68,6 @@ export function pickUpdate(releases: unknown, current: string): UpdateInfo | nul
     notes: typeof best.r.body === 'string' ? best.r.body.slice(0, 4000) : '',
     publishedAt: typeof best.r.published_at === 'string' ? best.r.published_at : null,
     downloadUrl,
+    installer,
   };
 }

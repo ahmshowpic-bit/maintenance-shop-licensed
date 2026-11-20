@@ -60,6 +60,7 @@ declare global {
       openWhatsApp(phone: string, text: string): Promise<'app' | 'web'>; openWebsite(): Promise<void>;
       readClipboardText(): Promise<string>;
       checkForUpdate?(): Promise<{ version: string; notes: string; publishedAt: string | null } | null>; openUpdate?(): Promise<void>;
+      installUpdate?(): Promise<boolean>; onUpdateProgress?(cb: (pct: number) => void): () => void;
       saveReportPdf(html: string, name: string): Promise<string | null>;
       /** Taskbar badge (red number) and an optional Windows notification for the sidebar alerts. */
       setAttention?(state: { count: number; badge: string | null; notify: { title: string; body: string; silent: boolean } | null }): Promise<void>;
