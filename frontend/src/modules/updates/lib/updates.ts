@@ -29,3 +29,31 @@ export const onOpenUpdateDialog = (cb: () => void): (() => void) => {
   window.addEventListener(OPEN_EVENT, cb);
   return () => window.removeEventListener(OPEN_EVENT, cb);
 };
+
+/**
+ * The installer download lives here (not inside the dialog) so closing the popup never stops it: the sidebar notice shows the progress,
+ * and when it is done the popup opens again asking to install now or later. idle -> downloading -> ready.
+ */
+export type UpdateState = { phase: 'idle' | 'downloading' | 'ready'; pct: number };
+const IDLE: UpdateState = { phase: 'idle', pct: 0 };
+let state: UpdateState = IDLE;
+const subs = new Set<() => void>();
+const setState = (s: UpdateState): void => { state = s; subs.forEach((f) => f()); };
+export const subscribeUpdateState = (cb: () => void): (() => void) => { subs.add(cb); return () => { subs.delete(cb); }; };
+export const getUpdateState = (): UpdateState => state;
+
+/** Starts the background download; `fallback` (browser download) runs when the app cannot do it itself or it failed. */
+export async function startUpdateDownload(fallback: () => void): Promise<void> {
+  const shell = window.shopShell;
+  if (state.phase !== 'idle') return;
+  if (!shell?.downloadUpdate) { fallback(); return; }
+  setState({ phase: 'downloading', pct: 0 });
+  const stop = shell.onUpdateProgress?.((pct) => setState({ phase: 'downloading', pct }));
+  try {
+    if (await shell.downloadUpdate()) setState({ phase: 'ready', pct: 100 });
+    else { setState(IDLE); fallback(); }
+  } catch { setState(IDLE); fallback(); }
+  finally { stop?.(); }
+}
+/** Installs the downloaded update: the app closes, installs silently and opens again by itself. */
+export const applyUpdate = (): void => { void window.shopShell?.applyUpdate?.(); };

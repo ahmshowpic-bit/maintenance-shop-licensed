@@ -11,9 +11,11 @@ contextBridge.exposeInMainWorld('shopShell', {
   /** Newer version published on the store? (null = up to date or offline). `openUpdate` opens its download in the browser. */
   checkForUpdate: (): Promise<{ version: string; notes: string; publishedAt: string | null } | null> => ipcRenderer.invoke('shop:update-check') as Promise<{ version: string; notes: string; publishedAt: string | null } | null>,
   openUpdate: (): Promise<void> => ipcRenderer.invoke('shop:update-open') as Promise<void>,
-  /** Downloads the newer installer, runs it silently and restarts into the new version. Resolves false (nothing changed) when it could not. */
-  installUpdate: (): Promise<boolean> => ipcRenderer.invoke('shop:update-install') as Promise<boolean>,
-  /** Download progress (0-100) while `installUpdate` runs; returns the function that stops listening. */
+  /** Downloads (in the background) and checks the newer installer. Resolves false (nothing changed) when it could not. */
+  downloadUpdate: (): Promise<boolean> => ipcRenderer.invoke('shop:update-download') as Promise<boolean>,
+  /** Runs the downloaded installer silently and restarts into the new version (only after `downloadUpdate` succeeded). */
+  applyUpdate: (): Promise<boolean> => ipcRenderer.invoke('shop:update-apply') as Promise<boolean>,
+  /** Download progress (0-100) while `downloadUpdate` runs; returns the function that stops listening. */
   onUpdateProgress: (cb: (pct: number) => void): (() => void) => {
     const h = (_e: unknown, pct: unknown): void => { if (typeof pct === 'number') cb(pct); };
     ipcRenderer.on('shop:update-progress', h);

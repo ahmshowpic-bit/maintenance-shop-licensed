@@ -232,15 +232,20 @@ async function checkForUpdate(): Promise<UpdateInfo | null> {
 }
 
 /**
- * In-app update: downloads the installer found by the last check (never an address from the page), checks its size and SHA-256,
- * then runs it silently and quits so it can replace the files and start the new version by itself (same flags electron-updater uses).
- * The shop's data lives in AppData and is untouched. Returns false when anything fails, and the page falls back to the browser download.
+ * In-app update, two steps so the page can keep working while it downloads:
+ *  1) downloadUpdate: fetches the installer found by the last check (never an address from the page) in the background and checks its size and SHA-256;
+ *  2) applyUpdate: only when the user says so, runs it silently and quits so it can replace the files and start the new version by itself (same flags electron-updater uses).
+ * The shop's data lives in AppData and is untouched. downloadUpdate returns false when anything fails, and the page falls back to the browser download.
  */
-let installing = false;
-async function downloadAndInstallUpdate(onProgress: (pct: number) => void): Promise<boolean> {
+let downloading = false;
+let readyInstaller: { file: string; version: string } | null = null;
+async function downloadUpdate(onProgress: (pct: number) => void): Promise<boolean> {
   const info = lastUpdate?.installer;
-  if (!lastUpdate || !info || installing) return false;
-  installing = true;
+  if (!lastUpdate || !info) return false;
+  if (readyInstaller?.version === lastUpdate.version && fs.existsSync(readyInstaller.file)) return true;   // already downloaded
+  if (downloading) return false;
+  downloading = true;
+  readyInstaller = null;
   try {
     const dir = path.join(app.getPath('temp'), 'AhmedPro-update');
     fs.rmSync(dir, { recursive: true, force: true });
@@ -264,15 +269,28 @@ async function downloadAndInstallUpdate(onProgress: (pct: number) => void): Prom
     await pipeline(Readable.fromWeb(res.body as never), counter, fs.createWriteStream(file));
     if (got !== info.size) throw new Error('size mismatch');
     if (info.sha256 && hash.digest('hex') !== info.sha256) throw new Error('checksum mismatch');
+    readyInstaller = { file, version: lastUpdate.version };
     onProgress(100);
-    const child = spawn(file, ['--updated', '/S', '--force-run'], { detached: true, stdio: 'ignore' });
+    return true;
+  } catch (e) {
+    log('WARN', 'update: download failed', e);
+    return false;
+  } finally {
+    downloading = false;
+  }
+}
+
+/** Runs the installer that downloadUpdate already checked, then quits so it can replace the app. */
+function applyUpdate(): boolean {
+  if (!readyInstaller || readyInstaller.version !== lastUpdate?.version || !fs.existsSync(readyInstaller.file)) return false;
+  try {
+    const child = spawn(readyInstaller.file, ['--updated', '/S', '--force-run'], { detached: true, stdio: 'ignore' });
     child.on('error', (e) => { log('WARN', 'update: installer did not start', e); });
     child.unref();
     setTimeout(() => app.quit(), 600);
     return true;
   } catch (e) {
-    log('WARN', 'update: in-app install failed', e);
-    installing = false;
+    log('WARN', 'update: installer failed to start', e);
     return false;
   }
 }
@@ -398,9 +416,13 @@ if (!app.requestSingleInstanceLock()) {
       if (!event.senderFrame?.url.startsWith(`${APP_ORIGIN}/`)) throw new Error('مرفوض');
       return checkForUpdate();
     });
-    ipcMain.handle('shop:update-install', async (event) => {
+    ipcMain.handle('shop:update-download', async (event) => {
       ownFrame(event);
-      return downloadAndInstallUpdate((pct) => { if (!event.sender.isDestroyed()) event.sender.send('shop:update-progress', pct); });
+      return downloadUpdate((pct) => { if (!event.sender.isDestroyed()) event.sender.send('shop:update-progress', pct); });
+    });
+    ipcMain.handle('shop:update-apply', (event) => {
+      ownFrame(event);
+      return applyUpdate();
     });
     // the page cannot choose the address: only the one found by the last check (always on github.com/<store repo>/releases/) is opened
     ipcMain.handle('shop:update-open', async (event) => {

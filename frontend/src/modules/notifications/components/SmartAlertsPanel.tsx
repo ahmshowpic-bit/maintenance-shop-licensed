@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { AppLink as Link } from '@/components/AppLink';
 import { cn } from '@/lib/cn';
 import { useAppUpdate } from '@/modules/updates/hooks/useAppUpdate';
+import { useUpdateState } from '@/modules/updates/hooks/useUpdateState';
 import { openUpdateDialog } from '@/modules/updates/lib/updates';
 import { useSmartAlerts } from '../hooks/useSmartAlerts';
 import type { AlertTone, SmartAlert } from '../lib/alerts';
@@ -63,11 +64,17 @@ function Banner({ n }: { n: Notice }) {
 export function SmartAlertsPanel() {
   const { alerts, loaded, sound, toggleSound } = useSmartAlerts();
   const update = useAppUpdate();
+  const up = useUpdateState();
   const urgent = alerts.filter((a) => a.tone !== 'success').length;
 
   const items: Notice[] = [
     ...alerts.map((a): Notice => ({ key: a.id, tone: a.tone, icon: ICON[a.id], count: shownCount(a.count), title: a.title, detail: a.detail, to: a.to })),
-    ...(update ? [{ key: 'update', tone: 'success' as const, icon: Sparkles, count: null, title: 'تحديث جديد', detail: `الإصدار ${update.version} · اضغط لمعرفة الجديد`, onClick: openUpdateDialog }] : []),
+    ...(update ? [{
+      key: 'update', tone: 'success' as const, icon: Sparkles, onClick: openUpdateDialog,
+      count: up.phase === 'downloading' ? `${up.pct}%` : null,
+      title: up.phase === 'ready' ? 'التحديث جاهز للتثبيت' : up.phase === 'downloading' ? 'جاري تحميل التحديث' : 'تحديث جديد',
+      detail: up.phase === 'ready' ? `الإصدار ${update.version} · اضغط للتثبيت الآن` : up.phase === 'downloading' ? `الإصدار ${update.version} · ${up.pct}% · يكمل في الخلفية` : `الإصدار ${update.version} · اضغط لمعرفة الجديد`,
+    }] : []),
   ];
 
   const [idx, setIdx] = useState(0);

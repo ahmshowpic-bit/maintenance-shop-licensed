@@ -69,9 +69,9 @@ export const Lamp = memo(function Lamp({ on, at }: { on: boolean; at: Pos }) {
 });
 
 /** A potted plant: a calm green touch for the empty side of the stage. The leaves sway very slowly. */
-export const Plant = memo(function Plant({ at }: { at: Pos }) {
+export const Plant = memo(function Plant({ at, w = 0.55 }: { at: Pos; w?: number }) {
   return (
-    <div className="lm-prop" style={spot(at, 0.55)}>
+    <div className="lm-prop" style={spot(at, w)}>
       <svg viewBox="0 0 60 100">
         <ellipse cx="30" cy="96" rx="19" ry="3.5" fill="#161d3f" />
         <g>
@@ -86,6 +86,24 @@ export const Plant = memo(function Plant({ at }: { at: Pos }) {
         <path d="M12 66 h36 l-4.5 28 a3 3 0 0 1 -3 2.5 h-21 a3 3 0 0 1 -3 -2.5 z" fill="#b45309" />
         <rect x="10" y="63" width="40" height="6" rx="2.5" fill="#d97706" />
         <path d="M19 78 h22" stroke="#92400e" strokeWidth="1.4" strokeLinecap="round" opacity="0.7" />
+      </svg>
+    </div>
+  );
+});
+
+/** A small cactus in a little pot, to stand next to the big plant. */
+export const Cactus = memo(function Cactus({ at }: { at: Pos }) {
+  return (
+    <div className="lm-prop" style={spot(at, 0.26)}>
+      <svg viewBox="0 0 40 60">
+        <ellipse cx="20" cy="57" rx="13" ry="2.6" fill="#161d3f" />
+        <rect x="14" y="8" width="12" height="32" rx="6" fill="#2a8c58" />
+        <path d="M14 24 h-4 a4 4 0 0 1 -4 -4 v-6 a3 3 0 0 1 6 0 v4 h2 z" fill="#2f9e63" />
+        <path d="M26 20 h4 a4 4 0 0 0 4 -4 v-5 a3 3 0 0 0 -6 0 v3 h-2 z" fill="#2f9e63" />
+        <path d="M20 12 v22" stroke="#1f6b45" strokeWidth="1.2" strokeLinecap="round" opacity="0.7" />
+        <circle cx="20" cy="7" r="2" fill="#f472b6" />
+        <path d="M9 39 h22 l-2.6 15 a2.5 2.5 0 0 1 -2.4 2 h-12 a2.5 2.5 0 0 1 -2.4 -2 z" fill="#6d4c2f" />
+        <rect x="8" y="37" width="24" height="4.5" rx="2" fill="#8a6540" />
       </svg>
     </div>
   );
