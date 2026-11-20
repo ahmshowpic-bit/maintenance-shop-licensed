@@ -68,6 +68,29 @@ export const Lamp = memo(function Lamp({ on, at }: { on: boolean; at: Pos }) {
   );
 });
 
+/** A potted plant: a calm green touch for the empty side of the stage. The leaves sway very slowly. */
+export const Plant = memo(function Plant({ at }: { at: Pos }) {
+  return (
+    <div className="lm-prop" style={spot(at, 0.55)}>
+      <svg viewBox="0 0 60 100">
+        <ellipse cx="30" cy="96" rx="19" ry="3.5" fill="#161d3f" />
+        <g>
+          <animateTransform attributeName="transform" type="rotate" values="-1.8 30 66;1.8 30 66;-1.8 30 66" dur="6s" repeatCount="indefinite" />
+          <path d="M30 66 C30 50 28 36 30 14" fill="none" stroke="#1f6b45" strokeWidth="2.2" strokeLinecap="round" />
+          <path d="M30 14 C21 20 20 32 30 40 C40 32 39 20 30 14 z" fill="#2f9e63" />
+          <path d="M30 60 C14 60 6 48 8 36 C22 36 30 46 30 60 z" fill="#1f7a4d" />
+          <path d="M30 56 C46 56 54 44 52 32 C38 32 30 42 30 56 z" fill="#2a8c58" />
+          <path d="M30 66 C20 64 14 58 13 52 C22 52 28 58 30 66 z" fill="#2f9e63" />
+          <path d="M30 66 C40 64 46 58 47 52 C38 52 32 58 30 66 z" fill="#1f7a4d" />
+        </g>
+        <path d="M12 66 h36 l-4.5 28 a3 3 0 0 1 -3 2.5 h-21 a3 3 0 0 1 -3 -2.5 z" fill="#b45309" />
+        <rect x="10" y="63" width="40" height="6" rx="2.5" fill="#d97706" />
+        <path d="M19 78 h22" stroke="#92400e" strokeWidth="1.4" strokeLinecap="round" opacity="0.7" />
+      </svg>
+    </div>
+  );
+});
+
 export const Ball = memo(function Ball({ ball }: { ball: World['ball'] }) {
   if (!ball) return null;
   return (
