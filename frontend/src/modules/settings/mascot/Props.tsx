@@ -60,7 +60,7 @@ export const Lamp = memo(function Lamp({ on, at }: { on: boolean; at: Pos }) {
   return (
     <>
       <div className="lm-glow" style={{ left: cssPos(at), opacity: on ? 1 : 0 }} />
-      <div className="lm-prop" style={spot(at, 0.4)}>
+      <div className="lm-prop" style={spot(at, 0.32)}>
         <svg viewBox="0 0 40 130"><ellipse cx="20" cy="126" rx="14" ry="4" fill="#2a3263" /><rect x="18" y="30" width="4" height="96" fill="#3a4272" />
           <polygon points="6,30 34,30 28,8 12,8" fill={on ? '#fbbf24' : '#6b5a2a'} /><circle cx="20" cy="92" r="3" fill={on ? '#fde68a' : '#8b93b8'} /></svg>
       </div>
