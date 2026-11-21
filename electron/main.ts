@@ -234,7 +234,7 @@ async function checkForUpdate(): Promise<UpdateInfo | null> {
 /**
  * In-app update, two steps so the page can keep working while it downloads:
  *  1) downloadUpdate: fetches the installer found by the last check (never an address from the page) in the background and checks its size and SHA-256;
- *  2) applyUpdate: only when the user says so, runs it silently and quits so it can replace the files and start the new version by itself (same flags electron-updater uses).
+ *  2) applyUpdate: only when the user says so, runs it (its small progress window shows, no clicks needed) and quits so it can replace the files and start the new version by itself (same flags electron-updater uses).
  * The shop's data lives in AppData and is untouched. downloadUpdate returns false when anything fails, and the page falls back to the browser download.
  */
 let downloading = false;
@@ -284,7 +284,7 @@ async function downloadUpdate(onProgress: (pct: number) => void): Promise<boolea
 function applyUpdate(): boolean {
   if (!readyInstaller || readyInstaller.version !== lastUpdate?.version || !fs.existsSync(readyInstaller.file)) return false;
   try {
-    const child = spawn(readyInstaller.file, ['--updated', '/S', '--force-run'], { detached: true, stdio: 'ignore' });
+    const child = spawn(readyInstaller.file, ['--updated', '--force-run'], { detached: true, stdio: 'ignore' });
     child.on('error', (e) => { log('WARN', 'update: installer did not start', e); });
     child.unref();
     setTimeout(() => app.quit(), 600);
