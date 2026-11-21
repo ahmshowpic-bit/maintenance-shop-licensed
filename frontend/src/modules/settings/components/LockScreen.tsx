@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Delete, Lock, ShieldCheck, UserRound } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { settingsApi } from '@/api/settings';
+import appIcon from '@/assets/app-icon.png';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/cn';
@@ -67,15 +68,15 @@ function Hierarchy({ technicians, who, onPick }: { technicians: Tech[]; who: Who
  * and types their OWN 4-digit PIN, so the program knows who is working. Before the PIN it shows only counts of ready / late
  * devices (never money), if the manager left that on.
  */
-/** The program's brand (not the shop's name): the hero of the lock screen, where the clock used to be. */
+/** The program's brand (not the shop's name): the app icon and the name: the hero of the lock screen, where the clock used to be. */
 const BRAND_GRADIENT = { backgroundImage: 'linear-gradient(90deg,#818cf8,#22d3ee)', WebkitBackgroundClip: 'text', backgroundClip: 'text', color: 'transparent' } as const;
 function BrandHero({ compact }: { compact: boolean }) {
   return (
     <div className="flex flex-col items-center text-center" dir="ltr" aria-label="FixManager">
-      <span
-        className={cn('flex items-center justify-center font-black text-white shadow-[0_0_30px_rgba(99,102,241,0.6)]', compact ? 'h-10 w-10 rounded-xl text-xl' : 'h-16 w-16 rounded-2xl text-3xl')}
-        style={{ backgroundImage: 'linear-gradient(135deg,#6366f1,#22d3ee)' }}
-      >F</span>
+      <img
+        src={appIcon} alt="" draggable={false}
+        className={cn('select-none drop-shadow-[0_0_16px_rgba(99,102,241,0.6)]', compact ? 'h-12 w-12' : 'h-20 w-20')}
+      />
       <span className={cn('font-black leading-none tracking-wide', compact ? 'mt-2 text-3xl' : 'mt-4 text-5xl sm:text-6xl')}>
         <span style={BRAND_GRADIENT}>Fix</span><span className="font-light text-white/90">Manager</span>
       </span>

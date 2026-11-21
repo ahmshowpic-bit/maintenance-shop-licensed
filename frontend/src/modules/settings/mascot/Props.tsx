@@ -91,19 +91,36 @@ export const Plant = memo(function Plant({ at, w = 0.55 }: { at: Pos; w?: number
   );
 });
 
-/** A small cactus in a little pot, to stand next to the big plant. */
-export const Cactus = memo(function Cactus({ at }: { at: Pos }) {
+/** A small parts cabinet (the shop's stock): four drawers with label plates, one pulled out with a few spare parts showing. */
+export const Drawers = memo(function Drawers({ at, w = 0.75 }: { at: Pos; w?: number }) {
+  const rows = [8, 27, 46, 65];
   return (
-    <div className="lm-prop" style={spot(at, 0.26)}>
-      <svg viewBox="0 0 40 60">
-        <ellipse cx="20" cy="57" rx="13" ry="2.6" fill="#161d3f" />
-        <rect x="14" y="8" width="12" height="32" rx="6" fill="#2a8c58" />
-        <path d="M14 24 h-4 a4 4 0 0 1 -4 -4 v-6 a3 3 0 0 1 6 0 v4 h2 z" fill="#2f9e63" />
-        <path d="M26 20 h4 a4 4 0 0 0 4 -4 v-5 a3 3 0 0 0 -6 0 v3 h-2 z" fill="#2f9e63" />
-        <path d="M20 12 v22" stroke="#1f6b45" strokeWidth="1.2" strokeLinecap="round" opacity="0.7" />
-        <circle cx="20" cy="7" r="2" fill="#f472b6" />
-        <path d="M9 39 h22 l-2.6 15 a2.5 2.5 0 0 1 -2.4 2 h-12 a2.5 2.5 0 0 1 -2.4 -2 z" fill="#6d4c2f" />
-        <rect x="8" y="37" width="24" height="4.5" rx="2" fill="#8a6540" />
+    <div className="lm-prop" style={spot(at, w)}>
+      <svg viewBox="0 0 64 92">
+        <ellipse cx="32" cy="89" rx="26" ry="3" fill="#161d3f" />
+        <rect x="8" y="80" width="6" height="8" rx="1.5" fill="#1b2340" /><rect x="50" y="80" width="6" height="8" rx="1.5" fill="#1b2340" />
+        <rect x="4" y="4" width="56" height="78" rx="4" fill="#2a3263" />
+        <rect x="2" y="1" width="60" height="7" rx="3" fill="#3a4272" />
+        {rows.map((y, i) => {
+          const open = i === 1;
+          const dy = open ? 6 : 0;
+          return (
+            <g key={y}>
+              {open && (
+                <g>
+                  <rect x="8" y={y + 1} width="48" height="8" rx="1.5" fill="#0f1330" />
+                  <rect x="12" y={y + 3} width="9" height="6" rx="1.5" fill="#22c55e" />
+                  <rect x="24" y={y + 4} width="7" height="5" rx="1.5" fill="#f87171" />
+                  <rect x="34" y={y + 3} width="11" height="6" rx="1.5" fill="#38bdf8" />
+                  <rect x="47" y={y + 5} width="6" height="4" rx="1" fill="#fbbf24" />
+                </g>
+              )}
+              <rect x="8" y={y + 1 + dy} width="48" height="16" rx="2.5" fill="#262d58" stroke="#3a4272" strokeWidth="1" />
+              <rect x="22" y={y + 4 + dy} width="20" height="5" rx="1.5" fill="#d97706" opacity="0.85" />
+              <rect x="26" y={y + 11 + dy} width="12" height="3" rx="1.5" fill="#5a639a" />
+            </g>
+          );
+        })}
       </svg>
     </div>
   );
