@@ -29,7 +29,7 @@ import { hasUsableLicense, LicenseService } from '../backend/src/core/license/li
 import { licenseGuard } from '../backend/src/core/middleware/licenseGuard';
 import { createLicenseRouter } from '../backend/src/modules/license/license.routes';
 import { runActivation } from './activation';
-import { pickUpdate, RELEASES_URL, type UpdateInfo } from './update-check';
+import { compareVersions, parseVersion, pickUpdate, RELEASES_URL, type UpdateInfo } from './update-check';
 import { copyFileToClipboard, MAX_REPORT_HTML, renderReportPdf, reportsDir, safeFileName, uniquePath } from './report-pdf';
 import { FileLicenseStorage } from './license-storage';
 import { readDeviceId } from './machine-id';
@@ -220,15 +220,50 @@ async function fetchTrustedTime(): Promise<number | null> {
 /** Update check: asks the public store repo for the newest `repair-v…` release (at most once every 6 hours, 8 s timeout). Offline or any error = no notice, silently. */
 let lastUpdate: UpdateInfo | null = null;
 let lastUpdateCheck = 0;
+let restoring: Promise<void> | null = null;
 async function checkForUpdate(): Promise<UpdateInfo | null> {
+  await (restoring ??= restorePendingUpdate());   // a download finished in an earlier run must not be forgotten (nor depend on the network)
   if (Date.now() - lastUpdateCheck < 6 * 3_600_000) return lastUpdate;
   try {
     const res = await net.fetch(RELEASES_URL, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'AhmedPro-Repair' }, signal: AbortSignal.timeout(8000) });
     if (!res.ok) return lastUpdate;
-    lastUpdate = pickUpdate(await res.json(), app.getVersion());
+    const found = pickUpdate(await res.json(), app.getVersion());
+    lastUpdate = found;
     lastUpdateCheck = Date.now();
-  } catch { /* offline: try again next time */ }
+    if (!found) clearPendingUpdate();   // we are up to date (the update was installed): forget the old download
+  } catch { /* offline: try again next time (a restored pending update keeps showing) */ }
   return lastUpdate;
+}
+
+
+/**
+ * A finished download is remembered on disk (userData/update-pending.json + the checked installer in temp), so closing the app before installing
+ * does not lose it: next launch the update notice comes back as «ready to install», even offline. It is forgotten once the app is on that version.
+ */
+const pendingFile = (): string => path.join(app.getPath('userData'), 'update-pending.json');
+const pendingDir = (): string => path.join(app.getPath('temp'), 'AhmedPro-update');
+function clearPendingUpdate(): void {
+  try { fs.rmSync(pendingFile(), { force: true }); fs.rmSync(pendingDir(), { recursive: true, force: true }); } catch { /* best effort */ }
+  readyInstaller = null;
+}
+function hashFile(file: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const h = crypto.createHash('sha256');
+    fs.createReadStream(file).on('data', (c) => h.update(c)).on('end', () => resolve(h.digest('hex'))).on('error', reject);
+  });
+}
+async function restorePendingUpdate(): Promise<void> {
+  try {
+    if (!fs.existsSync(pendingFile())) return;
+    const saved = JSON.parse(fs.readFileSync(pendingFile(), 'utf8')) as { update?: UpdateInfo; file?: string };
+    const u = saved.update, file = saved.file;
+    const cur = parseVersion(app.getVersion()), ver = u ? parseVersion(u.version) : null;
+    if (!u || !u.installer || !file || !cur || !ver || compareVersions(ver, cur) <= 0) { clearPendingUpdate(); return; }   // installed already (or garbage)
+    if (path.dirname(path.resolve(file)) !== path.resolve(pendingDir()) || !fs.existsSync(file) || fs.statSync(file).size !== u.installer.size) { clearPendingUpdate(); return; }
+    if (u.installer.sha256 && (await hashFile(file)) !== u.installer.sha256) { clearPendingUpdate(); return; }
+    lastUpdate = u;
+    readyInstaller = { file, version: u.version };
+  } catch (e) { log('WARN', 'update: could not restore the downloaded update', e); }
 }
 
 /**
@@ -270,6 +305,7 @@ async function downloadUpdate(onProgress: (pct: number) => void): Promise<boolea
     if (got !== info.size) throw new Error('size mismatch');
     if (info.sha256 && hash.digest('hex') !== info.sha256) throw new Error('checksum mismatch');
     readyInstaller = { file, version: lastUpdate.version };
+    try { fs.writeFileSync(pendingFile(), JSON.stringify({ update: lastUpdate, file })); } catch (e) { log('WARN', 'update: could not remember the download', e); }
     onProgress(100);
     return true;
   } catch (e) {
@@ -419,6 +455,11 @@ if (!app.requestSingleInstanceLock()) {
     ipcMain.handle('shop:update-download', async (event) => {
       ownFrame(event);
       return downloadUpdate((pct) => { if (!event.sender.isDestroyed()) event.sender.send('shop:update-progress', pct); });
+    });
+    ipcMain.handle('shop:update-ready', async (event) => {
+      ownFrame(event);
+      await (restoring ??= restorePendingUpdate());
+      return !!lastUpdate && readyInstaller?.version === lastUpdate.version && fs.existsSync(readyInstaller.file);
     });
     ipcMain.handle('shop:update-apply', (event) => {
       ownFrame(event);

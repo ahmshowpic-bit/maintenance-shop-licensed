@@ -57,3 +57,7 @@ export async function startUpdateDownload(fallback: () => void): Promise<void> {
 }
 /** Installs the downloaded update: the app closes, installs silently and opens again by itself. */
 export const applyUpdate = (): void => { void window.shopShell?.applyUpdate?.(); };
+/** An earlier run already downloaded this update and it is waiting: show «ready to install» without downloading again (no popup, just the sidebar notice). */
+export async function restoreReadyUpdate(): Promise<void> {
+  try { if (state.phase === 'idle' && (await window.shopShell?.isUpdateReady?.())) setState({ phase: 'ready', pct: 100 }); } catch { /* not ready */ }
+}

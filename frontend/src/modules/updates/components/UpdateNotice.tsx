@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 import { DialogShell } from '@/components/ui/dialog';
 import { useAppUpdate } from '../hooks/useAppUpdate';
 import { useUpdateState } from '../hooks/useUpdateState';
-import { applyUpdate, markUpdateSeen, onOpenUpdateDialog, parseNotes, seenUpdate, startUpdateDownload } from '../lib/updates';
+import { applyUpdate, markUpdateSeen, onOpenUpdateDialog, parseNotes, restoreReadyUpdate, seenUpdate, startUpdateDownload } from '../lib/updates';
 
 /**
  * The «what's new» popup for a newer version (desktop app only). It opens by itself ONCE per new version, and again only when the sidebar's update card is pressed.
@@ -16,6 +16,7 @@ export function UpdateNotice() {
   const st = useUpdateState();
   const [open, setOpen] = useState(false);
   useEffect(() => { if (u && seenUpdate() !== u.version) { markUpdateSeen(u.version); setOpen(true); } }, [u]);   // marked on open (not on close), so quitting the app with the popup still open never brings it back
+  useEffect(() => { if (u) void restoreReadyUpdate(); }, [u]);
   useEffect(() => onOpenUpdateDialog(() => setOpen(true)), []);
   const prev = useRef(st.phase);
   useEffect(() => { if (prev.current === 'downloading' && st.phase === 'ready') setOpen(true); prev.current = st.phase; }, [st.phase]);   // download finished: ask what to do

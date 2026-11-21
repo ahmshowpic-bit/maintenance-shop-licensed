@@ -13,6 +13,8 @@ contextBridge.exposeInMainWorld('shopShell', {
   openUpdate: (): Promise<void> => ipcRenderer.invoke('shop:update-open') as Promise<void>,
   /** Downloads (in the background) and checks the newer installer. Resolves false (nothing changed) when it could not. */
   downloadUpdate: (): Promise<boolean> => ipcRenderer.invoke('shop:update-download') as Promise<boolean>,
+  /** True when a newer installer was already downloaded (maybe in an earlier run) and is waiting to be installed. */
+  isUpdateReady: (): Promise<boolean> => ipcRenderer.invoke('shop:update-ready') as Promise<boolean>,
   /** Runs the downloaded installer silently and restarts into the new version (only after `downloadUpdate` succeeded). */
   applyUpdate: (): Promise<boolean> => ipcRenderer.invoke('shop:update-apply') as Promise<boolean>,
   /** Download progress (0-100) while `downloadUpdate` runs; returns the function that stops listening. */
