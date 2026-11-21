@@ -1,11 +1,7 @@
-/* Lock screen background (LockBackdrop): drifting glows + circuit traces with a travelling pulse */
-.lk-blob { position: absolute; border-radius: 9999px; filter: blur(70px); opacity: 0.9; animation: lk-drift 22s ease-in-out infinite alternate; }
-.lk-blob-a { left: 50%; top: -8%; width: 620px; height: 520px; margin-left: -310px; background: radial-gradient(closest-side, rgba(99, 102, 241, 0.32), transparent); }
-.lk-blob-b { left: -8%; bottom: -14%; width: 560px; height: 460px; background: radial-gradient(closest-side, rgba(34, 211, 238, 0.16), transparent); animation-duration: 28s; animation-delay: -6s; }
-.lk-blob-c { right: -8%; bottom: -12%; width: 540px; height: 460px; background: radial-gradient(closest-side, rgba(168, 85, 247, 0.2), transparent); animation-duration: 25s; animation-delay: -12s; }
-@keyframes lk-drift { from { transform: translate3d(-34px, -20px, 0) scale(1); } to { transform: translate3d(34px, 26px, 0) scale(1.12); } }
-.lk-trace { fill: none; stroke: rgba(129, 140, 248, 0.2); stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
-.lk-pad { fill: #0b1030; stroke: rgba(129, 140, 248, 0.38); stroke-width: 1.6; }
-.lk-pulse { fill: none; stroke: #22d3ee; stroke-width: 2.4; stroke-linecap: round; stroke-dasharray: 55 945; opacity: 0.85; filter: drop-shadow(0 0 4px rgba(34, 211, 238, 0.9)); animation: lk-run 8s linear infinite; }
-@keyframes lk-run { from { stroke-dashoffset: 55; } to { stroke-dashoffset: -1000; } }
-@media (prefers-reduced-motion: reduce) { .lk-blob, .lk-pulse { animation: none; } .lk-pulse { display: none; } }
+/* Lock screen background (LockBackdrop): static glows + circuit traces. No animation and no filters on purpose. */
+.lk-glow { position: absolute; border-radius: 9999px; }
+.lk-glow-a { left: 50%; top: -10%; width: 760px; height: 600px; margin-left: -380px; background: radial-gradient(closest-side, rgba(99, 102, 241, 0.3), transparent); }
+.lk-glow-b { left: -10%; bottom: -16%; width: 640px; height: 520px; background: radial-gradient(closest-side, rgba(34, 211, 238, 0.14), transparent); }
+.lk-glow-c { right: -10%; bottom: -14%; width: 620px; height: 520px; background: radial-gradient(closest-side, rgba(168, 85, 247, 0.18), transparent); }
+.lk-trace { fill: none; stroke: rgba(129, 140, 248, 0.22); stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
+.lk-pad { fill: #0b1030; stroke: rgba(129, 140, 248, 0.4); stroke-width: 1.6; }
