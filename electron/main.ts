@@ -39,14 +39,14 @@ type Profile = 'real' | 'demo';
 const APP_ORIGIN = 'app://shop';
 /** The owner's site (updates and other programs). The page cannot choose the address: the «موقعنا» button only asks us to open THIS one. */
 const WEBSITE_URL = 'https://ahmshowpic-bit.github.io/AHMED-STORE/';
-const PRODUCT = 'FinxManager';
+const PRODUCT = 'FixManager';
 const TITLE = PRODUCT;      // fallback only: the window title shows the product name, then the shop name set in Settings (see page-title-updated below)
 const DEMO_SUFFIX = ' — نسخة تجريبية';
 const APP_ID = 'com.shop.maintenance';   // NEVER change: it identifies the installed app, so an update replaces the old install instead of installing a second copy
 const WINDOW_ICON = (): string => path.join(app.getAppPath(), 'assets', process.platform === 'win32' ? 'icon.ico' : 'icon.png');   // title bar + taskbar
 
-// The data folder keeps its ORIGINAL name although the program is now called FinxManager: without this, Electron would look for
-// %APPDATA%\FinxManager and the shop would «lose» its database, license and settings (they live in %APPDATA%\MaintenanceShop).
+// The data folder keeps its ORIGINAL name although the program is now called FixManager: without this, Electron would look for
+// %APPDATA%\FixManager and the shop would «lose» its database, license and settings (they live in %APPDATA%\MaintenanceShop).
 app.setPath('userData', path.join(app.getPath('appData'), 'MaintenanceShop'));
 
 // Windows groups the taskbar button / pinned icon by this id, so the app icon stays the same everywhere

@@ -71,13 +71,13 @@ function Hierarchy({ technicians, who, onPick }: { technicians: Tech[]; who: Who
 const BRAND_GRADIENT = { backgroundImage: 'linear-gradient(90deg,#818cf8,#22d3ee)', WebkitBackgroundClip: 'text', backgroundClip: 'text', color: 'transparent' } as const;
 function BrandHero({ compact }: { compact: boolean }) {
   return (
-    <div className="flex flex-col items-center text-center" dir="ltr" aria-label="FinxManager">
+    <div className="flex flex-col items-center text-center" dir="ltr" aria-label="FixManager">
       <span
         className={cn('flex items-center justify-center font-black text-white shadow-[0_0_30px_rgba(99,102,241,0.6)]', compact ? 'h-10 w-10 rounded-xl text-xl' : 'h-16 w-16 rounded-2xl text-3xl')}
         style={{ backgroundImage: 'linear-gradient(135deg,#6366f1,#22d3ee)' }}
       >F</span>
       <span className={cn('font-black leading-none tracking-wide', compact ? 'mt-2 text-3xl' : 'mt-4 text-5xl sm:text-6xl')}>
-        <span style={BRAND_GRADIENT}>Finx</span><span className="font-light text-white/90">Manager</span>
+        <span style={BRAND_GRADIENT}>Fix</span><span className="font-light text-white/90">Manager</span>
       </span>
       {!compact && <span className="mt-3 text-[11px] font-semibold uppercase tracking-[0.4em] text-white/40">Repair · Stock · Profit</span>}
     </div>
