@@ -38,7 +38,7 @@ type Profile = 'real' | 'demo';
 
 const APP_ORIGIN = 'app://shop';
 /** The owner's site (updates and other programs). The page cannot choose the address: the «موقعنا» button only asks us to open THIS one. */
-const WEBSITE_URL = 'https://ahmshowpic-bit.github.io/AHMED-STORE/';
+const WEBSITE_URL = 'https://ahmshowpic-bit.github.io/store/';
 const PRODUCT = 'FixManager';
 const TITLE = PRODUCT;      // fallback only: the window title shows the product name, then the shop name set in Settings (see page-title-updated below)
 const DEMO_SUFFIX = ' — نسخة تجريبية';
