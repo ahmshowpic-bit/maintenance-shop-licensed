@@ -34,13 +34,13 @@
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"
   },
-  "productName": "MaintenanceShop",
+  "productName": "FinxManager",
   "description": "Maintenance shop manager",
   "author": "Shop",
   "main": "out/main.cjs",
   "build": {
     "appId": "com.shop.maintenance",
-    "productName": "MaintenanceShop",
+    "productName": "FinxManager",
     "directories": {
       "buildResources": "assets",
       "output": "release"
@@ -80,7 +80,7 @@
       "perMachine": false,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "AHMED FIX PRO",
+      "shortcutName": "FinxManager",
       "runAfterFinish": true,
       "deleteAppDataOnUninstall": false,
       "artifactName": "${productName}-Setup-${version}.${ext}"

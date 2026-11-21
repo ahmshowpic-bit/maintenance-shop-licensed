@@ -91,11 +91,11 @@ function Hierarchy({ technicians, who, onPick }: { technicians: Tech[]; who: Who
  * and types their OWN 4-digit PIN, so the program knows who is working. Before the PIN it shows only counts of ready / late
  * devices (never money), if the manager left that on.
  */
-/** The program's brand (not the shop's name): a small glass banner in the top-left corner. It hides on narrow windows, where it would run into the clock. */
+/** The program's brand (not the shop's name): a small glass banner centred above the clock. It hides while a person is picked (the keypad then needs the room). */
 const BRAND_GRADIENT = { backgroundImage: 'linear-gradient(90deg,#818cf8,#22d3ee)', WebkitBackgroundClip: 'text', backgroundClip: 'text', color: 'transparent' } as const;
 function BrandBanner() {
   return (
-    <div className="pointer-events-none absolute left-4 top-4 z-10 hidden min-[760px]:block" dir="ltr" aria-label="FinxManager">
+    <div className="pointer-events-none mb-1 flex justify-center" dir="ltr" aria-label="FinxManager">
       <div className="flex items-center gap-2.5 rounded-2xl border border-white/10 bg-white/[0.05] py-1.5 pe-4 ps-2 shadow-[0_8px_28px_rgba(0,0,0,0.4)] backdrop-blur-md">
         <span
           className="flex h-8 w-8 items-center justify-center rounded-lg text-base font-black text-white shadow-[0_0_16px_rgba(99,102,241,0.6)]"
@@ -194,10 +194,10 @@ export function LockScreen({ shopName, onUnlock, allowGuest }: { shopName: strin
     : hasTechs ? `أهلاً ${name}، أدخل رمزك المكوّن من 4 أرقام` : 'أدخل الرمز المكوّن من 4 أرقام';
 
   return (
-    <div className="relative flex h-full overflow-y-auto bg-sidebar bg-[radial-gradient(120%_70%_at_50%_0%,rgba(99,102,241,0.25),transparent_60%)] bg-no-repeat text-white" role="dialog" aria-label="قفل البرنامج">
-      <BrandBanner />
+    <div className="flex h-full overflow-y-auto bg-sidebar bg-[radial-gradient(120%_70%_at_50%_0%,rgba(99,102,241,0.25),transparent_60%)] bg-no-repeat text-white" role="dialog" aria-label="قفل البرنامج">
       <LockMascotStage counts={info.data ? { ready: info.data.ready, late: info.data.late } : null} />
       <div className={cn('relative z-10 m-auto flex w-full max-w-md flex-col items-center p-4', compact ? 'gap-2.5' : 'gap-4')}>
+        {!compact && <BrandBanner />}
         <Clock compact={compact} />
         <div className="mt-1 flex items-center gap-2.5">
           <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary text-white"><Lock size={18} /></span>
