@@ -5,7 +5,7 @@
  * The same repo also carries the Android apps' releases, so we list the releases, keep only the `repair-v…` ones and take the highest version.
  * The release text (body) is what the owner wrote in release-notes.md for that build: it is shown to the user as "what's new".
  */
-export const STORE_REPO = 'ahmshowpic-bit/AHMED-STORE';
+export const STORE_REPO = 'ahmshowpic-bit/store';
 export const RELEASES_URL = `https://api.github.com/repos/${STORE_REPO}/releases?per_page=30`;
 const TAG = /^repair-v(\d+)\.(\d+)\.(\d+)$/;
 export const INSTALLER = 'AhmedPro-Repair-Setup.exe';
