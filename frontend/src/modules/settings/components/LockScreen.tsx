@@ -91,19 +91,19 @@ function Hierarchy({ technicians, who, onPick }: { technicians: Tech[]; who: Who
  * and types their OWN 4-digit PIN, so the program knows who is working. Before the PIN it shows only counts of ready / late
  * devices (never money), if the manager left that on.
  */
-/** The program's brand (not the shop's name): a small glass banner pinned to the top of the lock screen. */
+/** The program's brand (not the shop's name): a small glass banner in the top-left corner. It hides on narrow windows, where it would run into the clock. */
 const BRAND_GRADIENT = { backgroundImage: 'linear-gradient(90deg,#818cf8,#22d3ee)', WebkitBackgroundClip: 'text', backgroundClip: 'text', color: 'transparent' } as const;
 function BrandBanner() {
   return (
-    <div className="pointer-events-none absolute inset-x-0 top-4 z-10 flex justify-center" dir="ltr" aria-label="FinxManager">
-      <div className="flex items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.05] py-2 pe-5 ps-2.5 shadow-[0_10px_34px_rgba(0,0,0,0.4)] backdrop-blur-md">
+    <div className="pointer-events-none absolute left-4 top-4 z-10 hidden min-[760px]:block" dir="ltr" aria-label="FinxManager">
+      <div className="flex items-center gap-2.5 rounded-2xl border border-white/10 bg-white/[0.05] py-1.5 pe-4 ps-2 shadow-[0_8px_28px_rgba(0,0,0,0.4)] backdrop-blur-md">
         <span
-          className="flex h-10 w-10 items-center justify-center rounded-xl text-lg font-black text-white shadow-[0_0_20px_rgba(99,102,241,0.6)]"
+          className="flex h-8 w-8 items-center justify-center rounded-lg text-base font-black text-white shadow-[0_0_16px_rgba(99,102,241,0.6)]"
           style={{ backgroundImage: 'linear-gradient(135deg,#6366f1,#22d3ee)' }}
         >F</span>
         <span className="flex flex-col leading-none">
-          <span className="text-xl font-black tracking-wide"><span style={BRAND_GRADIENT}>Finx</span><span className="font-light text-white/90">Manager</span></span>
-          <span className="mt-1.5 text-[9px] font-semibold uppercase tracking-[0.3em] text-white/40">Repair · Stock · Profit</span>
+          <span className="text-base font-black tracking-wide"><span style={BRAND_GRADIENT}>Finx</span><span className="font-light text-white/90">Manager</span></span>
+          <span className="mt-1 text-[8px] font-semibold uppercase tracking-[0.28em] text-white/40">Repair · Stock · Profit</span>
         </span>
       </div>
     </div>
