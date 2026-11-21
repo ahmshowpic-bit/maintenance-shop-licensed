@@ -91,6 +91,25 @@ function Hierarchy({ technicians, who, onPick }: { technicians: Tech[]; who: Who
  * and types their OWN 4-digit PIN, so the program knows who is working. Before the PIN it shows only counts of ready / late
  * devices (never money), if the manager left that on.
  */
+/** The program's brand (not the shop's name): a small glass banner pinned to the top of the lock screen. */
+const BRAND_GRADIENT = { backgroundImage: 'linear-gradient(90deg,#818cf8,#22d3ee)', WebkitBackgroundClip: 'text', backgroundClip: 'text', color: 'transparent' } as const;
+function BrandBanner() {
+  return (
+    <div className="pointer-events-none absolute inset-x-0 top-4 z-10 flex justify-center" dir="ltr" aria-label="FinxManager">
+      <div className="flex items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.05] py-2 pe-5 ps-2.5 shadow-[0_10px_34px_rgba(0,0,0,0.4)] backdrop-blur-md">
+        <span
+          className="flex h-10 w-10 items-center justify-center rounded-xl text-lg font-black text-white shadow-[0_0_20px_rgba(99,102,241,0.6)]"
+          style={{ backgroundImage: 'linear-gradient(135deg,#6366f1,#22d3ee)' }}
+        >F</span>
+        <span className="flex flex-col leading-none">
+          <span className="text-xl font-black tracking-wide"><span style={BRAND_GRADIENT}>Finx</span><span className="font-light text-white/90">Manager</span></span>
+          <span className="mt-1.5 text-[9px] font-semibold uppercase tracking-[0.3em] text-white/40">Repair · Stock · Profit</span>
+        </span>
+      </div>
+    </div>
+  );
+}
+
 export function LockScreen({ shopName, onUnlock, allowGuest }: { shopName: string; onUnlock: (actor: Actor, alert: LoginResult['alert']) => void; allowGuest?: boolean }) {
   const qc = useQueryClient();
   const people = useQuery({ queryKey: ['lock', 'people'], queryFn: settingsApi.people, staleTime: 0, refetchOnMount: 'always' });
@@ -175,7 +194,8 @@ export function LockScreen({ shopName, onUnlock, allowGuest }: { shopName: strin
     : hasTechs ? `أهلاً ${name}، أدخل رمزك المكوّن من 4 أرقام` : 'أدخل الرمز المكوّن من 4 أرقام';
 
   return (
-    <div className="flex h-full overflow-y-auto bg-sidebar bg-[radial-gradient(120%_70%_at_50%_0%,rgba(99,102,241,0.25),transparent_60%)] bg-no-repeat text-white" role="dialog" aria-label="قفل البرنامج">
+    <div className="relative flex h-full overflow-y-auto bg-sidebar bg-[radial-gradient(120%_70%_at_50%_0%,rgba(99,102,241,0.25),transparent_60%)] bg-no-repeat text-white" role="dialog" aria-label="قفل البرنامج">
+      <BrandBanner />
       <LockMascotStage counts={info.data ? { ready: info.data.ready, late: info.data.late } : null} />
       <div className={cn('relative z-10 m-auto flex w-full max-w-md flex-col items-center p-4', compact ? 'gap-2.5' : 'gap-4')}>
         <Clock compact={compact} />
