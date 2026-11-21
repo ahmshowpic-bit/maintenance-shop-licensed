@@ -43,7 +43,7 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.ver.outputs.v }}
-          name: AHMED FIX PRO v${{ steps.ver.outputs.v }}
+          name: FinxManager v${{ steps.ver.outputs.v }}
           body_path: release-notes.md
           files: release/*.exe
       # publish the same exe to the public store repo under a FIXED file name, so the store page's link never changes:
