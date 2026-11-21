@@ -9,8 +9,8 @@ import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/cn';
 import { MANAGER_ACTOR, type Actor } from '@/modules/auth/role';
 import { setKeys } from '../hooks/useSettings';
-import { LockMascotStage } from '../mascot/LockMascotStage';
 import { PIN_LENGTH } from '../lib/pinForm';
+import { LockBackdrop } from './LockBackdrop';
 
 const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'] as const;
 const PER_ROW = 4;                    // technicians per row of the hierarchy; more wrap to the next row
@@ -169,8 +169,8 @@ export function LockScreen({ shopName, onUnlock, allowGuest }: { shopName: strin
     : hasTechs ? `أهلاً ${name}، أدخل رمزك المكوّن من 4 أرقام` : 'أدخل الرمز المكوّن من 4 أرقام';
 
   return (
-    <div className="flex h-full overflow-y-auto bg-sidebar bg-[radial-gradient(120%_70%_at_50%_0%,rgba(99,102,241,0.25),transparent_60%)] bg-no-repeat text-white" role="dialog" aria-label="قفل البرنامج">
-      <LockMascotStage counts={info.data ? { ready: info.data.ready, late: info.data.late } : null} />
+    <div className="relative flex h-full overflow-y-auto bg-sidebar bg-[radial-gradient(120%_70%_at_50%_0%,rgba(99,102,241,0.25),transparent_60%)] bg-no-repeat text-white" role="dialog" aria-label="قفل البرنامج">
+      <LockBackdrop />
       <div className={cn('relative z-10 m-auto flex w-full max-w-md flex-col items-center p-4', compact ? 'gap-2.5' : 'gap-4')}>
         <BrandHero compact={compact} />
         <div className="mt-1 flex items-center gap-2.5">
