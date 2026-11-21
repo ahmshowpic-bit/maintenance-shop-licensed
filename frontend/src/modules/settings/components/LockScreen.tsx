@@ -16,30 +16,6 @@ const PER_ROW = 4;                    // technicians per row of the hierarchy; m
 type Tech = { id: number; name: string };
 type Who = 'manager' | Tech;
 
-const TZ = 'Africa/Cairo';
-const timeFmt = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: TZ });
-const dateFmt = new Intl.DateTimeFormat('ar-EG-u-nu-latn', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: TZ });   // Arabic names, Latin digits
-
-/** Big clock in Latin digits: 11:31 with a soft blinking colon and AM/PM beside it. */
-function Clock({ compact }: { compact: boolean }) {
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => { const id = window.setInterval(() => setNow(new Date()), 1000); return () => window.clearInterval(id); }, []);
-  const parts = timeFmt.formatToParts(now);
-  const get = (t: string): string => parts.find((p) => p.type === t)?.value ?? '';
-  return (
-    <div className="text-center" aria-hidden="true">
-      <div dir="ltr" className="flex items-end justify-center gap-2 leading-none">
-        <span className={cn('bg-linear-to-b from-white to-white/50 bg-clip-text font-black tabular-nums tracking-tight text-transparent', compact ? 'text-5xl' : 'text-7xl sm:text-8xl')}>
-          {get('hour')}<span className="mx-0.5 animate-pulse">:</span>{get('minute')}
-        </span>
-        <span className={cn('rounded-lg bg-white/10 px-2 py-1 font-bold tracking-widest text-white/80', compact ? 'mb-1 text-xs' : 'mb-2 text-sm sm:mb-3')}>{get('dayPeriod')}</span>
-      </div>
-      <div className={cn('text-sm text-white/60', compact ? 'mt-1.5' : 'mt-3')}>{dateFmt.format(now)}</div>
-    </div>
-  );
-}
-
-/** One person in the hierarchy: the manager (big, indigo) or a technician (round, amber). */
 function PersonNode({ kind, name, on, dim, compact, onClick }: { kind: 'manager' | 'technician'; name: string; on: boolean; dim: boolean; compact: boolean; onClick: () => void }) {
   const manager = kind === 'manager';
   const size = manager ? (compact ? 'h-14 w-14' : 'h-24 w-24') : (compact ? 'h-12 w-12' : 'h-16 w-16');
@@ -91,21 +67,19 @@ function Hierarchy({ technicians, who, onPick }: { technicians: Tech[]; who: Who
  * and types their OWN 4-digit PIN, so the program knows who is working. Before the PIN it shows only counts of ready / late
  * devices (never money), if the manager left that on.
  */
-/** The program's brand (not the shop's name): a small glass banner centred above the clock. It hides while a person is picked (the keypad then needs the room). */
+/** The program's brand (not the shop's name): the hero of the lock screen, where the clock used to be. */
 const BRAND_GRADIENT = { backgroundImage: 'linear-gradient(90deg,#818cf8,#22d3ee)', WebkitBackgroundClip: 'text', backgroundClip: 'text', color: 'transparent' } as const;
-function BrandBanner() {
+function BrandHero({ compact }: { compact: boolean }) {
   return (
-    <div className="pointer-events-none mb-1 flex justify-center" dir="ltr" aria-label="FinxManager">
-      <div className="flex items-center gap-2.5 rounded-2xl border border-white/10 bg-white/[0.05] py-1.5 pe-4 ps-2 shadow-[0_8px_28px_rgba(0,0,0,0.4)] backdrop-blur-md">
-        <span
-          className="flex h-8 w-8 items-center justify-center rounded-lg text-base font-black text-white shadow-[0_0_16px_rgba(99,102,241,0.6)]"
-          style={{ backgroundImage: 'linear-gradient(135deg,#6366f1,#22d3ee)' }}
-        >F</span>
-        <span className="flex flex-col leading-none">
-          <span className="text-base font-black tracking-wide"><span style={BRAND_GRADIENT}>Finx</span><span className="font-light text-white/90">Manager</span></span>
-          <span className="mt-1 text-[8px] font-semibold uppercase tracking-[0.28em] text-white/40">Repair · Stock · Profit</span>
-        </span>
-      </div>
+    <div className="flex flex-col items-center text-center" dir="ltr" aria-label="FinxManager">
+      <span
+        className={cn('flex items-center justify-center font-black text-white shadow-[0_0_30px_rgba(99,102,241,0.6)]', compact ? 'h-10 w-10 rounded-xl text-xl' : 'h-16 w-16 rounded-2xl text-3xl')}
+        style={{ backgroundImage: 'linear-gradient(135deg,#6366f1,#22d3ee)' }}
+      >F</span>
+      <span className={cn('font-black leading-none tracking-wide', compact ? 'mt-2 text-3xl' : 'mt-4 text-5xl sm:text-6xl')}>
+        <span style={BRAND_GRADIENT}>Finx</span><span className="font-light text-white/90">Manager</span>
+      </span>
+      {!compact && <span className="mt-3 text-[11px] font-semibold uppercase tracking-[0.4em] text-white/40">Repair · Stock · Profit</span>}
     </div>
   );
 }
@@ -197,8 +171,7 @@ export function LockScreen({ shopName, onUnlock, allowGuest }: { shopName: strin
     <div className="flex h-full overflow-y-auto bg-sidebar bg-[radial-gradient(120%_70%_at_50%_0%,rgba(99,102,241,0.25),transparent_60%)] bg-no-repeat text-white" role="dialog" aria-label="قفل البرنامج">
       <LockMascotStage counts={info.data ? { ready: info.data.ready, late: info.data.late } : null} />
       <div className={cn('relative z-10 m-auto flex w-full max-w-md flex-col items-center p-4', compact ? 'gap-2.5' : 'gap-4')}>
-        {!compact && <BrandBanner />}
-        <Clock compact={compact} />
+        <BrandHero compact={compact} />
         <div className="mt-1 flex items-center gap-2.5">
           <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary text-white"><Lock size={18} /></span>
           <h1 className="text-xl font-extrabold" dir="auto">{shopName}</h1>
