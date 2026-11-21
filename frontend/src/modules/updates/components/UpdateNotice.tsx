@@ -1,4 +1,4 @@
-import { Download, Loader2, RefreshCw } from 'lucide-react';
+import { Download, Loader2, RefreshCw, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { DialogShell } from '@/components/ui/dialog';
@@ -45,11 +45,14 @@ export function UpdateNotice() {
           <ul className="list-disc space-y-1.5 ps-5 text-sm">{notes.map((n, i) => <li key={i}>{n}</li>)}</ul>
         </div>
       ) : <p className="text-sm text-muted">نسخة جديدة فيها تحسينات وإصلاحات.</p>}
-      <p className="mt-4 text-xs text-muted">
-        {st.phase === 'ready'
-          ? 'لما تضغط «تثبيت الآن» البرنامج هيقفل ويتثبّت التحديث ويفتح تاني لوحده، فخلّص أي شغل مفتوح قبلها.'
-          : 'بيانات محلك محفوظة. التحميل بيكمل في الخلفية وتقدر تقفل النافذة وتكمّل شغلك، ولما يخلص هنسألك تثبّت دلوقتي ولا بعدين.'}
-      </p>
+      <div role="note" className="mt-4 flex items-start gap-2.5 rounded-xl border border-warning/40 bg-warning-soft px-3.5 py-3 text-sm font-semibold leading-relaxed text-warning">
+        {st.phase === 'ready' ? <ShieldAlert size={20} className="mt-0.5 shrink-0" /> : <ShieldCheck size={20} className="mt-0.5 shrink-0" />}
+        <p>
+          {st.phase === 'ready'
+            ? 'البرنامج هيقفل ويفتح لوحده. احفظ شغلك قبل التثبيت.'
+            : 'بياناتك في أمان، والتحميل بيكمل في الخلفية.'}
+        </p>
+      </div>
     </DialogShell>
   );
 }
