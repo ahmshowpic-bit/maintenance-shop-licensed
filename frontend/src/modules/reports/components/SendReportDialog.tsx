@@ -54,7 +54,7 @@ export function SendReportDialog({ open, onOpenChange, report, shop }: { open: b
           <Input id="rp-phone" autoFocus dir="ltr" inputMode="tel" className="text-right" placeholder="01xxxxxxxxx" aria-invalid={showError && invalid} value={phone} onChange={(e) => setPhone(e.target.value)} />
         </Field>
         <ol className="list-decimal space-y-1 rounded-lg bg-info-soft px-6 py-3 text-sm text-info">
-          <li>بنحفظ التقرير PDF في «المستندات ← تقارير المتخصص».</li>
+          <li>بنحفظ التقرير PDF في «المستندات ← تقارير FixManager».</li>
           <li>بنفتح واتساب والرسالة جاهزة.</li>
           <li>اضغط <b dir="ltr">Ctrl+V</b> في المحادثة عشان الملف يتضاف، وبعدين إرسال.</li>
         </ol>

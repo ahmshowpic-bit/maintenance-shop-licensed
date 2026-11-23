@@ -19,7 +19,7 @@ describe('shortages report', () => {
   it('needed quantity is at least 1', () => { expect(shortBy(item(1, 'x', 1, 0, 3))).toBe(3); expect(shortBy(item(1, 'x', 1, 2, 2))).toBe(1); });
   it('html escapes data and is self-contained; empty state works', () => {
     const html = buildShortagesHtml(groups, { name: 'المتخصص', phone: '', address: '' });
-    expect(html).toContain('&lt;x&gt;'); expect(html).not.toContain('<x>'); expect(html.toLowerCase()).not.toContain('<script');
+    expect(html).toContain('&lt;x&gt;'); expect(html).not.toContain('<x>'); expect(html.toLowerCase()).not.toContain('<script'); expect(html).toContain('FixManager'); expect(html).not.toContain('برنامج المتخصص');
     expect(buildShortagesHtml([], { name: '', phone: '', address: '' })).toContain('مفيش نواقص');
   });
   it('whatsapp text lists each category count', () => { expect(shortagesWhatsAppText(groups, 'المتخصص')).toContain('• شاشة: 2'); });

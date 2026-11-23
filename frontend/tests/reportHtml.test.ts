@@ -36,6 +36,8 @@ describe('report PDF page', () => {
     for (const n of ['21,740 ج.م', '8,020 ج.م', '18,660 ج.م', '5,990 ج.م', '60', '51']) expect(html).toContain(n);
     expect(html).toContain('المتخصص');
     expect(html).toContain('اسيوط الفتح');
+    expect(html).toContain('FixManager');
+    expect(html).not.toContain('برنامج المتخصص');
   });
 
   it('escapes every piece of data text (names with < > & ")', () => {

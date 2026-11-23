@@ -2,6 +2,7 @@ import { itemLabel } from '@/lib/itemName';
 import { formatEgp } from '@/lib/money';
 import { cairoDay } from '@/modules/treasury/lib/range';
 import { PERIOD_LABEL, type ReportSummary } from '@shared/types/reports';
+import { REPORT_LOGO } from './reportLogo';
 
 /**
  * The PDF / WhatsApp report: ONE self-contained HTML page (inline CSS, inline SVG chart, no scripts, no network) that the desktop app's main
@@ -9,6 +10,17 @@ import { PERIOD_LABEL, type ReportSummary } from '@shared/types/reports';
  * The main process swaps FONT_MARKER for the bundled Cairo font, so the PDF looks the same on every PC.
  */
 export const FONT_MARKER = '/*FONT_FACES*/';
+/** The program's name, shown in the header and footer of every PDF (the shop's own name is the report's owner, not the brand). */
+export const BRAND = 'FixManager';
+
+/** The logo + program name, top corner of the header. */
+export function brandHtml(): string {
+  return `<div class="brand"><img src="${REPORT_LOGO}" width="34" height="34" alt=""><div><b>Fix<i>Manager</i></b><small>REPAIR · STOCK · PROFIT</small></div></div>`;
+}
+/** The line at the bottom of the last page. */
+export function footHtml(shopName: string): string {
+  return `<div class="foot"><span>${esc(shopName)}</span><span>تم إنشاء التقرير تلقائياً من برنامج <b class="fx">${BRAND}</b></span></div>`;
+}
 
 export interface ReportShop { name: string; phone: string; address: string }
 
@@ -46,37 +58,43 @@ ${FONT_MARKER}
 @page { size: A4; margin: 0; }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-body { font-family: 'ShopCairo', 'Segoe UI', Tahoma, sans-serif; font-size: 11.5px; line-height: 1.55; color: #1b2236; background: #fff; direction: rtl; }
-.hero { background: linear-gradient(135deg, #1c2541 0%, #2f55d4 100%); color: #fff; padding: 16px 26px 14px; border-radius: 0 0 16px 16px; }
+body { font-family: 'ShopCairo', 'Segoe UI', Tahoma, sans-serif; font-size: 12px; line-height: 1.6; color: #1b2236; background: #fff; direction: rtl; }
+.hero { background: linear-gradient(135deg, #151b36 0%, #2f55d4 100%); color: #fff; padding: 18px 28px 16px; border-radius: 0 0 18px 18px; }
 .hero .top { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
-.hero h1 { font-size: 22px; font-weight: 800; line-height: 1.25; }
-.hero .shop { font-size: 13px; font-weight: 700; opacity: .95; }
+.hero h1 { font-size: 24px; font-weight: 800; line-height: 1.25; margin-top: 1px; }
+.hero .shop { font-size: 14px; font-weight: 700; opacity: .96; margin-top: 3px; }
 .hero .meta { font-size: 11px; opacity: .85; margin-top: 3px; }
-.badge { display: inline-block; background: rgba(255,255,255,.18); border: 1px solid rgba(255,255,255,.35); border-radius: 999px; padding: 2px 14px; font-weight: 700; font-size: 12px; margin-top: 4px; }
-.wrap { padding: 12px 22px 4px; }
+.hero .side { text-align: end; display: flex; flex-direction: column; align-items: flex-end; }
+.brand { display: flex; align-items: center; gap: 9px; direction: ltr; margin-bottom: 12px; }
+.brand img { display: block; border-radius: 9px; }
+.brand b { display: block; font-size: 18px; font-weight: 800; line-height: 1.1; letter-spacing: .2px; }
+.brand b i { font-style: normal; font-weight: 300; }
+.brand small { display: block; font-size: 7.5px; font-weight: 700; letter-spacing: .24em; opacity: .65; margin-top: 2px; }
+.badge { display: inline-block; background: rgba(255,255,255,.16); border: 1px solid rgba(255,255,255,.35); border-radius: 999px; padding: 3px 15px; font-weight: 700; font-size: 12px; }
+.wrap { padding: 14px 24px 4px; }
 .kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
-.kpi { border: 1px solid #e0e4ee; border-inline-start: 5px solid var(--c); border-radius: 10px; padding: 7px 12px; background: #fff; break-inside: avoid; }
-.kpi .t { font-size: 10.5px; color: #667085; font-weight: 700; }
-.kpi .v { font-size: 18px; font-weight: 800; color: var(--c); line-height: 1.3; margin-top: 1px; }
-.kpi .h { font-size: 9.5px; color: #8a93a6; line-height: 1.4; margin-top: 2px; }
-.note { margin-top: 9px; background: #fff8e6; border: 1px solid #f3dca0; border-radius: 10px; padding: 9px 13px; font-size: 10.5px; color: #6b4e00; break-inside: avoid; }
+.kpi { border: 1px solid #e0e4ee; border-inline-start: 5px solid var(--c); border-radius: 10px; padding: 8px 13px; background: #fff; break-inside: avoid; }
+.kpi .t { font-size: 11px; color: #667085; font-weight: 700; }
+.kpi .v { font-size: 20px; font-weight: 800; color: var(--c); line-height: 1.3; margin-top: 1px; }
+.kpi .h { font-size: 9.8px; color: #8a93a6; line-height: 1.45; margin-top: 2px; }
+.note { margin-top: 10px; background: #fff8e6; border: 1px solid #f3dca0; border-radius: 10px; padding: 9px 14px; font-size: 10.8px; color: #6b4e00; break-inside: avoid; }
 .note b { color: #8a5d00; }
-.sec { margin-top: 11px; break-inside: avoid; }
-.sec h2 { display: flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 800; margin-bottom: 5px; }
-.sec h2::before { content: ''; width: 5px; height: 17px; border-radius: 3px; background: var(--c, #2f55d4); }
+.sec { padding-top: 15px; break-inside: avoid; }   /* padding (not margin): a margin is dropped when the section lands at the top of a new page */
+.sec h2 { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 800; margin-bottom: 6px; }
+.sec h2::before { content: ''; width: 5px; height: 18px; border-radius: 3px; background: var(--c, #2f55d4); }
 .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.cols3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
 table { width: 100%; border-collapse: collapse; border: 1px solid #e0e4ee; border-radius: 8px; overflow: hidden; }
-th { background: #1c2541; color: #fff; font-size: 10.5px; font-weight: 700; padding: 5px 9px; text-align: start; }
-td { padding: 4px 9px; border-top: 1px solid #eef0f6; font-size: 11px; }
+th { background: #1c2541; color: #fff; font-size: 11px; font-weight: 700; padding: 6px 10px; text-align: start; }
+td { padding: 5px 10px; border-top: 1px solid #eef0f6; font-size: 11.5px; }
 tbody tr:nth-child(even) td { background: #f6f8fe; }
 td.n, th.n { text-align: end; white-space: nowrap; }
 .pos { color: #168a52; font-weight: 800; } .warn { color: #c97d00; font-weight: 800; } .neg { color: #d6403a; font-weight: 800; } .strong { font-weight: 800; }
-.empty { border: 1px dashed #cfd5e4; border-radius: 8px; padding: 10px; text-align: center; color: #8a93a6; font-size: 11px; }
-.legend { display: flex; gap: 16px; font-size: 10px; color: #667085; margin-top: 4px; }
+.empty { border: 1px dashed #cfd5e4; border-radius: 8px; padding: 11px; text-align: center; color: #8a93a6; font-size: 11.5px; }
+.legend { display: flex; gap: 16px; font-size: 10.2px; color: #667085; margin-top: 5px; }
 .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-inline-end: 5px; vertical-align: -1px; }
 .chartbox { border: 1px solid #e0e4ee; border-radius: 10px; padding: 8px 10px 6px; }
-.foot { margin: 10px 22px 0; padding-top: 8px; border-top: 1px solid #e0e4ee; display: flex; justify-content: space-between; font-size: 9.5px; color: #8a93a6; }
+.foot { margin: 12px 24px 0; padding-top: 8px; border-top: 1px solid #e0e4ee; display: flex; justify-content: space-between; font-size: 10px; color: #8a93a6; }
+.foot .fx { direction: ltr; unicode-bidi: isolate; font-weight: 800; color: #2f55d4; }
 `;
 
 function kpi(title: string, value: string, hint: string, color: string): string {
@@ -141,15 +159,19 @@ export function buildReportHtml(s: ReportSummary, shop: ReportShop, now: Date = 
   );
   const debtors = table([{ t: 'العميل' }, { t: 'المتبقي', n: true }], s.debtors.map((c) => [esc(c.name), `<span class="warn">${esc(formatEgp(c.outstanding))}</span>`]), 'لا توجد مبالغ متبقية');
   const suppliers = table([{ t: 'المورد' }, { t: 'المتبقي', n: true }], s.supplierDebts.map((x) => [esc(x.name), `<span class="warn">${esc(formatEgp(x.outstanding))}</span>`]), 'لا توجد مستحقات');
-  const lowRows = s.lowStock.slice(0, 15).map((a) => [esc(itemLabel(a.name, a.brand)), a.stockStatus === 'out' ? '<span class="neg">نافد</span>' : `<span class="warn">باقي ${esc(a.quantity)}</span>`]);
-  const low = table([{ t: 'القطعة' }, { t: 'الحالة', n: true }], lowRows, 'لا توجد نواقص');
-  const lowMore = s.lowStock.length > 15 ? `<div class="legend">+ ${esc(s.lowStock.length - 15)} صنف آخر في المخزون</div>` : '';
+  const lowRows = s.lowStock.slice(0, 16).map((a) => [esc(itemLabel(a.name, a.brand)), a.stockStatus === 'out' ? '<span class="neg">نافد</span>' : `<span class="warn">باقي ${esc(a.quantity)}</span>`]);
+  const lowHeads = [{ t: 'القطعة' }, { t: 'الحالة', n: true }];
+  const half = Math.ceil(lowRows.length / 2);
+  const low = lowRows.length === 0
+    ? table(lowHeads, [], 'لا توجد نواقص')
+    : `<div class="cols">${table(lowHeads, lowRows.slice(0, half), '')}${lowRows.length > half ? table(lowHeads, lowRows.slice(half), '') : '<div></div>'}</div>`;
+  const lowMore = s.lowStock.length > 16 ? `<div class="legend">+ ${esc(s.lowStock.length - 16)} صنف آخر، والقائمة الكاملة في تقرير النواقص</div>` : '';
 
   return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:">
 <title>${esc(reportFileName(s))}</title><style>${CSS}</style></head><body>
-<div class="hero"><div class="top"><div><div class="shop">${esc(shopName)}</div><h1>تقرير الأداء</h1>${contact ? `<div class="meta">${contact}</div>` : ''}</div>
-<div style="text-align:end"><div class="badge">${esc(periodText(s))}</div><div class="meta">تاريخ الإصدار: ${esc(made)}</div></div></div></div>
+<div class="hero"><div class="top"><div><h1>تقرير الأداء</h1><div class="shop">${esc(shopName)}</div>${contact ? `<div class="meta">${contact}</div>` : ''}</div>
+<div class="side">${brandHtml()}<div class="badge">${esc(periodText(s))}</div><div class="meta">تاريخ الإصدار: ${esc(made)}</div></div></div></div>
 <div class="wrap">
 <div class="kpis">${kpis}</div>${note}
 ${section('يوم بيوم', '#2f55d4', s.daily.length === 0 ? '<div class="empty">لا توجد أيام</div>' : `<div class="chartbox">${dailyChartSvg(s.daily)}<div class="legend"><span><i style="background:#9db4f0"></i>المحصَّل</span><span><i style="background:#168a52"></i>الربح</span></div></div>`)}
@@ -158,13 +180,13 @@ ${section('حركة الدرج', '#0f8b8d', money([['إيداعات', formatEgp(
 ${section('حركة الأرباح', '#168a52', money([['أرباح محصَّلة', formatEgp(tp.earned), 'pos'], ['سحوبات أرباح', formatEgp(tp.withdrawn)], ['محوَّل للدرج', formatEgp(tp.transferred)]]))}
 </div>
 ${section('أكثر القطع استخداماً في الصيانة', '#7a4fd1', topTable)}
-<div class="cols3">
+<div class="cols">
 ${section('عملاء عليهم مبالغ', '#c97d00', debtors)}
 ${section('مستحقات الموردين', '#c97d00', suppliers)}
-${section(`نواقص المخزون (${s.stock.outOfStock} نافد · ${s.stock.lowStock} منخفض)`, '#d6403a', low + lowMore)}
 </div>
+${section(`نواقص المخزون (${s.stock.outOfStock} نافد · ${s.stock.lowStock} منخفض)`, '#d6403a', low + lowMore)}
 <div class="legend" style="margin-top:8px">العملاء والموردين والمخزون بحالتهم «دلوقتي» وقت إصدار التقرير، مش خاصين بالفترة.</div>
 </div>
-<div class="foot"><span>${esc(shopName)}</span><span>تم إنشاء التقرير تلقائياً من برنامج المتخصص</span></div>
+${footHtml(shopName)}
 </body></html>`;
 }

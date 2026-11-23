@@ -68,7 +68,7 @@ export function safeFileName(name: string, fallback: string): string {
 
 /** Where reports sent to WhatsApp are kept: Documents\تقارير المتخصص. */
 export function reportsDir(): string {
-  const dir = path.join(app.getPath('documents'), 'تقارير المتخصص');
+  const dir = path.join(app.getPath('documents'), 'تقارير FixManager');
   fs.mkdirSync(dir, { recursive: true });
   return dir;
 }

@@ -1,7 +1,7 @@
 import type { Category, InventoryItem } from '@shared/types/inventory';
 import { itemLabel } from '@/lib/itemName';
 import { formatEgp } from '@/lib/money';
-import { CSS, esc, type ReportShop } from '@/modules/reports/lib/reportHtml';
+import { brandHtml, CSS, esc, footHtml, type ReportShop } from '@/modules/reports/lib/reportHtml';
 import { cairoDay } from '@/modules/treasury/lib/range';
 
 /**
@@ -42,15 +42,23 @@ export function shortagesWhatsAppText(groups: ShortageGroup[], shopName: string)
 }
 
 const EXTRA_CSS = `
-.grp { margin-top: 12px; }
-.grp h2 { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13.5px; font-weight: 800; margin-bottom: 5px; break-after: avoid; }
-.grp h2 span.c { font-size: 10.5px; font-weight: 700; color: #667085; }
-.grp h2::before { content: ''; width: 5px; height: 17px; border-radius: 3px; background: #d6403a; margin-inline-end: 2px; }
+.grp { margin-top: 14px; }
+.grp h2 { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 800; margin-bottom: 6px; break-after: avoid; }
+.grp h2::before { content: ''; width: 5px; height: 18px; border-radius: 3px; background: #2f55d4; }
 .grp h2 > .t { flex: 1; }
+.grp h2 span.c { font-size: 10.5px; font-weight: 700; color: #667085; }
 table { table-layout: fixed; }
-th:first-child { width: 38%; }
+th:first-child { width: 31%; }
 thead { display: table-header-group; }
+tfoot { display: table-row-group; }
 tr { break-inside: avoid; }
+td.item { font-weight: 700; }
+.pill { display: inline-block; min-width: 46px; text-align: center; padding: 1px 10px; border-radius: 999px; font-size: 10.2px; font-weight: 800; }
+.pill.out { background: #fde8e7; color: #d6403a; }
+.pill.low { background: #fff1d6; color: #a86500; }
+td.req { background: #eef2ff !important; color: #2f55d4; font-weight: 800; }
+tfoot td { background: #f1f4ff; border-top: 2px solid #c9d3f5; font-weight: 800; }
+.how { margin-top: 10px; font-size: 10.5px; color: #667085; }
 `;
 
 /** The whole shortages report as one HTML document. `now` is only used for the "created on" line. */
@@ -68,14 +76,15 @@ export function buildShortagesHtml(groups: ShortageGroup[], shop: ReportShop, no
     kpi('تكلفة تقريبية للتكملة', formatEgp(cost), 'بسعر الجملة، لحد الوصول للحد الأدنى', '#2f55d4'),
   ].join('');
 
-  const heads = ['الصنف', 'الحالة', 'الكمية', 'الحد الأدنى', 'المطلوب', 'سعر الجملة'];
+  const heads = ['الصنف', 'الحالة', 'الكمية', 'الحد الأدنى', 'المطلوب', 'سعر الجملة', 'الإجمالي'];
   const section = (g: ShortageGroup): string => {
     const rows = g.items.map((i) => {
-      const status = isOut(i) ? '<span class="neg">نافد</span>' : '<span class="warn">منخفض</span>';
-      return `<tr><td>${esc(itemLabel(i.name, i.brand))}</td><td>${status}</td><td class="n">${esc(i.quantity)}</td><td class="n">${esc(i.minQuantity)}</td><td class="n strong">${esc(shortBy(i))}</td><td class="n">${esc(formatEgp(i.purchasePrice))}</td></tr>`;
+      const status = isOut(i) ? '<span class="pill out">نافد</span>' : '<span class="pill low">منخفض</span>';
+      return `<tr><td class="item">${esc(itemLabel(i.name, i.brand))}</td><td>${status}</td><td class="n">${esc(i.quantity)}</td><td class="n">${esc(i.minQuantity)}</td><td class="n req">${esc(shortBy(i))}</td><td class="n">${esc(formatEgp(i.purchasePrice))}</td><td class="n strong">${esc(formatEgp(shortBy(i) * i.purchasePrice))}</td></tr>`;
     }).join('');
+    const groupCost = g.items.reduce((m, i) => m + shortBy(i) * i.purchasePrice, 0);
     const th = heads.map((h, idx) => `<th${idx >= 2 ? ' class="n"' : ''}>${h}</th>`).join('');
-    return `<div class="grp"><h2><span class="t">${esc(g.name)}</span><span class="c">${esc(g.out)} نافد · ${esc(g.low)} منخفض</span></h2><table><thead><tr>${th}</tr></thead><tbody>${rows}</tbody></table></div>`;
+    return `<div class="grp"><h2><span class="t">${esc(g.name)}</span><span class="c">${esc(g.out)} نافد · ${esc(g.low)} منخفض</span></h2><table><thead><tr>${th}</tr></thead><tbody>${rows}</tbody><tfoot><tr><td colspan="6">إجمالي تكلفة ${esc(g.name)}</td><td class="n">${esc(formatEgp(groupCost))}</td></tr></tfoot></table></div>`;
   };
 
   const body = groups.length === 0 ? '<div class="empty" style="margin-top:14px">المخزون كله فوق الحد الأدنى، مفيش نواقص 🎉</div>' : groups.map(section).join('');
@@ -83,9 +92,9 @@ export function buildShortagesHtml(groups: ShortageGroup[], shop: ReportShop, no
   return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:">
 <title>${esc(shortagesFileName(now))}</title><style>${CSS}${EXTRA_CSS}</style></head><body>
-<div class="hero"><div class="top"><div><div class="shop">${esc(shopName)}</div><h1>تقرير النواقص</h1>${contact ? `<div class="meta">${contact}</div>` : ''}</div>
-<div style="text-align:end"><div class="badge">${esc(out + low)} صنف ناقص</div><div class="meta">تاريخ الإصدار: ${esc(made)}</div></div></div></div>
-<div class="wrap"><div class="kpis">${kpis}</div>${body}</div>
-<div class="foot"><span>${esc(shopName)}</span><span>تم إنشاء التقرير تلقائياً من برنامج المتخصص</span></div>
+<div class="hero"><div class="top"><div><h1>تقرير النواقص</h1><div class="shop">${esc(shopName)}</div>${contact ? `<div class="meta">${contact}</div>` : ''}</div>
+<div class="side">${brandHtml()}<div class="badge">${esc(out + low)} صنف ناقص</div><div class="meta">تاريخ الإصدار: ${esc(made)}</div></div></div></div>
+<div class="wrap"><div class="kpis">${kpis}</div>${body}${groups.length ? '<div class="how">«المطلوب» = الحد الأدنى − الكمية الحالية (واحد على الأقل)، والإجمالي = المطلوب × سعر الجملة.</div>' : ''}</div>
+${footHtml(shopName)}
 </body></html>`;
 }
