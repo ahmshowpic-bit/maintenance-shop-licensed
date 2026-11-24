@@ -1,8 +1,10 @@
-export const MIN_PASSWORD = 6;
+/** كلمة مرور النسخة الاحتياطية الجديدة: 4 أرقام بالضبط. (النسخ القديمة بكلمات أطول تُفتح عادي.) */
+export const PASSWORD_LENGTH = 4;
+export const onlyDigits = (v: string): string => v.replace(/\D/g, '').slice(0, PASSWORD_LENGTH);
 
 export function validateNewPassword(password: string, confirm: string): { password?: string; confirm?: string } {
   const e: { password?: string; confirm?: string } = {};
-  if (password.length < MIN_PASSWORD) e.password = `كلمة المرور يجب ألا تقل عن ${MIN_PASSWORD} أحرف`;
+  if (!new RegExp(`^\\d{${PASSWORD_LENGTH}}$`).test(password)) e.password = `كلمة المرور يجب أن تكون ${PASSWORD_LENGTH} أرقام فقط`;
   else if (confirm !== password) e.confirm = 'كلمتا المرور غير متطابقتين';
   return e;
 }

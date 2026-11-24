@@ -7,7 +7,7 @@ import { Field, Input } from '@/components/ui/input';
 import { formatDateTime } from '@/lib/dates';
 import { useSettingsWrite, setKeys } from '../hooks/useSettings';
 import { useQueryClient } from '@tanstack/react-query';
-import { validateNewPassword } from '../lib/backupForm';
+import { PASSWORD_LENGTH, onlyDigits, validateNewPassword } from '../lib/backupForm';
 
 export type BackupAction = { kind: 'create' } | { kind: 'verify'; name: string } | { kind: 'restore'; name: string };
 
@@ -75,11 +75,11 @@ function Inner({ action, onClose }: { action: BackupAction; onClose: () => void 
           </div>
         )}
         <Field label={action.kind === 'create' ? 'كلمة المرور' : 'كلمة مرور النسخة'} htmlFor="bk-pw" required error={errors.password}>
-          <Input id="bk-pw" type="password" autoFocus autoComplete="new-password" value={password} onChange={(e) => { setPassword(e.target.value); setErrors({}); }} onKeyDown={(e) => e.key === 'Enter' && action.kind !== 'create' && submit()} />
+          <Input id="bk-pw" type="password" autoFocus autoComplete="new-password" {...(action.kind === 'create' ? { inputMode: 'numeric' as const, maxLength: PASSWORD_LENGTH, placeholder: '4 أرقام' } : {})} value={password} onChange={(e) => { const v = action.kind === 'create' ? onlyDigits(e.target.value) : e.target.value; setPassword(v); setErrors({}); if (action.kind === 'create' && v.length === PASSWORD_LENGTH) document.getElementById('bk-pw2')?.focus(); }} onKeyDown={(e) => e.key === 'Enter' && action.kind !== 'create' && submit()} />
         </Field>
         {action.kind === 'create' && (
           <Field label="تأكيد كلمة المرور" htmlFor="bk-pw2" required error={errors.confirm}>
-            <Input id="bk-pw2" type="password" autoComplete="new-password" value={confirm} onChange={(e) => { setConfirm(e.target.value); setErrors({}); }} onKeyDown={(e) => e.key === 'Enter' && submit()} />
+            <Input id="bk-pw2" type="password" inputMode="numeric" maxLength={PASSWORD_LENGTH} placeholder="أعد كتابة الأرقام" autoComplete="new-password" value={confirm} onChange={(e) => { setConfirm(onlyDigits(e.target.value)); setErrors({}); }} onKeyDown={(e) => e.key === 'Enter' && submit()} />
           </Field>
         )}
       </div>

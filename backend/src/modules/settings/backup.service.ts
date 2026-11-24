@@ -22,7 +22,8 @@ export interface BackupInfo { name: string; size: number; createdAt: string }
 
 /** Names are generated here and nothing else is ever opened (no path traversal through the API). */
 export const BACKUP_NAME = /^backup-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.msbak$/;
-export const MIN_PASSWORD = 6;
+/** New backups use a 4-digit password; older backups with longer passwords can still be verified/restored. */
+export const PASSWORD_PATTERN = /^\d{4}$/;
 export const MAX_IMPORT_BYTES = 4 * 1024 * 1024 * 1024;
 
 export class BackupService {
@@ -39,7 +40,7 @@ export class BackupService {
   }
 
   create(password: string, now: Date = new Date()): BackupInfo {
-    if (password.length < MIN_PASSWORD) throw new AppError('VALIDATION_ERROR', `كلمة المرور يجب ألا تقل عن ${MIN_PASSWORD} أحرف`, 422);
+    if (!PASSWORD_PATTERN.test(password)) throw new AppError('VALIDATION_ERROR', 'كلمة المرور يجب أن تكون 4 أرقام فقط', 422);
     const name = `backup-${now.toISOString().slice(0, 19).replace(/:/g, '-')}.msbak`;
     const out = path.join(this.opts.dir, name);
     if (fs.existsSync(out)) throw new AppError('CONFLICT', 'تم أخذ نسخة في نفس الثانية. أعد المحاولة بعد لحظة.', 409);

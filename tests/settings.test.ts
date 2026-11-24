@@ -4,8 +4,10 @@ import { backupIsStale, daysSince, formatBytes, validateNewPassword } from '../s
 describe('backup form helpers', () => {
   it('needs a password of 6+ characters that matches its confirmation', () => {
     expect(validateNewPassword('123', '123').password).toBeTruthy();
-    expect(validateNewPassword('123456', '1234567').confirm).toBeTruthy();
-    expect(validateNewPassword('123456', '123456')).toEqual({});
+    expect(validateNewPassword('12345', '12345').password).toBeTruthy();
+    expect(validateNewPassword('12ab', '12ab').password).toBeTruthy();
+    expect(validateNewPassword('1234', '1235').confirm).toBeTruthy();
+    expect(validateNewPassword('1234', '1234')).toEqual({});
   });
   it('formats sizes', () => {
     expect(formatBytes(500)).toBe('500 بايت');
