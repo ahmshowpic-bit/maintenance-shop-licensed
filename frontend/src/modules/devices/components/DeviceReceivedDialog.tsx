@@ -10,7 +10,7 @@ import { LabelPrintControls, printStickerWithToast } from './LabelPrintControls'
  * That number is what the owner types later (F6) to find the device, so «DV-0025» is shown as «25».
  * Closing it (button, Esc or ✕) goes on to the repair's details, exactly as before.
  */
-export function DeviceReceivedDialog({ deviceCode, onClose }: { deviceCode: string | null; onClose: () => void }) {
+export function DeviceReceivedDialog({ deviceCode, model = null, customer = null, onClose }: { deviceCode: string | null; model?: string | null; customer?: string | null; onClose: () => void }) {
   const open = deviceCode !== null;
   const ok = useRef<HTMLButtonElement>(null);
   const number = deviceCode ? (parseDeviceNumber(deviceCode)?.number ?? deviceCode) : '';
@@ -24,7 +24,8 @@ export function DeviceReceivedDialog({ deviceCode, onClose }: { deviceCode: stri
 
   // «print automatically» (chosen in this dialog, remembered on this PC): the sticker goes out as soon as the device is received
   useEffect(() => {
-    if (deviceCode && getAutoPrintLabel()) void printStickerWithToast(deviceCode);
+    if (deviceCode && getAutoPrintLabel()) void printStickerWithToast(deviceCode, model, customer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- print once per received device, not again when its model/name object changes
   }, [deviceCode]);
 
   return (
@@ -41,7 +42,7 @@ export function DeviceReceivedDialog({ deviceCode, onClose }: { deviceCode: stri
         <p className="rounded-lg bg-warning-soft px-4 py-3 text-sm font-bold text-warning">
           اكتب الرقم ده على الجهاز (على بلاصق في الضهر) عشان تلاقيه بسرعة وقت التسليم.
         </p>
-        {deviceCode && <LabelPrintControls code={deviceCode} />}
+        {deviceCode && <LabelPrintControls code={deviceCode} caption={model} customer={customer} />}
       </div>
     </DialogShell>
   );

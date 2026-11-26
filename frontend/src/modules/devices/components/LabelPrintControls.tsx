@@ -8,8 +8,8 @@ import { getAutoPrintLabel, getLabelOptions, getLabelPrinter, LABEL_LAYOUTS, LAB
 type Printer = { name: string; displayName: string; isDefault: boolean };
 
 /** Print the device sticker (number big; the size and layout are chosen below and remembered). Shared by the «device received» dialog and the repair details. */
-export async function printStickerWithToast(code: string, caption?: string | null): Promise<void> {
-  try { await printDeviceLabel(code, caption); toast.success(`اتبعت ملصق ${code} للطابعة`); }
+export async function printStickerWithToast(code: string, caption?: string | null, customer?: string | null): Promise<void> {
+  try { await printDeviceLabel(code, caption, customer); toast.success(`اتبعت ملصق ${code} للطابعة`); }
   catch (e) { toast.error(e instanceof Error ? e.message : 'تعذّرت طباعة الملصق'); }
 }
 
@@ -25,7 +25,7 @@ function usePrinters(): Printer[] {
 }
 
 /** Full controls: the print button, which printer, and «print automatically when a device is received». */
-export function LabelPrintControls({ code, caption }: { code: string; caption?: string | null }) {
+export function LabelPrintControls({ code, caption, customer }: { code: string; caption?: string | null; customer?: string | null }) {
   const printers = usePrinters();
   const [printer, setPrinter] = useState<string>(() => getLabelPrinter() ?? '');
   const [auto, setAuto] = useState<boolean>(() => getAutoPrintLabel());
@@ -33,7 +33,7 @@ export function LabelPrintControls({ code, caption }: { code: string; caption?: 
   const [busy, setBusy] = useState(false);
   const change = (o: Partial<typeof opts>) => { setLabelOptions(o); setOpts(getLabelOptions()); };
   const preset = LABEL_SIZE_PRESETS.find((p) => p.widthMm === opts.widthMm && p.heightMm === opts.heightMm)?.id ?? 'custom';
-  const print = async () => { setBusy(true); try { await printStickerWithToast(code, caption); } finally { setBusy(false); } };
+  const print = async () => { setBusy(true); try { await printStickerWithToast(code, caption, customer); } finally { setBusy(false); } };
   return (
     <div className="space-y-3 rounded-lg border border-border bg-background px-4 py-3 text-start">
       <div className="flex items-center gap-2">
@@ -69,6 +69,10 @@ export function LabelPrintControls({ code, caption }: { code: string; caption?: 
         <Select value={opts.layout} onChange={(e) => change({ layout: e.target.value as LabelLayout })}>
           {LABEL_LAYOUTS.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
         </Select>
+      </label>
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" className="size-4 accent-primary" checked={opts.showCustomer} onChange={(e) => change({ showCustomer: e.target.checked })} />
+        اطبع اسم العميل تحت الرقم
       </label>
       <p className="text-xs text-muted">لو الطباعة بتطلع على ملصقين: اختر «3.8 × 1.2 سم» أو «صف واحد»، وبعدها اطبع تانية.</p>
       <label className="flex items-center gap-2 text-sm">

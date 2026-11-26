@@ -30,7 +30,7 @@ export function QuickActionsProvider({ children }: { children: ReactNode }) {
   const [customerOpen, setCustomerOpen] = useState(false);
   const [findOpen, setFindOpen] = useState(false);
   /** A device was just received: show its number first, then go on to its details. */
-  const [received, setReceived] = useState<{ id: number; code: string } | null>(null);
+  const [received, setReceived] = useState<{ id: number; code: string; model: string | null; customer: string | null } | null>(null);
   const openQuick = () => setQuickOpen(true);
   const openNew = () => { setNewFor(null); setNewOpen(true); };
   const openNewFor = (customer: CustomerBrief) => { setNewFor(customer); setNewOpen(true); };
@@ -49,8 +49,8 @@ export function QuickActionsProvider({ children }: { children: ReactNode }) {
       <CustomerFormDialog open={customerOpen} onOpenChange={setCustomerOpen} customer={null} />
       <ItemFormDialog open={itemOpen} onOpenChange={setItemOpen} item={null} />
       <FindDeviceDialog open={findOpen} onOpenChange={setFindOpen} onOpenDetails={(id) => { setFindOpen(false); navigate(`/repairs?open=${id}`); }} />
-      <NewRepairDialog open={newOpen} onOpenChange={setNewOpen} customer={newFor} onCreated={(id, code) => setReceived({ id, code })} />
-      <DeviceReceivedDialog deviceCode={received?.code ?? null} onClose={() => { if (received) navigate(`/repairs?open=${received.id}`); setReceived(null); }} />
+      <NewRepairDialog open={newOpen} onOpenChange={setNewOpen} customer={newFor} onCreated={(id, code, info) => setReceived({ id, code, model: info?.model ?? null, customer: info?.customer ?? null })} />
+      <DeviceReceivedDialog deviceCode={received?.code ?? null} model={received?.model ?? null} customer={received?.customer ?? null} onClose={() => { if (received) navigate(`/repairs?open=${received.id}`); setReceived(null); }} />
     </Ctx.Provider>
   );
 }

@@ -69,7 +69,7 @@ function InfoPanel({ details }: { details: RepairDetails }) {
       <div className="flex items-center justify-between">
         <h3 className="text-sm font-bold text-primary">بيانات الجهاز</h3>
         <div className="flex gap-1">
-          <Button size="sm" variant="ghost" onClick={() => void printStickerWithToast(repair.deviceCode, repair.deviceModel)}><Printer size={14} />ملصق</Button>
+          <Button size="sm" variant="ghost" onClick={() => void printStickerWithToast(repair.deviceCode, repair.deviceModel, details.customer?.name)}><Printer size={14} />ملصق</Button>
           <Button size="sm" variant="ghost" onClick={start}><Pencil size={14} />تعديل</Button>
         </div>
       </div>

@@ -28,7 +28,7 @@ const splitProblems = (s: string): string[] => s.split(/\s*[+،,]\s*/).map((x) =
 
 export function NewRepairDialog({ open, onOpenChange, onCreated, customer = null }: {
   /** a known customer to start from (the device fields stay empty) */ customer?: CustomerBrief | null;
-  open: boolean; onOpenChange: (o: boolean) => void; onCreated: (repairId: number, deviceCode: string) => void;
+  open: boolean; onOpenChange: (o: boolean) => void; onCreated: (repairId: number, deviceCode: string, info?: { model: string | null; customer: string | null }) => void;
 }) {
   const [form, setForm] = useState<IntakeForm>(emptyIntake);
   const [showErrors, setShowErrors] = useState(false);
@@ -42,7 +42,7 @@ export function NewRepairDialog({ open, onOpenChange, onCreated, customer = null
     toast.success(`تم تسجيل استلام الجهاز ${d.repair.deviceCode}`);
     setForm(emptyIntake()); setAutoName(null); setLinked(null); setShowErrors(false); setShowNotes(false);
     onOpenChange(false);
-    onCreated(d.repair.id, d.repair.deviceCode);
+    onCreated(d.repair.id, d.repair.deviceCode, { model: d.repair.deviceModel, customer: d.customer?.name ?? null });
   });
 
   // opening for a known customer fills who; opening normally after that starts from a clean form
