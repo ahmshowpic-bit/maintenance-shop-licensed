@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { StockStatus } from '@shared/types/enums';
+import { ITEM_CONDITION_LABEL, ITEM_ORIGIN_LABEL, type StockStatus } from '@shared/types/enums';
 import type { InventoryItem } from '@shared/types/inventory';
 import { ClipboardCheck, History, Pencil, ShoppingCart, Trash2 } from 'lucide-react';
 import { ActionMenu } from '@/components/ActionMenu';
@@ -36,6 +36,22 @@ function CompatChips({ models }: { models: NonNullable<InventoryItem['compatible
   );
 }
 
+/** The part's details (screen type, frame, condition, origin) as small chips, plus its notes, so they are visible in the list without opening the edit dialog. */
+function SpecChips({ it }: { it: InventoryItem }) {
+  const chips: string[] = [];
+  if (it.screenType) chips.push(it.screenType);
+  if (it.hasFrame !== null && it.hasFrame !== undefined) chips.push(it.hasFrame ? 'بإطار' : 'بدون إطار');
+  chips.push(ITEM_CONDITION_LABEL[it.condition]);
+  if (it.origin) chips.push(ITEM_ORIGIN_LABEL[it.origin]);
+  const chip = 'rounded-md bg-primary-soft px-2 py-0.5 text-xs font-semibold text-primary';
+  return (
+    <div className="mt-1.5">
+      <div className="flex flex-wrap items-center gap-1">{chips.map((c) => <span key={c} className={chip}>{c}</span>)}</div>
+      {it.notes && <p className="mt-1 max-w-md truncate text-xs text-foreground/70" title={it.notes}>{it.notes}</p>}
+    </div>
+  );
+}
+
 export const stockStatusOf = (it: Pick<InventoryItem, 'quantity' | 'minQuantity'>): StockStatus =>
   it.quantity === 0 ? 'out' : it.quantity <= it.minQuantity ? 'low' : 'ok';
 
@@ -59,6 +75,7 @@ export function ItemsTable({ rows, actions }: { rows: InventoryItem[]; actions: 
                 <td className={td}>
                   <div className="flex flex-wrap items-center gap-2.5"><BrandBadge brand={it.brand} /><span className="text-[17px] font-bold text-foreground">{it.name}</span></div>
                   {it.internalCode && <div className="mt-0.5 text-xs font-semibold text-foreground/70">كود: {it.internalCode}</div>}
+                  <SpecChips it={it} />
                   {it.compatibleModels && it.compatibleModels.length > 0 && <CompatChips models={it.compatibleModels} />}
                 </td>
                 <td className={td}>{it.categoryName ? <span className="rounded-full bg-background px-3 py-1 text-[13px] font-semibold text-foreground">{it.categoryName}</span> : '—'}</td>
