@@ -1,5 +1,6 @@
-import type { TeamRow } from '@shared/types/staff';
+import type { DeviceJob, TeamRow } from '@shared/types/staff';
 import { useQuery } from '@tanstack/react-query';
+import { Fragment } from 'react';
 import { Lock } from 'lucide-react';
 import { settingsApi } from '@/api/settings';
 import { Button } from '@/components/ui/button';
@@ -16,6 +17,25 @@ const Stat = ({ label, value }: { label: string; value: string | number }) => (
 
 /** One person's achievements as a sentence: «استلم 2 · أصلح 3 · سلّم 1». */
 const doneText = (r: TeamRow): string => `استلم ${r.received} · أصلح ${r.ready} · سلّم ${r.delivered}`;
+
+const ACTION_LABEL: Record<DeviceJob['action'], string> = { received: 'استلم', ready: 'أصلح', delivered: 'سلّم' };
+const ACTION_CLS: Record<DeviceJob['action'], string> = { received: 'bg-info-soft text-info', ready: 'bg-success-soft text-success', delivered: 'bg-primary/10 text-primary' };
+
+/** The devices one person touched today: device number + model + what they did (استلم / أصلح / سلّم). */
+function JobsList({ jobs }: { jobs: DeviceJob[] }) {
+  if (jobs.length === 0) return null;
+  return (
+    <ul className="space-y-1">
+      {jobs.map((j, i) => (
+        <li key={`${j.repairId}-${j.action}-${i}`} className="flex items-center gap-2 text-xs">
+          <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold ${ACTION_CLS[j.action]}`}>{ACTION_LABEL[j.action]}</span>
+          <span className="font-bold tabular-nums" dir="ltr">{j.deviceCode}</span>
+          <span className="flex-1 truncate text-muted" dir="auto">{[j.deviceModel, j.customerName].filter(Boolean).join(' · ')}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 /**
  * Shown when someone locks the program: what today looked like, then the lock.
@@ -48,6 +68,7 @@ export function ShiftSummaryDialog({ open, onLock, onCancel }: { open: boolean; 
             <section aria-label="إنجازك اليوم" className="rounded-xl border border-border bg-background px-4 py-3">
               <h3 className="mb-1 text-sm font-bold">إنجازك اليوم</h3>
               <p className="text-sm">{doneText(d.mine)}</p>
+              {d.mine.jobs.length > 0 && <div className="mt-2 border-t border-border pt-2"><JobsList jobs={d.mine.jobs} /></div>}
             </section>
           )}
 
@@ -61,11 +82,14 @@ export function ShiftSummaryDialog({ open, onLock, onCancel }: { open: boolean; 
                   </thead>
                   <tbody className="divide-y divide-border tabular-nums">
                     {d.team.map((r) => (
-                      <tr key={r.name} className={r.unrecorded ? 'text-muted' : ''}>
-                        <td className="px-3 py-1.5 font-bold" dir="auto">{r.name}</td>
-                        <td className="px-2 py-1.5 text-center">{r.received}</td><td className="px-2 py-1.5 text-center">{r.ready}</td><td className="px-2 py-1.5 text-center">{r.delivered}</td>
-                        <td className="px-2 py-1.5 text-end">{r.collected ? formatEgp(r.collected) : '—'}</td>
-                      </tr>
+                      <Fragment key={r.name}>
+                        <tr className={r.unrecorded ? 'text-muted' : ''}>
+                          <td className="px-3 py-1.5 font-bold" dir="auto">{r.name}</td>
+                          <td className="px-2 py-1.5 text-center">{r.received}</td><td className="px-2 py-1.5 text-center">{r.ready}</td><td className="px-2 py-1.5 text-center">{r.delivered}</td>
+                          <td className="px-2 py-1.5 text-end">{r.collected ? formatEgp(r.collected) : '—'}</td>
+                        </tr>
+                        {r.jobs.length > 0 && <tr><td colSpan={5} className="bg-background/60 px-3 py-2"><JobsList jobs={r.jobs} /></td></tr>}
+                      </Fragment>
                     ))}
                   </tbody>
                 </table>

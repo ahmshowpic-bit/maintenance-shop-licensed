@@ -24,7 +24,9 @@ export interface LoginResult {
 export interface TechnicianInfo { id: number; name: string; active: boolean; createdAt: string; opsToday: number; lastActionAt: string | null }
 export interface ActivityRow { at: string; actorName: string; action: string }
 /** What one person did today. «غير مسجّل» (unrecorded = true) holds what happened before technicians existed or while the lock was off. */
-export interface TeamRow { name: string; received: number; ready: number; delivered: number; collected: number | null; ops: number; unrecorded?: boolean }
+/** One device a person touched today: its code + model and what they did to it. */
+export interface DeviceJob { repairId: number; deviceCode: string; deviceModel: string | null; customerName: string | null; action: 'received' | 'ready' | 'delivered' }
+export interface TeamRow { name: string; jobs: DeviceJob[]; received: number; ready: number; delivered: number; collected: number | null; ops: number; unrecorded?: boolean }
 export interface ShiftSummary {
   date: string; role: Actor['role']; name: string;
   /** The whole shop today (counts only). */
@@ -89,7 +91,7 @@ export function classify(method: string, path: string, body: unknown): { kind: A
 export const isShopWork = (path: string): boolean => /^\/(repairs|inventory|customers|suppliers|treasury)(\/|$)/.test(path);
 const isTracked = (path: string): boolean => !path.startsWith('/settings/auth') && !path.startsWith('/settings/pin');
 
-interface RecentRow { actor_id: number | null; actor_name: string; at: string; path: string; kind: ActionKind | null; amount: number | null }
+interface RecentRow { actor_id: number | null; actor_name: string; at: string; path: string; kind: ActionKind | null; amount: number | null; repair_id: number | null }
 interface TechRow { id: number; name: string; pin_hash: string; active: number; created_at: string }
 
 /**
@@ -118,7 +120,13 @@ export class StaffService {
       res.locals.actor = actor;
       if (actor && this.pin.enabled && !READ.has(method) && isTracked(full)) {
         const who = actor; const body: unknown = req.body;
-        res.once('finish', () => { if (res.statusCode < 400) this.record(who, method, full, body); });
+        // a device that is being created has no id in the URL: take it from the response
+        let createdId: number | null = null;
+        if (method === 'POST' && (full === '/repairs' || full === '/repairs/quick')) {
+          const json = res.json.bind(res) as (b: unknown) => typeof res;
+          res.json = ((b: unknown) => { const id = (b as { data?: { id?: unknown } } | null)?.data?.id; if (typeof id === 'number') createdId = id; return json(b); }) as typeof res.json;
+        }
+        res.once('finish', () => { if (res.statusCode < 400) this.record(who, method, full, body, createdId); });
       }
       next();
     } catch (e) { next(e); }
@@ -244,11 +252,13 @@ export class StaffService {
   }
 
   // ---------- activity log ----------
-  record(actor: Actor, method: string, path: string, body?: unknown): void {
+  record(actor: Actor, method: string, path: string, body?: unknown, createdRepairId: number | null = null): void {
     try {
       const { kind, amount } = classify(method, path, body);
-      this.db.prepare('INSERT INTO activity_log (at, actor_id, actor_name, action, method, path, kind, amount) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(nowIso(), actor.id, actor.name, describeAction(method, path), method, path, kind, amount);
+      const fromPath = /^\/repairs\/(\d+)(?:\/|$)/.exec(path);
+      const repairId = createdRepairId ?? (fromPath ? Number(fromPath[1]) : null);
+      this.db.prepare('INSERT INTO activity_log (at, actor_id, actor_name, action, method, path, kind, amount, repair_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(nowIso(), actor.id, actor.name, describeAction(method, path), method, path, kind, amount, repairId);
     } catch { /* the log must never break a save */ }
   }
 
@@ -261,7 +271,7 @@ export class StaffService {
 
   /** Rows of the last 2 days: enough to answer every «today» question in the Cairo calendar. */
   private recent(): RecentRow[] {
-    return this.db.prepare('SELECT actor_id, actor_name, at, path, kind, amount FROM activity_log WHERE at >= ?').all(new Date(Date.now() - 2 * DAY_MS).toISOString()) as RecentRow[];
+    return this.db.prepare('SELECT actor_id, actor_name, at, path, kind, amount, repair_id FROM activity_log WHERE at >= ?').all(new Date(Date.now() - 2 * DAY_MS).toISOString()) as RecentRow[];
   }
 
   // ---------- lock screen teaser + end-of-shift summary ----------
@@ -286,16 +296,27 @@ export class StaffService {
     const rows = new Map<string, TeamRow>();
     const rowOf = (name: string): TeamRow => {
       let r = rows.get(name);
-      if (!r) { r = { name, received: 0, ready: 0, delivered: 0, collected: 0, ops: 0 }; rows.set(name, r); }
+      if (!r) { r = { name, jobs: [], received: 0, ready: 0, delivered: 0, collected: 0, ops: 0 }; rows.set(name, r); }
       return r;
     };
-    for (const a of this.recent().filter((x) => isToday(x.at))) {
+    const todays = this.recent().filter((x) => isToday(x.at));
+    const ids = [...new Set(todays.filter((a) => a.repair_id !== null && (a.kind === 'received' || a.kind === 'quick' || a.kind === 'ready' || a.kind === 'delivered')).map((a) => a.repair_id as number))];
+    const info = new Map<number, { deviceCode: string; deviceModel: string | null; customerName: string | null }>();
+    if (ids.length > 0) {
+      const found = this.db.prepare(`SELECT r.id, r.device_code, r.device_model, c.name AS customer_name FROM repairs r LEFT JOIN customers c ON c.id = r.customer_id WHERE r.id IN (${ids.map(() => '?').join(',')})`).all(...ids) as Array<{ id: number; device_code: string; device_model: string | null; customer_name: string | null }>;
+      for (const f of found) info.set(f.id, { deviceCode: f.device_code, deviceModel: f.device_model, customerName: f.customer_name });
+    }
+    const addJob = (r: TeamRow, a: RecentRow, action: DeviceJob['action']): void => {
+      const d = a.repair_id === null ? undefined : info.get(a.repair_id);
+      if (d && a.repair_id !== null) r.jobs.push({ repairId: a.repair_id, ...d, action });
+    };
+    for (const a of todays) {
       const r = rowOf(a.actor_name);
       if (isShopWork(a.path)) r.ops += 1;
-      if (a.kind === 'received') r.received += 1;
-      else if (a.kind === 'quick') { r.received += 1; r.delivered += 1; }
-      else if (a.kind === 'ready') r.ready += 1;
-      else if (a.kind === 'delivered') r.delivered += 1;
+      if (a.kind === 'received') { r.received += 1; addJob(r, a, 'received'); }
+      else if (a.kind === 'quick') { r.received += 1; r.delivered += 1; addJob(r, a, 'received'); addJob(r, a, 'delivered'); }
+      else if (a.kind === 'ready') { r.ready += 1; addJob(r, a, 'ready'); }
+      else if (a.kind === 'delivered') { r.delivered += 1; addJob(r, a, 'delivered'); }
       else if (a.kind === 'payment') r.collected = (r.collected ?? 0) + (a.amount ?? 0);
     }
 
@@ -307,7 +328,7 @@ export class StaffService {
       ready: readyRows.filter((r) => isToday(r.changed_at)).length,
       delivered: repairs.filter((r) => isToday(r.delivered_at)).length,
     };
-    const empty: TeamRow = { name: actor.name, received: 0, ready: 0, delivered: 0, collected: 0, ops: 0 };
+    const empty: TeamRow = { name: actor.name, jobs: [], received: 0, ready: 0, delivered: 0, collected: 0, ops: 0 };
     const mine: TeamRow = { ...(rows.get(actor.name) ?? empty), collected: manager ? (rows.get(actor.name)?.collected ?? 0) : null };
 
     let collected: number | null = null; let team: TeamRow[] | null = null; let logins: ShiftSummary['logins'] = null;
@@ -318,7 +339,7 @@ export class StaffService {
       const sum = (k: 'received' | 'ready' | 'delivered' | 'collected'): number => team!.reduce((n, r) => n + (r[k] ?? 0), 0);
       // whatever the log cannot attribute (before technicians existed, lock off, re-opened devices) is shown, never hidden
       const rest: TeamRow = {
-        name: 'غير مسجّل', unrecorded: true, ops: 0,
+        name: 'غير مسجّل', unrecorded: true, ops: 0, jobs: [],
         received: Math.max(0, total.received - sum('received')), ready: Math.max(0, total.ready - sum('ready')),
         delivered: Math.max(0, total.delivered - sum('delivered')), collected: Math.max(0, collected - sum('collected')),
       };
