@@ -17,38 +17,64 @@ function Legend({ dot, label, hint, amount, tone }: { dot: string; label: string
   );
 }
 
-/** The program's own answer to «where did this come from / where did it go»: every cause taken from the recorded operations, with the operations named. */
+const KIND_BADGE: Record<CapitalExplain['lines'][number]['id'], { label: string; cls: string }> = {
+  owner: { label: 'إيداع / سحب', cls: 'bg-info-soft text-info' },
+  supplier: { label: 'مورد', cls: 'bg-warning/15 text-warning' },
+  customers: { label: 'جهاز', cls: 'bg-primary/10 text-primary' },
+  stockAdjust: { label: 'جرد', cls: 'bg-background text-muted ring-1 ring-border' },
+  priceChange: { label: 'تعديل سعر', cls: 'bg-background text-muted ring-1 ring-border' },
+  other: { label: 'خطأ حساب؟', cls: 'bg-danger-soft text-danger ring-1 ring-danger/40' },
+};
+
+/** Compact answer to «where did this come from / where did it go»: one row per cause (type + amount + count); the operations open only on click. */
 function GapExplanation({ explain, heading }: { explain: CapitalExplain; heading: string }) {
   if (explain.lines.length === 0) return null;
+  // The unexplained difference first (it is the one that needs a look), then the biggest causes.
+  const lines = [...explain.lines].sort((a, b) => (a.id === 'other' ? -1 : b.id === 'other' ? 1 : Math.abs(b.amount) - Math.abs(a.amount)));
   return (
     <div className="mt-3 rounded-lg bg-card/70 p-3">
       <p className="text-sm font-bold text-foreground">{heading}</p>
-      <ul className="mt-2 space-y-3">
-        {explain.lines.map((l) => (
-          <li key={l.id}>
-            <div className="flex items-start gap-3">
-              <SignedMoney amount={l.amount} className={cn('mt-0.5 min-w-24 justify-end text-sm font-extrabold', l.amount > 0 ? 'text-success' : 'text-danger')} />
-              <div className="flex-1">
-                <p className="text-sm font-semibold text-foreground">{l.title}</p>
-                <p className="text-xs leading-6 text-muted">{l.hint}</p>
-              </div>
+      <ul className="mt-2 divide-y divide-border">
+        {lines.map((l) => {
+          const badge = KIND_BADGE[l.id];
+          const count = l.items.length + l.more;
+          const row = (
+            <div className="flex items-center gap-2">
+              <SignedMoney amount={l.amount} className={cn('min-w-24 justify-end text-sm font-extrabold', l.amount > 0 ? 'text-success' : 'text-danger')} />
+              <span className="flex-1 text-sm font-semibold text-foreground">{l.title}</span>
+              <span className={cn('shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold', badge.cls)}>{badge.label}</span>
+              {count > 0 && <span className="shrink-0 text-[11px] font-semibold text-muted">{count} عملية</span>}
             </div>
-            {l.items.length > 0 && (
-              <ul className="ms-1 mt-2 max-h-56 space-y-1.5 overflow-y-auto rounded-lg border border-border bg-background p-2">
-                {l.items.map((it) => (
-                  <li key={it.key} className="flex items-start gap-2 text-xs leading-5">
-                    <div className="flex-1">
-                      <span className="font-bold text-foreground">{it.title}</span>
-                      {it.detail && <span className="block text-muted">{it.detail}</span>}
-                    </div>
-                    {it.amount !== null && <SignedMoney amount={it.amount} className={cn('shrink-0 font-bold', it.amount > 0 ? 'text-success' : 'text-danger')} />}
-                  </li>
-                ))}
-                {l.more > 0 && <li className="text-xs text-muted">و{l.more} عملية أصغر أو أقدم لم تُعرض</li>}
-              </ul>
-            )}
-          </li>
-        ))}
+          );
+          if (l.items.length === 0) {
+            return (
+              <li key={l.id} className="py-2">
+                {row}
+                <p className="mt-1 text-xs leading-6 text-muted">{l.hint}</p>
+              </li>
+            );
+          }
+          return (
+            <li key={l.id} className="py-2">
+              <details className="group">
+                <summary className="cursor-pointer list-none [&::-webkit-details-marker]:hidden">{row}</summary>
+                <p className="mt-2 text-xs leading-6 text-muted">{l.hint}</p>
+                <ul className="mt-2 max-h-56 space-y-1.5 overflow-y-auto rounded-lg border border-border bg-background p-2">
+                  {l.items.map((it) => (
+                    <li key={it.key} className="flex items-start gap-2 text-xs leading-5">
+                      <div className="flex-1">
+                        <span className="font-bold text-foreground">{it.title}</span>
+                        {it.detail && <span className="block text-muted">{it.detail}</span>}
+                      </div>
+                      {it.amount !== null && <SignedMoney amount={it.amount} className={cn('shrink-0 font-bold', it.amount > 0 ? 'text-success' : 'text-danger')} />}
+                    </li>
+                  ))}
+                  {l.more > 0 && <li className="text-xs text-muted">و{l.more} عملية أصغر أو أقدم لم تُعرض</li>}
+                </ul>
+              </details>
+            </li>
+          );
+        })}
       </ul>
     </div>
   );
