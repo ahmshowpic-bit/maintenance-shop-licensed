@@ -3,12 +3,12 @@ import { parseDeviceNumber } from './deviceCode';
 /**
  * The device sticker: a small thermal label with the device number BIG, so it can be read from a distance and typed into F6 to find
  * the device. «DV-0025» is printed as «25» (the same number the owner types), with the full code under it and an optional short
- * line (the model). The size and the layout are choices (remembered on this PC) because the sticker rolls differ: a 38 × 25 mm roll
- * takes the stacked layout, while a short roll (≈ 38 × 12 mm) needs the one-row layout, otherwise the label spills onto TWO stickers.
+ * line (the model). The size and the layout are choices (remembered on this PC) because the sticker rolls differ: the default is the
+ * short roll (38 × 12 mm, one-row layout); a 38 × 25 mm roll takes the stacked layout. A page taller than the sticker spills onto TWO stickers.
  * Pure functions + a tiny preferences store; the desktop app prints it silently (electron/label-print.ts).
  */
 export const LABEL_W_MM = 38;
-export const LABEL_H_MM = 25;
+export const LABEL_H_MM = 12;   // the common short sticker roll: ONE sticker = one label (the number, the name, the code and the model all on it)
 export const LABEL_MIN_MM = 10;
 export const LABEL_MAX_MM = 200;
 
@@ -16,7 +16,7 @@ export const LABEL_MAX_MM = 200;
 export type LabelLayout = 'full' | 'code' | 'number' | 'row';
 /** showCustomer: the customer's name under the number (when the caller knows it). */
 export interface LabelOptions { widthMm: number; heightMm: number; layout: LabelLayout; showCustomer: boolean }
-export const DEFAULT_LABEL_OPTIONS: LabelOptions = { widthMm: LABEL_W_MM, heightMm: LABEL_H_MM, layout: 'full', showCustomer: false };
+export const DEFAULT_LABEL_OPTIONS: LabelOptions = { widthMm: LABEL_W_MM, heightMm: LABEL_H_MM, layout: 'row', showCustomer: false };
 export const LABEL_LAYOUTS: { id: LabelLayout; name: string }[] = [
   { id: 'full', name: 'الرقم + الكود + الموديل' },
   { id: 'code', name: 'الرقم + الكود' },
@@ -24,8 +24,8 @@ export const LABEL_LAYOUTS: { id: LabelLayout; name: string }[] = [
   { id: 'row', name: 'صف واحد (للملصق الصغير)' },
 ];
 export const LABEL_SIZE_PRESETS: { id: string; name: string; widthMm: number; heightMm: number }[] = [
-  { id: '38x25', name: '3.8 × 2.5 سم', widthMm: 38, heightMm: 25 },
   { id: '38x12', name: '3.8 × 1.2 سم (ملصق صغير)', widthMm: 38, heightMm: 12 },
+  { id: '38x25', name: '3.8 × 2.5 سم', widthMm: 38, heightMm: 25 },
   { id: '38x15', name: '3.8 × 1.5 سم', widthMm: 38, heightMm: 15 },
   { id: '50x25', name: '5 × 2.5 سم', widthMm: 50, heightMm: 25 },
   { id: '40x30', name: '4 × 3 سم', widthMm: 40, heightMm: 30 },
@@ -98,9 +98,10 @@ ${numberCss}
 // ---- remembered choices (this PC only): which printer, and whether to print as soon as a device is received ----
 const PRINTER_KEY = 'ms.label.printer';
 const AUTO_KEY = 'ms.label.auto';
-const LAYOUT_KEY = 'ms.label.layout';
-const W_KEY = 'ms.label.w';
-const H_KEY = 'ms.label.h';
+// v2 keys: the size/layout saved by the first version (38 × 25, stacked) is dropped, so the short-sticker default applies
+const LAYOUT_KEY = 'ms.label.v2.layout';
+const W_KEY = 'ms.label.v2.w';
+const H_KEY = 'ms.label.v2.h';
 const WHO_KEY = 'ms.label.customer';
 const read = (k: string): string | null => { try { return localStorage.getItem(k); } catch { return null; } };
 const write = (k: string, v: string | null): void => { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* storage unavailable: the choice just is not remembered */ } };
@@ -111,7 +112,7 @@ export const setLabelPrinter = (name: string | null): void => write(PRINTER_KEY,
 export const getAutoPrintLabel = (): boolean => read(AUTO_KEY) === '1';
 export const setAutoPrintLabel = (on: boolean): void => write(AUTO_KEY, on ? '1' : null);
 
-/** The chosen sticker size and layout (this PC only); anything missing or invalid falls back to the default 3.8 × 2.5 cm stacked label. */
+/** The chosen sticker size and layout (this PC only); anything missing or invalid falls back to the default 3.8 × 1.2 cm one-row label. */
 export function getLabelOptions(): LabelOptions {
   const num = (k: string): number | undefined => { const v = read(k); return v === null ? undefined : Number(v); };
   return normalizeLabelOptions({ widthMm: num(W_KEY), heightMm: num(H_KEY), layout: (read(LAYOUT_KEY) ?? undefined) as LabelLayout | undefined, showCustomer: read(WHO_KEY) === '1' });

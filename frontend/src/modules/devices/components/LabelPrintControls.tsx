@@ -74,7 +74,7 @@ export function LabelPrintControls({ code, caption, customer }: { code: string; 
         <input type="checkbox" className="size-4 accent-primary" checked={opts.showCustomer} onChange={(e) => change({ showCustomer: e.target.checked })} />
         اطبع اسم العميل تحت الرقم
       </label>
-      <p className="text-xs text-muted">لو الطباعة بتطلع على ملصقين: اختر «3.8 × 1.2 سم» أو «صف واحد»، وبعدها اطبع تانية.</p>
+      <p className="text-xs text-muted">لو الطباعة بتطلع على ملصقين: قلّل الارتفاع (مثلاً 3.8 × 1.2 سم) أو اختر «صف واحد»، وبعدها اطبع تانية.</p>
       <label className="flex items-center gap-2 text-sm">
         <input type="checkbox" className="size-4 accent-primary" checked={auto} onChange={(e) => { setAuto(e.target.checked); setAutoPrintLabel(e.target.checked); }} />
         اطبع الملصق تلقائياً أول ما أستلم جهاز
