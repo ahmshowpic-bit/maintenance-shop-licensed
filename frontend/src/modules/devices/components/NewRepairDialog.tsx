@@ -1,3 +1,4 @@
+import { isSaveKey } from '@/lib/hotkeys';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { ClipboardPaste } from 'lucide-react';
@@ -121,7 +122,7 @@ export function NewRepairDialog({ open, onOpenChange, onCreated, customer = null
         <Button variant="outline" onClick={() => onOpenChange(false)}>إلغاء</Button>
       </>}
     >
-      <form className="space-y-6" onSubmit={(e) => { e.preventDefault(); submit(); }} noValidate>
+      <form className="space-y-6" onSubmit={(e) => { e.preventDefault(); submit(); }} onKeyDownCapture={(e) => { if (isSaveKey(e.nativeEvent)) { e.preventDefault(); e.stopPropagation(); submit(); } }} noValidate>
         <section className="grid gap-4 sm:grid-cols-2" aria-label="العميل">
           <Field label="رقم الهاتف" htmlFor="nr-phone"
             hint={match || linkedIntact ? undefined : 'اكتب الرقم أولاً: لو العميل مسجَّل يظهر اسمه تلقائياً'}>

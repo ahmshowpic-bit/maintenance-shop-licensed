@@ -15,6 +15,13 @@ export function GlobalHotkeys({ paths, canLock, onLock, onHelp }: { paths: strin
   useHotkey(KEYS.help, onHelp);
   useHotkey(KEYS.helpAlt, onHelp);
   useHotkey(KEYS.lock, onLock, { enabled: canLock });
+  // Ctrl+F or «/»: the search box of the current page (repairs, inventory, customers, suppliers…); nothing happens on a page without one
+  const focusSearch = () => {
+    const el = document.querySelector<HTMLInputElement>('main input[aria-label^="بحث"], input[aria-label^="بحث"]');
+    if (el) { el.focus(); el.select(); }
+  };
+  useHotkey(KEYS.search, focusSearch);
+  useHotkey(KEYS.searchAlt, focusSearch);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

@@ -38,8 +38,8 @@ export const SHORTCUT_GROUPS: Array<{ title: string; items: ShortcutInfo[] }> = 
     { keys: ['F5'], label: 'عميل جديد' },
     { keys: ['F6'], label: 'فتح جهاز برقمه وتسليمه' },
   ] },
-  { title: 'الصيانة', items: [
-    { keys: ['Ctrl', 'F'], label: 'التركيز على خانة البحث (أو زر /)' },
+  { title: 'البحث', items: [
+    { keys: ['Ctrl', 'F'], label: 'التركيز على خانة البحث في أي صفحة فيها بحث (أو زر /)' },
   ] },
   { title: 'داخل نافذة طياري / عملية جديدة', items: [
     { keys: ['Ctrl', 'Enter'], label: 'حفظ' },
