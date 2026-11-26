@@ -2,6 +2,8 @@ import { useEffect, useRef } from 'react';
 import { Button } from '@/components/ui/button';
 import { DialogShell } from '@/components/ui/dialog';
 import { parseDeviceNumber } from '@/lib/deviceCode';
+import { getAutoPrintLabel } from '@/lib/deviceLabel';
+import { LabelPrintControls, printStickerWithToast } from './LabelPrintControls';
 
 /**
  * Shown right after a device is received: the number it got, big, with a reminder to write it on the device.
@@ -20,6 +22,11 @@ export function DeviceReceivedDialog({ deviceCode, onClose }: { deviceCode: stri
     return () => clearTimeout(t);
   }, [open]);
 
+  // «print automatically» (chosen in this dialog, remembered on this PC): the sticker goes out as soon as the device is received
+  useEffect(() => {
+    if (deviceCode && getAutoPrintLabel()) void printStickerWithToast(deviceCode);
+  }, [deviceCode]);
+
   return (
     <DialogShell
       open={open} onOpenChange={(o) => { if (!o) onClose(); }} size="md" title="تم استلام الجهاز"
@@ -34,6 +41,7 @@ export function DeviceReceivedDialog({ deviceCode, onClose }: { deviceCode: stri
         <p className="rounded-lg bg-warning-soft px-4 py-3 text-sm font-bold text-warning">
           اكتب الرقم ده على الجهاز (على بلاصق في الضهر) عشان تلاقيه بسرعة وقت التسليم.
         </p>
+        {deviceCode && <LabelPrintControls code={deviceCode} />}
       </div>
     </DialogShell>
   );

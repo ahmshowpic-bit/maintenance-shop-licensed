@@ -1,6 +1,6 @@
 import type { RepairStatus } from '@shared/types/enums';
 import type { CustomerBrief, RepairDetails } from '@shared/types/repairs';
-import { Pencil, Trash2, Truck, UserPlus, Wrench, Zap } from 'lucide-react';
+import { Pencil, Printer, Trash2, Truck, UserPlus, Wrench, Zap } from 'lucide-react';
 import { useIsManager } from '@/modules/auth/role';
 import { useEffect, useState } from 'react';
 import { StatusBadge } from '@/components/StatusBadge';
@@ -16,6 +16,7 @@ import { useQuickActions } from '@/layouts/QuickActions';
 import { useRepair, useRepairActions } from '../hooks/useRepairs';
 import { canRepeatFor } from '../lib/sameCustomer';
 import { ConvertQuickDialog } from './ConvertQuickDialog';
+import { printStickerWithToast } from './LabelPrintControls';
 import { DeleteRepairDialog } from './DeleteRepairDialog';
 import { PartsPanel } from './PartsPanel';
 import { WarrantyPicker } from './WarrantyPicker';
@@ -67,7 +68,10 @@ function InfoPanel({ details }: { details: RepairDetails }) {
     <section aria-label="بيانات الجهاز" className="space-y-3">
       <div className="flex items-center justify-between">
         <h3 className="text-sm font-bold text-primary">بيانات الجهاز</h3>
-        <Button size="sm" variant="ghost" onClick={start}><Pencil size={14} />تعديل</Button>
+        <div className="flex gap-1">
+          <Button size="sm" variant="ghost" onClick={() => void printStickerWithToast(repair.deviceCode, repair.deviceModel)}><Printer size={14} />ملصق</Button>
+          <Button size="sm" variant="ghost" onClick={start}><Pencil size={14} />تعديل</Button>
+        </div>
       </div>
       <dl className="space-y-1.5 text-sm">
         {row('النوع', repair.deviceType)}{row('الموديل', repair.deviceModel)}{row('العطل', repair.problem)}{row('ملاحظات', repair.notes)}

@@ -31,6 +31,7 @@ import { createLicenseRouter } from '../backend/src/modules/license/license.rout
 import { runActivation } from './activation';
 import { compareVersions, parseVersion, pickUpdate, RELEASES_URL, type UpdateInfo } from './update-check';
 import { copyFileToClipboard, MAX_REPORT_HTML, renderReportPdf, reportsDir, safeFileName, uniquePath } from './report-pdf';
+import { MAX_LABEL_HTML, printLabelHtml, validLabelSize, type LabelPrinter } from './label-print';
 import { FileLicenseStorage } from './license-storage';
 import { readDeviceId } from './machine-id';
 
@@ -450,6 +451,27 @@ if (!app.requestSingleInstanceLock()) {
       return { path: file, copied, channel };
     });
     /** Paste button: the page cannot read the clipboard itself (browser permissions are denied), so the main process hands over the plain text (capped). */
+    // Device sticker (thermal label printer): list the installed printers, and print the label the page built (see electron/label-print.ts)
+    const installedPrinters = async (): Promise<LabelPrinter[]> => {
+      const list = mainWindow ? await mainWindow.webContents.getPrintersAsync() : [];
+      return list.map((p) => ({ name: p.name, displayName: p.displayName || p.name, isDefault: !!p.isDefault }));
+    };
+    ipcMain.handle('shop:label-printers', async (event) => {
+      ownFrame(event);
+      return installedPrinters();
+    });
+    ipcMain.handle('shop:label-print', async (event, htmlArg: unknown, wArg: unknown, hArg: unknown, printerArg: unknown) => {
+      ownFrame(event);
+      if (typeof htmlArg !== 'string' || htmlArg.length === 0 || htmlArg.length > MAX_LABEL_HTML) throw new Error('بيانات الملصق غير صالحة');
+      const size = validLabelSize(wArg, hArg);
+      let printer: string | null = null;
+      if (printerArg !== null && printerArg !== undefined && printerArg !== '') {
+        if (typeof printerArg !== 'string' || printerArg.length > 260) throw new Error('اسم الطابعة غير صالح');
+        // only a printer that is really installed: a saved name of a removed printer falls back to the default one
+        printer = (await installedPrinters()).some((p) => p.name === printerArg) ? printerArg : null;
+      }
+      await printLabelHtml(htmlArg, size, printer);
+    });
     ipcMain.handle('shop:clipboard-read', (event) => {
       if (!event.senderFrame?.url.startsWith(`${APP_ORIGIN}/`)) throw new Error('مرفوض');
       return clipboard.readText().slice(0, 500);

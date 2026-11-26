@@ -65,6 +65,9 @@ declare global {
       /** Taskbar badge (red number) and an optional Windows notification for the sidebar alerts. */
       setAttention?(state: { count: number; badge: string | null; notify: { title: string; body: string; silent: boolean } | null }): Promise<void>;
       sendReportWhatsApp(html: string, name: string, phone: string | null, text: string): Promise<{ path: string; copied: boolean; channel: 'app' | 'web' }>;
+      /** Device sticker: the installed printers, and print one label (HTML + size in mm) on a printer (null = the default one). */
+      listLabelPrinters?(): Promise<{ name: string; displayName: string; isDefault: boolean }[]>;
+      printLabel?(html: string, widthMm: number, heightMm: number, printer: string | null): Promise<void>;
     };
   }
 }

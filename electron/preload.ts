@@ -29,6 +29,9 @@ contextBridge.exposeInMainWorld('shopShell', {
   readClipboardText: (): Promise<string> => ipcRenderer.invoke('shop:clipboard-read') as Promise<string>,
   /** Report page → PDF. `saveReportPdf` asks where to save (null = cancelled); `sendReportWhatsApp` saves it in Documents and opens WhatsApp (number optional). */
   saveReportPdf: (html: string, name: string): Promise<string | null> => ipcRenderer.invoke('shop:report-save', html, name) as Promise<string | null>,
+  /** Device sticker: installed printers, and print one label (HTML + size in mm) on a printer (null = the default one). */
+  listLabelPrinters: (): Promise<{ name: string; displayName: string; isDefault: boolean }[]> => ipcRenderer.invoke('shop:label-printers') as Promise<{ name: string; displayName: string; isDefault: boolean }[]>,
+  printLabel: (html: string, widthMm: number, heightMm: number, printer: string | null): Promise<void> => ipcRenderer.invoke('shop:label-print', html, widthMm, heightMm, printer) as Promise<void>,
   sendReportWhatsApp: (html: string, name: string, phone: string | null, text: string): Promise<{ path: string; copied: boolean; channel: 'app' | 'web' }> =>
     ipcRenderer.invoke('shop:report-whatsapp', html, name, phone, text) as Promise<{ path: string; copied: boolean; channel: 'app' | 'web' }>,
 });
