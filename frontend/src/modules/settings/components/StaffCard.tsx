@@ -92,10 +92,20 @@ export function StaffCard({ settings }: { settings: SettingsData }) {
             {log.isLoading && <p className="text-xs text-muted">جارٍ التحميل…</p>}
             {log.data && log.data.length === 0 && <p className="rounded-lg bg-background p-3 text-center text-xs text-muted">لا توجد عمليات مسجّلة بعد.</p>}
             {log.data && log.data.length > 0 && (
-              <ul className="max-h-72 divide-y divide-border overflow-y-auto rounded-lg border border-border text-xs">
+              <ul className="max-h-[32rem] divide-y divide-border overflow-y-auto rounded-lg border border-border text-sm">
                 {log.data.map((r, i) => (
-                  <li key={`${r.at}-${i}`} className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5">
-                    <span><strong dir="auto">{r.actorName}</strong> · {r.action}</span><span className="text-muted">{formatDateTime(r.at)}</span>
+                  <li key={`${r.at}-${i}`} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2">
+                    <span className="min-w-28 font-bold" dir="auto">{r.actorName}</span>
+                    <span className="min-w-48">{r.action}</span>
+                    <span className="flex-1 text-xs">
+                      {r.deviceCode && (
+                        <>
+                          <span className="font-bold tabular-nums" dir="ltr">{r.deviceCode}</span>
+                          {(r.deviceModel || r.customerName) && <span className="ms-2 text-muted" dir="auto">{[r.deviceModel, r.customerName].filter(Boolean).join(' · ')}</span>}
+                        </>
+                      )}
+                    </span>
+                    <span className="text-xs text-muted">{formatDateTime(r.at)}</span>
                   </li>
                 ))}
               </ul>

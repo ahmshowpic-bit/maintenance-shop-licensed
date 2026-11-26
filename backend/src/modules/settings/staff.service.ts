@@ -22,7 +22,7 @@ export interface LoginResult {
   alert: { count: number; last: string; targets: string[] } | null;
 }
 export interface TechnicianInfo { id: number; name: string; active: boolean; createdAt: string; opsToday: number; lastActionAt: string | null }
-export interface ActivityRow { at: string; actorName: string; action: string }
+export interface ActivityRow { at: string; actorName: string; action: string; deviceCode: string | null; deviceModel: string | null; customerName: string | null }
 /** What one person did today. «غير مسجّل» (unrecorded = true) holds what happened before technicians existed or while the lock was off. */
 /** One device a person touched today: its code + model and what they did to it. */
 export interface DeviceJob { repairId: number; deviceCode: string; deviceModel: string | null; customerName: string | null; action: 'received' | 'ready' | 'delivered' }
@@ -263,10 +263,23 @@ export class StaffService {
   }
 
   activity(opts: { actor?: string | undefined; limit: number }): ActivityRow[] {
+    const cols = 'at, actor_name, action, path, kind, repair_id';
     const rows = (opts.actor
-      ? this.db.prepare('SELECT at, actor_name, action FROM activity_log WHERE actor_name = ? ORDER BY id DESC LIMIT ?').all(opts.actor, opts.limit)
-      : this.db.prepare('SELECT at, actor_name, action FROM activity_log ORDER BY id DESC LIMIT ?').all(opts.limit)) as Array<{ at: string; actor_name: string; action: string }>;
-    return rows.map((r) => ({ at: r.at, actorName: r.actor_name, action: r.action }));
+      ? this.db.prepare(`SELECT ${cols} FROM activity_log WHERE actor_name = ? ORDER BY id DESC LIMIT ?`).all(opts.actor, opts.limit)
+      : this.db.prepare(`SELECT ${cols} FROM activity_log ORDER BY id DESC LIMIT ?`).all(opts.limit)) as Array<{ at: string; actor_name: string; action: string; path: string; kind: ActionKind | null; repair_id: number | null }>;
+    // the device behind each row: the saved id, or (older rows) the id inside the path «/repairs/12/status»
+    const idOf = (r: { path: string; repair_id: number | null }): number | null => r.repair_id ?? (/^\/repairs\/(\d+)(?:\/|$)/.exec(r.path)?.[1] ? Number(/^\/repairs\/(\d+)(?:\/|$)/.exec(r.path)![1]) : null);
+    const ids = [...new Set(rows.map(idOf).filter((x): x is number => x !== null))];
+    const info = new Map<number, { code: string; model: string | null; customer: string | null }>();
+    if (ids.length > 0) {
+      const found = this.db.prepare(`SELECT r.id, r.device_code, r.device_model, c.name AS customer_name FROM repairs r LEFT JOIN customers c ON c.id = r.customer_id WHERE r.id IN (${ids.map(() => '?').join(',')})`).all(...ids) as Array<{ id: number; device_code: string; device_model: string | null; customer_name: string | null }>;
+      for (const f of found) info.set(f.id, { code: f.device_code, model: f.device_model, customer: f.customer_name });
+    }
+    const KIND_ACTION: Partial<Record<ActionKind, string>> = { received: 'الصيانة · استلام جهاز', quick: 'الصيانة · إصلاح سريع (استلام وتسليم)', ready: 'الصيانة · أصلح الجهاز (جاهز)', delivered: 'الصيانة · سلّم الجهاز' };
+    return rows.map((r) => {
+      const id = idOf(r); const d = id === null ? undefined : info.get(id);
+      return { at: r.at, actorName: r.actor_name, action: (r.kind && KIND_ACTION[r.kind]) || r.action, deviceCode: d?.code ?? null, deviceModel: d?.model ?? null, customerName: d?.customer ?? null };
+    });
   }
 
   /** Rows of the last 2 days: enough to answer every «today» question in the Cairo calendar. */
