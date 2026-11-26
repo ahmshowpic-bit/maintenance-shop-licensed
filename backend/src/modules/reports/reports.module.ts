@@ -26,6 +26,7 @@ const S = {
  *  GET /api/dashboard?month=YYYY-MM           the home screen for that month (none = this month; future months are refused)
 
  *  GET /api/reports/forecast?months=3..24     month-by-month figures, profit forecast and advice (read-only statistics)
+ *  GET /api/reports/capital-facts             recorded operations that explain the gap between the capital and what the shop holds
  *  GET /api/reports/summary?period=&from=&to= period = today | yesterday | last7 | month | last_month | custom (from/to = first/last day, inclusive)
  */
 export function createReportsModule(deps: { db: Db }): { service: ReportService; dashboardRouter: Router; reportsRouter: Router } {
@@ -44,5 +45,6 @@ export function createReportsModule(deps: { db: Db }): { service: ReportService;
     const { query: q } = valid<typeof S.forecast>(res);
     ok(res, service.forecast(q.months));
   }));
+  reportsRouter.get('/capital-facts', h((_req, res) => { ok(res, service.capitalFacts()); }));
   return { service, dashboardRouter, reportsRouter };
 }

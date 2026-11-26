@@ -1,6 +1,6 @@
 import { BaseRepository, mapRow, mapRows } from '../../core/database/baseRepository';
 import { isFailedSql } from '../../core/database/repairSql';
-import type { DebtorRow, StockAlertRow, SupplierDebtRow } from '../../../../shared/types/reports';
+import type { CapitalFacts, CapitalOpeningRow, CapitalOwnerRow, CapitalPriceRow, CapitalRepairRow, CapitalStockAdjustRow, CapitalSupplierRow, DebtorRow, Detail, StockAlertRow, SupplierDebtRow } from '../../../../shared/types/reports';
 
 /** READ-ONLY queries for the dashboard and the reports (SELECT only; reports may join across modules, nothing here writes). */
 export class ReportRepository extends BaseRepository {
@@ -94,6 +94,48 @@ export class ReportRepository extends BaseRepository {
   }
   lastBackupAt(): string | null {
     return (this.stmt(`SELECT value FROM settings WHERE key = 'last_backup_at'`).get() as { value: string } | undefined)?.value ?? null;
+  }
+  /** All-time recorded operations that explain the gap between the owner's capital and what the shop holds, operation by operation (see CapitalFacts). */
+  capitalFacts(rowLimit = 60): CapitalFacts {
+    const take = <T>(all: T[], value: (r: T) => number): Detail<T> => ({ total: all.reduce((n, r) => n + value(r), 0), rows: all.slice(0, rowLimit), more: Math.max(0, all.length - rowLimit) });
+    type R = Record<string, any>;
+    const all = (sql: string): R[] => this.stmt(sql).all() as R[];
+
+    const owner = take(all(`SELECT id, kind, amount, note, created_at FROM capital_transactions WHERE kind IN ('deposit','withdraw','profit_transfer','adjustment') ORDER BY created_at DESC, id DESC`)
+      .map((r): CapitalOwnerRow => ({ id: r.id, kind: r.kind, amount: r.amount, note: r.note ?? null, createdAt: r.created_at })), (r) => r.amount);
+
+    const opening = take(all(`SELECT i.id AS item_id, i.name, SUM(m.change_qty) AS qty, SUM(m.change_qty * COALESCE(m.price_at_time,0)) AS value
+                              FROM stock_movements m JOIN items i ON i.id = m.item_id WHERE m.reason = 'opening_balance' AND i.deleted_at IS NULL
+                              GROUP BY i.id HAVING value <> 0 ORDER BY ABS(value) DESC`)
+      .map((r): CapitalOpeningRow => ({ itemId: r.item_id, itemName: r.name, quantity: r.qty, value: r.value })), (r) => r.value);
+
+    const supplier = take(all(`SELECT p.id, p.supplier_id, s.name AS supplier_name, p.item_name, p.quantity, p.total_cost, p.paid_amount, p.purchased_at
+                               FROM supplier_purchases p JOIN suppliers s ON s.id = p.supplier_id
+                               WHERE p.deleted_at IS NULL AND s.deleted_at IS NULL AND p.total_cost > p.paid_amount ORDER BY (p.total_cost - p.paid_amount) DESC, p.purchased_at`)
+      .map((r): CapitalSupplierRow => ({ purchaseId: r.id, supplierId: r.supplier_id, supplierName: r.supplier_name, itemName: r.item_name, quantity: r.quantity, total: r.total_cost, paid: r.paid_amount, remaining: r.total_cost - r.paid_amount, purchasedAt: r.purchased_at })), (r) => r.remaining);
+
+    const customers = take(all(`
+      WITH used AS (SELECT m.ref_id AS rid, -SUM(m.change_qty * COALESCE(m.price_at_time,0)) AS v FROM stock_movements m JOIN items i ON i.id = m.item_id
+                    WHERE m.ref_type = 'repair' AND m.reason IN ('repair_usage','repair_return') AND i.deleted_at IS NULL GROUP BY m.ref_id),
+           coll AS (SELECT ref_id AS rid, SUM(amount) AS v FROM capital_transactions WHERE ref_type = 'repair' GROUP BY ref_id)
+      SELECT r.id, r.device_code, r.device_model, r.device_type, c.name AS customer_name, r.status, r.is_quick, r.deleted_at, r.received_at,
+             COALESCE(used.v,0) AS used, COALESCE(coll.v,0) AS collected, f.remaining
+      FROM repairs r JOIN v_repair_financials f ON f.repair_id = r.id LEFT JOIN customers c ON c.id = r.customer_id
+      LEFT JOIN used ON used.rid = r.id LEFT JOIN coll ON coll.rid = r.id
+      WHERE COALESCE(coll.v,0) <> COALESCE(used.v,0) ORDER BY ABS(COALESCE(coll.v,0) - COALESCE(used.v,0)) DESC, r.id DESC`)
+      .map((r): CapitalRepairRow => ({ repairId: r.id, deviceCode: r.device_code, deviceModel: r.device_model ?? null, deviceType: r.device_type, customerName: r.customer_name ?? null, status: r.status,
+        isQuick: r.is_quick === 1, deleted: r.deleted_at !== null, partsUsed: r.used, collected: r.collected, net: r.collected - r.used, remaining: r.remaining, receivedAt: r.received_at })), (r) => r.net);
+
+    const stockAdjust = take(all(`SELECT m.id, m.item_id, i.name, m.change_qty, m.change_qty * COALESCE(m.price_at_time,0) AS value, m.note, m.created_at
+                                  FROM stock_movements m JOIN items i ON i.id = m.item_id WHERE m.reason = 'adjustment' AND i.deleted_at IS NULL AND m.change_qty * COALESCE(m.price_at_time,0) <> 0
+                                  ORDER BY m.created_at DESC, m.id DESC`)
+      .map((r): CapitalStockAdjustRow => ({ movementId: r.id, itemId: r.item_id, itemName: r.name, quantity: r.change_qty, value: r.value, note: r.note ?? null, createdAt: r.created_at })), (r) => r.value);
+
+    const priceChange = take(all(`SELECT i.id, i.name, i.quantity, i.quantity * i.purchase_price - COALESCE((SELECT SUM(m.change_qty * COALESCE(m.price_at_time,0)) FROM stock_movements m WHERE m.item_id = i.id),0) AS diff
+                                  FROM items i WHERE i.deleted_at IS NULL AND diff <> 0 ORDER BY ABS(diff) DESC`)
+      .map((r): CapitalPriceRow => ({ itemId: r.id, itemName: r.name, quantity: r.quantity, value: r.diff })), (r) => r.value);
+
+    return { drawer: this.balance('capital_transactions'), stock: this.stockStats().inventoryValue, owner, opening, supplier: { ...supplier, total: this.suppliersOwed().outstanding }, customers, stockAdjust, priceChange };
   }
   balance(table: 'capital_transactions' | 'profit_transactions'): number {
     return (this.stmt(`SELECT COALESCE(SUM(amount),0) AS n FROM ${table}`).get() as { n: number }).n;

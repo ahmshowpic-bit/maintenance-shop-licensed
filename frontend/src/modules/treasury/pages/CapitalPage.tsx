@@ -7,7 +7,9 @@ import { DrawerHero } from '../components/DrawerHero';
 import { LedgerPanel } from '../components/LedgerPanel';
 import { MoneyActionDialog, type MoneyAction } from '../components/MoneyActionDialog';
 import { ShopCapitalDialog } from '../components/ShopCapitalDialog';
+import { useCapitalFacts } from '../hooks/useCapitalFacts';
 import { useTreasurySummary } from '../hooks/useTreasury';
+import { explainCapitalGap } from '../lib/capitalExplain';
 import { capitalOverview } from '../lib/capitalOverview';
 
 export function CapitalPage() {
@@ -18,6 +20,8 @@ export function CapitalPage() {
   const act = (a: MoneyAction, amount: number | null = null) => { setPrefill(amount); setAction(a); };
   const c = sum.data?.capital;
   const dash = useDashboard().data;
+  const facts = useCapitalFacts().data;
+  const explain = facts ? explainCapitalGap(facts, sum.data?.shopCapital ?? null) : null;
   const ov = c && dash ? capitalOverview(c.balance, dash.stock.inventoryValue, dash.suppliers.outstanding) : null;
 
   return (
@@ -35,7 +39,7 @@ export function CapitalPage() {
 
       <div className="grid gap-4 lg:grid-cols-[1fr_1.15fr]">
         <DrawerHero balance={c?.balance} deposits={c?.monthDeposits} withdrawals={c?.monthWithdrawals} stockSpend={c?.monthStockSpend} loading={sum.isPending} />
-        <CapitalPicture ov={ov} target={sum.data?.shopCapital ?? null} onSet={() => setSetting(true)} onDeposit={(a) => act('deposit', a)} onWithdraw={(a) => act('withdraw', a)} />
+        <CapitalPicture ov={ov} target={sum.data?.shopCapital ?? null} explain={explain} onSet={() => setSetting(true)} onDeposit={(a) => act('deposit', a)} onWithdraw={(a) => act('withdraw', a)} />
       </div>
 
       <LedgerPanel side="capital" />

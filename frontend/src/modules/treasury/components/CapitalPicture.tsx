@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/cn';
 import { formatEgp, type Piastres } from '@/lib/money';
 import { capitalGap, type CapitalOverview } from '../lib/capitalOverview';
+import type { CapitalExplain } from '../lib/capitalExplain';
 
 function Legend({ dot, label, hint, amount, tone }: { dot: string; label: string; hint?: string; amount: number; tone?: string }) {
   return (
@@ -16,12 +17,49 @@ function Legend({ dot, label, hint, amount, tone }: { dot: string; label: string
   );
 }
 
+/** The program's own answer to «where did this come from / where did it go»: every cause taken from the recorded operations, with the operations named. */
+function GapExplanation({ explain, heading }: { explain: CapitalExplain; heading: string }) {
+  if (explain.lines.length === 0) return null;
+  return (
+    <div className="mt-3 rounded-lg bg-card/70 p-3">
+      <p className="text-sm font-bold text-foreground">{heading}</p>
+      <ul className="mt-2 space-y-3">
+        {explain.lines.map((l) => (
+          <li key={l.id}>
+            <div className="flex items-start gap-3">
+              <SignedMoney amount={l.amount} className={cn('mt-0.5 min-w-24 justify-end text-sm font-extrabold', l.amount > 0 ? 'text-success' : 'text-danger')} />
+              <div className="flex-1">
+                <p className="text-sm font-semibold text-foreground">{l.title}</p>
+                <p className="text-xs leading-6 text-muted">{l.hint}</p>
+              </div>
+            </div>
+            {l.items.length > 0 && (
+              <ul className="ms-1 mt-2 max-h-56 space-y-1.5 overflow-y-auto rounded-lg border border-border bg-background p-2">
+                {l.items.map((it) => (
+                  <li key={it.key} className="flex items-start gap-2 text-xs leading-5">
+                    <div className="flex-1">
+                      <span className="font-bold text-foreground">{it.title}</span>
+                      {it.detail && <span className="block text-muted">{it.detail}</span>}
+                    </div>
+                    {it.amount !== null && <SignedMoney amount={it.amount} className={cn('shrink-0 font-bold', it.amount > 0 ? 'text-success' : 'text-danger')} />}
+                  </li>
+                ))}
+                {l.more > 0 && <li className="text-xs text-muted">و{l.more} عملية أصغر أو أقدم لم تُعرض</li>}
+              </ul>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 /**
  * The shop's capital as ONE FIXED number (set by the owner) against what the shop holds: the drawer + the goods at cost.
  * Holding less = a deficit, shown in red inside the bar, with the two ways out one click away: cover it with a deposit, or lower the capital to what exists.
  */
-export function CapitalPicture({ ov, target, onSet, onDeposit, onWithdraw }: {
-  ov: CapitalOverview | null; target: Piastres | null;
+export function CapitalPicture({ ov, target, explain, onSet, onDeposit, onWithdraw }: {
+  ov: CapitalOverview | null; target: Piastres | null; explain: CapitalExplain | null;
   onSet: () => void; onDeposit: (amount: Piastres) => void; onWithdraw: (amount: Piastres) => void;
 }) {
   const gap = ov ? capitalGap(target, ov.drawer, ov.stock) : null;
@@ -57,7 +95,8 @@ export function CapitalPicture({ ov, target, onSet, onDeposit, onWithdraw }: {
       {gap?.state === 'short' && (
         <div role="alert" className="mt-4 rounded-xl border border-danger/30 bg-danger-soft p-3">
           <div className="flex items-center gap-2 text-sm font-extrabold text-danger"><TriangleAlert size={16} aria-hidden="true" />عجز {formatEgp(gap.amount)} عن رأس المال</div>
-          <div className="mt-2 flex flex-wrap gap-2">
+          {explain && <GapExplanation explain={explain} heading="العجز ده راح في:" />}
+          <div className="mt-3 flex flex-wrap gap-2">
             <Button size="sm" onClick={() => onDeposit(gap.amount)}><ArrowDownToLine size={15} />أودع {formatEgp(gap.amount)} في الدرج</Button>
             <Button size="sm" variant="outline" onClick={onSet}>أو خفّض رأس المال إلى {formatEgp(gap.held)}</Button>
           </div>
@@ -66,10 +105,12 @@ export function CapitalPicture({ ov, target, onSet, onDeposit, onWithdraw }: {
       {gap?.state === 'over' && (
         <div className="mt-4 rounded-xl border border-success/30 bg-success-soft p-3">
           <div className="flex items-center gap-2 text-sm font-extrabold text-success"><CheckCircle2 size={16} aria-hidden="true" />زيادة {formatEgp(gap.amount)} عن رأس المال</div>
-          <div className="mt-2 flex flex-wrap gap-2">
-            {ov && ov.drawer >= gap.amount && <Button size="sm" variant="outline" onClick={() => onWithdraw(gap.amount)}><ArrowUpFromLine size={15} />اسحب {formatEgp(gap.amount)} من الدرج</Button>}
-            <Button size="sm" variant="outline" onClick={onSet}>أو ارفع رأس المال إلى {formatEgp(gap.held)}</Button>
+          {explain && <GapExplanation explain={explain} heading="الزيادة دي جاية من:" />}
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            {explain?.suggestedCapital != null && <Button size="sm" onClick={onSet}>ارفع رأس المال إلى {formatEgp(explain.suggestedCapital)}</Button>}
+            {ov && ov.drawer >= gap.amount && <Button size="sm" variant="outline" onClick={() => onWithdraw(gap.amount)}><ArrowUpFromLine size={15} />أو اسحب {formatEgp(gap.amount)} من الدرج</Button>}
           </div>
+          {explain?.suggestedCapital != null && <p className="mt-2 text-xs leading-6 text-muted">الفلوس المسجلة اللي دخلت المحل أكتر من رأس المال، فرفعه لها بيخلي الأرقام تتطابق.</p>}
         </div>
       )}
       {gap?.state === 'balanced' && (

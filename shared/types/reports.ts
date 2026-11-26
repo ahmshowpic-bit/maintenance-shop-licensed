@@ -74,3 +74,41 @@ export interface ForecastData {
   confidence: ForecastConfidence;
   advice: Advice[];
 }
+
+/** A list of operations behind one figure: `total` covers ALL of them, `rows` are the biggest / newest ones, `more` how many were left out. */
+export interface Detail<T> { total: Piastres; rows: T[]; more: number }
+
+/** A repair whose parts left the shelf (cost) but whose cost did not come back to the drawer (collected) by the same amount. net = collected − partsUsed. */
+export interface CapitalRepairRow {
+  repairId: number; deviceCode: string; deviceModel: string | null; deviceType: string; customerName: string | null;
+  status: RepairStatus; isQuick: boolean; deleted: boolean; partsUsed: Piastres; collected: Piastres; net: Piastres;
+  /** What the customer still owes on the whole repair (price − payments). */
+  remaining: Piastres; receivedAt: IsoDateTime;
+}
+/** An unpaid (or part-paid) supplier invoice line. */
+export interface CapitalSupplierRow { purchaseId: number; supplierId: number; supplierName: string; itemName: string; quantity: number; total: Piastres; paid: Piastres; remaining: Piastres; purchasedAt: IsoDateTime }
+/** One drawer operation that moved money between the owner and the shop. amount is signed. */
+export interface CapitalOwnerRow { id: number; kind: 'deposit' | 'withdraw' | 'profit_transfer' | 'adjustment'; amount: Piastres; note: string | null; createdAt: IsoDateTime }
+/** A stock count correction («جرد»): quantity and value are signed. */
+export interface CapitalStockAdjustRow { movementId: number; itemId: number; itemName: string; quantity: number; value: Piastres; note: string | null; createdAt: IsoDateTime }
+/** An item whose CURRENT purchase price differs from the price its stock movements were booked at; value = the difference (signed). */
+export interface CapitalPriceRow { itemId: number; itemName: string; quantity: number; value: Piastres }
+export interface CapitalOpeningRow { itemId: number; itemName: string; quantity: number; value: Piastres }
+
+/**
+ * Everything the capital screen needs to say WHERE a gap between the capital and what the shop holds comes from, operation by operation.
+ * Money in piastres. `drawer` + `stock` is what the shop holds.
+ */
+export interface CapitalFacts {
+  drawer: Piastres; stock: Piastres;
+  /** Deposits − withdrawals + profit transfers ± «ضبط الرصيد» corrections (signed), with the operations themselves. */
+  owner: Detail<CapitalOwnerRow>;
+  /** Goods entered as opening stock (no drawer money moved). */
+  opening: Detail<CapitalOpeningRow>;
+  /** Still owed to suppliers = goods taken on credit; rows = the open invoice lines. */
+  supplier: Detail<CapitalSupplierRow>;
+  /** Repairs whose parts cost did not return to the drawer (net < 0) or came back without leaving the shelf (net > 0). */
+  customers: Detail<CapitalRepairRow>;
+  stockAdjust: Detail<CapitalStockAdjustRow>;
+  priceChange: Detail<CapitalPriceRow>;
+}

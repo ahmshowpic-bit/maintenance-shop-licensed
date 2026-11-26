@@ -1,5 +1,5 @@
 import { localDateKey } from '../../core/utils/dates';
-import type { DashboardData, ForecastData, PeriodKind, ReportSummary } from '../../../../shared/types/reports';
+import type { CapitalFacts, DashboardData, ForecastData, PeriodKind, ReportSummary } from '../../../../shared/types/reports';
 import { buildForecast } from './forecast';
 import { cairoDayRange, cairoDayStart, cairoMonthKey, cairoToday, dayKeys, resolveMonth, resolvePeriod, shiftMonthKey } from './periods';
 import type { ReportRepository } from './reports.repository';
@@ -15,6 +15,8 @@ export class ReportService {
    * a device never leaves its month) and the month's profit (by the month the money was collected). Balances (drawer, profit balance, stock,
    * suppliers) are "right now" figures and are the same whichever month is shown. Nothing here writes.
    */
+  capitalFacts(): CapitalFacts { return this.repo.capitalFacts(); }
+
   dashboard(now: Date = new Date(), monthKey?: string): DashboardData {
     const today = cairoDayRange(cairoToday(now));
     const month = resolveMonth(monthKey, now);
