@@ -454,7 +454,7 @@ if (!app.requestSingleInstanceLock()) {
     // Device sticker (thermal label printer): list the installed printers, and print the label the page built (see electron/label-print.ts)
     const installedPrinters = async (): Promise<LabelPrinter[]> => {
       const list = mainWindow ? await mainWindow.webContents.getPrintersAsync() : [];
-      return list.map((p) => ({ name: p.name, displayName: p.displayName || p.name, isDefault: !!p.isDefault }));
+      return list.map((p) => ({ name: p.name, displayName: p.displayName || p.name, isDefault: !!(p as unknown as { isDefault?: boolean }).isDefault }));
     };
     ipcMain.handle('shop:label-printers', async (event) => {
       ownFrame(event);
