@@ -31,7 +31,8 @@ export async function printLabelHtml(html: string, sizeMm: { w: number; h: numbe
     await win.loadFile(tmp);
     await new Promise<void>((resolve, reject) => {
       win.webContents.print({
-        silent: true, printBackground: true, color: false, deviceName: printer ?? undefined,
+        silent: true, printBackground: true, color: false, deviceName: printer ?? undefined, copies: 1, landscape: false,
+        pageRanges: [{ from: 0, to: 0 }],   // ONE page only: whatever the driver does with the size, a second sticker is never printed
         margins: { marginType: 'none' },
         pageSize: { width: Math.round(sizeMm.w * 1000), height: Math.round(sizeMm.h * 1000) },   // microns
       }, (ok, reason) => (ok ? resolve() : reject(new Error(reason && reason !== 'failed' ? `تعذّرت الطباعة: ${reason}` : 'تعذّرت الطباعة، تأكد إن الطابعة شغالة ومتوصلة'))));

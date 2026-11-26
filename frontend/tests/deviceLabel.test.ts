@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildLabelHtml, labelNumberSize, LABEL_H_MM, LABEL_W_MM } from '../src/lib/deviceLabel';
+import { buildLabelHtml, labelNumberSize, normalizeLabelOptions, LABEL_H_MM, LABEL_W_MM } from '../src/lib/deviceLabel';
 
 describe('the device sticker', () => {
   it('prints the number the owner types (DV-0025 → 25) with the full code under it', () => {
@@ -17,5 +17,26 @@ describe('the device sticker', () => {
     expect(labelNumberSize(2, false)).toBeGreaterThan(labelNumberSize(4, false));
     expect(labelNumberSize(4, false)).toBeGreaterThan(labelNumberSize(6, false));
     expect(labelNumberSize(3, true)).toBeLessThan(labelNumberSize(3, false));
+  });
+  it('a short sticker is printed as ONE row (number beside the code), never stacked over two stickers', () => {
+    const html = buildLabelHtml('DV-0135', 'A17', { widthMm: 38, heightMm: 12 });
+    expect(html).toContain('size: 38mm 12mm');
+    expect(html).toContain('flex-direction: row');
+    expect(html).toContain('<div class="t">');
+    expect(html).toContain('>A17<');
+    expect(buildLabelHtml('DV-0135', 'A17', { layout: 'row' })).toContain('flex-direction: row');
+  });
+  it('the page is a hair smaller than the label so rounding cannot add a second page', () => {
+    expect(buildLabelHtml('DV-0135', null, { heightMm: 25 })).toContain('height: 24.6mm');
+  });
+  it('«number only» and «number + code» leave the model out', () => {
+    expect(buildLabelHtml('DV-0135', 'A17', { layout: 'number' })).not.toContain('A17');
+    expect(buildLabelHtml('DV-0135', 'A17', { layout: 'number' })).not.toContain('class="c"');
+    expect(buildLabelHtml('DV-0135', 'A17', { layout: 'code' })).not.toContain('A17');
+    expect(buildLabelHtml('DV-0135', 'A17', { layout: 'code' })).toContain('<div class="c">DV-0135</div>');
+  });
+  it('an invalid saved size or layout falls back to the default', () => {
+    expect(normalizeLabelOptions({ widthMm: 3, heightMm: NaN, layout: 'x' as never })).toEqual({ widthMm: 38, heightMm: 25, layout: 'full' });
+    expect(normalizeLabelOptions(null)).toEqual({ widthMm: 38, heightMm: 25, layout: 'full' });
   });
 });
