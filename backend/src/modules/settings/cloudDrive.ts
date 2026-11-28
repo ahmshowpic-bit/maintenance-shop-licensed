@@ -1,9 +1,11 @@
 /** What the cloud backup needs from a cloud drive. electron/gdrive.ts is the Google implementation; tests use a fake. */
 export interface CloudFile { id: string; name: string; createdTime: string; size: number; appProperties: Record<string, string> }
+/** Bytes handed to Google so far; the card turns this into a percentage. Optional: a drive that cannot report it just omits the call. */
+export interface UploadProgress { sent: number; total: number }
 export interface CloudDrive {
   /** Opens the browser, waits for the owner's consent and returns the refresh token. Throws CloudError. */
   authorize(): Promise<string>;
-  upload(refreshToken: string, name: string, filePath: string, props: Record<string, string>): Promise<void>;
+  upload(refreshToken: string, name: string, filePath: string, props: Record<string, string>, onProgress?: (p: UploadProgress) => void): Promise<void>;
   list(refreshToken: string): Promise<CloudFile[]>;
   remove(refreshToken: string, id: string): Promise<void>;
   revoke(refreshToken: string): Promise<void>;
@@ -33,6 +35,7 @@ const TEXT: Record<string, string> = {
   no_refresh_token: 'Google لم يرسل توكن دائم. شيل صلاحية التطبيق من حساب Google وجرّب تاني',
   quota: 'مساحة Google Drive ممتلئة',
   loopback: 'تعذّر تشغيل المستقبل المحلي لرد Google (127.0.0.1)',
+  upload_no_session: 'Google لم يفتح جلسة رفع للنسخة. جرّب مرة تانية',
 };
 export function cloudText(code: string, extra?: string): string {
   const base = TEXT[code] ?? 'تعذّر الاتصال بـ Google Drive';

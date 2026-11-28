@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { cloudError, CloudError, type CloudDrive, type CloudFile } from '../backend/src/modules/settings/cloudDrive';
 
 /** The few bits of fetch we use, typed locally so the build does not depend on which global Response typings are loaded. */
-interface Res { ok: boolean; status: number; json(): Promise<unknown> }
+interface Res { ok: boolean; status: number; json(): Promise<unknown>; headers: { get(name: string): string | null } }
 type Init = { method?: string; headers?: Record<string, string>; body?: string | Buffer; signal?: AbortSignal };
 const doFetch = fetch as unknown as (url: string, init: Init) => Promise<Res>;
 
@@ -142,23 +142,78 @@ export class GoogleDrive implements CloudDrive {
     const tok = await this.accessToken(refresh);
     const res = await this.call(url, { ...init, headers: { ...init.headers, authorization: `Bearer ${tok}` } }, step);
     if (res.ok) return res;
+    throw await this.driveFailure(res, step);
+  }
+
+  /** Turns a refused Drive answer into our own short code. Never keeps the response body. */
+  private async driveFailure(res: Res, step: string): Promise<CloudError> {
     const g = await googleError(res);
     this.log(`${step}: drive refused`, { http: res.status, google: g.code, reason: g.reason });
     if (res.status === 401) this.access = null;
-    if (g.reason === 'accessNotConfigured' || g.reason === 'SERVICE_DISABLED' || g.code === 'SERVICE_DISABLED') throw cloudError('api_disabled', `HTTP ${res.status} ${g.reason || g.code}`);
-    if (g.reason === 'storageQuotaExceeded') throw cloudError('quota', `HTTP ${res.status} ${g.reason}`);
-    if (res.status === 403 && g.reason === 'insufficientPermissions') throw cloudError('insufficient_scope', `HTTP ${res.status} ${g.reason}`);
-    throw cloudError(`drive_${res.status}`, `HTTP ${res.status}${g.reason || g.code ? ' ' + (g.reason || g.code) : ''}`);
+    if (g.reason === 'accessNotConfigured' || g.reason === 'SERVICE_DISABLED' || g.code === 'SERVICE_DISABLED') return cloudError('api_disabled', `HTTP ${res.status} ${g.reason || g.code}`);
+    if (g.reason === 'storageQuotaExceeded') return cloudError('quota', `HTTP ${res.status} ${g.reason}`);
+    if (res.status === 403 && g.reason === 'insufficientPermissions') return cloudError('insufficient_scope', `HTTP ${res.status} ${g.reason}`);
+    return cloudError(`drive_${res.status}`, `HTTP ${res.status}${g.reason || g.code ? ' ' + (g.reason || g.code) : ''}`);
   }
 
-  async upload(refresh: string, name: string, filePath: string, props: Record<string, string>): Promise<void> {
-    const boundary = `fm${crypto.randomBytes(12).toString('hex')}`;
+  /**
+   * Uploads through a resumable session in 256 KiB chunks, so the card can show a real percentage.
+   * If Google does not open a session, the proven one-request multipart upload is used instead (no percentage).
+   * The session URL is called WITHOUT an Authorization header (Google rejects it there); only the metadata call is signed.
+   */
+  async upload(refresh: string, name: string, filePath: string, props: Record<string, string>, onProgress?: (p: { sent: number; total: number }) => void): Promise<void> {
+    const size = fs.statSync(filePath).size;
+    const tok = await this.accessToken(refresh);
     const meta = JSON.stringify({ name, parents: ['appDataFolder'], appProperties: props });
+    const init = await this.call(`${this.ep.upload}/files?uploadType=resumable&fields=id`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${tok}`, 'content-type': 'application/json; charset=UTF-8', 'x-upload-content-type': 'application/octet-stream', 'x-upload-content-length': String(size) },
+      body: meta,
+    }, 'upload-init');
+    const location = init.ok ? init.headers.get('location') : null;
+    if (!location) {
+      if (!init.ok && (init.status === 401 || init.status === 403)) throw await this.driveFailure(init, 'upload-init');
+      if (!init.ok) this.log('upload-init: resumable session refused, using one-request upload', { http: init.status });
+      else this.log('upload-init: no session URL in the answer, using one-request upload');
+      await this.uploadMultipart(tok, meta, filePath);
+      return;
+    }
+    const CHUNK = 256 * 1024;              // Google's minimum for a resumable chunk
+    const fd = fs.openSync(filePath, 'r');
+    try {
+      let pos = 0;
+      if (size === 0) {
+        const empty = await this.call(location, { method: 'PUT', headers: { 'content-range': 'bytes */0' }, body: Buffer.alloc(0) }, 'upload');
+        if (!empty.ok) throw await this.driveFailure(empty, 'upload');
+        return;
+      }
+      do {
+        const n = Math.min(CHUNK, size - pos);
+        const buf = Buffer.allocUnsafe(Math.max(n, 0));
+        if (n > 0) fs.readSync(fd, buf, 0, n, pos);
+        const res = await this.call(location, {
+          method: 'PUT',
+          headers: { 'content-range': `bytes ${pos}-${pos + n - 1}/${size}`, 'content-type': 'application/octet-stream' },
+          body: buf,
+        }, 'upload');
+        pos += n;
+        if (res.status === 308) {                                  // resume-incomplete: more chunks expected
+          if (pos >= size) throw cloudError('upload_incomplete', `HTTP 308 at ${size} bytes`);
+        } else if (!res.ok) throw await this.driveFailure(res, 'upload');
+        try { onProgress?.({ sent: pos, total: size }); } catch { /* the card is gone: keep uploading */ }
+      } while (pos < size);
+    } finally { fs.closeSync(fd); }
+  }
+
+  /** One multipart request with the whole file. Proven path; used when a resumable session cannot be opened. */
+  private async uploadMultipart(tok: string, meta: string, filePath: string): Promise<void> {
+    const boundary = `fm${crypto.randomBytes(12).toString('hex')}`;
     const body = Buffer.concat([
       Buffer.from(`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n--${boundary}\r\nContent-Type: application/octet-stream\r\n\r\n`),
       fs.readFileSync(filePath), Buffer.from(`\r\n--${boundary}--`),
     ]);
-    await this.api(refresh, `${this.ep.upload}/files?uploadType=multipart&fields=id`, { method: 'POST', headers: { 'content-type': `multipart/related; boundary=${boundary}` }, body }, 'upload');
+    const res = await this.call(`${this.ep.upload}/files?uploadType=multipart&fields=id`, { method: 'POST', headers: { authorization: `Bearer ${tok}`, 'content-type': `multipart/related; boundary=${boundary}` }, body }, 'upload');
+    if (!res.ok) throw await this.driveFailure(res, 'upload');
   }
 
   async list(refresh: string): Promise<CloudFile[]> {

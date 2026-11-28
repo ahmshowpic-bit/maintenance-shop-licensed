@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { formatDateTime } from '@/lib/dates';
 import { formatBytes } from '../lib/backupForm';
+import { cloudProgressView } from '../lib/cloudProgress';
 import { useSettingsWrite } from '../hooks/useSettings';
 
 const KEY = ['settings', 'cloud-backup'] as const;
@@ -13,7 +14,7 @@ const KEY = ['settings', 'cloud-backup'] as const;
 /** Automatic backup to the owner's Google Drive (hidden app folder). The real reason of a failure is shown here and in a toast. */
 export function CloudBackupCard() {
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: KEY, queryFn: settingsApi.cloudStatus, refetchInterval: (query) => (query.state.data?.state === 'connecting' || query.state.data?.busy ? 2000 : 30_000) });
+  const q = useQuery({ queryKey: KEY, queryFn: settingsApi.cloudStatus, refetchInterval: (query) => (query.state.data?.state === 'connecting' ? 2000 : query.state.data?.busy ? 1000 : 30_000) });
   const [code, setCode] = useState('');
   const refresh = () => { void qc.invalidateQueries({ queryKey: KEY }); };
   const connect = useSettingsWrite((c: string) => settingsApi.cloudConnect(c), () => { toast.info('كمّل الموافقة في المتصفح'); refresh(); });
@@ -28,6 +29,7 @@ export function CloudBackupCard() {
   const s = q.data;
   const state = s?.state ?? 'disconnected';
   const linked = state === 'connected' || state === 'needs_reauth';
+  const prog = cloudProgressView(s?.progress, !!s?.busy || run.isPending);
   return (
     <Card className="space-y-2.5 p-4">
       <h2 className="text-lg font-bold">نسخ احتياطي تلقائي على Google Drive</h2>
@@ -39,6 +41,14 @@ export function CloudBackupCard() {
         </p>
       )}
       {s?.lastError ? <p role="alert" dir="auto" className="rounded-lg bg-warning-soft px-3 py-1.5 text-sm text-warning">⚠️ {s.lastError.message}</p> : null}
+      {prog ? (
+        <div role="progressbar" aria-label={prog.label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={prog.percent ?? undefined} className="space-y-1">
+          <div className="h-2 w-full overflow-hidden rounded-full bg-border">
+            <div className={`h-full rounded-full bg-primary transition-all ${prog.percent === null ? 'w-1/3 animate-pulse' : ''}`} style={prog.percent === null ? undefined : { width: `${prog.percent}%` }} />
+          </div>
+          <p className="text-xs text-muted">{prog.label}</p>
+        </div>
+      ) : null}
       {state === 'connected' && (
         <div className="flex gap-2">
           <Button size="sm" disabled={run.isPending || s?.busy} onClick={() => run.mutate(undefined as never)}>{run.isPending || s?.busy ? 'جارٍ النسخ…' : 'انسخ الآن'}</Button>

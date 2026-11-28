@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { Db } from '../../core/database/connection';
 import { AppError } from '../../core/errors';
 import { writeBackup } from './backupFormat';
-import { CloudError, cloudError, cloudText, type CloudDrive, type CloudFile } from './cloudDrive';
+import { CloudError, cloudError, cloudText, type CloudDrive, type CloudFile, type UploadProgress } from './cloudDrive';
 
 export const CLOUD_NAME = /^pc-backup-(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-(\d{2})\.msbak$/;
 export const CLOUD_PROPS = { app: 'fixmanager', platform: 'pc', format: 'msbak-v1' } as const;
@@ -13,12 +13,16 @@ const DAY = 86_400_000;
 const MAX_FILES = 40;
 
 export interface CloudSeal { available(): boolean; enc(plain: string): string; dec(sealed: string): string }
+/** One Windows notification: a manual backup says when it worked and when it failed; an automatic one only when it failed. */
+export interface CloudNotice { kind: 'success' | 'failure'; message: string }
 export interface CloudBackupOptions {
   dbPath: string; key: Buffer; stateFile: string; seal: CloudSeal; drive: CloudDrive;
   /** Non-secret diagnostics only. */
   log?: (level: string, message: string, extra?: Record<string, string | number>) => void;
   /** Called at most once per day when automatic backups keep failing. */
   onFailureNotice?: (message: string) => void;
+  /** Called after a MANUAL backup (the button, or the first one right after linking): success or failure. */
+  onNotice?: (n: CloudNotice) => void;
   now?: () => Date;
 }
 interface State {
@@ -29,9 +33,12 @@ interface State {
 export type CloudStatus = {
   state: 'disconnected' | 'connecting' | 'connected' | 'needs_reauth'; busy: boolean;
   lastBackupAt: string | null; lastBytes: number | null; count: number | null; lastError: { code: string; message: string } | null;
+  /** Live progress of the running backup (null when nothing is running). */
+  progress: { phase: 'packing' | 'uploading' | 'cleanup'; percent: number; sent: number; total: number } | null;
 };
 
 const pad = (n: number): string => String(n).padStart(2, '0');
+const kb = (bytes: number): string => `${Math.max(1, Math.round(bytes / 1024))} ك.ب`;
 export const localStamp = (d: Date): string => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}`;
 const dayOf = (d: Date): string => localStamp(d).slice(0, 10);
 const dateFromName = (n: string): Date | null => { const m = CLOUD_NAME.exec(n); return m ? new Date(+m[1]!, +m[2]! - 1, +m[3]!, +m[4]!, +m[5]!, +m[6]!) : null; };
@@ -69,6 +76,7 @@ export class CloudBackupService {
   }
   private patch(p: Partial<State>): State { const s = { ...this.load(), ...p }; this.save(s); return s; }
   private token(s: State): string { return this.o.seal.dec(s.refreshTokenEnc as string); }
+  private progress: CloudStatus['progress'] = null;
 
   status(): CloudStatus {
     const s = this.load();
@@ -76,8 +84,12 @@ export class CloudBackupService {
     return {
       state: this.connecting ? 'connecting' : !linked ? 'disconnected' : s.needsReauth ? 'needs_reauth' : 'connected', busy: this.running,
       lastBackupAt: s.lastBackupAt ?? null, lastBytes: s.lastBytes ?? null, count: this.count, lastError: s.lastError ? { code: s.lastError.code, message: s.lastError.message } : null,
+      progress: this.running ? this.progress : null,
     };
   }
+
+  /** A Windows notification for a manual backup only: the owner asked for it and should see how it ended. */
+  private notice(n: CloudNotice): void { try { this.o.onNotice?.(n); } catch { /* ignore */ } }
 
   private fail(e: unknown, step: string): CloudError {
     let ce: CloudError;
@@ -104,7 +116,7 @@ export class CloudBackupService {
         this.patch({ refreshTokenEnc: this.o.seal.enc(refresh), passwordEnc: this.o.seal.enc(password), connectedAt: this.now().toISOString(), needsReauth: false, lastError: undefined, failures: 0, nextAttemptAt: undefined });
         this.log('INFO', 'cloud backup: linked');
         this.connecting = false;
-        void this.runNow(true).catch(() => { /* recorded in lastError */ });
+        void this.runNow(true, true).catch(() => { /* recorded in lastError */ });
       } catch (e) {
         this.connecting = false;
         const ce = this.fail(e, 'connect');
@@ -121,12 +133,13 @@ export class CloudBackupService {
     this.log('INFO', 'cloud backup: unlinked');
   }
 
-  /** One backup now. `force` skips the "only if the data changed" check (the owner pressed the button). */
-  async runNow(force: boolean): Promise<void> {
+  /** One backup now. `force` skips the "only if the data changed" check (the owner pressed the button). `manual` = the owner asked for it now. */
+  async runNow(force: boolean, manual = false): Promise<void> {
     const s0 = this.load();
     if (!s0.refreshTokenEnc || !s0.passwordEnc) throw new AppError('CONFLICT', 'حساب Google غير مربوط', 409);
     if (this.running) return;
     this.running = true;
+    this.progress = { phase: 'packing', percent: 0, sent: 0, total: 0 };
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fm-cloud-'));
     try {
       const refresh = this.token(s0); const password = this.o.seal.dec(s0.passwordEnc);
@@ -139,9 +152,15 @@ export class CloudBackupService {
         this.patch({ lastSuccessDay: dayOf(now), failures: 0, nextAttemptAt: undefined, lastError: undefined });   // nothing changed: nothing to upload
         return;
       }
-      await this.o.drive.upload(refresh, name, out, { ...CLOUD_PROPS });
       const bytes = fs.statSync(out).size;
+      this.progress = { phase: 'uploading', percent: 0, sent: 0, total: bytes };
+      await this.o.drive.upload(refresh, name, out, { ...CLOUD_PROPS }, (p: UploadProgress) => {
+        const percent = p.total > 0 ? Math.min(99, Math.round((p.sent / p.total) * 100)) : 0;
+        this.progress = { phase: 'uploading', percent, sent: p.sent, total: p.total };
+      });
+      this.progress = { phase: 'cleanup', percent: 100, sent: bytes, total: bytes };
       this.patch({ lastBackupAt: now.toISOString(), lastBytes: bytes, lastDbSha: header.dbSha256, lastSuccessDay: dayOf(now), failures: 0, nextAttemptAt: undefined, lastError: undefined, needsReauth: false });
+      if (manual) this.notice({ kind: 'success', message: `تم رفع نسخة احتياطية على Google Drive (${kb(bytes)})` });
       try {
         const files = await this.o.drive.list(refresh);
         for (const f of filesToDelete(files, now)) await this.o.drive.remove(refresh, f.id);
@@ -156,8 +175,9 @@ export class CloudBackupService {
       const today = dayOf(this.now());
       if (s.lastNoticeDay !== today) { patch.lastNoticeDay = today; try { this.o.onFailureNotice?.(ce.message); } catch { /* ignore */ } }
       this.patch(patch);
+      if (manual) this.notice({ kind: 'failure', message: `فشل النسخ الاحتياطي على Google Drive: ${ce.message}` });
       throw ce;
-    } finally { this.running = false; fs.rmSync(dir, { recursive: true, force: true }); }
+    } finally { this.running = false; this.progress = null; fs.rmSync(dir, { recursive: true, force: true }); }
   }
 
   /** Called every minute: one automatic backup per day, retrying 15 / 30 / 60 minutes after a failure. */

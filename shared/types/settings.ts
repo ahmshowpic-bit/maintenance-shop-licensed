@@ -12,7 +12,11 @@ export interface SettingsData {
 }
 export interface ShopInfoBody { shopName?: string; shopPhone?: string; shopAddress?: string; autoLockMinutes?: number; lockTeaser?: boolean }
 export interface BackupInfo { name: string; size: number; createdAt: IsoDateTime }
+/** Live progress of a running Drive backup (null when nothing is running). percent is 0-100. */
+export interface CloudProgress { phase: 'packing' | 'uploading' | 'cleanup'; percent: number; sent: number; total: number }
 export interface CloudBackupStatus {
   state: 'disconnected' | 'connecting' | 'connected' | 'needs_reauth'; busy: boolean;
   lastBackupAt: IsoDateTime | null; lastBytes: number | null; count: number | null; lastError: { code: string; message: string } | null;
+  /** Filled while a backup is running, so the card can draw a real progress bar. */
+  progress: CloudProgress | null;
 }

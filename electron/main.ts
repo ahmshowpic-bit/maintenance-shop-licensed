@@ -138,6 +138,8 @@ function startBackend(profile: Profile, license: LicenseService): Promise<{ port
     }),
     log: (level, m, e) => log(level, m, e),
     onFailureNotice: (message) => { try { new Notification({ title: PRODUCT, body: `فشل النسخ الاحتياطي على Google Drive: ${message}` }).show(); } catch { /* ignore */ } },
+    // a backup the owner started (the button, or the first one right after linking) always reports back; the daily automatic one stays quiet unless it fails
+    onNotice: (n) => { try { new Notification({ title: PRODUCT, body: n.message }).show(); } catch { /* ignore */ } },
   });
   log('INFO', `cloud backup: client secret ${GOOGLE_CLIENT_SECRET ? 'is in this build' : 'is MISSING from this build'}${googleSecretNote()}`);
   cloud.start();

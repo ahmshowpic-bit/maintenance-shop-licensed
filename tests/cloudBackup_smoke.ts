@@ -21,6 +21,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 // ---- fake Google
 const files = new Map<string, { name: string; props: Record<string, string>; data: Buffer; created: string }>();
+const sessions = new Map<string, { name: string; appProperties: Record<string, string>; parts: Buffer[]; size: number }>();
 let tokenMode: 'ok' | 'invalid_client' | 'invalid_grant' | 'noscope' = 'ok';
 let driveMode: 'ok' | 'disabled' = 'ok';
 const reqLog: string[] = [];
@@ -37,15 +38,28 @@ const google = http.createServer((req, res) => {
       return json(200, { access_token: 'AT2', expires_in: 3600 });
     }
     if (url.pathname === '/revoke') return json(200, {});
+    if (url.pathname.startsWith('/session/')) return handleSession(req, res, url, body);
     if (req.headers.authorization?.startsWith('Bearer AT') !== true) return json(401, { error: { status: 'UNAUTHENTICATED' } });
     if (driveMode === 'disabled') return json(403, { error: { status: 'PERMISSION_DENIED', errors: [{ reason: 'accessNotConfigured' }] } });
     if (url.pathname === '/upload/files') {
+      const resumable = url.searchParams.get('uploadType') === 'resumable';
+      if (resumable) {
+        const meta = JSON.parse(body.toString('utf8')) as { name: string; parents: string[]; appProperties: Record<string, string> };
+        assert.deepEqual(meta.parents, ['appDataFolder']);
+        assert.equal(req.headers['x-upload-content-length'] !== undefined, true);
+        const id = `s${sessions.size + 1}`;
+        sessions.set(id, { ...meta, parts: [], size: Number(req.headers['x-upload-content-length']) });
+        return res.writeHead(200, { location: `http://127.0.0.1:${gp}/session/${id}` }).end();
+      }
       const text = body.toString('latin1'); const meta = JSON.parse(/\r\n\r\n(\{.*?\})\r\n--/s.exec(text)![1]!) as { name: string; parents: string[]; appProperties: Record<string, string> };
       assert.deepEqual(meta.parents, ['appDataFolder']);
       const start = body.indexOf('application/octet-stream\r\n\r\n') + 'application/octet-stream\r\n\r\n'.length;
       const data = body.subarray(start, body.lastIndexOf('\r\n--'));
       files.set(`id${files.size + 1}-${meta.name}`, { name: meta.name, props: meta.appProperties, data, created: new Date().toISOString() });
       return json(200, { id: 'x' });
+    }
+    if (url.pathname.startsWith('/session/') && req.method === 'PUT') {
+      return handleSession(req, res, url, body);
     }
     if (url.pathname === '/drive/files' && req.method === 'GET') {
       assert.equal(url.searchParams.get('spaces'), 'appDataFolder');
@@ -58,6 +72,26 @@ const google = http.createServer((req, res) => {
 await new Promise<void>((r) => google.listen(0, '127.0.0.1', r));
 const gp = (google.address() as AddressInfo).port;
 const endpoints = { auth: `http://127.0.0.1:${gp}/auth`, token: `http://127.0.0.1:${gp}/token`, revoke: `http://127.0.0.1:${gp}/revoke`, api: `http://127.0.0.1:${gp}/drive`, upload: `http://127.0.0.1:${gp}/upload` };
+
+/** The resumable-upload session: chunks in order, 308 until the last one, then the file is stored like a normal upload. */
+function handleSession(req: http.IncomingMessage, res: http.ServerResponse, url: URL, body: Buffer): void {
+  const json = (code: number, o: unknown) => { res.writeHead(code, { 'content-type': 'application/json' }).end(JSON.stringify(o)); };
+  assert.equal(req.headers.authorization, undefined, 'the resumable session URL must be called without an Authorization header');
+  const id = url.pathname.slice('/session/'.length);
+  const s = sessions.get(id);
+  if (!s) return json(404, {});
+  const m = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(String(req.headers['content-range']));
+  if (!m) return json(400, { error: 'bad content-range' });
+  const start = Number(m[1]), end = Number(m[2]), total = Number(m[3]);
+  assert.equal(total, s.size, 'the session total must be the size announced when the session opened');
+  assert.equal(start, s.parts.reduce((n, p) => n + p.length, 0), 'chunks must arrive in order');
+  s.parts.push(body);
+  if (end + 1 < total) { res.writeHead(308, { range: `bytes=0-${end}` }).end(); return; }
+  assert.equal(end + 1, total);
+  files.set(`id${files.size + 1}-${s.name}`, { name: s.name, props: s.appProperties, data: Buffer.concat(s.parts), created: new Date().toISOString() });
+  sessions.delete(id);
+  json(200, { id: 'x' });
+}
 
 /** The "browser": opens the consent URL, then redirects to the loopback like Google does. */
 const browser = (mode: 'approve' | 'deny' | 'badstate') => async (url: string) => {

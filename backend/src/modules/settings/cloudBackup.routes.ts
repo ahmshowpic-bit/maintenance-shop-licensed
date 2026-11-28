@@ -15,7 +15,7 @@ export function createCloudBackupRouter(svc: CloudBackupService): Router {
   r.get('/', h((_req, res) => ok(res, svc.status())));
   r.post('/connect', validate(S.connect), h((_req, res) => { svc.connect(valid<typeof S.connect>(res).body.password); ok(res, svc.status()); }));
   r.post('/run', h(async (_req, res) => {
-    try { await svc.runNow(true); } catch (e) { if (e instanceof CloudError) throw new AppError('CONFLICT', e.message, 502); throw e; }
+    try { await svc.runNow(true, true); } catch (e) { if (e instanceof CloudError) throw new AppError('CONFLICT', e.message, 502); throw e; }
     ok(res, svc.status());
   }));
   r.delete('/connect', h(async (_req, res) => { await svc.disconnect(); ok(res, svc.status()); }));
