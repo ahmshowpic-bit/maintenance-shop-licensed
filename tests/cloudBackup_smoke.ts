@@ -73,6 +73,7 @@ const mkDrive = (mode: 'approve' | 'deny' | 'badstate', secret = SECRET) => new 
 // ---- drive-level
 assert.equal(await mkDrive('approve').authorize(), REFRESH); await sleep(100); assert.match(lastPage, /✅/); t('consent + code exchange gives the refresh token; success page only after the exchange');
 await assert.rejects(mkDrive('approve', '').authorize(), (e: { code: string }) => e.code === 'no_secret'); t('build without the secret -> specific no_secret error');
+await assert.rejects(mkDrive('approve', '475119961159-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.apps.googleusercontent.com').authorize(), (e: { code: string }) => e.code === 'secret_is_client_id'); t('Client ID pasted in the secret slot -> specific secret_is_client_id error before Google is even called');
 await assert.rejects(mkDrive('approve', 'wrong').authorize(), (e: { code: string }) => e.code === 'invalid_client'); await sleep(100); assert.match(lastPage, /⚠️/); t('wrong secret -> invalid_client, browser page shows a warning (not "connected")');
 tokenMode = 'invalid_grant'; await assert.rejects(mkDrive('approve').authorize(), (e: { code: string }) => e.code === 'invalid_grant'); tokenMode = 'ok'; t('invalid_grant surfaced');
 tokenMode = 'noscope'; await assert.rejects(mkDrive('approve').authorize(), (e: { code: string }) => e.code === 'insufficient_scope'); tokenMode = 'ok'; t('missing drive.appdata scope detected');

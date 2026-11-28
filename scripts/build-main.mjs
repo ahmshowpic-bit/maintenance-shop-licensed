@@ -22,6 +22,22 @@ if (!googleSecret && fs.existsSync('electron/google-oauth.local.json')) {
 }
 console.log(googleSecret ? `google oauth secret: included (${googleSecret.length} chars)` : '::warning::google oauth secret: MISSING, Drive backup will report no_secret');
 
+// Catch the classic paste mistake BEFORE bundling: the Client ID in the secret slot can never work, and shipping
+// that build costs a whole release cycle (this exact bug shipped once). The value itself is never printed, only its shape.
+if (googleSecret) {
+  const looksLikeClientId = googleSecret.endsWith('.apps.googleusercontent.com');
+  const shapeProblems = [];
+  if (!googleSecret.startsWith('GOCSPX-')) shapeProblems.push("does not start with 'GOCSPX-'");
+  if (googleSecret.length < 30 || googleSecret.length > 45) shapeProblems.push(`is ${googleSecret.length} chars (a Google client secret is about 35)`);
+  if (looksLikeClientId || shapeProblems.length) {
+    console.log(`::warning::google oauth secret: suspicious shape - ${[...(looksLikeClientId ? ['looks like a CLIENT ID (ends with .apps.googleusercontent.com)'] : []), ...shapeProblems].join('; ')}`);
+  }
+  if (looksLikeClientId) {
+    console.error('::error::google oauth secret: GOOGLE_OAUTH_CLIENT_SECRET holds the CLIENT ID, not the client secret. Copy the SECRET (starts with GOCSPX-) from Google Cloud Console and rebuild. Build stopped: this build could never connect Drive.');
+    process.exit(1);
+  }
+}
+
 fs.rmSync('out', { recursive: true, force: true });
 await build({
   entryPoints: { main: 'electron/main.ts', preload: 'electron/preload.ts', 'activation-preload': 'electron/activation-preload.ts' },

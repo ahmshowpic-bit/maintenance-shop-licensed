@@ -35,7 +35,7 @@ import { MAX_LABEL_HTML, printLabelHtml, validLabelSize, type LabelPrinter } fro
 import { FileLicenseStorage } from './license-storage';
 import { readDeviceId } from './machine-id';
 import { GoogleDrive } from './gdrive';
-import { GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET } from './oauth-config';
+import { GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, googleSecretNote } from './oauth-config';
 import { CloudBackupService } from '../backend/src/modules/settings/cloudBackup.service';
 
 type Profile = 'real' | 'demo';
@@ -139,7 +139,7 @@ function startBackend(profile: Profile, license: LicenseService): Promise<{ port
     log: (level, m, e) => log(level, m, e),
     onFailureNotice: (message) => { try { new Notification({ title: PRODUCT, body: `فشل النسخ الاحتياطي على Google Drive: ${message}` }).show(); } catch { /* ignore */ } },
   });
-  log('INFO', `cloud backup: client secret ${GOOGLE_CLIENT_SECRET ? 'is in this build' : 'is MISSING from this build'}`);
+  log('INFO', `cloud backup: client secret ${GOOGLE_CLIENT_SECRET ? 'is in this build' : 'is MISSING from this build'}${googleSecretNote()}`);
   cloud.start();
   const c = buildContainer({ db: db.db, capabilities: db.capabilities, strictDrawer: true, cloud, backup: {
       dbPath, dir: path.join(dataDir, 'backups'), key,

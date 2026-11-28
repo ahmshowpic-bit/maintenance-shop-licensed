@@ -57,8 +57,14 @@ export class GoogleDrive implements CloudDrive {
     }
   }
 
-  private async tokenRequest(params: Record<string, string>, step: string): Promise<{ access_token: string; expires_in: number; refresh_token?: string; scope?: string }> {
+  /** Rejects early when the build's secret is missing or is clearly the Client ID pasted into the secret slot. Never logs the value. */
+  private checkSecret(step: string): void {
     if (!this.o.clientSecret) { this.log(`${step}: no client secret in this build`); throw cloudError('no_secret'); }
+    if (this.o.clientSecret.endsWith('.apps.googleusercontent.com')) { this.log(`${step}: build has the CLIENT ID where the client secret belongs`); throw cloudError('secret_is_client_id'); }
+  }
+
+  private async tokenRequest(params: Record<string, string>, step: string): Promise<{ access_token: string; expires_in: number; refresh_token?: string; scope?: string }> {
+    this.checkSecret(step);
     const res = await this.call(this.ep.token, {
       method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ client_id: this.o.clientId, client_secret: this.o.clientSecret, ...params }).toString(),
@@ -73,7 +79,7 @@ export class GoogleDrive implements CloudDrive {
   }
 
   authorize(): Promise<string> {
-    if (!this.o.clientSecret) { this.log('authorize: no client secret in this build'); return Promise.reject(cloudError('no_secret')); }
+    try { this.checkSecret('authorize'); } catch (e) { return Promise.reject(e); }
     const verifier = crypto.randomBytes(48).toString('base64url');
     const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
     const state = crypto.randomBytes(24).toString('base64url');

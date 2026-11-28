@@ -19,6 +19,7 @@ export class CloudError extends Error {
 
 const TEXT: Record<string, string> = {
   no_secret: 'نسخة البرنامج دي اتبنت من غير GOOGLE_OAUTH_CLIENT_SECRET. أضفه في GitHub Actions (وفي الـworkflow) وابنِ نسخة جديدة',
+  secret_is_client_id: 'النسخة دي اتبنت بالـClient ID مكان الـClient Secret (قيمة GOOGLE_OAUTH_CLIENT_SECRET في GitHub غلط). حط الـSecret اللي بيبدأ بـ GOCSPX- وابنِ نسخة جديدة',
   invalid_client: 'Google رفض بيانات التطبيق (Client ID أو Client Secret غير صحيح أو لا يخص نفس العميل)',
   invalid_grant: 'Google رفض الكود أو انتهت صلاحية الربط. اربط الحساب من جديد',
   redirect_uri_mismatch: 'عنوان الرجوع المحلي مرفوض من Google (لازم العميل يكون من نوع Desktop app)',
