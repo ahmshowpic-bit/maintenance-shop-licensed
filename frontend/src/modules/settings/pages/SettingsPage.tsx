@@ -1,5 +1,6 @@
 import { LicenseCard } from '@/modules/license/components/LicenseCard';
 import { BackupCard } from '../components/BackupCard';
+import { CloudBackupCard } from '../components/CloudBackupCard';
 import { LockOptionsCard } from '../components/LockOptionsCard';
 import { PinCard } from '../components/PinCard';
 import { StaffCard } from '../components/StaffCard';
@@ -25,7 +26,7 @@ export function SettingsPage() {
         </div>
         <div className="min-w-0 space-y-4">
           {q.data
-            ? <><ShopInfoCard key={`${q.data.shopName}|${q.data.shopPhone}|${q.data.shopAddress}`} settings={q.data} /><BackupCard settings={q.data} /></>
+            ? <><ShopInfoCard key={`${q.data.shopName}|${q.data.shopPhone}|${q.data.shopAddress}`} settings={q.data} /><BackupCard settings={q.data} /><CloudBackupCard /></>
             : loading}
         </div>
       </div>

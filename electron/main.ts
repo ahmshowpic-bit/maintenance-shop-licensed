@@ -28,6 +28,10 @@ import { LICENSE_PUBLIC_KEY } from '../backend/src/core/license/publicKey';
 import { hasUsableLicense, LicenseService } from '../backend/src/core/license/licenseService';
 import { licenseGuard } from '../backend/src/core/middleware/licenseGuard';
 import { createLicenseRouter } from '../backend/src/modules/license/license.routes';
+import { SettingsRepository } from '../backend/src/core/database/coreRepositories';
+import { CloudBackupService } from '../backend/src/modules/settings/cloudBackup.service';
+import { GoogleDrive } from './gdrive';
+import { FileCloudSecrets } from './cloud-secrets';
 import { runActivation } from './activation';
 import { compareVersions, parseVersion, pickUpdate, RELEASES_URL, type UpdateInfo } from './update-check';
 import { copyFileToClipboard, MAX_REPORT_HTML, renderReportPdf, reportsDir, safeFileName, uniquePath } from './report-pdf';
@@ -64,6 +68,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: t
 
 let mainWindow: BrowserWindow | null = null;
 let server: Server | null = null;
+let cloudBackup: CloudBackupService | null = null;   // automatic Google Drive backup (see docs/CLOUD_BACKUP.md)
 let database: AppDatabase | null = null;
 let runtime: { apiBaseUrl: string; apiToken: string } | null = null;
 let logFile = '';
@@ -118,8 +123,16 @@ function startBackend(profile: Profile, license: LicenseService): Promise<{ port
     },
   });
 
+  // automatic Google Drive backup: secrets (token, passphrase) are DPAPI-sealed in cloud.json, outside the database and every backup
+  const drive = new GoogleDrive(new FileCloudSecrets(path.join(dataDir, 'cloud.json'), safeStorage), (u) => shell.openExternal(u), (u, i) => net.fetch(u, i as RequestInit));
+  cloudBackup = new CloudBackupService({
+    db: db.db, settings: new SettingsRepository(db.db), drive, secrets: new FileCloudSecrets(path.join(dataDir, 'cloud.json'), safeStorage),
+    dbPath, key, notify: (m) => { try { new Notification({ title: 'Fix Manager', body: m }).show(); } catch { /* ignore */ } },
+  });
+  const cloud = cloudBackup;
+
   // portable backups need the database key (to wrap it with the owner's password) and the folder next to the data
-  const c = buildContainer({ db: db.db, capabilities: db.capabilities, strictDrawer: true, backup: {
+  const c = buildContainer({ db: db.db, capabilities: db.capabilities, strictDrawer: true, cloud, backup: {
       dbPath, dir: path.join(dataDir, 'backups'), key,
       sealKey: (k) => keys.sealExisting(k),
       onRestoreStaged: () => { setTimeout(() => { app.relaunch(); app.quit(); }, 800); },   // restart: the swap happens before the database opens
@@ -132,14 +145,18 @@ function startBackend(profile: Profile, license: LicenseService): Promise<{ port
 
   const token = crypto.randomBytes(32).toString('hex');
   const api = createApp({
-    routers: { ...c.routers, '/license': createLicenseRouter(license) }, corsOrigins: [APP_ORIGIN], guards: [sessionTokenGuard(token), licenseGuard(license)],
+    routers: { ...c.routers, '/license': createLicenseRouter(license) }, corsOrigins: [APP_ORIGIN], guards: [sessionTokenGuard(token), licenseGuard(license), (req, res, next) => {
+      // any saved change marks the data as "changed since the last Drive backup"
+      if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) res.once('finish', () => { if (res.statusCode < 400) cloud.markDirty(); });
+      next();
+    }],
     logger: { error: (o, m) => log('ERROR', String(m ?? 'api error'), o) },
   });
 
-  return new Promise((resolve, reject) => {
+  return new Promise<{ port: number; token: string }>((resolve, reject) => {
     const s = api.listen(0, '127.0.0.1', () => { server = s; resolve({ port: (s.address() as AddressInfo).port, token }); });
     s.on('error', reject);
-  });
+  }).then((r) => { cloud.start(); return r; });
 }
 
 function registerProtocol(port: number): void {
@@ -546,6 +563,7 @@ if (!app.requestSingleInstanceLock()) {
 
   app.on('window-all-closed', () => { if (!booting) app.quit(); });
   app.on('will-quit', () => {
+    try { cloudBackup?.stop(); } catch { /* ignore */ }
     try { server?.close(); } catch { /* ignore */ }
     try { database?.db.pragma('wal_checkpoint(TRUNCATE)'); database?.close(); } catch { /* ignore */ }
   });

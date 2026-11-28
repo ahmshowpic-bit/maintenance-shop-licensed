@@ -2,6 +2,10 @@ import type { BackupInfo, SettingsData, ShopInfoBody } from '@shared/types/setti
 import type { ActivityRow, LockInfo, LoginPeople, LoginResult, ShiftSummary, TechnicianInfo } from '@shared/types/staff';
 import { downloadFile, request, setActorToken, uploadRaw } from './client';
 
+export interface CloudBackupStatus {
+  available: boolean; state: 'off' | 'connected' | 'needs_reauth'; lastSuccessAt: string | null; lastError: string | null; nextAttemptAt: string | null; changesPending: boolean; running: boolean;
+}
+
 export const settingsApi = {
   get: async () => (await request<SettingsData>({ method: 'GET', url: '/settings' })).data,
   update: async (b: ShopInfoBody) => (await request<SettingsData>({ method: 'PUT', url: '/settings', data: b })).data,
@@ -32,6 +36,10 @@ export const settingsApi = {
   staffCreate: async (b: { name: string; pin: string }) => (await request<TechnicianInfo>({ method: 'POST', url: '/settings/staff', data: b })).data,
   staffUpdate: async (id: number, b: { name?: string; pin?: string; active?: boolean }) => (await request<TechnicianInfo>({ method: 'PUT', url: `/settings/staff/${id}`, data: b })).data,
   activity: async (actor?: string) => (await request<ActivityRow[]>({ method: 'GET', url: '/settings/staff/activity', params: { limit: 100, ...(actor ? { actor } : {}) } })).data,
+  cloudBackup: async () => (await request<CloudBackupStatus>({ method: 'GET', url: '/settings/cloud-backup' })).data,
+  cloudConnect: async (passphrase?: string) => (await request<CloudBackupStatus>({ method: 'POST', url: '/settings/cloud-backup/connect', data: passphrase ? { passphrase } : {}, timeout: 0 })).data,
+  cloudRun: async () => (await request<CloudBackupStatus>({ method: 'POST', url: '/settings/cloud-backup/run', data: {}, timeout: 0 })).data,
+  cloudDisconnect: async () => (await request<CloudBackupStatus>({ method: 'DELETE', url: '/settings/cloud-backup/connect' })).data,
   backups: async () => (await request<BackupInfo[]>({ method: 'GET', url: '/settings/backups' })).data,
   createBackup: async (password: string) => (await request<BackupInfo>({ method: 'POST', url: '/settings/backups', data: { password } })).data,
   verify: async (name: string, password: string) => (await request<{ createdAt: string; dbBytes: number }>({ method: 'POST', url: `/settings/backups/${name}/verify`, data: { password }, timeout: 0 })).data,
