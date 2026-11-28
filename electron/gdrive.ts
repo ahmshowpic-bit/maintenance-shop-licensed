@@ -2,132 +2,176 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { AuthRevokedError, type DriveFile, type DrivePort } from '../backend/src/modules/settings/cloudBackup.service';
-import type { FileCloudSecrets } from './cloud-secrets';
+import { cloudError, CloudError, type CloudDrive, type CloudFile } from '../backend/src/modules/settings/cloudDrive';
 
-/** Injected by scripts/build-main.mjs at build time from a file / env var OUTSIDE the repo. Empty = feature off. */
-declare const __GOOGLE_CLIENT_SECRET__: string;
+/** The few bits of fetch we use, typed locally so the build does not depend on which global Response typings are loaded. */
+interface Res { ok: boolean; status: number; json(): Promise<unknown> }
+type Init = { method?: string; headers?: Record<string, string>; body?: string | Buffer; signal?: AbortSignal };
+const doFetch = fetch as unknown as (url: string, init: Init) => Promise<Res>;
 
-/** Public: this identifies the app, it is not a secret. Desktop-app OAuth client of Google Cloud project fixmanager-516019. */
-export const GOOGLE_CLIENT_ID = '475119961159-fnbo20ek1i3i8k2pf45fc822m2emf747.apps.googleusercontent.com';
-const SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
-const AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
-const TOKEN_URL = 'https://oauth2.googleapis.com/token';
-const REVOKE_URL = 'https://oauth2.googleapis.com/revoke';
-const API = 'https://www.googleapis.com/drive/v3';
-const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
+export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
+export interface Endpoints { auth: string; token: string; revoke: string; api: string; upload: string }
+export const GOOGLE: Endpoints = {
+  auth: 'https://accounts.google.com/o/oauth2/v2/auth', token: 'https://oauth2.googleapis.com/token', revoke: 'https://oauth2.googleapis.com/revoke',
+  api: 'https://www.googleapis.com/drive/v3', upload: 'https://www.googleapis.com/upload/drive/v3',
+};
+export interface GDriveOptions {
+  clientId: string; clientSecret: string;
+  /** Opens the consent page in the default browser. */
+  openUrl: (url: string) => Promise<void> | void;
+  endpoints?: Endpoints; timeoutMs?: number;
+  /** Non-secret diagnostics only (step names, Google error codes, HTTP status). */
+  log?: (message: string, extra?: Record<string, string | number>) => void;
+}
 
-const b64url = (b: Buffer): string => b.toString('base64url');
-const clientSecret = (): string => (typeof __GOOGLE_CLIENT_SECRET__ === 'string' ? __GOOGLE_CLIENT_SECRET__ : '');
+const page = (ok: boolean, text: string): string =>
+  `<!doctype html><meta charset="utf-8"><title>FixManager</title><body style="font-family:sans-serif;text-align:center;margin-top:15vh" dir="rtl"><h2>${ok ? '✅' : '⚠️'} ${text}</h2><p>${ok ? 'تقدر تقفل الصفحة وترجع للبرنامج.' : 'ارجع للبرنامج، هتلاقي السبب مكتوب في كارت النسخ الاحتياطي.'}</p></body>`;
 
-type FetchLike = (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string | Buffer; signal?: AbortSignal }) => Promise<Response>;
+/** Google's own error code from a failed response; never the whole body (it can echo request data). */
+async function googleError(res: Res): Promise<{ code: string; reason: string }> {
+  let code = '', reason = '';
+  try {
+    const j = (await res.json()) as { error?: unknown; error_description?: unknown };
+    if (typeof j.error === 'string') code = j.error;
+    else if (j.error && typeof j.error === 'object') {
+      const e = j.error as { status?: unknown; errors?: { reason?: unknown }[] };
+      code = typeof e.status === 'string' ? e.status : '';
+      reason = typeof e.errors?.[0]?.reason === 'string' ? e.errors[0].reason : '';
+    }
+  } catch { /* not JSON */ }
+  return { code: code.replace(/[^\w.-]/g, '').slice(0, 40), reason: reason.replace(/[^\w.-]/g, '').slice(0, 40) };
+}
 
-/** Google Drive (appDataFolder) over plain HTTPS from the main process. OAuth for Desktop apps: auth code + PKCE + loopback redirect. */
-export class GoogleDrive implements DrivePort {
-  private access: { token: string; until: number } | null = null;
-  constructor(private readonly secrets: FileCloudSecrets, private readonly openExternal: (url: string) => Promise<void>, private readonly fetchFn: FetchLike) {}
+export class GoogleDrive implements CloudDrive {
+  private readonly ep: Endpoints;
+  private access: { token: string; until: number; refresh: string } | null = null;
+  constructor(private readonly o: GDriveOptions) { this.ep = o.endpoints ?? GOOGLE; }
+  private log(m: string, e?: Record<string, string | number>): void { try { this.o.log?.(m, e); } catch { /* never throw from logging */ } }
 
-  get configured(): boolean { return clientSecret().length > 0; }
-  isConnected(): boolean { return !!this.secrets.get('refreshToken'); }
+  private async call(url: string, init: Init, step: string): Promise<Res> {
+    try { return await doFetch(url, { ...init, signal: AbortSignal.timeout(60_000) }); } catch (e) {
+      const c = (e as { cause?: { code?: unknown } }).cause?.code;
+      const detail = typeof c === 'string' ? c.replace(/[^\w]/g, '').slice(0, 30) : 'fetch_failed';
+      this.log(`${step}: network error`, { detail });
+      throw cloudError('network', detail);
+    }
+  }
 
-  async connect(): Promise<void> {
-    const verifier = b64url(crypto.randomBytes(32));
-    const challenge = b64url(crypto.createHash('sha256').update(verifier).digest());
-    const state = b64url(crypto.randomBytes(16));
-    const { code, redirect } = await this.waitForCode(state, challenge);
-    const r = await this.fetchFn(TOKEN_URL, {
+  private async tokenRequest(params: Record<string, string>, step: string): Promise<{ access_token: string; expires_in: number; refresh_token?: string; scope?: string }> {
+    if (!this.o.clientSecret) { this.log(`${step}: no client secret in this build`); throw cloudError('no_secret'); }
+    const res = await this.call(this.ep.token, {
       method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ code, client_id: GOOGLE_CLIENT_ID, client_secret: clientSecret(), code_verifier: verifier, grant_type: 'authorization_code', redirect_uri: redirect }).toString(),
-    });
-    const j = (await r.json()) as { refresh_token?: string; access_token?: string; expires_in?: number; error?: string };
-    if (!r.ok || !j.refresh_token) throw new Error(`Google refused the sign-in (${j.error ?? r.status})`);
-    this.secrets.set('refreshToken', j.refresh_token);
-    if (j.access_token) this.access = { token: j.access_token, until: Date.now() + (j.expires_in ?? 3600) * 1000 - 60_000 };
+      body: new URLSearchParams({ client_id: this.o.clientId, client_secret: this.o.clientSecret, ...params }).toString(),
+    }, step);
+    if (!res.ok) {
+      const g = await googleError(res);
+      this.log(`${step}: token endpoint refused`, { http: res.status, google: g.code });
+      const code = ['invalid_client', 'invalid_grant', 'redirect_uri_mismatch'].includes(g.code) ? g.code : `token_${res.status}`;
+      throw cloudError(code, `HTTP ${res.status}${g.code ? ' ' + g.code : ''}`);
+    }
+    return (await res.json()) as { access_token: string; expires_in: number; refresh_token?: string; scope?: string };
   }
 
-  /** Temporary server on 127.0.0.1 (random port) that receives Google's redirect once, then closes. 5 minutes max. */
-  private waitForCode(state: string, challenge: string): Promise<{ code: string; redirect: string }> {
-    return new Promise((resolve, reject) => {
+  authorize(): Promise<string> {
+    if (!this.o.clientSecret) { this.log('authorize: no client secret in this build'); return Promise.reject(cloudError('no_secret')); }
+    const verifier = crypto.randomBytes(48).toString('base64url');
+    const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
+    const state = crypto.randomBytes(24).toString('base64url');
+    return new Promise<string>((resolve, reject) => {
+      let done = false;
       const srv = http.createServer();
-      const done = (fn: () => void): void => { clearTimeout(t); srv.close(); fn(); };
-      const t = setTimeout(() => done(() => reject(new Error('انتهت مهلة تسجيل الدخول'))), 5 * 60_000);
+      const finish = (err: CloudError | null, token?: string): void => {
+        if (done) return; done = true; clearTimeout(timer);
+        setTimeout(() => srv.close(), 1500);       // let the answer page reach the browser first
+        err ? reject(err) : resolve(token as string);
+      };
+      const timer = setTimeout(() => finish(cloudError('timeout')), this.o.timeoutMs ?? 5 * 60_000);
+      srv.on('error', (e) => { this.log('authorize: loopback server error', { detail: String((e as { code?: unknown }).code ?? 'unknown') }); finish(cloudError('loopback')); });
       srv.on('request', (req, res) => {
-        const u = new URL(req.url ?? '/', 'http://127.0.0.1');
-        if (u.pathname !== '/oauth2callback') { res.writeHead(404).end(); return; }
-        const err = u.searchParams.get('error'); const code = u.searchParams.get('code');
-        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-        const good = !err && !!code && u.searchParams.get('state') === state;
-        res.end(`<html dir="rtl"><body style="font-family:sans-serif;text-align:center;padding:48px">${good ? 'تم الربط. تقدر تقفل الصفحة وترجع للبرنامج.' : 'لم يتم الربط. ارجع للبرنامج وحاول تاني.'}</body></html>`);
-        const redirect = `http://127.0.0.1:${(srv.address() as AddressInfo).port}/oauth2callback`;
-        done(() => (good ? resolve({ code: code!, redirect }) : reject(new Error(err ? `تم رفض الإذن (${err})` : 'استجابة غير صالحة'))));
+        void (async () => {
+          const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+          if (url.pathname !== '/') { res.writeHead(404).end(); return; }
+          const html = (ok: boolean, t: string): void => { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(page(ok, t)); };
+          if (done) { html(false, 'انتهت العملية'); return; }
+          const gErr = url.searchParams.get('error');
+          if (gErr) { const c = gErr === 'access_denied' ? 'access_denied' : 'oauth_' + gErr.replace(/[^\w]/g, '').slice(0, 30); this.log('authorize: consent page returned an error', { google: c }); html(false, 'لم يتم الربط'); finish(cloudError(c, c)); return; }
+          if (url.searchParams.get('state') !== state) { this.log('authorize: state mismatch'); html(false, 'رد غير متوقع'); finish(cloudError('state_mismatch')); return; }
+          const code = url.searchParams.get('code');
+          if (!code) { html(false, 'رد غير متوقع'); finish(cloudError('state_mismatch')); return; }
+          try {
+            const port = (srv.address() as AddressInfo).port;
+            const t = await this.tokenRequest({ code, code_verifier: verifier, grant_type: 'authorization_code', redirect_uri: `http://127.0.0.1:${port}` }, 'exchange');
+            if (!t.refresh_token) { this.log('exchange: no refresh token in the answer'); throw cloudError('no_refresh_token'); }
+            if (!(t.scope ?? '').split(' ').includes(DRIVE_SCOPE)) { this.log('exchange: drive.appdata not granted'); throw cloudError('insufficient_scope'); }
+            this.access = { token: t.access_token, until: Date.now() + (t.expires_in - 60) * 1000, refresh: t.refresh_token };
+            this.log('exchange: ok');
+            html(true, 'تم ربط Google Drive');      // the success page is shown ONLY after the exchange worked
+            finish(null, t.refresh_token);
+          } catch (e) {
+            const ce = e instanceof CloudError ? e : cloudError('exchange_failed');
+            html(false, 'تعذّر إكمال الربط'); finish(ce);
+          }
+        })();
       });
-      srv.on('error', (e) => done(() => reject(e)));
       srv.listen(0, '127.0.0.1', () => {
-        const redirect = `http://127.0.0.1:${(srv.address() as AddressInfo).port}/oauth2callback`;
-        const q = new URLSearchParams({ client_id: GOOGLE_CLIENT_ID, redirect_uri: redirect, response_type: 'code', scope: SCOPE, code_challenge: challenge, code_challenge_method: 'S256', state, access_type: 'offline', prompt: 'consent' });
-        this.openExternal(`${AUTH_URL}?${q.toString()}`).catch((e) => done(() => reject(e)));
+        const port = (srv.address() as AddressInfo).port;
+        const q = new URLSearchParams({
+          client_id: this.o.clientId, redirect_uri: `http://127.0.0.1:${port}`, response_type: 'code', scope: DRIVE_SCOPE,
+          code_challenge: challenge, code_challenge_method: 'S256', state, access_type: 'offline', prompt: 'consent',
+        });
+        this.log('authorize: waiting for the browser', { port });
+        Promise.resolve(this.o.openUrl(`${this.ep.auth}?${q.toString()}`)).catch(() => { this.log('authorize: could not open the browser'); finish(cloudError('loopback')); });
       });
     });
   }
 
-  async disconnect(): Promise<void> {
-    const rt = this.secrets.get('refreshToken');
-    this.access = null;
-    try {
-      if (rt) await this.fetchFn(REVOKE_URL, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ token: rt }).toString(), signal: AbortSignal.timeout(15_000) });
-    } finally { this.secrets.del('refreshToken'); }          // forget locally even if Google could not be reached
+  private async accessToken(refresh: string): Promise<string> {
+    if (this.access && this.access.refresh === refresh && Date.now() < this.access.until) return this.access.token;
+    const t = await this.tokenRequest({ refresh_token: refresh, grant_type: 'refresh_token' }, 'refresh');
+    this.access = { token: t.access_token, until: Date.now() + (t.expires_in - 60) * 1000, refresh };
+    return t.access_token;
   }
 
-  private async token(): Promise<string> {
-    if (this.access && Date.now() < this.access.until) return this.access.token;
-    const rt = this.secrets.get('refreshToken');
-    if (!rt) throw new AuthRevokedError('غير مربوط');
-    const r = await this.fetchFn(TOKEN_URL, {
-      method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, signal: AbortSignal.timeout(20_000),
-      body: new URLSearchParams({ client_id: GOOGLE_CLIENT_ID, client_secret: clientSecret(), refresh_token: rt, grant_type: 'refresh_token' }).toString(),
-    });
-    const j = (await r.json().catch(() => ({}))) as { access_token?: string; expires_in?: number; error?: string };
-    if (j.error === 'invalid_grant') { this.access = null; throw new AuthRevokedError(); }   // revoked / expired: consent again, nothing is disconnected
-    if (!r.ok || !j.access_token) throw new Error(`تعذّر تجديد الإذن (${j.error ?? r.status})`);
-    this.access = { token: j.access_token, until: Date.now() + (j.expires_in ?? 3600) * 1000 - 60_000 };
-    return this.access.token;
+  private async api(refresh: string, url: string, init: Init, step: string): Promise<Res> {
+    const tok = await this.accessToken(refresh);
+    const res = await this.call(url, { ...init, headers: { ...init.headers, authorization: `Bearer ${tok}` } }, step);
+    if (res.ok) return res;
+    const g = await googleError(res);
+    this.log(`${step}: drive refused`, { http: res.status, google: g.code, reason: g.reason });
+    if (res.status === 401) this.access = null;
+    if (g.reason === 'accessNotConfigured' || g.reason === 'SERVICE_DISABLED' || g.code === 'SERVICE_DISABLED') throw cloudError('api_disabled', `HTTP ${res.status} ${g.reason || g.code}`);
+    if (g.reason === 'storageQuotaExceeded') throw cloudError('quota', `HTTP ${res.status} ${g.reason}`);
+    if (res.status === 403 && g.reason === 'insufficientPermissions') throw cloudError('insufficient_scope', `HTTP ${res.status} ${g.reason}`);
+    throw cloudError(`drive_${res.status}`, `HTTP ${res.status}${g.reason || g.code ? ' ' + (g.reason || g.code) : ''}`);
   }
 
-  private async api(url: string, init: Parameters<FetchLike>[1] = {}): Promise<Response> {
-    const r = await this.fetchFn(url, { ...init, headers: { ...(init.headers ?? {}), authorization: `Bearer ${await this.token()}` } });
-    if (r.status === 401) { this.access = null; throw new AuthRevokedError(); }
-    if (!r.ok) throw new Error(`Google Drive error ${r.status}`);
-    return r;
+  async upload(refresh: string, name: string, filePath: string, props: Record<string, string>): Promise<void> {
+    const boundary = `fm${crypto.randomBytes(12).toString('hex')}`;
+    const meta = JSON.stringify({ name, parents: ['appDataFolder'], appProperties: props });
+    const body = Buffer.concat([
+      Buffer.from(`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n--${boundary}\r\nContent-Type: application/octet-stream\r\n\r\n`),
+      fs.readFileSync(filePath), Buffer.from(`\r\n--${boundary}--`),
+    ]);
+    await this.api(refresh, `${this.ep.upload}/files?uploadType=multipart&fields=id`, { method: 'POST', headers: { 'content-type': `multipart/related; boundary=${boundary}` }, body }, 'upload');
   }
 
-  async list(): Promise<DriveFile[]> {
-    const out: DriveFile[] = []; let page = '';
+  async list(refresh: string): Promise<CloudFile[]> {
+    const out: CloudFile[] = []; let pageToken = '';
     do {
-      const q = new URLSearchParams({
-        spaces: 'appDataFolder', pageSize: '100', fields: 'nextPageToken, files(id,name,createdTime,appProperties)',
-        q: "appProperties has { key='app' and value='fixmanager' } and appProperties has { key='platform' and value='pc' } and trashed = false",
-      });
-      if (page) q.set('pageToken', page);
-      const j = (await (await this.api(`${API}/files?${q.toString()}`, { signal: AbortSignal.timeout(30_000) })).json()) as { files?: DriveFile[]; nextPageToken?: string };
-      out.push(...(j.files ?? [])); page = j.nextPageToken ?? '';
-    } while (page);
+      const q = new URLSearchParams({ spaces: 'appDataFolder', pageSize: '100', fields: 'nextPageToken,files(id,name,createdTime,size,appProperties)', ...(pageToken ? { pageToken } : {}) });
+      const j = (await (await this.api(refresh, `${this.ep.api}/files?${q.toString()}`, { method: 'GET' }, 'list')).json()) as { files?: { id: string; name: string; createdTime?: string; size?: string; appProperties?: Record<string, string> }[]; nextPageToken?: string };
+      for (const f of j.files ?? []) out.push({ id: f.id, name: f.name, createdTime: f.createdTime ?? '', size: Number(f.size ?? 0), appProperties: f.appProperties ?? {} });
+      pageToken = j.nextPageToken ?? '';
+    } while (pageToken);
     return out;
   }
 
-  async upload(name: string, filePath: string, props: Record<string, string>): Promise<DriveFile> {
-    const start = await this.api(`${UPLOAD}/files?uploadType=resumable&fields=id,name,createdTime,appProperties`, {
-      method: 'POST', headers: { 'content-type': 'application/json; charset=UTF-8', 'x-upload-content-type': 'application/octet-stream' },
-      body: JSON.stringify({ name, parents: ['appDataFolder'], appProperties: props }), signal: AbortSignal.timeout(30_000),
-    });
-    const loc = start.headers.get('location');
-    if (!loc) throw new Error('Google Drive did not return an upload address');
-    const body = fs.readFileSync(filePath);
-    const r = await this.fetchFn(loc, { method: 'PUT', headers: { 'content-type': 'application/octet-stream' }, body, signal: AbortSignal.timeout(10 * 60_000) });
-    if (!r.ok) throw new Error(`Google Drive upload failed ${r.status}`);
-    return (await r.json()) as DriveFile;
+  async remove(refresh: string, id: string): Promise<void> {
+    await this.api(refresh, `${this.ep.api}/files/${encodeURIComponent(id)}`, { method: 'DELETE' }, 'delete');
   }
 
-  async remove(id: string): Promise<void> {
-    await this.api(`${API}/files/${encodeURIComponent(id)}`, { method: 'DELETE', signal: AbortSignal.timeout(30_000) });
+  async revoke(refresh: string): Promise<void> {
+    try { await this.call(`${this.ep.revoke}?token=${encodeURIComponent(refresh)}`, { method: 'POST' }, 'revoke'); } catch { /* disconnecting must work offline too */ }
+    this.access = null;
   }
 }

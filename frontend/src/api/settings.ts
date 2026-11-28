@@ -1,10 +1,6 @@
-import type { BackupInfo, SettingsData, ShopInfoBody } from '@shared/types/settings';
+import type { BackupInfo, CloudBackupStatus, SettingsData, ShopInfoBody } from '@shared/types/settings';
 import type { ActivityRow, LockInfo, LoginPeople, LoginResult, ShiftSummary, TechnicianInfo } from '@shared/types/staff';
 import { downloadFile, request, setActorToken, uploadRaw } from './client';
-
-export interface CloudBackupStatus {
-  available: boolean; state: 'off' | 'connected' | 'needs_reauth'; lastSuccessAt: string | null; lastError: string | null; nextAttemptAt: string | null; changesPending: boolean; running: boolean;
-}
 
 export const settingsApi = {
   get: async () => (await request<SettingsData>({ method: 'GET', url: '/settings' })).data,
@@ -36,15 +32,15 @@ export const settingsApi = {
   staffCreate: async (b: { name: string; pin: string }) => (await request<TechnicianInfo>({ method: 'POST', url: '/settings/staff', data: b })).data,
   staffUpdate: async (id: number, b: { name?: string; pin?: string; active?: boolean }) => (await request<TechnicianInfo>({ method: 'PUT', url: `/settings/staff/${id}`, data: b })).data,
   activity: async (actor?: string) => (await request<ActivityRow[]>({ method: 'GET', url: '/settings/staff/activity', params: { limit: 100, ...(actor ? { actor } : {}) } })).data,
-  cloudBackup: async () => (await request<CloudBackupStatus>({ method: 'GET', url: '/settings/cloud-backup' })).data,
-  cloudConnect: async (passphrase?: string) => (await request<CloudBackupStatus>({ method: 'POST', url: '/settings/cloud-backup/connect', data: passphrase ? { passphrase } : {}, timeout: 0 })).data,
-  cloudRun: async () => (await request<CloudBackupStatus>({ method: 'POST', url: '/settings/cloud-backup/run', data: {}, timeout: 0 })).data,
-  cloudDisconnect: async () => (await request<CloudBackupStatus>({ method: 'DELETE', url: '/settings/cloud-backup/connect' })).data,
   backups: async () => (await request<BackupInfo[]>({ method: 'GET', url: '/settings/backups' })).data,
   createBackup: async (password: string) => (await request<BackupInfo>({ method: 'POST', url: '/settings/backups', data: { password } })).data,
   verify: async (name: string, password: string) => (await request<{ createdAt: string; dbBytes: number }>({ method: 'POST', url: `/settings/backups/${name}/verify`, data: { password }, timeout: 0 })).data,
   restore: async (name: string, password: string) => (await request<{ staged: true; name: string }>({ method: 'POST', url: `/settings/backups/${name}/restore`, data: { password, confirm: true }, timeout: 0 })).data,
   remove: async (name: string) => { await request({ method: 'DELETE', url: `/settings/backups/${name}` }); },
   download: (name: string) => downloadFile(`/settings/backups/${name}/file`, name),
+  cloudStatus: async () => (await request<CloudBackupStatus>({ method: 'GET', url: '/settings/cloud-backup' })).data,
+  cloudConnect: async (password: string) => (await request<CloudBackupStatus>({ method: 'POST', url: '/settings/cloud-backup/connect', data: { password } })).data,
+  cloudRun: async () => (await request<CloudBackupStatus>({ method: 'POST', url: '/settings/cloud-backup/run', data: {}, timeout: 0 })).data,
+  cloudDisconnect: async () => (await request<CloudBackupStatus>({ method: 'DELETE', url: '/settings/cloud-backup/connect' })).data,
   importFile: (file: File) => uploadRaw<BackupInfo>('/settings/backups/import', file),
 };

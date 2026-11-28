@@ -1,70 +1,59 @@
-import { Cloud, CloudOff, RefreshCw } from 'lucide-react';
-import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { settingsApi } from '@/api/settings';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import { Field, Input } from '@/components/ui/input';
 import { formatDateTime } from '@/lib/dates';
-import { useQueryClient } from '@tanstack/react-query';
-import { setKeys, useCloudBackup } from '../hooks/useSettings';
+import { formatBytes } from '../lib/backupForm';
+import { useSettingsWrite } from '../hooks/useSettings';
 
-const validCode = (v: string): boolean => /^\d{4}$/.test(v) || (v.length >= 8 && v.length <= 64);
+const KEY = ['settings', 'cloud-backup'] as const;
 
-/** Automatic Google Drive backup: status, back up now, link / unlink the Google account. The work itself runs in the program (daily, only when something changed). */
+/** Automatic backup to the owner's Google Drive (hidden app folder). The real reason of a failure is shown here and in a toast. */
 export function CloudBackupCard() {
   const qc = useQueryClient();
-  const q = useCloudBackup();
+  const q = useQuery({ queryKey: KEY, queryFn: settingsApi.cloudStatus, refetchInterval: (query) => (query.state.data?.state === 'connecting' || query.state.data?.busy ? 2000 : 30_000) });
   const [code, setCode] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [confirmOff, setConfirmOff] = useState(false);
-  const refresh = () => { void qc.invalidateQueries({ queryKey: setKeys.cloud }); };
+  const refresh = () => { void qc.invalidateQueries({ queryKey: KEY }); };
+  const connect = useSettingsWrite((c: string) => settingsApi.cloudConnect(c), () => { toast.info('كمّل الموافقة في المتصفح'); refresh(); });
+  const run = useSettingsWrite(() => settingsApi.cloudRun(), () => { toast.success('تم رفع نسخة على Google Drive'); refresh(); });
+  const off = useSettingsWrite(() => settingsApi.cloudDisconnect(), () => { toast.success('تم فصل الحساب'); refresh(); });
 
-  const act = async (fn: () => Promise<unknown>, okMsg: string) => {
-    setBusy(true);
-    try { await fn(); toast.success(okMsg); } catch (e) { toast.error(e instanceof Error ? e.message : 'تعذّر تنفيذ العملية'); } finally { setBusy(false); setConfirmOff(false); refresh(); }
-  };
-  const connect = (first: boolean) => {
-    if (first && !validCode(code)) return toast.error('اكتب 4 أرقام، أو عبارة من 8 إلى 64 حرفاً');
-    void act(async () => { await settingsApi.cloudConnect(first ? code : undefined); setCode(''); }, 'تم ربط حساب Google');
-  };
+  // a failure that happens in the browser step arrives through the status: show its real reason once
+  const shown = useRef<string | null>(null);
+  const err = q.data?.lastError?.message ?? null;
+  useEffect(() => { if (err && err !== shown.current) toast.error(err, { duration: 12_000 }); shown.current = err; }, [err]);
 
   const s = q.data;
-  if (q.isError) return <Card className="p-4"><h2 className="text-lg font-bold">نسخ احتياطي تلقائي على Google Drive</h2><p role="alert" className="mt-2 text-sm text-danger">{q.error.message}</p></Card>;
-  if (!s) return <Card className="p-4"><h2 className="text-lg font-bold">نسخ احتياطي تلقائي على Google Drive</h2><p className="mt-2 text-sm text-muted">جارٍ التحميل…</p></Card>;
-  const connected = s.state === 'connected';
-
+  const state = s?.state ?? 'disconnected';
+  const linked = state === 'connected' || state === 'needs_reauth';
   return (
     <Card className="space-y-2.5 p-4">
-      <h2 className="flex items-center gap-2 text-lg font-bold">{connected ? <Cloud size={18} /> : <CloudOff size={18} />}نسخ احتياطي تلقائي على Google Drive</h2>
-
-      {!s.available ? <p className="rounded-lg bg-warning-soft px-3 py-1.5 text-sm text-warning">غير مفعّل في هذا الإصدار.</p> : connected ? (
-        <>
-          <p className="rounded-lg bg-success-soft px-3 py-1.5 text-sm text-success">
-            الحالة: متصل{s.lastSuccessAt ? ` • آخر نسخة: ${formatDateTime(s.lastSuccessAt)}` : ' • لم تتم أول نسخة بعد'}{s.running ? ' • جارٍ الرفع…' : ''}
-          </p>
-          {s.lastError && <p role="alert" className="rounded-lg bg-warning-soft px-3 py-1.5 text-sm text-warning">آخر محاولة فشلت، وهيحاول تاني تلقائياً{s.nextAttemptAt ? ` (${formatDateTime(s.nextAttemptAt)})` : ''}.</p>}
-          <div className="flex flex-wrap gap-2">
-            <Button size="sm" disabled={busy || s.running} onClick={() => void act(() => settingsApi.cloudRun(), 'تمت المحاولة، شوف الحالة')}><RefreshCw size={15} />انسخ الآن</Button>
-            {confirmOff
-              ? <Button size="sm" variant="danger" disabled={busy} onClick={() => void act(() => settingsApi.cloudDisconnect(), 'تم فصل الحساب')}>تأكيد فصل الحساب</Button>
-              : <Button size="sm" variant="outline" disabled={busy} onClick={() => setConfirmOff(true)}>فصل الحساب</Button>}
-          </div>
-        </>
-      ) : s.state === 'needs_reauth' ? (
-        <>
-          <p role="alert" className="rounded-lg bg-warning-soft px-3 py-1.5 text-sm text-warning">⚠️ إذن Google انتهى أو اتلغى. اربط الحساب تاني عشان النسخ يكمّل.</p>
-          <Button size="sm" disabled={busy} onClick={() => connect(false)}>{busy ? 'جارٍ الربط… أكمل في المتصفح' : 'ربط حساب Google'}</Button>
-        </>
-      ) : (
-        <>
-          <p className="text-sm text-muted">بيرفع نسخة مشفّرة مرة يومياً (لو فيه تغييرات) على مساحة التطبيق الخاصة في حسابك على Drive، ومحدش غيرك يوصلها.</p>
-          <Field htmlFor="cloud-code" label="رمز النسخة (4 أرقام، أو عبارة أطول من 8 حروف لأمان أعلى)" hint="هتحتاجه لاسترجاع النسخة على جهاز تاني. احتفظ بيه.">
-            <Input id="cloud-code" type="password" autoComplete="off" dir="ltr" value={code} maxLength={64} onChange={(e) => setCode(e.target.value)} />
-          </Field>
-          <Button size="sm" disabled={busy} onClick={() => connect(true)}>{busy ? 'جارٍ الربط… أكمل في المتصفح' : 'ربط حساب Google'}</Button>
-        </>
+      <h2 className="text-lg font-bold">نسخ احتياطي تلقائي على Google Drive</h2>
+      {q.isError ? <p role="alert" className="text-sm text-danger">{q.error.message}</p> : null}
+      <p className="text-sm">الحالة: {state === 'connected' ? '✅ متصل' : state === 'connecting' ? '⏳ جارٍ الربط… كمّل في المتصفح' : state === 'needs_reauth' ? '⚠️ لازم تعيد الربط' : 'غير متصل'}</p>
+      {linked && (
+        <p className="text-sm text-muted">
+          {s?.lastBackupAt ? `آخر نسخة: ${formatDateTime(s.lastBackupAt)}${s.lastBytes ? ` • ${formatBytes(s.lastBytes)}` : ''}${s.count ? ` • ${s.count} نسخ محفوظة` : ''}` : 'لم يتم رفع نسخة بعد'}
+        </p>
       )}
+      {s?.lastError ? <p role="alert" dir="auto" className="rounded-lg bg-warning-soft px-3 py-1.5 text-sm text-warning">⚠️ {s.lastError.message}</p> : null}
+      {state === 'connected' && (
+        <div className="flex gap-2">
+          <Button size="sm" disabled={run.isPending || s?.busy} onClick={() => run.mutate(undefined as never)}>{run.isPending || s?.busy ? 'جارٍ النسخ…' : 'انسخ الآن'}</Button>
+          <Button size="sm" variant="outline" disabled={off.isPending} onClick={() => off.mutate(undefined as never)}>فصل الحساب</Button>
+        </div>
+      )}
+      {(state === 'disconnected' || state === 'needs_reauth') && (
+        <div className="flex flex-wrap items-center gap-2">
+          <input type="password" inputMode="numeric" maxLength={4} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} placeholder="رمز 4 أرقام" aria-label="رمز النسخة (4 أرقام)"
+            className="h-9 w-32 rounded-lg border border-border bg-background px-2 text-center" />
+          <Button size="sm" disabled={code.length !== 4 || connect.isPending} onClick={() => connect.mutate(code)}>ربط حساب Google</Button>
+          {state === 'needs_reauth' && <Button size="sm" variant="outline" disabled={off.isPending} onClick={() => off.mutate(undefined as never)}>فصل الحساب</Button>}
+        </div>
+      )}
+      <p className="text-xs text-muted">بيطلب رمز النسخة (4 أرقام) عند الربط. الملفات مخفية في مساحة التطبيق على حسابك ومحمية بنفس الرمز.</p>
     </Card>
   );
 }

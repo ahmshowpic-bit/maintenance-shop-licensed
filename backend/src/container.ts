@@ -15,9 +15,9 @@ import { SettingsRepository } from './core/database/coreRepositories';
 import { CapitalRepository, ProfitRepository } from './modules/treasury/treasury.repository';
 import { createSettingsModule } from './modules/settings/settings.module';
 import type { BackupOptions } from './modules/settings/backup.service';
-import { createReportsModule } from './modules/reports/reports.module';
-import { createCloudBackupRouter } from './modules/settings/cloudBackup.routes';
 import type { CloudBackupService } from './modules/settings/cloudBackup.service';
+import { createCloudBackupRouter } from './modules/settings/cloudBackup.routes';
+import { createReportsModule } from './modules/reports/reports.module';
 import { createTreasuryRouter } from './modules/treasury/treasury.routes';
 import { TreasuryService } from './modules/treasury/treasury.service';
 
@@ -28,10 +28,10 @@ import { TreasuryService } from './modules/treasury/treasury.service';
  */
 export function buildContainer(args: {
   db: Db; capabilities: Pick<DbCapabilities, 'fts5Trigram'>; backup?: BackupOptions;
+  /** Automatic Google Drive backup (the real program only). */
+  cloud?: CloudBackupService;
   /** The real program turns this on: stock and supplier money may only leave a drawer that covers it (see TreasuryService.ensureDrawerCovers). */
   strictDrawer?: boolean;
-  /** Automatic Google Drive backup (optional; the program works without it). */
-  cloud?: CloudBackupService;
 }) {
   const { db, capabilities } = args;
   const tx = new TransactionManager(db);
@@ -50,8 +50,6 @@ export function buildContainer(args: {
 
   // FROZEN FILE: every section's router is already mounted here. Sections change only their own module files.
   const routers: Record<string, Router> = {
-    // must come BEFORE '/settings' so it is matched first; same staff guard
-    ...(args.cloud ? { '/settings/cloud-backup': guarded(createCloudBackupRouter(args.cloud)) } : {}),
     '/repairs': guarded(devices.router),
     '/inventory': guarded(createInventoryRouter(new InventoryController(inventory))),
     '/customers': guarded(createCustomersRouter(customers)),
@@ -59,6 +57,7 @@ export function buildContainer(args: {
     '/treasury': guarded(createTreasuryRouter(treasury)),
     '/dashboard': guarded(reports.dashboardRouter),
     '/reports': guarded(reports.reportsRouter),
+    ...(args.cloud ? { '/settings/cloud-backup': guarded(createCloudBackupRouter(args.cloud)) } : {}),   // before /settings so it is matched first
     '/settings': guarded(settings.router),
   };
 

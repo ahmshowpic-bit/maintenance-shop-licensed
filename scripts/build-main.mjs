@@ -14,24 +14,20 @@ const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
 // runtime dependencies stay as real node_modules (native sqlite must not be bundled); electron-builder ships them
 const external = ['electron', ...Object.keys(pkg.dependencies ?? {})];
 
-// Google Drive backup: the OAuth client SECRET is never in the repo. It is read here, at build time, from (first match):
-//   1. env FIXMANAGER_GOOGLE_CLIENT_SECRET            (GitHub Actions: repo secret of the same name, see .github/workflows/build-windows.yml)
-//   2. the JSON file named by env FIXMANAGER_SECRETS_FILE, or ../fixmanager-secrets/google-oauth.json  ({ "clientSecret": "..." }) OUTSIDE the repo folder
-// Not found = the build still works, with the Drive backup switched off (the program says so on the connect call).
-function readGoogleSecret() {
-  if (process.env.FIXMANAGER_GOOGLE_CLIENT_SECRET) return process.env.FIXMANAGER_GOOGLE_CLIENT_SECRET.trim();
-  const file = process.env.FIXMANAGER_SECRETS_FILE ?? path.resolve('..', 'fixmanager-secrets', 'google-oauth.json');
-  try { return String(JSON.parse(fs.readFileSync(file, 'utf8')).clientSecret ?? '').trim(); } catch { return ''; }
+// Google Drive backup: the Desktop OAuth client SECRET is added here, at build time, and is never committed.
+// Source: env GOOGLE_OAUTH_CLIENT_SECRET (GitHub Actions secret, mapped in the workflow), else the git-ignored electron/google-oauth.local.json.
+let googleSecret = (process.env.GOOGLE_OAUTH_CLIENT_SECRET ?? '').trim();
+if (!googleSecret && fs.existsSync('electron/google-oauth.local.json')) {
+  try { googleSecret = String(JSON.parse(fs.readFileSync('electron/google-oauth.local.json', 'utf8')).clientSecret ?? '').trim(); } catch { /* ignore */ }
 }
-const googleSecret = readGoogleSecret();
-console.log(googleSecret ? 'google drive backup: client secret found (backup ENABLED in this build)' : 'google drive backup: no client secret found (backup DISABLED in this build)');
+console.log(googleSecret ? `google oauth secret: included (${googleSecret.length} chars)` : '::warning::google oauth secret: MISSING, Drive backup will report no_secret');
 
 fs.rmSync('out', { recursive: true, force: true });
 await build({
   entryPoints: { main: 'electron/main.ts', preload: 'electron/preload.ts', 'activation-preload': 'electron/activation-preload.ts' },
   outdir: 'out', outExtension: { '.js': '.cjs' },
+  define: { __GOOGLE_OAUTH_CLIENT_SECRET__: JSON.stringify(googleSecret) },
   bundle: true, platform: 'node', format: 'cjs', target: 'node22', sourcemap: false, external, logLevel: 'info',
-  define: { __GOOGLE_CLIENT_SECRET__: JSON.stringify(googleSecret) },
 });
 
 // Obfuscate main.cjs ONLY — not the preloads. Two reasons:

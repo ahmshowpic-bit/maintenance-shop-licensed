@@ -28,16 +28,15 @@ import { LICENSE_PUBLIC_KEY } from '../backend/src/core/license/publicKey';
 import { hasUsableLicense, LicenseService } from '../backend/src/core/license/licenseService';
 import { licenseGuard } from '../backend/src/core/middleware/licenseGuard';
 import { createLicenseRouter } from '../backend/src/modules/license/license.routes';
-import { SettingsRepository } from '../backend/src/core/database/coreRepositories';
-import { CloudBackupService } from '../backend/src/modules/settings/cloudBackup.service';
-import { GoogleDrive } from './gdrive';
-import { FileCloudSecrets } from './cloud-secrets';
 import { runActivation } from './activation';
 import { compareVersions, parseVersion, pickUpdate, RELEASES_URL, type UpdateInfo } from './update-check';
 import { copyFileToClipboard, MAX_REPORT_HTML, renderReportPdf, reportsDir, safeFileName, uniquePath } from './report-pdf';
 import { MAX_LABEL_HTML, printLabelHtml, validLabelSize, type LabelPrinter } from './label-print';
 import { FileLicenseStorage } from './license-storage';
 import { readDeviceId } from './machine-id';
+import { GoogleDrive } from './gdrive';
+import { GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET } from './oauth-config';
+import { CloudBackupService } from '../backend/src/modules/settings/cloudBackup.service';
 
 type Profile = 'real' | 'demo';
 
@@ -68,7 +67,6 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: t
 
 let mainWindow: BrowserWindow | null = null;
 let server: Server | null = null;
-let cloudBackup: CloudBackupService | null = null;   // automatic Google Drive backup (see docs/CLOUD_BACKUP.md)
 let database: AppDatabase | null = null;
 let runtime: { apiBaseUrl: string; apiToken: string } | null = null;
 let logFile = '';
@@ -123,15 +121,26 @@ function startBackend(profile: Profile, license: LicenseService): Promise<{ port
     },
   });
 
-  // automatic Google Drive backup: secrets (token, passphrase) are DPAPI-sealed in cloud.json, outside the database and every backup
-  const drive = new GoogleDrive(new FileCloudSecrets(path.join(dataDir, 'cloud.json'), safeStorage), (u) => shell.openExternal(u), (u, i) => net.fetch(u, i as RequestInit));
-  cloudBackup = new CloudBackupService({
-    db: db.db, settings: new SettingsRepository(db.db), drive, secrets: new FileCloudSecrets(path.join(dataDir, 'cloud.json'), safeStorage),
-    dbPath, key, notify: (m) => { try { new Notification({ title: 'Fix Manager', body: m }).show(); } catch { /* ignore */ } },
-  });
-  const cloud = cloudBackup;
-
   // portable backups need the database key (to wrap it with the owner's password) and the folder next to the data
+  // automatic Google Drive backup. Its link (sealed with DPAPI) lives in its own file, so restoring a backup never replaces it.
+  // Logs hold only step names and Google error codes: never tokens, the client secret or response bodies.
+  const cloud = new CloudBackupService(db.db, {
+    dbPath, key, stateFile: path.join(dataDir, 'cloud-backup.json'),
+    seal: {
+      available: () => safeStorage.isEncryptionAvailable(),
+      enc: (p) => safeStorage.encryptString(p).toString('base64'),
+      dec: (x) => safeStorage.decryptString(Buffer.from(x, 'base64')),
+    },
+    drive: new GoogleDrive({
+      clientId: GOOGLE_CLIENT_ID, clientSecret: GOOGLE_CLIENT_SECRET,
+      openUrl: (url) => shell.openExternal(url),
+      log: (m, e) => log('INFO', `gdrive ${m}`, e),
+    }),
+    log: (level, m, e) => log(level, m, e),
+    onFailureNotice: (message) => { try { new Notification({ title: PRODUCT, body: `فشل النسخ الاحتياطي على Google Drive: ${message}` }).show(); } catch { /* ignore */ } },
+  });
+  log('INFO', `cloud backup: client secret ${GOOGLE_CLIENT_SECRET ? 'is in this build' : 'is MISSING from this build'}`);
+  cloud.start();
   const c = buildContainer({ db: db.db, capabilities: db.capabilities, strictDrawer: true, cloud, backup: {
       dbPath, dir: path.join(dataDir, 'backups'), key,
       sealKey: (k) => keys.sealExisting(k),
@@ -145,18 +154,14 @@ function startBackend(profile: Profile, license: LicenseService): Promise<{ port
 
   const token = crypto.randomBytes(32).toString('hex');
   const api = createApp({
-    routers: { ...c.routers, '/license': createLicenseRouter(license) }, corsOrigins: [APP_ORIGIN], guards: [sessionTokenGuard(token), licenseGuard(license), (req, res, next) => {
-      // any saved change marks the data as "changed since the last Drive backup"
-      if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) res.once('finish', () => { if (res.statusCode < 400) cloud.markDirty(); });
-      next();
-    }],
+    routers: { ...c.routers, '/license': createLicenseRouter(license) }, corsOrigins: [APP_ORIGIN], guards: [sessionTokenGuard(token), licenseGuard(license)],
     logger: { error: (o, m) => log('ERROR', String(m ?? 'api error'), o) },
   });
 
-  return new Promise<{ port: number; token: string }>((resolve, reject) => {
+  return new Promise((resolve, reject) => {
     const s = api.listen(0, '127.0.0.1', () => { server = s; resolve({ port: (s.address() as AddressInfo).port, token }); });
     s.on('error', reject);
-  }).then((r) => { cloud.start(); return r; });
+  });
 }
 
 function registerProtocol(port: number): void {
@@ -563,7 +568,6 @@ if (!app.requestSingleInstanceLock()) {
 
   app.on('window-all-closed', () => { if (!booting) app.quit(); });
   app.on('will-quit', () => {
-    try { cloudBackup?.stop(); } catch { /* ignore */ }
     try { server?.close(); } catch { /* ignore */ }
     try { database?.db.pragma('wal_checkpoint(TRUNCATE)'); database?.close(); } catch { /* ignore */ }
   });

@@ -1,20 +1,23 @@
 import { Router } from 'express';
+import { z } from 'zod';
 import { ok } from '../../core/http/response';
 import { asyncHandler as h } from '../../core/middleware/asyncHandler';
-import type { CloudBackupService } from './cloudBackup.service';
+import { valid, validate } from '../../core/middleware/validate';
+import { CloudBackupService } from './cloudBackup.service';
+import { CloudError } from './cloudDrive';
+import { AppError } from '../../core/errors';
 
-/**
- * Mounted at /api/settings/cloud-backup (before /settings, behind the same staff guard: technicians are refused by the /settings rule).
- *  GET    /          status (state, lastSuccessAt, lastError, nextAttemptAt, changesPending)
- *  POST   /connect   { passphrase? }  first link needs it (4 digits or 8-64 chars); a re-link after "needs_reauth" may omit it
- *  POST   /run       back up now
- *  DELETE /connect   disconnect: revoke at Google, forget the token and the passphrase
- */
+const S = { connect: { body: z.strictObject({ password: z.string({ error: 'الرمز مطلوب' }).regex(/^\d{4}$/, 'الرمز يجب أن يكون 4 أرقام') }) } } as const;
+
+/** Mounted at /api/settings/cloud-backup (before /settings). A cloud failure is shown with its own reason, never the generic 500 text. */
 export function createCloudBackupRouter(svc: CloudBackupService): Router {
   const r = Router();
   r.get('/', h((_req, res) => ok(res, svc.status())));
-  r.post('/connect', h(async (req, res) => { ok(res, await svc.connect((req.body as { passphrase?: unknown } | undefined)?.passphrase)); }));
-  r.post('/run', h(async (_req, res) => { ok(res, await svc.run()); }));
-  r.delete('/connect', h(async (_req, res) => { ok(res, await svc.disconnect()); }));
+  r.post('/connect', validate(S.connect), h((_req, res) => { svc.connect(valid<typeof S.connect>(res).body.password); ok(res, svc.status()); }));
+  r.post('/run', h(async (_req, res) => {
+    try { await svc.runNow(true); } catch (e) { if (e instanceof CloudError) throw new AppError('CONFLICT', e.message, 502); throw e; }
+    ok(res, svc.status());
+  }));
+  r.delete('/connect', h(async (_req, res) => { await svc.disconnect(); ok(res, svc.status()); }));
   return r;
 }

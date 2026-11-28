@@ -12,3 +12,7 @@ export interface SettingsData {
 }
 export interface ShopInfoBody { shopName?: string; shopPhone?: string; shopAddress?: string; autoLockMinutes?: number; lockTeaser?: boolean }
 export interface BackupInfo { name: string; size: number; createdAt: IsoDateTime }
+export interface CloudBackupStatus {
+  state: 'disconnected' | 'connecting' | 'connected' | 'needs_reauth'; busy: boolean;
+  lastBackupAt: IsoDateTime | null; lastBytes: number | null; count: number | null; lastError: { code: string; message: string } | null;
+}
