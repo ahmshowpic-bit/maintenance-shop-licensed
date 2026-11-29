@@ -15,4 +15,4 @@ for i in $(seq 1 60); do
     && curl -s -o /dev/null http://localhost:5173/ && break
   sleep 1
 done
-E2E_SHOTS="${E2E_SHOTS:-$ROOT/frontend/e2e/shots}" python3 "$ROOT/frontend/e2e/repairs.e2e.py"
+E2E_SHOTS="${E2E_SHOTS:-$ROOT/frontend/e2e/shots}" python3 "$ROOT/frontend/e2e/${E2E_SCRIPT:-repairs.e2e.py}"

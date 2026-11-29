@@ -107,8 +107,8 @@ function AccountCard({ details }: { details: RepairDetails }) {
         <Line label="الإجمالي" value={formatEgp(repair.total)} strong />
         <Line label="المدفوع" value={formatEgp(repair.paidTotal)} tone="text-success" />
         <div className={`flex items-center justify-between px-3 py-2.5 ${owes ? 'bg-warning-soft text-warning' : free ? 'bg-background text-muted' : 'bg-success-soft text-success'}`}>
-          <span className="text-sm font-bold">المتبقي</span>
-          <span className="text-xl font-extrabold">{formatEgp(repair.remaining)}</span>
+          <span className="text-sm font-bold">{repair.remaining < 0 ? 'مدفوع مقدّماً (قبل تحديد السعر)' : 'المتبقي'}</span>
+          <span className="text-xl font-extrabold">{formatEgp(Math.abs(repair.remaining))}</span>
         </div>
       </div>
     </section>

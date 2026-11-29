@@ -46,6 +46,11 @@ export const SHORTCUT_GROUPS: Array<{ title: string; items: ShortcutInfo[] }> = 
     { keys: ['↑', '↓', 'Enter'], label: 'التنقل بين نتائج القطع واختيار قطعة' },
     { keys: ['Esc'], label: 'قفل النافذة' },
   ] },
+  { title: 'داخل معالج استلام جهاز (F3)', items: [
+    { keys: ['Enter'], label: 'الخطوة التالية' },
+    { keys: ['Ctrl', 'Enter'], label: 'حفظ العملية (في الخطوة الأخيرة فقط)' },
+    { keys: ['Esc'], label: 'قفل المعالج' },
+  ] },
   { title: 'عام', items: [
     { keys: ['Ctrl', '1…9'], label: 'التنقل بين صفحات القائمة الجانبية بالترتيب' },
     { keys: ['Ctrl', 'L'], label: 'قفل البرنامج (لو الرمز مفعّل)' },

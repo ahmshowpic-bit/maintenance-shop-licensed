@@ -88,7 +88,8 @@ export class DevicesService {
         notes: input.notes ?? null, receivedAt: input.receivedAt,
       });
       const total = partsTotal + input.laborCost - input.discount;
-      if (input.paidNow > total) {
+      // a deposit on a receipt with NO price yet (no parts, no labor, no discount) is an advance: allowed. A priced repair can never be overpaid.
+      if (input.paidNow > total && !(partsTotal === 0 && input.laborCost === 0 && input.discount === 0)) {
         throw new AppError('OVERPAYMENT', 'المدفوع الآن أكبر من السعر النهائي', 409, { total, paidNow: input.paidNow });
       }
 
@@ -238,12 +239,13 @@ export class DevicesService {
     return this.d.tx.run(() => {
       const warnings: Warning[] = [];
       const r = this.mustGet(id);
-      if (a.amount > r.remaining) {
+      const unpriced = this.isUnpriced(r);
+      if (a.amount > r.remaining && !unpriced) {
         throw new AppError('OVERPAYMENT', r.remaining === 0 ? 'العملية مسدّدة بالكامل' : 'المبلغ أكبر من المتبقي على العميل', 409, { remaining: r.remaining });
       }
       this.d.payments.add(id, a.amount, a.note ?? null, a.paidAt ?? nowIso());
       this.syncLedger(id, warnings);
-      this.assertNotOverpaid(id);
+      this.assertNotOverpaid(id, true);
       return { data: this.loadDetails(id), warnings };
     });
   }
@@ -253,12 +255,12 @@ export class DevicesService {
       const warnings: Warning[] = [];
       const r = this.mustGet(id);
       const pay = this.mustGetPayment(id, paymentId);
-      if (patch.amount !== undefined && r.paidTotal - pay.amount + patch.amount > r.total) {
+      if (patch.amount !== undefined && r.paidTotal - pay.amount + patch.amount > r.total && !this.isUnpriced(r)) {
         throw new AppError('OVERPAYMENT', 'المبلغ الجديد يجعل المدفوع أكبر من السعر النهائي', 409, { maxAmount: r.total - (r.paidTotal - pay.amount) });
       }
       this.d.payments.update(paymentId, patch);
       this.syncLedger(id, warnings);
-      this.assertNotOverpaid(id);
+      this.assertNotOverpaid(id, true);
       return { data: this.loadDetails(id), warnings };
     });
   }
@@ -361,8 +363,15 @@ export class DevicesService {
     this.d.repairs.updateAmounts(id, { partsTotal: this.d.repairItems.sumTotals(id).partsTotal, laborCost: r.laborCost, discount: r.discount });
   }
 
-  private assertNotOverpaid(id: number): void {
+  /** Nothing is charged yet (no parts, no labor, no discount): the repair may hold an advance (a deposit taken at receipt). */
+  private isUnpriced(r: { partsTotal: number; laborCost: number; discount: number }): boolean {
+    return r.partsTotal === 0 && r.laborCost === 0 && r.discount === 0;
+  }
+
+  /** `allowAdvance` is passed only by the payment operations: an unpriced repair may hold money; changing prices / parts never may overpay. */
+  private assertNotOverpaid(id: number, allowAdvance = false): void {
     const r = this.mustGet(id);
+    if (allowAdvance && this.isUnpriced(r)) return;
     if (r.paidTotal > r.total) {
       throw new AppError('OVERPAYMENT', 'المدفوع أكبر من السعر النهائي؛ عدّل الدفعات أولاً', 409, { total: r.total, paidTotal: r.paidTotal });
     }

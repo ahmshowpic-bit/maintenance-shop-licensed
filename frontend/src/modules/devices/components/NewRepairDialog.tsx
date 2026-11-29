@@ -26,7 +26,8 @@ const COMMON_PROBLEMS = ['شاشة', 'بطارية', 'مش بيشحن', 'سوك�
 const SEP = ' + ';
 const splitProblems = (s: string): string[] => s.split(/\s*[+،,]\s*/).map((x) => x.trim()).filter(Boolean);
 
-export function NewRepairDialog({ open, onOpenChange, onCreated, customer = null }: {
+export function NewRepairDialog({ open, onOpenChange, onCreated, customer = null, onUseWizard }: {
+  /** switch to the step-by-step wizard */ onUseWizard?: () => void;
   /** a known customer to start from (the device fields stay empty) */ customer?: CustomerBrief | null;
   open: boolean; onOpenChange: (o: boolean) => void; onCreated: (repairId: number, deviceCode: string, info?: { model: string | null; customer: string | null }) => void;
 }) {
@@ -120,6 +121,7 @@ export function NewRepairDialog({ open, onOpenChange, onCreated, customer = null
       footer={<>
         <Button onClick={submit} disabled={create.isPending}>{create.isPending ? 'جارٍ الحفظ…' : 'حفظ العملية'}</Button>
         <Button variant="outline" onClick={() => onOpenChange(false)}>إلغاء</Button>
+        {onUseWizard && <Button variant="ghost" onClick={() => { onOpenChange(false); onUseWizard(); }}>المعالج خطوة بخطوة</Button>}
       </>}
     >
       <form className="space-y-6" onSubmit={(e) => { e.preventDefault(); submit(); }} onKeyDownCapture={(e) => { if (isSaveKey(e.nativeEvent)) { e.preventDefault(); e.stopPropagation(); submit(); } }} noValidate>

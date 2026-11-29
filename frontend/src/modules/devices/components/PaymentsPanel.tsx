@@ -54,12 +54,15 @@ function PaymentRow({ p, maxAmount, repairId }: { p: RepairPayment; maxAmount: P
   );
 }
 
+/** Nothing is charged yet (no parts, no labor, no discount): money taken at receipt is an advance, so the payments are not capped by the price. */
+const unpricedAdvance = (r: { partsTotal: number; laborCost: number; discount: number }): boolean => r.partsTotal === 0 && r.laborCost === 0 && r.discount === 0;
+
 /** The recorded payments, each editable/deletable. */
 export function PaymentsList({ details }: { details: RepairDetails }) {
   const { repair, payments } = details;
   return payments.length > 0 ? (
     <ul className="divide-y divide-border rounded-lg border border-border">
-      {payments.map((p) => <PaymentRow key={p.id} p={p} repairId={repair.id} maxAmount={repair.remaining + p.amount} />)}
+      {payments.map((p) => <PaymentRow key={p.id} p={p} repairId={repair.id} maxAmount={unpricedAdvance(repair) ? Number.MAX_SAFE_INTEGER : repair.remaining + p.amount} />)}
     </ul>
   ) : <p className="rounded-lg border border-dashed border-border p-3 text-center text-sm text-muted">لا توجد دفعات بعد</p>;
 }
@@ -75,6 +78,7 @@ export function PaymentForm({ details, compact }: { details: RepairDetails; comp
 
   if (repair.remaining <= 0) {
     // nothing was charged at all (e.g. only inspected): it is not "paid in full", there is simply nothing to pay
+    if (repair.total === 0 && repair.paidTotal > 0) return <p className="rounded-lg bg-primary-soft p-3 text-center text-sm font-semibold text-primary">مدفوع مقدّماً {formatEgp(repair.paidTotal)} والعملية لسه بدون سعر. لما تحدد الأجرة أو القطع هيتحسب المتبقي</p>;
     if (repair.total === 0) return <p className="rounded-lg bg-background p-3 text-center text-sm font-semibold text-muted">لا توجد تكلفة على هذه العملية (لم تُسجَّل قطع أو أجرة)</p>;
     return <p className="rounded-lg bg-success-soft p-3 text-center text-sm font-semibold text-success">العملية مسدّدة بالكامل ✓</p>;
   }

@@ -137,7 +137,7 @@ export class RepairRepository extends BaseRepository {
       SELECT COUNT(*)                          AS repairs_count,
              COALESCE(SUM(total), 0)           AS total_sales,
              COALESCE(SUM(operation_profit),0) AS operations_profit,
-             COALESCE(SUM(remaining), 0)       AS outstanding_total
+             COALESCE(SUM(MAX(remaining, 0)), 0) AS outstanding_total   -- an advance (remaining < 0) never hides what others owe
       FROM v_repair_financials WHERE deleted_at IS NULL`).get());
   }
   countByStatus(): Record<RepairStatus, number> {
@@ -148,9 +148,9 @@ export class RepairRepository extends BaseRepository {
   /** متبقي عند كل عميل (names are joined by the parties service, not here). */
   outstandingByCustomer(onlyOwing = true): CustomerOutstanding[] {
     return mapRows<CustomerOutstanding>(this.stmt(`
-      SELECT customer_id, SUM(remaining) AS outstanding, COUNT(*) AS repairs_count
+      SELECT customer_id, SUM(MAX(remaining, 0)) AS outstanding, COUNT(*) AS repairs_count
       FROM v_repair_financials WHERE deleted_at IS NULL
-      GROUP BY customer_id HAVING (@onlyOwing = 0 OR SUM(remaining) > 0) ORDER BY outstanding DESC`).all({ onlyOwing: onlyOwing ? 1 : 0 }));
+      GROUP BY customer_id HAVING (@onlyOwing = 0 OR SUM(MAX(remaining, 0)) > 0) ORDER BY outstanding DESC`).all({ onlyOwing: onlyOwing ? 1 : 0 }));
   }
 }
 

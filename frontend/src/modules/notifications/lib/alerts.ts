@@ -64,7 +64,7 @@ export function buildAlerts({ inRepair, ready, readyAllLoaded, debtors, stock, s
   if (ready.length > 0) {
     const days = oldest(ready);
     const n = ready.length;
-    const owed = readyAllLoaded ? ready.reduce((s, r) => s + r.remaining, 0) : 0;
+    const owed = readyAllLoaded ? ready.reduce((s, r) => s + Math.max(r.remaining, 0), 0) : 0;
     out.push({
       id: 'ready', tone: days >= URGENT_AFTER_DAYS ? 'danger' : days >= STUCK_AFTER_DAYS ? 'warning' : 'success', count: n, to: '/repairs?status=ready&hl=all',
       title: `${devicesWord(n)} ${adj(n, 'جاهز', 'جاهزان', 'جاهزة')} للتسليم`,

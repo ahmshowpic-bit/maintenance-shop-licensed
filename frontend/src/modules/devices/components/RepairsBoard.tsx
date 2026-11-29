@@ -54,7 +54,7 @@ function Column({ status, owing, quick, q, wide, shop, highlight, onOpen, onRead
     const t = setTimeout(() => document.querySelector('[data-flash="1"]')?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 150);
     return () => clearTimeout(t);
   }, [flashCount, highlight]);
-  const owed = rows.length === total ? rows.reduce((s, r) => s + r.remaining, 0) : 0;   // only when every row is loaded, so the sum is exact
+  const owed = rows.length === total ? rows.reduce((s, r) => s + Math.max(r.remaining, 0), 0) : 0;   // only when every row is loaded, so the sum is exact
   const filtered = !!(owing || quick || q);
 
   return (
