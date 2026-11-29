@@ -136,6 +136,59 @@ with sync_playwright() as p:
     page.get_by_test_id('wizard-cancel').click()
     ok('screen category: type/frame choices appear in the extra details step')
 
+    print('\n[G] keyboard only: Enter = Next / save once; the model box and the chips keep their own Enter')
+    n1 = total()
+    page.keyboard.press('F4')
+    chip = page.get_by_role('radio', name='بطارية'); chip.focus(); chip.press('Enter')      # Enter on a chip is the chip's own, not Next
+    expect(counter()).to_have_text('1 من 5')
+    nxt().click()
+    page.get_by_label(re.compile('^اسم الصنف')).press('Enter')                                # empty name: blocked like the button
+    expect(counter()).to_have_text('2 من 5')
+    page.get_by_label(re.compile('^اسم الصنف')).fill('بطارية كيبورد'); page.get_by_label(re.compile('^اسم الصنف')).press('Enter')
+    expect(counter()).to_have_text('3 من 5')
+    page.get_by_label(re.compile('^سعر الجملة')).press('Enter')                               # cost empty: Enter walks to the sale field...
+    page.get_by_label(re.compile('^سعر البيع')).press('Enter')
+    page.get_by_label('الكمية الموجودة الآن').press('Enter')                                  # ...but Next is blocked (prices missing)
+    expect(counter()).to_have_text('3 من 5')
+    page.get_by_label(re.compile('^سعر الجملة')).fill('10'); page.get_by_label(re.compile('^سعر البيع')).fill('20')
+    page.get_by_label('الكمية الموجودة الآن').press('Enter')
+    expect(counter()).to_have_text('4 من 5')
+    mb = page.get_by_label('الموديلات المتوافقة'); mb.fill('K1'); mb.press('Enter')           # own Enter: adds the model, does not move
+    expect(counter()).to_have_text('4 من 5'); expect(page.get_by_text('K1', exact=True)).to_have_count(1)
+    page.get_by_label('الحد الأدنى للتنبيه').press('Enter')                                   # min -> internal code (next field of the step)
+    expect(counter()).to_have_text('4 من 5')
+    page.get_by_label('الكود الداخلي').press('Enter')                                         # last field -> Next
+    expect(counter()).to_have_text('5 من 5')
+    page.keyboard.press('Enter'); page.keyboard.press('Enter')                                # focus is on the save button: two quick Enters = ONE item
+    expect(page.get_by_text('تمت إضافة «بطارية كيبورد»')).to_be_visible()
+    page.wait_for_timeout(800)
+    assert total() == n1 + 1, (total(), n1)
+    it = next(i for i in find('بطارية كيبورد') if i['name'] == 'بطارية كيبورد'); assert (it['purchasePrice'], it['sellPrice']) == (1000, 2000), it
+    ok('Enter on a chip stays; Enter blocked while the step is invalid; Enter walks the fields then Next; model box keeps its Enter; Enter on the last step saves exactly one item')
+
+    print('\n[I] Ctrl+S: does nothing before the last step, saves exactly one item on the last step')
+    n2 = total()
+    page.keyboard.press('F4')
+    page.get_by_role('radio', name='بطارية').click(); nxt().click()
+    page.keyboard.press('Control+s'); expect(counter()).to_have_text('2 من 5'); assert total() == n2   # early Ctrl+S: no save, no browser dialog
+    page.get_by_label(re.compile('^اسم الصنف')).fill('بطارية سيف'); nxt().click()
+    page.get_by_label(re.compile('^سعر الجملة')).fill('10'); page.get_by_label(re.compile('^سعر البيع')).fill('20'); page.get_by_label('الكمية الموجودة الآن').fill('1')
+    nxt().click(); expect(counter()).to_have_text('4 من 5'); nxt().click(); expect(counter()).to_have_text('5 من 5')
+    page.keyboard.press('Control+s'); page.keyboard.press('Control+s')
+    expect(page.get_by_text('تمت إضافة «بطارية سيف»')).to_be_visible()
+    page.wait_for_timeout(800)
+    assert total() == n2 + 1, (total(), n2)
+    ok('Ctrl+S: ignored before the last step; saves exactly one item on the last step (pressed twice)')
+
+    print('\n[H] Esc closes the wizard (nothing saved)')
+    nE = total()
+    page.keyboard.press('F4')
+    expect(counter()).to_have_text('1 من 5')
+    page.keyboard.press('Escape')
+    expect(counter()).to_have_count(0)
+    assert total() == nE
+    ok('Esc closes the wizard without saving')
+
     b.close()
     print('\nproblems:', problems or 'none')
     assert not problems, problems

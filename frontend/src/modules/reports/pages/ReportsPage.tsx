@@ -1,7 +1,7 @@
 import { itemLabel } from '@/lib/itemName';
 import { PERIOD_LABEL, type PeriodKind, PERIOD_KINDS } from '@shared/types/reports';
 import { Download, FileText, MessageCircle, Printer } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { AppLink as Link } from '@/components/AppLink';
 import { useSearchParams } from 'react-router-dom';
@@ -43,6 +43,17 @@ function ViewSwitch({ view, onChange }: { view: View; onChange: (v: View) => voi
 /** Period in the URL (?period=month|today|… &from=&to= for custom). Everything below is for THAT period, except stock / debts which are "now". */
 export function ReportsPage() {
   const [params, setParams] = useSearchParams();
+  // Ctrl+P = print, on this page only, and not while a window is open on top of it (the physical key, so it also works on an Arabic layout).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code !== 'KeyP' || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      if (e.repeat || document.querySelector('[role="dialog"]')) return;
+      window.print();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
   const raw = params.get('period');
   const period = (PERIOD_KINDS as readonly string[]).includes(raw ?? '') ? (raw as PeriodKind) : 'month';
   const from = isDay(params.get('from')) ? params.get('from') : null;

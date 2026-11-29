@@ -49,6 +49,7 @@ export function ConvertQuickDialog({ details, open, onOpenChange, onConverted }:
 
   return (
     <DialogShell
+      saveKey
       open={open} onOpenChange={onOpenChange} size="md"
       title={<span className="flex items-center gap-2"><Wrench size={18} aria-hidden="true" />ترحيل لصيانة عادية</span>}
       description={`${repair.deviceCode} هترجع «تحت الصيانة» بنفس الرقم`}

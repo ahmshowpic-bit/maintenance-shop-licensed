@@ -16,9 +16,9 @@ export function isTypingTarget(t: EventTarget | null): boolean {
   return el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable === true;
 }
 
-/** Ctrl+Enter inside a form: save. */
+/** Ctrl+Enter or Ctrl+S inside a form: save. */
 export function isSaveKey(e: KeyLike): boolean {
-  return (e.code === 'Enter' || e.code === 'NumpadEnter') && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey;
+  return (e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'KeyS') && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey;
 }
 
 export const KEYS = {
@@ -47,11 +47,13 @@ export const SHORTCUT_GROUPS: Array<{ title: string; items: ShortcutInfo[] }> = 
     { keys: ['Esc'], label: 'قفل النافذة' },
   ] },
   { title: 'داخل المعالجات (استلام جهاز F3 / صنف جديد F4)', items: [
-    { keys: ['Enter'], label: 'الخطوة التالية' },
-    { keys: ['Ctrl', 'Enter'], label: 'حفظ العملية (في الخطوة الأخيرة فقط)' },
+    { keys: ['Enter'], label: 'الخطوة التالية (وفي الخطوة الأخيرة: حفظ). لا يعمل داخل الملاحظات ولا على الأزرار' },
+    { keys: ['Ctrl', 'Enter'], label: 'حفظ (في الخطوة الأخيرة فقط)' },
     { keys: ['Esc'], label: 'قفل المعالج' },
   ] },
   { title: 'عام', items: [
+    { keys: ['Ctrl', 'S'], label: 'حفظ في أي نافذة أو معالج مفتوح (زي Ctrl+Enter؛ في المعالج في الخطوة الأخيرة فقط). مش شغال في نوافذ الحذف' },
+    { keys: ['Ctrl', 'P'], label: 'طباعة التقرير (في صفحة التقارير فقط)' },
     { keys: ['Ctrl', '1…9'], label: 'التنقل بين صفحات القائمة الجانبية بالترتيب' },
     { keys: ['Ctrl', 'L'], label: 'قفل البرنامج (لو الرمز مفعّل)' },
     { keys: ['F1'], label: 'عرض هذه القائمة (أو علامة ؟)' },
