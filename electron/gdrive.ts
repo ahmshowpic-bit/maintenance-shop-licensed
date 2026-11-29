@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { cloudError, CloudError, type CloudDrive, type CloudFile } from '../backend/src/modules/settings/cloudDrive';
 
 /** The few bits of fetch we use, typed locally so the build does not depend on which global Response typings are loaded. */
-interface Res { ok: boolean; status: number; json(): Promise<unknown>; headers: { get(name: string): string | null } }
+interface Res { ok: boolean; status: number; json(): Promise<unknown>; arrayBuffer(): Promise<ArrayBuffer>; headers: { get(name: string): string | null } }
 type Init = { method?: string; headers?: Record<string, string>; body?: string | Buffer; signal?: AbortSignal };
 const doFetch = fetch as unknown as (url: string, init: Init) => Promise<Res>;
 
@@ -48,8 +48,8 @@ export class GoogleDrive implements CloudDrive {
   constructor(private readonly o: GDriveOptions) { this.ep = o.endpoints ?? GOOGLE; }
   private log(m: string, e?: Record<string, string | number>): void { try { this.o.log?.(m, e); } catch { /* never throw from logging */ } }
 
-  private async call(url: string, init: Init, step: string): Promise<Res> {
-    try { return await doFetch(url, { ...init, signal: AbortSignal.timeout(60_000) }); } catch (e) {
+  private async call(url: string, init: Init, step: string, timeoutMs = 60_000): Promise<Res> {
+    try { return await doFetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) }); } catch (e) {
       const c = (e as { cause?: { code?: unknown } }).cause?.code;
       const detail = typeof c === 'string' ? c.replace(/[^\w]/g, '').slice(0, 30) : 'fetch_failed';
       this.log(`${step}: network error`, { detail });
@@ -225,6 +225,17 @@ export class GoogleDrive implements CloudDrive {
       pageToken = j.nextPageToken ?? '';
     } while (pageToken);
     return out;
+  }
+
+  /** Downloads a Drive file (or just a byte range of it) into destPath. Read-only: nothing on Drive is changed. */
+  async download(refresh: string, id: string, destPath: string, range?: { start: number; end: number }): Promise<void> {
+    const tok = await this.accessToken(refresh);
+    const res = await this.call(`${this.ep.api}/files/${encodeURIComponent(id)}?alt=media`, {
+      method: 'GET',
+      headers: { authorization: `Bearer ${tok}`, ...(range ? { range: `bytes=${range.start}-${range.end}` } : {}) },
+    }, 'download', 5 * 60_000);                                     // a backup can be large: give it more than the default minute
+    if (!res.ok) throw await this.driveFailure(res, 'download');
+    fs.writeFileSync(destPath, Buffer.from(await res.arrayBuffer()));
   }
 
   async remove(refresh: string, id: string): Promise<void> {

@@ -9,7 +9,7 @@ import type { SettingsRepository } from '../../core/database/coreRepositories';
 import type { KeyringRecord } from '../../core/database/keyManager';
 import { stageRestore } from '../../core/database/restore';
 import { AppError } from '../../core/errors';
-import { extractBackup, readBackupHeader, writeBackup } from './backupFormat';
+import { ANDROID_BACKUP_NAME, ANY_BACKUP_NAME, BACKUP_NAME, extractBackup, readBackupHeader, writeBackup } from './backupFormat';
 
 export interface BackupOptions {
   dbPath: string; dir: string; key: Buffer;
@@ -17,11 +17,15 @@ export interface BackupOptions {
   sealKey?: (key: Buffer) => KeyringRecord;
   /** Called after the "staged" answer was sent: the app restarts so the restore is applied before the database opens. */
   onRestoreStaged?: () => void;
+  /** The shipped migrations folder: the staged backup's schema_migrations is compared with it before the swap is prepared. */
+  migrationsDir?: string;
 }
 export interface BackupInfo { name: string; size: number; createdAt: string }
 
-/** Names are generated here and nothing else is ever opened (no path traversal through the API). */
-export const BACKUP_NAME = /^backup-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.msbak$/;
+/** Names are generated here and nothing else is ever opened (no path traversal through the API).
+ *  Two kinds share the folder: this program's own backups (backup-*) and Android backups imported from the phone
+ *  (android-backup-*, see backupFormat.ts). The name is the only thing the API ever passes around. */
+export { ANDROID_BACKUP_NAME, ANY_BACKUP_NAME, BACKUP_NAME };
 /** New backups use a 4-digit password; older backups with longer passwords can still be verified/restored. */
 export const PASSWORD_PATTERN = /^\d{4}$/;
 export const MAX_IMPORT_BYTES = 4 * 1024 * 1024 * 1024;
@@ -33,7 +37,7 @@ export class BackupService {
 
   list(): BackupInfo[] {
     if (!fs.existsSync(this.opts.dir)) return [];
-    return fs.readdirSync(this.opts.dir).filter((n) => BACKUP_NAME.test(n)).map((name) => {
+    return fs.readdirSync(this.opts.dir).filter((n) => ANY_BACKUP_NAME.test(n)).map((name) => {
       const st = fs.statSync(path.join(this.opts.dir, name));
       return { name, size: st.size, createdAt: st.mtime.toISOString() };
     }).sort((a, b) => b.name.localeCompare(a.name));
@@ -52,7 +56,7 @@ export class BackupService {
   }
 
   private pathOf(name: string): string {
-    if (!BACKUP_NAME.test(name)) throw new AppError('NOT_FOUND', 'النسخة غير موجودة', 404);
+    if (!ANY_BACKUP_NAME.test(name)) throw new AppError('NOT_FOUND', 'النسخة غير موجودة', 404);
     const p = path.join(this.opts.dir, name);
     if (!fs.existsSync(p)) throw new AppError('NOT_FOUND', 'النسخة غير موجودة', 404);
     return p;
@@ -76,7 +80,8 @@ export class BackupService {
   /** Step 1 of a restore (see core/database/restore.ts). The live database is not touched until the app restarts. */
   restore(name: string, password: string): { staged: true; name: string } {
     if (!this.opts.sealKey || !this.opts.onRestoreStaged) throw new AppError('INTERNAL_ERROR', 'الاسترجاع غير متاح في هذا الوضع', 503);
-    stageRestore({ dataDir: path.dirname(this.opts.dbPath), backupFile: this.pathOf(name), password, sourceName: name, sealKey: this.opts.sealKey });
+    stageRestore({ dataDir: path.dirname(this.opts.dbPath), backupFile: this.pathOf(name), password, sourceName: name, sealKey: this.opts.sealKey,
+      ...(this.opts.migrationsDir ? { migrationsDir: this.opts.migrationsDir } : {}) });
     return { staged: true, name };
   }
 
@@ -91,8 +96,10 @@ export class BackupService {
       await pipeline(body, fs.createWriteStream(tmp));
       const { header, dataOffset } = readBackupHeader(tmp);                     // throws if it is not a .msbak
       if (fs.statSync(tmp).size !== dataOffset + header.dbBytes) throw new AppError('VALIDATION_ERROR', 'الملف ناقص أو تالف', 422);
-      const name = `backup-${header.createdAt.slice(0, 19).replace(/:/g, '-')}.msbak`;
-      if (!BACKUP_NAME.test(name)) throw new AppError('VALIDATION_ERROR', 'تاريخ النسخة غير صالح', 422);
+      // an Android backup keeps its own prefix, so the list shows where it came from
+      const prefix = header.v === 2 ? 'android-backup' : 'backup';
+      const name = `${prefix}-${header.createdAt.slice(0, 19).replace(/:/g, '-')}.msbak`;
+      if (!ANY_BACKUP_NAME.test(name)) throw new AppError('VALIDATION_ERROR', 'تاريخ النسخة غير صالح', 422);
       const dest = path.join(this.opts.dir, name);
       if (fs.existsSync(dest)) throw new AppError('CONFLICT', 'هذه النسخة موجودة بالفعل', 409);
       fs.renameSync(tmp, dest);

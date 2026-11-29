@@ -4,28 +4,70 @@ import path from 'node:path';
 import { AppError } from '../../core/errors';
 
 /**
- * Portable backup (.msbak). The database file is ALREADY encrypted with the database key, and that key is sealed to this
- * Windows user (DPAPI) — so a plain copy of shop.db is useless on another PC or after reinstalling Windows.
- * The backup therefore carries the key too, wrapped with a key derived from a password the owner chooses:
+ * Portable backup (.msbak). Two versions of the same container:
  *
  *   "MSBAK001" (8 bytes) | header length (uint32 BE) | header (JSON, UTF-8) | database bytes (as they are on disk)
- *   header = { v, createdAt, kdf:{scrypt N,r,p,salt}, wrap:{iv,tag,data} (AES-256-GCM of the 32-byte key), dbBytes, dbSha256 }
+ *
+ * v1 (Windows, written by this program): the database key is random and sealed to this Windows user (DPAPI), so a plain copy of
+ *    shop.db is useless on another PC. The backup carries the key too, wrapped with a password the owner chooses:
+ *    header.wrap = AES-256-GCM of the 32-byte key.
+ * v2 (Android app): the database key IS derived from the 4-digit PIN, so there is nothing to unwrap.
+ *    header = { v:2, createdAt, kdf:{scrypt N=32768 r=8 p=1, salt}, dbBytes, dbSha256, platform:"android", schemaVersion? }
+ *    The payload is a SQLCipher 4 file opened with the raw key: PRAGMA key = "x'<hex>'" (cipher sqlcipher, page 4096).
+ *
+ * In both versions dbBytes/dbSha256 describe the DATABASE BYTES only (not the header), so the file is checked before it is opened.
  */
 const MAGIC = Buffer.from('MSBAK001');
 const SCRYPT = { N: 1 << 15, r: 8, p: 1 };
 const MAXMEM = 128 * 1024 * 1024;
 const CHUNK = 1 << 20;
 
-export interface BackupHeader {
+export interface BackupKdf { name: 'scrypt'; N: number; r: number; p: number; salt: string }
+
+export interface BackupHeaderV1 {
   v: 1; createdAt: string;
-  kdf: { name: 'scrypt'; N: number; r: number; p: number; salt: string };
+  kdf: BackupKdf;
   wrap: { iv: string; tag: string; data: string };
   dbBytes: number; dbSha256: string;
 }
+export interface BackupHeaderV2 {
+  v: 2; createdAt: string;
+  kdf: BackupKdf;
+  dbBytes: number; dbSha256: string;
+  platform: 'android';
+  /** What the phone says its schema was. A hint only: the real version is MAX(version) in schema_migrations. */
+  schemaVersion?: number;
+}
+export type BackupHeader = BackupHeaderV1 | BackupHeaderV2;
+export const isAndroidBackup = (h: BackupHeader): h is BackupHeaderV2 => h.v === 2;
+
+/** Names this program accepts. This program writes backup-*; the Android app writes android-backup-*. */
+export const BACKUP_NAME = /^backup-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.msbak$/;
+export const ANDROID_BACKUP_NAME = /^android-backup-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.msbak$/;
+export const ANY_BACKUP_NAME = /^(?:backup|android-backup)-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.msbak$/;
 
 const b64 = (b: Buffer): string => b.toString('base64');
-const derive = (password: string, h: BackupHeader['kdf']): Buffer =>
-  crypto.scryptSync(password.normalize('NFKC'), Buffer.from(h.salt, 'base64'), 32, { N: h.N, r: h.r, p: h.p, maxmem: MAXMEM });
+const derive = (secret: string, h: BackupKdf): Buffer =>
+  crypto.scryptSync(secret.normalize('NFKC'), Buffer.from(h.salt, 'base64'), 32, { N: h.N, r: h.r, p: h.p, maxmem: MAXMEM });
+
+/** Android PIN: exactly 4 digits. Arabic-Indic (٠-٩) and Persian (۰-۹) digits are accepted; leading zeros are kept. */
+export function normalizePin(input: string): string {
+  let out = '';
+  for (const ch of String(input)) {
+    const c = ch.codePointAt(0) ?? 0;
+    if (c >= 0x0660 && c <= 0x0669) out += String(c - 0x0660);
+    else if (c >= 0x06f0 && c <= 0x06f9) out += String(c - 0x06f0);
+    else out += ch;
+  }
+  return out.trim();
+}
+
+/** The Android key: scrypt(NFKC(4-digit PIN), salt, 32) — the same rule the phone uses, so the PIN alone opens the backup. */
+export function deriveAndroidKey(kdf: BackupKdf, pin: string): Buffer {
+  const clean = normalizePin(pin);
+  if (!/^\d{4}$/.test(clean)) throw new AppError('VALIDATION_ERROR', 'الرقم السري يجب أن يكون 4 أرقام', 422);
+  return derive(clean, kdf);
+}
 
 function eachChunk(file: string, fn: (buf: Buffer) => void): number {
   const fd = fs.openSync(file, 'r');
@@ -46,11 +88,11 @@ export function writeBackup(a: { dbPath: string; outPath: string; key: Buffer; p
   const hash = crypto.createHash('sha256');
   const dbBytes = eachChunk(a.dbPath, (b) => hash.update(b));
 
-  const kdf: BackupHeader['kdf'] = { name: 'scrypt', ...SCRYPT, salt: b64(crypto.randomBytes(16)) };
+  const kdf: BackupKdf = { name: 'scrypt', ...SCRYPT, salt: b64(crypto.randomBytes(16)) };
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv('aes-256-gcm', derive(a.password, kdf), iv);
   const data = Buffer.concat([cipher.update(a.key), cipher.final()]);
-  const header: BackupHeader = {
+  const header: BackupHeaderV1 = {
     v: 1, createdAt: (a.now ?? new Date()).toISOString(), kdf,
     wrap: { iv: b64(iv), tag: b64(cipher.getAuthTag()), data: b64(data) }, dbBytes, dbSha256: hash.digest('hex'),
   };
@@ -80,15 +122,23 @@ export function readBackupHeader(file: string): { header: BackupHeader; dataOffs
     if (hlen < 2 || hlen > 64 * 1024) throw new AppError('VALIDATION_ERROR', 'رأس النسخة الاحتياطية تالف', 422);
     const hb = Buffer.alloc(hlen);
     if (fs.readSync(fd, hb, 0, hlen, 12) < hlen) throw new AppError('VALIDATION_ERROR', 'النسخة الاحتياطية ناقصة', 422);
-    let header: BackupHeader;
-    try { header = JSON.parse(hb.toString('utf8')) as BackupHeader; } catch { throw new AppError('VALIDATION_ERROR', 'رأس النسخة الاحتياطية تالف', 422); }
-    if (header.v !== 1 || header.kdf?.name !== 'scrypt' || !header.wrap || !Number.isInteger(header.dbBytes)) throw new AppError('VALIDATION_ERROR', 'إصدار النسخة غير مدعوم', 422);
-    return { header, dataOffset: 12 + hlen };
+    let raw: { v?: unknown; kdf?: unknown; wrap?: unknown; dbBytes?: unknown; platform?: unknown };
+    try { raw = JSON.parse(hb.toString('utf8')) as typeof raw; } catch { throw new AppError('VALIDATION_ERROR', 'رأس النسخة الاحتياطية تالف', 422); }
+    const kdf = raw.kdf as BackupKdf | undefined;
+    if (!kdf || kdf.name !== 'scrypt' || !Number.isInteger(kdf.N) || !Number.isInteger(kdf.r) || !Number.isInteger(kdf.p)
+      || typeof kdf.salt !== 'string' || !Number.isInteger(raw.dbBytes)) {
+      throw new AppError('VALIDATION_ERROR', 'إصدار النسخة غير مدعوم', 422);
+    }
+    if (raw.v === 1 && raw.wrap && typeof (raw.wrap as { iv?: unknown }).iv === 'string') {
+      return { header: raw as unknown as BackupHeaderV1, dataOffset: 12 + hlen };
+    }
+    if (raw.v === 2 && raw.platform === 'android') return { header: raw as unknown as BackupHeaderV2, dataOffset: 12 + hlen };
+    throw new AppError('VALIDATION_ERROR', 'إصدار النسخة غير مدعوم', 422);
   } finally { fs.closeSync(fd); }
 }
 
 /** Wrong password → AES-GCM authentication fails. */
-export function unwrapKey(header: BackupHeader, password: string): Buffer {
+export function unwrapKey(header: BackupHeaderV1, password: string): Buffer {
   try {
     const d = crypto.createDecipheriv('aes-256-gcm', derive(password, header.kdf), Buffer.from(header.wrap.iv, 'base64'));
     d.setAuthTag(Buffer.from(header.wrap.tag, 'base64'));
@@ -98,12 +148,16 @@ export function unwrapKey(header: BackupHeader, password: string): Buffer {
   } catch { throw new AppError('VALIDATION_ERROR', 'كلمة مرور النسخة الاحتياطية غير صحيحة', 422); }
 }
 
-/** Checks the password and the integrity of the database bytes, writes them to `outPath`, and returns the database key. */
+const damaged = (h: BackupHeader): AppError => (h.v === 2
+  ? new AppError('VALIDATION_ERROR', 'الملف تالف أو ناقص. نزّل نسخة الأندرويد من جديد.', 422)
+  : new AppError('VALIDATION_ERROR', 'النسخة الاحتياطية تالفة أو ناقصة', 422));
+
+/** Checks the password/PIN and the integrity of the database bytes, writes them to `outPath`, and returns the database key. */
 export function extractBackup(file: string, password: string, outPath: string): { key: Buffer; header: BackupHeader } {
   const { header, dataOffset } = readBackupHeader(file);
-  const key = unwrapKey(header, password);
+  const key = header.v === 1 ? unwrapKey(header, password) : deriveAndroidKey(header.kdf, password);
   const size = fs.statSync(file).size - dataOffset;
-  if (size !== header.dbBytes) throw new AppError('VALIDATION_ERROR', 'النسخة الاحتياطية تالفة أو ناقصة', 422);
+  if (size !== header.dbBytes) throw damaged(header);
 
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   const tmp = `${outPath}.tmp`;
@@ -119,7 +173,7 @@ export function extractBackup(file: string, password: string, outPath: string): 
     }
     fs.fsyncSync(outFd);
   } finally { fs.closeSync(inFd); fs.closeSync(outFd); }
-  if (hash.digest('hex') !== header.dbSha256) { fs.rmSync(tmp, { force: true }); throw new AppError('VALIDATION_ERROR', 'النسخة الاحتياطية تالفة (فشل فحص السلامة)', 422); }
+  if (hash.digest('hex') !== header.dbSha256) { fs.rmSync(tmp, { force: true }); throw damaged(header); }
   fs.renameSync(tmp, outPath);
   return { key, header };
 }

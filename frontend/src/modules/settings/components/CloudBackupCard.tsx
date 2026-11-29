@@ -1,15 +1,20 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { APP_SCHEMA_MAX, type AndroidBackupInfo } from '@shared/types/settings';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import { androidBackupApi } from '@/api/androidBackup';
 import { settingsApi } from '@/api/settings';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { DialogShell } from '@/components/ui/dialog';
 import { formatDateTime } from '@/lib/dates';
 import { formatBytes } from '../lib/backupForm';
 import { cloudProgressView } from '../lib/cloudProgress';
+import { cleanPinDigit, pinBoxes, pinComplete, PIN_BOXES } from '../lib/pinInput';
 import { useSettingsWrite } from '../hooks/useSettings';
 
 const KEY = ['settings', 'cloud-backup'] as const;
+const ANDROID_KEY = ['settings', 'cloud-backup', 'android'] as const;
 
 /** Automatic backup to the owner's Google Drive (hidden app folder). The real reason of a failure is shown here and in a toast. */
 export function CloudBackupCard() {
@@ -21,14 +26,18 @@ export function CloudBackupCard() {
   const run = useSettingsWrite(() => settingsApi.cloudRun(), () => { toast.success('تم رفع نسخة على Google Drive'); refresh(); });
   const off = useSettingsWrite(() => settingsApi.cloudDisconnect(), () => { toast.success('تم فصل الحساب'); refresh(); });
 
+  const s = q.data;
+  const state = s?.state ?? 'disconnected';
+  const linked = state === 'connected' || state === 'needs_reauth';
+  // the phone's backups live in the same hidden folder: listed only while the account is linked
+  const android = useQuery({ queryKey: ANDROID_KEY, queryFn: androidBackupApi.list, enabled: linked, staleTime: 60_000 });
+  const [restoring, setRestoring] = useState<AndroidBackupInfo | null>(null);
+
   // a failure that happens in the browser step arrives through the status: show its real reason once
   const shown = useRef<string | null>(null);
   const err = q.data?.lastError?.message ?? null;
   useEffect(() => { if (err && err !== shown.current) toast.error(err, { duration: 12_000 }); shown.current = err; }, [err]);
 
-  const s = q.data;
-  const state = s?.state ?? 'disconnected';
-  const linked = state === 'connected' || state === 'needs_reauth';
   const prog = cloudProgressView(s?.progress, !!s?.busy || run.isPending);
   return (
     <Card className="space-y-2.5 p-4">
@@ -64,6 +73,111 @@ export function CloudBackupCard() {
         </div>
       )}
       <p className="text-xs text-muted">بيطلب رمز النسخة (4 أرقام) عند الربط. الملفات مخفية في مساحة التطبيق على حسابك ومحمية بنفس الرمز.</p>
+
+      <div className="space-y-2 border-t border-border pt-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-bold">نسخ الأندرويد (من الموبايل)</h3>
+          {linked && (
+            <Button size="sm" variant="outline" disabled={android.isFetching} onClick={() => void android.refetch()}>
+              {android.isFetching ? 'جارٍ التحديث…' : 'تحديث'}
+            </Button>
+          )}
+        </div>
+        <p className="text-xs text-muted">النسخ اللي بترفعها من تطبيق الأندرويد على نفس حساب Google Drive. بنقرأها من غير ما نمسحها أو نغيّرها.</p>
+        {!linked ? (
+          <p className="rounded-lg border border-dashed border-border p-3 text-center text-sm text-muted">اربط حساب Google الأول عشان تشوف نسخ الأندرويد.</p>
+        ) : android.isError ? (
+          <p role="alert" className="text-sm text-danger">{android.error.message}</p>
+        ) : android.isPending ? (
+          <p className="text-sm text-muted">جارٍ التحميل…</p>
+        ) : (android.data?.length ?? 0) === 0 ? (
+          <p className="rounded-lg border border-dashed border-border p-3 text-center text-sm text-muted">لا توجد نسخ أندرويد على Drive</p>
+        ) : (
+          <ul className="divide-y divide-border rounded-lg border border-border">
+            {android.data!.map((b) => {
+              const tooNew = b.schemaVersion !== null && b.schemaVersion > APP_SCHEMA_MAX;
+              return (
+                <li key={b.id} className="flex items-center justify-between gap-2 px-3 py-1.5">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5 text-sm font-semibold">
+                      {formatDateTime(b.createdAt)}
+                      {tooNew && <span className="rounded-full bg-warning-soft px-2 py-0.5 text-[11px] font-semibold text-warning">أحدث من البرنامج</span>}
+                    </div>
+                    <div className="ltr truncate text-start text-[11px] text-muted" title={b.name}>{b.name} · <span dir="rtl">{formatBytes(b.bytes)}</span></div>
+                  </div>
+                  <Button size="sm" variant="outline" disabled={tooNew} title={tooNew ? 'حدّث البرنامج الأول' : 'استعادة نسخة الموبايل'} onClick={() => setRestoring(b)}>استعادة</Button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+      {restoring && <AndroidRestoreDialog backup={restoring} onClose={() => setRestoring(null)} />}
     </Card>
+  );
+}
+
+/**
+ * Restoring a phone backup replaces the whole Windows database, so the warning is red, the PIN is the phone's own 4 digits (four
+ * boxes, Arabic digits accepted) and the button stays disabled until all four are there. The server stages the swap; the program
+ * then restarts and applies it before the database opens.
+ */
+function AndroidRestoreDialog({ backup, onClose }: { backup: AndroidBackupInfo; onClose: () => void }) {
+  const [digits, setDigits] = useState<string[]>(() => pinBoxes(''));
+  const [restarting, setRestarting] = useState(false);
+  const boxes = useRef<Array<HTMLInputElement | null>>([]);
+  const restore = useSettingsWrite((pin: string) => androidBackupApi.restore(backup.id, pin), () => setRestarting(true));
+  const pin = digits.join('');
+  const ready = pinComplete(pin);
+
+  const setDigit = (i: number, raw: string): void => {
+    const d = cleanPinDigit(raw);
+    if (d.length === 0) { setDigits((cur) => cur.map((c, j) => (j === i ? '' : c))); return; }
+    if (d.length > 1) { const pasted = pinBoxes(d); setDigits(pasted); boxes.current[Math.min(PIN_BOXES - 1, d.length)]?.focus(); return; }   // a paste fills the boxes
+    setDigits((cur) => cur.map((c, j) => (j === i ? d : c)));
+    if (i < PIN_BOXES - 1) boxes.current[i + 1]?.focus();
+  };
+
+  if (restarting) {
+    return (
+      <DialogShell open onOpenChange={() => undefined} size="md" title="جارٍ إعادة تشغيل البرنامج">
+        <p className="p-2 text-sm leading-7">تم تجهيز الاستعادة بنجاح. سيُغلق البرنامج ويُفتح من جديد خلال ثوانٍ، وستجد بيانات نسخة الموبايل جاهزة. <strong>لا تُغلق الجهاز الآن.</strong></p>
+      </DialogShell>
+    );
+  }
+
+  return (
+    <DialogShell
+      open onOpenChange={(o) => !o && !restore.isPending && onClose()} size="md" title="استعادة نسخة من الموبايل"
+      description={formatDateTime(backup.createdAt)}
+      footer={<>
+        <Button variant="danger" disabled={!ready || restore.isPending} onClick={() => restore.mutate(pin)}>
+          {restore.isPending ? 'جارٍ التجهيز…' : 'استعادة وإعادة التشغيل'}
+        </Button>
+        <Button variant="outline" disabled={restore.isPending} onClick={onClose}>إلغاء</Button>
+      </>}
+    >
+      <div className="space-y-4">
+        <div className="ltr truncate text-start text-[11px] text-muted" title={backup.name}>{backup.name}</div>
+        <p className="rounded-lg bg-danger-soft p-3 text-sm leading-7 text-danger">
+          <strong>الاستعادة دي هتستبدل كل بيانات ويندوز الحالية</strong> ببيانات النسخة اللي على الموبايل، والبرنامج هيعيد التشغيل. خد نسخة احتياطية من بيانات ويندوز الأول، وبياناتك الحالية هتتحفظ في مجلد النسخ باسم يبدأ بـ pre-restore.
+        </p>
+        {restore.isError ? <p role="alert" dir="auto" className="rounded-lg bg-warning-soft px-3 py-1.5 text-sm text-warning">⚠️ {restore.error.message}</p> : null}
+        <div>
+          <div className="mb-1 text-sm font-semibold">الرقم السري اللي على الموبايل</div>
+          <div dir="ltr" className="flex justify-end gap-2">
+            {Array.from({ length: PIN_BOXES }, (_, i) => (
+              <input
+                key={i} ref={(el) => { boxes.current[i] = el; }} value={digits[i] ?? ''} inputMode="numeric" autoComplete="off" maxLength={1}
+                aria-label={`الرقم ${i + 1} من 4`} onChange={(e) => setDigit(i, e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Backspace' && !digits[i] && i > 0) { e.preventDefault(); setDigits((cur) => cur.map((c, j) => (j === i - 1 ? '' : c))); boxes.current[i - 1]?.focus(); } }}
+                className="h-12 w-11 rounded-lg border border-border bg-background text-center text-xl font-bold"
+              />
+            ))}
+          </div>
+          <p className="mt-1 text-xs text-muted">4 أرقام، وأرقام عربي (٠١٢٣) كمان تنفع.</p>
+        </div>
+      </div>
+    </DialogShell>
   );
 }

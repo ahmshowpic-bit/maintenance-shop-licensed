@@ -140,11 +140,16 @@ function startBackend(profile: Profile, license: LicenseService): Promise<{ port
     onFailureNotice: (message) => { try { new Notification({ title: PRODUCT, body: `فشل النسخ الاحتياطي على Google Drive: ${message}` }).show(); } catch { /* ignore */ } },
     // a backup the owner started (the button, or the first one right after linking) always reports back; the daily automatic one stays quiet unless it fails
     onNotice: (n) => { try { new Notification({ title: PRODUCT, body: n.message }).show(); } catch { /* ignore */ } },
+    // restoring an Android backup from the same Drive folder: the phone backup's key is sealed for THIS Windows user, and the
+    // program restarts so the swap happens before the database opens (same path as a local backup).
+    sealKey: (k) => keys.sealExisting(k),
+    onRestoreStaged: () => { setTimeout(() => { app.relaunch(); app.quit(); }, 800); },
+    migrationsDir: path.join(__dirname, 'migrations'),
   });
   log('INFO', `cloud backup: client secret ${GOOGLE_CLIENT_SECRET ? 'is in this build' : 'is MISSING from this build'}${googleSecretNote()}`);
   cloud.start();
   const c = buildContainer({ db: db.db, capabilities: db.capabilities, strictDrawer: true, cloud, backup: {
-      dbPath, dir: path.join(dataDir, 'backups'), key,
+      dbPath, dir: path.join(dataDir, 'backups'), key, migrationsDir: path.join(__dirname, 'migrations'),
       sealKey: (k) => keys.sealExisting(k),
       onRestoreStaged: () => { setTimeout(() => { app.relaunch(); app.quit(); }, 800); },   // restart: the swap happens before the database opens
     },

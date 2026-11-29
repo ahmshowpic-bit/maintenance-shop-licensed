@@ -3,7 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Logger } from 'pino';
 import { AppError } from '../errors';
+import { APP_SCHEMA_MAX } from '../../../../shared/types/settings';
 import type { Db, DbCapabilities } from './connection';
+
+export { APP_SCHEMA_MAX };
 
 export interface MigrationFile {
   version: number;
@@ -62,6 +65,8 @@ export function migrate(opts: MigratorOptions): MigrateResult {
   const files = loadMigrationFiles(opts.dir);
   const appliedRows = db.prepare('SELECT version, name, checksum FROM schema_migrations ORDER BY version').all() as
     Array<{ version: number; name: string; checksum: string }>;
+  const tooNew = appliedRows.filter((r) => r.version > APP_SCHEMA_MAX);
+  if (tooNew.length) throw new AppError('DB_TOO_NEW', `Database schema ${tooNew[tooNew.length - 1]!.version} is newer than this program (max ${APP_SCHEMA_MAX})`, 500);
   const applied = new Map(appliedRows.map((r) => [r.version, r]));
   const known = new Map(files.map((f) => [f.version, f]));
 
@@ -100,6 +105,7 @@ export function migrate(opts: MigratorOptions): MigrateResult {
   if (fk.length) throw new AppError('MIGRATION_FAILED', 'foreign_key_check reported violations after migration', 500, fk);
 
   const currentVersion = (db.prepare('SELECT COALESCE(MAX(version),0) AS v FROM schema_migrations').get() as { v: number }).v;
+  if (currentVersion > APP_SCHEMA_MAX) throw new AppError('DB_TOO_NEW', `Database schema ${currentVersion} is newer than this program (max ${APP_SCHEMA_MAX})`, 500);
   db.pragma(`user_version = ${currentVersion}`);
   return { applied: appliedNow, skipped, currentVersion };
 }

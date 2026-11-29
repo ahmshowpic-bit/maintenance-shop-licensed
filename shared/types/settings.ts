@@ -20,3 +20,12 @@ export interface CloudBackupStatus {
   /** Filled while a backup is running, so the card can draw a real progress bar. */
   progress: CloudProgress | null;
 }
+
+/** The newest database schema this build knows how to open. A database or a backup above it belongs to a newer program. */
+export const APP_SCHEMA_MAX = 18;
+/** A backup made by the Android app, listed from the owner's Google Drive (hidden app folder). */
+export interface AndroidBackupInfo {
+  id: string; name: string; createdAt: IsoDateTime; bytes: number;
+  /** Header hint only (the phone's schema); null when the file does not say. The real version is read from schema_migrations at restore. */
+  schemaVersion: number | null;
+}

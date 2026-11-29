@@ -2,8 +2,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Db } from '../../core/database/connection';
+import type { KeyringRecord } from '../../core/database/keyManager';
+import { stageRestore } from '../../core/database/restore';
 import { AppError } from '../../core/errors';
-import { writeBackup } from './backupFormat';
+import { ANDROID_BACKUP_NAME, readBackupHeader, writeBackup } from './backupFormat';
 import { CloudError, cloudError, cloudText, type CloudDrive, type CloudFile, type UploadProgress } from './cloudDrive';
 
 export const CLOUD_NAME = /^pc-backup-(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-(\d{2})\.msbak$/;
@@ -23,8 +25,19 @@ export interface CloudBackupOptions {
   onFailureNotice?: (message: string) => void;
   /** Called after a MANUAL backup (the button, or the first one right after linking): success or failure. */
   onNotice?: (n: CloudNotice) => void;
+  /** Restoring an Android backup from Drive: seal the phone backup's key for THIS Windows user and restart after staging. */
+  sealKey?: (key: Buffer) => KeyringRecord;
+  onRestoreStaged?: () => void;
+  /** The shipped migrations folder: the backup's schema_migrations is compared with it before a restore is staged. */
+  migrationsDir?: string;
   now?: () => Date;
 }
+
+/** One backup the Android app left in the same hidden Drive folder. */
+export interface AndroidBackup { id: string; name: string; createdAt: string; bytes: number; schemaVersion: number | null }
+const ANDROID_PROPS = { platform: 'android', format: 'msbak-v2' } as const;
+/** Only the first bytes of a file are fetched to read its header (the header is a few hundred bytes). */
+const HEADER_BYTES = 64 * 1024;
 interface State {
   refreshTokenEnc?: string; passwordEnc?: string; connectedAt?: string; needsReauth?: boolean;
   lastBackupAt?: string; lastBytes?: number; lastDbSha?: string; lastError?: { code: string; message: string; at: string };
@@ -189,6 +202,66 @@ export class CloudBackupService {
     if (s.nextAttemptAt && now.getTime() < Date.parse(s.nextAttemptAt)) return;
     try { await this.runNow(false); } catch { /* already recorded */ }
   }
+  get onRestoreStaged(): (() => void) | undefined { return this.o.onRestoreStaged; }
+
+  /** The Android backups in the owner's hidden Drive folder. Header read only (64 KiB): the version shown is a hint. */
+  async listAndroid(): Promise<AndroidBackup[]> {
+    const s = this.load();
+    if (!s.refreshTokenEnc) throw new AppError('CONFLICT', 'حساب Google غير مربوط', 409);
+    const download = this.o.drive.download?.bind(this.o.drive);
+    if (!download) throw new AppError('INTERNAL_ERROR', cloudText('no_download'), 503);
+    const refresh = this.token(s);
+    let files: CloudFile[];
+    try { files = await this.o.drive.list(refresh); } catch (e) { throw this.fail(e, 'android-list'); }
+    const mine = files.filter((f) => f.appProperties.platform === ANDROID_PROPS.platform
+      && f.appProperties.format === ANDROID_PROPS.format && ANDROID_BACKUP_NAME.test(f.name));
+    const out: AndroidBackup[] = [];
+    for (const f of mine) {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fm-head-'));
+      const tmp = path.join(dir, 'header.msbak');
+      let schemaVersion: number | null = null;
+      try {
+        await download(refresh, f.id, tmp, { start: 0, end: HEADER_BYTES - 1 });
+        const { header } = readBackupHeader(tmp);
+        schemaVersion = header.v === 2 ? header.schemaVersion ?? null : null;
+      } catch { /* the file still shows in the list; a restore explains what is wrong with it */ }
+      finally { fs.rmSync(dir, { recursive: true, force: true }); }
+      out.push({ id: f.id, name: f.name, createdAt: f.createdTime, bytes: f.size, schemaVersion });
+    }
+    return out.sort((a, b) => b.name.localeCompare(a.name));
+  }
+
+  /**
+   * Restores one Android backup from Drive: download it, check it exactly like a local backup (PIN, integrity, schema) and stage
+   * it. The running database is not touched; the card then restarts the program and the swap happens before the database opens.
+   * Android files are only ever read here: nothing on Drive is deleted or overwritten.
+   */
+  async restoreAndroid(id: string, pin: string): Promise<{ staged: true; name: string }> {
+    const s = this.load();
+    if (!s.refreshTokenEnc) throw new AppError('CONFLICT', 'حساب Google غير مربوط', 409);
+    if (this.running) throw new AppError('CONFLICT', 'في نسخة شغّالة على Drive الآن. استنى تخلص وجرّب تاني.', 409);
+    if (!this.o.sealKey || !this.o.onRestoreStaged) throw new AppError('INTERNAL_ERROR', 'الاسترجاع غير متاح في هذا الوضع', 503);
+    const download = this.o.drive.download?.bind(this.o.drive);
+    if (!download) throw new AppError('INTERNAL_ERROR', cloudText('no_download'), 503);
+    const refresh = this.token(s);
+    let files: CloudFile[];
+    try { files = await this.o.drive.list(refresh); } catch (e) { throw this.fail(e, 'android-list'); }
+    const file = files.find((f) => f.id === id);
+    if (!file || file.appProperties.platform !== ANDROID_PROPS.platform || !ANDROID_BACKUP_NAME.test(file.name)) {
+      throw new AppError('NOT_FOUND', 'النسخة غير موجودة على Drive', 404);
+    }
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fm-android-'));
+    const tmp = path.join(dir, file.name);
+    try {
+      try { await download(refresh, id, tmp); } catch (e) { throw this.fail(e, 'android-download'); }
+      stageRestore({
+        dataDir: path.dirname(this.o.dbPath), backupFile: tmp, password: pin, sourceName: file.name, sealKey: this.o.sealKey,
+        ...(this.o.migrationsDir ? { migrationsDir: this.o.migrationsDir } : {}),
+      });
+      return { staged: true, name: file.name };
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  }
+
   start(): void { if (!this.timer) { this.timer = setInterval(() => { void this.tick(); }, 60_000); this.timer.unref?.(); setTimeout(() => { void this.tick(); }, 30_000).unref?.(); } }
   stop(): void { if (this.timer) clearInterval(this.timer); this.timer = null; }
 }

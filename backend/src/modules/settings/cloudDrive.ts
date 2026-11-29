@@ -9,6 +9,12 @@ export interface CloudDrive {
   list(refreshToken: string): Promise<CloudFile[]>;
   remove(refreshToken: string, id: string): Promise<void>;
   revoke(refreshToken: string): Promise<void>;
+  /**
+   * Saves a file's bytes to destPath (used to bring an Android backup down before restoring it). With a range, only those bytes
+   * are written, so a backup header can be read without downloading the whole database. Optional: a drive without it can still
+   * back up and list; only "restore from Drive" needs it.
+   */
+  download?(refreshToken: string, id: string, destPath: string, range?: { start: number; end: number }): Promise<void>;
 }
 
 /**
@@ -36,6 +42,7 @@ const TEXT: Record<string, string> = {
   quota: 'مساحة Google Drive ممتلئة',
   loopback: 'تعذّر تشغيل المستقبل المحلي لرد Google (127.0.0.1)',
   upload_no_session: 'Google لم يفتح جلسة رفع للنسخة. جرّب مرة تانية',
+  no_download: 'قراءة نسخ الأندرويد من Drive غير متاحة في هذا الإصدار',
 };
 export function cloudText(code: string, extra?: string): string {
   const base = TEXT[code] ?? 'تعذّر الاتصال بـ Google Drive';
