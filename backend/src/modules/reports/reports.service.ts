@@ -15,11 +15,17 @@ export class ReportService {
    * a device never leaves its month) and the month's profit (by the month the money was collected). Balances (drawer, profit balance, stock,
    * suppliers) are "right now" figures and are the same whichever month is shown. Nothing here writes.
    */
-  capitalFacts(): CapitalFacts { return this.repo.capitalFacts(); }
+  capitalFacts(): CapitalFacts { return this.repo.memo('capitalFacts', () => this.repo.capitalFacts()); }
 
   dashboard(now: Date = new Date(), monthKey?: string): DashboardData {
     const today = cairoDayRange(cairoToday(now));
     const month = resolveMonth(monthKey, now);
+    // exact: everything below depends only on the database, the month and today's Cairo date (all in the key); only the stamp is "now"
+    const data = this.repo.memo(`dashboard:${month.key}:${month.from}:${month.to}:${today.from}:${today.to}`, () => this.dashboardData(now, month, today));
+    return { ...data, generatedAt: now.toISOString() };
+  }
+
+  private dashboardData(now: Date, month: ReturnType<typeof resolveMonth>, today: ReturnType<typeof cairoDayRange>): DashboardData {
     const counts = this.repo.repairCounts(month.from, month.to);
     return {
       generatedAt: now.toISOString(),
@@ -52,6 +58,10 @@ export class ReportService {
   /** One report for a period (Cairo days): repairs, money movement, day-by-day figures, best-selling parts, debts, low stock. */
   summary(kind: PeriodKind, custom?: { from?: string; to?: string }, now: Date = new Date()): ReportSummary {
     const p = resolvePeriod(kind, now, custom);
+    return this.repo.memo(`summary:${JSON.stringify(p)}`, () => this.summaryFor(p));
+  }
+
+  private summaryFor(p: ReturnType<typeof resolvePeriod>): ReportSummary {
     const { from, to } = p;
 
     const daily = new Map(dayKeys(from, to).map((d) => [d, { day: d, received: 0, collected: 0, profit: 0 }]));
@@ -86,6 +96,11 @@ export class ReportService {
 
   /** Month-by-month figures for the last `months` Cairo months, a profit forecast and plain-language advice (see forecast.ts for the method). */
   forecast(months = 12, now: Date = new Date()): ForecastData {
+    // depends on the database and on "now" (Cairo day, 90-day window): reused only inside the same minute and only while nothing was written
+    return this.repo.memo(`forecast:${months}:${Math.floor(now.getTime() / 60_000)}`, () => this.forecastFor(months, now));
+  }
+
+  private forecastFor(months: number, now: Date): ForecastData {
     const currentKey = cairoMonthKey(now);
     const monthKeys = Array.from({ length: months }, (_, i) => shiftMonthKey(currentKey, i - (months - 1)));
     const from = cairoDayStart(`${monthKeys[0]}-01`);

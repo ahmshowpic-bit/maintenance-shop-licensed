@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Input, Textarea } from '@/components/ui/input';
 import { WizardShell } from '@/components/ui/wizard';
 import { cn } from '@/lib/cn';
-import { isSaveKey } from '@/lib/hotkeys';
+import { targetInfo, wizardKeyAction } from '@/lib/wizardKeys';
 import { formatEgp } from '@/lib/money';
 import { useDebounced } from '@/modules/devices/hooks/useDebounced';
 import { useBrands, useCategories, useInventoryWrite, useModelSuggestions } from '../hooks/useInventory';
@@ -22,7 +22,7 @@ import { ChoiceChips, SuggestionChips } from './ChoiceChips';
 const hintCls = 'text-xs text-muted';
 const bigField = 'h-12 text-base';
 /** Enter walks the fields of a step in this order, then moves to the next step (Android: "Enter moves to the next field then step"). */
-const FIELD_ORDER: Record<number, string[]> = { [IS_NAME]: ['iw-brand-custom', 'iw-name'], [IS_PRICES]: ['iw-cost', 'iw-sell', 'iw-open'], [IS_EXTRA]: ['iw-min', 'iw-code'] };
+const FIELD_ORDER: Record<number, string[]> = { [IS_NAME]: ['iw-brand-custom', 'iw-name'], [IS_PRICES]: ['iw-cost', 'iw-sell', 'iw-open'] };   // step 4 (all optional): Enter = Next from anywhere
 
 /** «صنف جديد» step by step (same 5 steps and rules as the Android app). The classic one-page form stays available through «النموذج القديم». */
 export function NewItemWizard({ open, onOpenChange, onUseClassic }: { open: boolean; onOpenChange: (o: boolean) => void; onUseClassic?: () => void }) {
@@ -77,24 +77,25 @@ function Inner({ onOpenChange, onUseClassic }: { onOpenChange: (o: boolean) => v
     if (step === IS_EXTRA && modelText.trim()) { set('models', addModel(f.models, modelText)); setModelText(''); }
     go(step + 1);
   };
+  const saving = useRef(false);   // blocks a second save fired before the first one has even re-rendered (double Enter)
   const submit = () => {
-    if (save.isPending || blocked) return;
-    save.mutate({ form });
+    if (save.isPending || saving.current || blocked) return;
+    saving.current = true;
+    save.mutate({ form }, { onSettled: () => { saving.current = false; } });
   };
   const commitModel = (raw = modelText) => { if (raw.trim()) { set('models', addModel(f.models, raw)); setModelText(''); } };
 
-  // Enter: next field of the step, then the next step (never in the models box, which adds a model, nor in a note box); Ctrl+Enter saves, only on the last step
+  // Enter = next field of the step, then Next (same validation as the button); on the last step Enter = save; Ctrl+Enter still saves on the last step. Rules: lib/wizardKeys.ts
   const onKeyDownCapture = (e: React.KeyboardEvent) => {
-    if (isSaveKey(e.nativeEvent)) { e.preventDefault(); e.stopPropagation(); if (last) submit(); return; }
-    const t = e.target as HTMLElement;
-    if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && t.tagName === 'INPUT' && t.id !== 'iw-models') {
-      e.preventDefault();
-      if (last) return;
-      const order = (FIELD_ORDER[step] ?? []).filter((id) => document.getElementById(id));
-      const nextId = order[order.indexOf(t.id) + 1];
-      if (order.includes(t.id) && nextId) { document.getElementById(nextId)?.focus(); return; }
-      next();
-    }
+    const a = wizardKeyAction(e.nativeEvent, targetInfo(e.target), last, true);
+    if (a === 'none') return;
+    e.preventDefault(); e.stopPropagation();
+    if (a === 'save') { submit(); return; }
+    if (a !== 'next') return;
+    const id = (e.target as HTMLElement).id;
+    const order = (FIELD_ORDER[step] ?? []).filter((x) => document.getElementById(x));
+    const nextId = order[order.indexOf(id) + 1];
+    if (order.includes(id) && nextId) document.getElementById(nextId)?.focus(); else next();
   };
 
   const profit = profitView(f);
@@ -198,7 +199,7 @@ function Inner({ onOpenChange, onUseClassic }: { onOpenChange: (o: boolean) => v
                   ))}
                 </div>
               )}
-              <Input id="iw-models" value={modelText} onChange={(e) => setModelText(e.target.value)} onBlur={() => commitModel()}
+              <Input id="iw-models" data-wizard-enter="own-if-text" value={modelText} onChange={(e) => setModelText(e.target.value)} onBlur={() => commitModel()}
                 onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ',' || e.key === '،') { e.preventDefault(); commitModel(); } }} placeholder="A12 ، Note 8 …" />
               <p className={hintCls}>اكتب الموديل واضغط Enter أو فاصلة، أو اضغط أحد المقترحات</p>
               <SuggestionChips label="موديلات مقترحة" onPick={(k) => commitModel(String(k))} items={modelChips.map((m) => ({ key: m.name, label: m.name }))} />

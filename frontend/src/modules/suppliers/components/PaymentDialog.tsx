@@ -31,7 +31,7 @@ function Inner({ supplier, onClose }: { supplier: SupplierRow; onClose: () => vo
   };
 
   return (
-    <DialogShell
+    <DialogShell enterSubmits
       open onOpenChange={(o) => !o && onClose()} size="md" title={`سداد: ${supplier.name}`} description={debt > 0 ? `المديونية الحالية ${formatEgp(debt)}` : 'لا توجد مديونية على هذا المورد'}
       footer={<>
         <Button disabled={pay.isPending || debt === 0} onClick={submit}>{pay.isPending ? 'جارٍ الحفظ…' : 'تأكيد السداد'}</Button>

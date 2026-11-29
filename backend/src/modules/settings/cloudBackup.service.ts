@@ -47,7 +47,7 @@ export type CloudStatus = {
   state: 'disconnected' | 'connecting' | 'connected' | 'needs_reauth'; busy: boolean;
   lastBackupAt: string | null; lastBytes: number | null; count: number | null; lastError: { code: string; message: string } | null;
   /** Live progress of the running backup (null when nothing is running). */
-  progress: { phase: 'packing' | 'uploading' | 'cleanup'; percent: number; sent: number; total: number } | null;
+  progress: { phase: 'packing' | 'uploading' | 'downloading' | 'verifying' | 'cleanup'; percent: number; sent: number; total: number } | null;
 };
 
 const pad = (n: number): string => String(n).padStart(2, '0');
@@ -90,6 +90,23 @@ export class CloudBackupService {
   private patch(p: Partial<State>): State { const s = { ...this.load(), ...p }; this.save(s); return s; }
   private token(s: State): string { return this.o.seal.dec(s.refreshTokenEnc as string); }
   private progress: CloudStatus['progress'] = null;
+  private progressAt = 0;
+  /**
+   * One place that updates the card's numbers: never above 99 until the step really ends, never backwards inside a step, and at most
+   * about 4 updates a second (the first and the last of a step always pass).
+   */
+  private report(phase: 'uploading' | 'downloading', p: UploadProgress): void {
+    if (!(p.total > 0)) return;
+    const sent = Math.max(0, Math.min(p.sent, p.total));
+    const percent = Math.min(99, Math.floor((sent / p.total) * 100));
+    const cur = this.progress;
+    const same = cur && cur.phase === phase;
+    if (same && (sent < cur.sent || percent < cur.percent)) return;                                  // never backwards
+    const now = Date.now();
+    if (same && sent < p.total && now - this.progressAt < 250 && percent < 99) return;                // throttled
+    this.progressAt = now;
+    this.progress = { phase, percent, sent, total: p.total };
+  }
 
   status(): CloudStatus {
     const s = this.load();
@@ -167,10 +184,7 @@ export class CloudBackupService {
       }
       const bytes = fs.statSync(out).size;
       this.progress = { phase: 'uploading', percent: 0, sent: 0, total: bytes };
-      await this.o.drive.upload(refresh, name, out, { ...CLOUD_PROPS }, (p: UploadProgress) => {
-        const percent = p.total > 0 ? Math.min(99, Math.round((p.sent / p.total) * 100)) : 0;
-        this.progress = { phase: 'uploading', percent, sent: p.sent, total: p.total };
-      });
+      await this.o.drive.upload(refresh, name, out, { ...CLOUD_PROPS }, (p: UploadProgress) => this.report('uploading', p));
       this.progress = { phase: 'cleanup', percent: 100, sent: bytes, total: bytes };
       this.patch({ lastBackupAt: now.toISOString(), lastBytes: bytes, lastDbSha: header.dbSha256, lastSuccessDay: dayOf(now), failures: 0, nextAttemptAt: undefined, lastError: undefined, needsReauth: false });
       if (manual) this.notice({ kind: 'success', message: `تم رفع نسخة احتياطية على Google Drive (${kb(bytes)})` });
@@ -252,14 +266,16 @@ export class CloudBackupService {
     }
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fm-android-'));
     const tmp = path.join(dir, file.name);
+    this.running = true; this.progress = { phase: 'downloading', percent: 0, sent: 0, total: file.size };
     try {
-      try { await download(refresh, id, tmp); } catch (e) { throw this.fail(e, 'android-download'); }
+      try { await download(refresh, id, tmp, undefined, (p: UploadProgress) => this.report('downloading', p)); } catch (e) { throw this.fail(e, 'android-download'); }
+      this.progress = { phase: 'verifying', percent: 100, sent: file.size, total: file.size };
       stageRestore({
         dataDir: path.dirname(this.o.dbPath), backupFile: tmp, password: pin, sourceName: file.name, sealKey: this.o.sealKey,
         ...(this.o.migrationsDir ? { migrationsDir: this.o.migrationsDir } : {}),
       });
       return { staged: true, name: file.name };
-    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    } finally { this.running = false; this.progress = null; fs.rmSync(dir, { recursive: true, force: true }); }
   }
 
   start(): void { if (!this.timer) { this.timer = setInterval(() => { void this.tick(); }, 60_000); this.timer.unref?.(); setTimeout(() => { void this.tick(); }, 30_000).unref?.(); } }

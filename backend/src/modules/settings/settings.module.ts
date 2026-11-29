@@ -7,7 +7,7 @@ import { AppError } from '../../core/errors';
 import { ok } from '../../core/http/response';
 import { asyncHandler as h } from '../../core/middleware/asyncHandler';
 import { valid, validate } from '../../core/middleware/validate';
-import { BackupService, type BackupOptions } from './backup.service';
+import { BackupService, PASSWORD_PATTERN, type BackupOptions } from './backup.service';
 import { PinService } from './pin.service';
 import { StaffService, type Actor } from './staff.service';
 
@@ -19,13 +19,15 @@ const name = z.string({ error: 'اسم الملف غير صالح' }).max(80);
 const pin = z.string({ error: 'الرمز مطلوب' }).regex(/^\d{4}$/, 'الرمز يجب أن يكون 4 أرقام');
 const AUTO_LOCK_CHOICES = [0, 5, 10, 15, 30, 60];
 const techName = z.string({ error: 'اسم الفني مطلوب' }).trim().min(1, 'اسم الفني مطلوب').max(40, 'اسم الفني طويل جداً (الحد 40 حرفاً)');
+/** Owner's decision (29 Nov 2026): the local backup password is exactly 4 digits, for creating, verifying and restoring. Same pattern and message as backup.service.ts. */
+const BACKUP_PASSWORD = z.string({ error: 'كلمة المرور مطلوبة' }).regex(PASSWORD_PATTERN, 'كلمة المرور يجب أن تكون 4 أرقام فقط');
 const S = {
   update: { body: z.strictObject({ shopName: text(60, 'اسم المحل').min(1, 'اسم المحل مطلوب').optional(), shopPhone: text(40, 'الهاتف').optional(), shopAddress: text(200, 'العنوان').optional(),
     autoLockMinutes: z.number({ error: 'مدة القفل التلقائي غير صالحة' }).refine((v) => AUTO_LOCK_CHOICES.includes(v), 'مدة القفل التلقائي غير صالحة').optional(),
     lockTeaser: z.boolean({ error: 'قيمة غير صالحة' }).optional() })
     .refine((b) => Object.values(b).some((v) => v !== undefined), 'لا توجد حقول للتعديل') },
-  create: { body: z.strictObject({ password: z.string({ error: 'كلمة المرور مطلوبة' }).min(1, 'كلمة المرور مطلوبة').max(200, 'كلمة المرور طويلة جداً') }) },
-  restore: { params: z.strictObject({ name }), body: z.strictObject({ password: z.string({ error: 'كلمة المرور مطلوبة' }).min(1, 'كلمة المرور مطلوبة').max(200), confirm: z.literal(true, { error: 'يجب تأكيد الاسترجاع' }) }) },
+  create: { body: z.strictObject({ password: BACKUP_PASSWORD }) },
+  restore: { params: z.strictObject({ name }), body: z.strictObject({ password: BACKUP_PASSWORD, confirm: z.literal(true, { error: 'يجب تأكيد الاسترجاع' }) }) },
   pinVerify: { body: z.strictObject({ pin: pin }) },
   pinSet: { body: z.strictObject({ pin: pin, currentPin: pin.optional() }) },
   pinRecover: { body: z.strictObject({ recoveryKey: z.string({ error: 'مفتاح الاسترجاع مطلوب' }).trim().min(1, 'مفتاح الاسترجاع مطلوب').max(64) }) },
@@ -35,7 +37,7 @@ const S = {
   staffUpdate: { params: z.strictObject({ id: z.coerce.number().int().positive() }), body: z.strictObject({ name: techName.optional(), pin: pin.optional(), active: z.boolean().optional() })
     .refine((b) => Object.values(b).some((v) => v !== undefined), 'لا توجد حقول للتعديل') },
   activity: { query: z.object({ actor: z.string().max(60).optional(), limit: z.coerce.number().int().min(1).max(200).default(50) }) },
-  verify: { params: z.strictObject({ name }), body: z.strictObject({ password: z.string({ error: 'كلمة المرور مطلوبة' }).min(1, 'كلمة المرور مطلوبة').max(200) }) },
+  verify: { params: z.strictObject({ name }), body: z.strictObject({ password: BACKUP_PASSWORD }) },
 } as const;
 
 /**

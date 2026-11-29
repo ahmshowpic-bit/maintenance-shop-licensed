@@ -43,7 +43,7 @@ export class CustomerService {
   }
 
   list(p: { q?: string; owingOnly?: boolean; limit: number; offset: number }): { rows: CustomerWithStats[]; total: number } { return this.customers.listWithStats(p); }
-  summary(): { count: number; owingCount: number; totalRemaining: number } { return this.customers.summary(); }
+  summary(): { count: number; owingCount: number; totalRemaining: number } { return this.customers.memo('customers.summary', () => this.customers.summary()); }
 
   get(id: number): CustomerWithStats {
     const c = this.customers.getWithStats(id);

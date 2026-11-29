@@ -63,7 +63,7 @@ export function ReadyDialog({ details, open, onOpenChange }: { details: RepairDe
   };
 
   return (
-    <DialogShell
+    <DialogShell enterSubmits
       open={open} onOpenChange={(o) => { if (!busy) onOpenChange(o); }} size="lg" title={`تجهيز ${repair.deviceCode}`}
       description="سجّل القطع المستخدمة وأجرة اليد، ثم أكّد أن الجهاز جاهز"
       footer={<>

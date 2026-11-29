@@ -32,7 +32,7 @@ function Inner({ item, onClose }: { item: InventoryItem; onClose: () => void }) 
   };
 
   return (
-    <DialogShell
+    <DialogShell enterSubmits
       open onOpenChange={(o) => !o && onClose()} size="md" title={`جرد: ${item.name}`}
       description={`الكمية المسجلة الآن ${item.quantity}. اكتب الكمية الفعلية الموجودة.`}
       footer={<>

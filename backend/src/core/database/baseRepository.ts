@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3-multiple-ciphers';
 import { nowIso } from '../utils/dates';
 import type { Db } from './connection';
+import { noCache, cachedRead } from './readCache';
 import { assertInTransaction } from './transaction';
 
 const camel = (s: string): string => s.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
@@ -28,6 +29,9 @@ export abstract class BaseRepository {
     if (!s) { s = this.db.prepare(sql); this.cache.set(sql, s); }
     return s;
   }
+
+  /** Cached READ: reused while the database has not changed at all (any write, anywhere, invalidates it). See readCache.ts. */
+  memo<T>(key: string, compute: () => T): T { return noCache() ? compute() : cachedRead(this.db, key, compute); }
 
   protected requireTx(operation: string): void { assertInTransaction(this.db, operation); }
 

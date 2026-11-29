@@ -16,6 +16,7 @@ def ok(n): passed.append(n); print('  ✓', n)
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
     page = b.new_page(viewport={'width': 1152, 'height': 800}, locale='ar-EG')
+    page.add_init_script("try{localStorage.setItem('fixmanager.customerMode','classic');localStorage.setItem('fixmanager.supplierMode','classic')}catch(e){}")   # this script tests the classic single forms
     problems = []
     page.on('console', lambda m: problems.append(f'console.{m.type}: {m.text}') if m.type in ('error', 'warning') and 'Failed to load resource' not in m.text and 'AudioContext' not in m.text else None)
     page.on('pageerror', lambda e: problems.append(f'PAGEERROR: {e}'))

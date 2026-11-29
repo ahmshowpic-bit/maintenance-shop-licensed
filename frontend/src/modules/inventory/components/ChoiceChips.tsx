@@ -27,7 +27,7 @@ export function SuggestionChips({ items, onPick, label }: { items: Array<{ key: 
   return (
     <div aria-label={label} className="flex flex-wrap gap-1.5">
       {items.map((i) => (
-        <button key={i.key} type="button" onClick={() => onPick(i.key)} className="rounded-full border border-dashed border-primary/50 bg-primary-soft/40 px-2.5 py-1 text-xs font-semibold text-primary hover:bg-primary-soft">
+        <button key={i.key} type="button" data-wizard-chip onClick={() => onPick(i.key)} className="rounded-full border border-dashed border-primary/50 bg-primary-soft/40 px-2.5 py-1 text-xs font-semibold text-primary hover:bg-primary-soft">
           {i.label}{i.hint && <span className="ms-1 font-normal text-muted">{i.hint}</span>}
         </button>
       ))}

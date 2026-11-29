@@ -1,13 +1,18 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import type { AddressInfo } from 'node:net';
 import { cloudError, CloudError, type CloudDrive, type CloudFile } from '../backend/src/modules/settings/cloudDrive';
 
 /** The few bits of fetch we use, typed locally so the build does not depend on which global Response typings are loaded. */
-interface Res { ok: boolean; status: number; json(): Promise<unknown>; arrayBuffer(): Promise<ArrayBuffer>; headers: { get(name: string): string | null } }
+interface Res { ok: boolean; status: number; json(): Promise<unknown>; arrayBuffer(): Promise<ArrayBuffer>; headers: { get(name: string): string | null }; body?: unknown }
 type Init = { method?: string; headers?: Record<string, string>; body?: string | Buffer; signal?: AbortSignal };
 const doFetch = fetch as unknown as (url: string, init: Init) => Promise<Res>;
+
+/** Resumable-upload chunk: Google requires a multiple of 256 KiB for every chunk except the last. 4 MiB = 16 x 256 KiB. */
+export const UPLOAD_CHUNK = 4 * 1024 * 1024;
 
 export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
 export interface Endpoints { auth: string; token: string; revoke: string; api: string; upload: string }
@@ -157,7 +162,7 @@ export class GoogleDrive implements CloudDrive {
   }
 
   /**
-   * Uploads through a resumable session in 256 KiB chunks, so the card can show a real percentage.
+   * Uploads through a resumable session in 4 MiB chunks (Google wants a multiple of 256 KiB; fewer round trips on a slow line), so the card can show a real percentage.
    * If Google does not open a session, the proven one-request multipart upload is used instead (no percentage).
    * The session URL is called WITHOUT an Authorization header (Google rejects it there); only the metadata call is signed.
    */
@@ -178,7 +183,7 @@ export class GoogleDrive implements CloudDrive {
       await this.uploadMultipart(tok, meta, filePath);
       return;
     }
-    const CHUNK = 256 * 1024;              // Google's minimum for a resumable chunk
+    const CHUNK = UPLOAD_CHUNK;
     const fd = fs.openSync(filePath, 'r');
     try {
       let pos = 0;
@@ -228,14 +233,28 @@ export class GoogleDrive implements CloudDrive {
   }
 
   /** Downloads a Drive file (or just a byte range of it) into destPath. Read-only: nothing on Drive is changed. */
-  async download(refresh: string, id: string, destPath: string, range?: { start: number; end: number }): Promise<void> {
+  async download(refresh: string, id: string, destPath: string, range?: { start: number; end: number }, onProgress?: (p: { sent: number; total: number }) => void): Promise<void> {
     const tok = await this.accessToken(refresh);
     const res = await this.call(`${this.ep.api}/files/${encodeURIComponent(id)}?alt=media`, {
       method: 'GET',
       headers: { authorization: `Bearer ${tok}`, ...(range ? { range: `bytes=${range.start}-${range.end}` } : {}) },
     }, 'download', 5 * 60_000);                                     // a backup can be large: give it more than the default minute
     if (!res.ok) throw await this.driveFailure(res, 'download');
-    fs.writeFileSync(destPath, Buffer.from(await res.arrayBuffer()));
+    // Streamed to a temp file next to destPath, then renamed: a big backup is never held in memory, and a cut connection leaves no half file at destPath.
+    const part = `${destPath}.part`;
+    try {
+      if (res.body) {
+        const total = Number(res.headers.get('content-length') ?? 0); let sent = 0;
+        const src = Readable.fromWeb(res.body as Parameters<typeof Readable.fromWeb>[0]);
+        src.on('data', (c: Buffer) => { sent += c.length; if (total > 0) { try { onProgress?.({ sent: Math.min(sent, total), total }); } catch { /* the card is gone */ } } });
+        await pipeline(src, fs.createWriteStream(part));
+      }
+      else fs.writeFileSync(part, Buffer.from(await res.arrayBuffer()));
+      fs.renameSync(part, destPath);
+    } catch (e) {
+      try { fs.rmSync(part, { force: true }); } catch { /* best effort */ }
+      throw e instanceof CloudError ? e : cloudError('network', e instanceof Error ? e.message.slice(0, 60) : undefined);
+    }
   }
 
   async remove(refresh: string, id: string): Promise<void> {

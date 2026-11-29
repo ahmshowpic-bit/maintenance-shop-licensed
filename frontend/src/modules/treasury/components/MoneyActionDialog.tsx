@@ -56,7 +56,7 @@ function Inner({ action, balance, onClose, initialAmount }: { action: MoneyActio
   const diff = amount === null ? 0 : amount - balance;
 
   return (
-    <DialogShell
+    <DialogShell enterSubmits
       open onOpenChange={(o) => !o && onClose()} size="md" title={c.title} description={c.desc}
       footer={<>
         <Button variant={action === 'withdraw' || action === 'withdrawProfit' || confirming ? 'danger' : 'primary'} disabled={run.isPending} onClick={submit}>{run.isPending ? 'جارٍ الحفظ…' : confirming ? 'نعم، اضبط الرصيد' : c.confirm}</Button>

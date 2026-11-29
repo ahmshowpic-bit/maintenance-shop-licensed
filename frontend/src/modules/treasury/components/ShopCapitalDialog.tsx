@@ -28,7 +28,7 @@ function Inner({ current, drawer, stock, suggested, onClose }: { current: Piastr
   };
 
   return (
-    <DialogShell
+    <DialogShell enterSubmits
       open onOpenChange={(o) => !o && onClose()} size="md" title="تحديد رأس المال" description="رقم ثابت تحدده أنت. مش بيتغير غير لما تغيره بنفسك."
       footer={<><Button disabled={run.isPending} onClick={submit}>{run.isPending ? 'جارٍ الحفظ…' : 'حفظ رأس المال'}</Button><Button variant="outline" onClick={onClose}>إلغاء</Button></>}
     >

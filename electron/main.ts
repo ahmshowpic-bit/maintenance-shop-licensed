@@ -21,6 +21,7 @@ import { buildContainer } from '../backend/src/container';
 import { openDatabase, type AppDatabase } from '../backend/src/core/database/connection';
 import { FileKeyringStore, KeyManager, SafeStorageKeyProvider } from '../backend/src/core/database/keyManager';
 import { applyPendingRestore } from '../backend/src/core/database/restore';
+import { ensureSchemaObjects } from '../backend/src/core/database/ensureSchema';
 import { migrate } from '../backend/src/core/database/migrator';
 import { sessionTokenGuard } from '../backend/src/core/middleware/auth';
 import { seedItems, seedRepairs } from '../backend/src/dev/seed';
@@ -120,6 +121,8 @@ function startBackend(profile: Profile, license: LicenseService): Promise<{ port
       fs.copyFileSync(dbPath, path.join(dir, `pre-migrate-${new Date().toISOString().replace(/[:.]/g, '-')}.db`));
     },
   });
+  // a database that came from outside (e.g. an Android file with tables only) may lack views / triggers / indexes: fill in what is missing, never change what exists
+  ensureSchemaObjects(db.db, path.join(__dirname, 'migrations'), db.capabilities, (level, msg, data) => log(level === 'info' ? 'INFO' : level === 'warn' ? 'WARN' : 'ERROR', msg, data));
 
   // portable backups need the database key (to wrap it with the owner's password) and the folder next to the data
   // automatic Google Drive backup. Its link (sealed with DPAPI) lives in its own file, so restoring a backup never replaces it.

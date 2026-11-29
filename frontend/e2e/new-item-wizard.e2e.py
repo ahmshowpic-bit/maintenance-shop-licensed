@@ -139,8 +139,10 @@ with sync_playwright() as p:
     print('\n[G] keyboard only: Enter = Next / save once; the model box and the chips keep their own Enter')
     n1 = total()
     page.keyboard.press('F4')
-    chip = page.get_by_role('radio', name='بطارية'); chip.focus(); chip.press('Enter')      # Enter on a chip is the chip's own, not Next
+    chip = page.get_by_role('radio', name='بطارية'); chip.focus(); chip.press('Enter')      # nothing chosen yet: Enter on a chip is Next, blocked like the button (category is required)
     expect(counter()).to_have_text('1 من 5')
+    chip.press('Space'); expect(chip).to_have_attribute('aria-checked', 'true'); expect(counter()).to_have_text('1 من 5')   # Space chooses it
+    chip.press('Enter'); expect(counter()).to_have_text('2 من 5'); page.get_by_test_id('wizard-back').click(); expect(counter()).to_have_text('1 من 5')
     nxt().click()
     page.get_by_label(re.compile('^اسم الصنف')).press('Enter')                                # empty name: blocked like the button
     expect(counter()).to_have_text('2 من 5')
@@ -155,9 +157,7 @@ with sync_playwright() as p:
     expect(counter()).to_have_text('4 من 5')
     mb = page.get_by_label('الموديلات المتوافقة'); mb.fill('K1'); mb.press('Enter')           # own Enter: adds the model, does not move
     expect(counter()).to_have_text('4 من 5'); expect(page.get_by_text('K1', exact=True)).to_have_count(1)
-    page.get_by_label('الحد الأدنى للتنبيه').press('Enter')                                   # min -> internal code (next field of the step)
-    expect(counter()).to_have_text('4 من 5')
-    page.get_by_label('الكود الداخلي').press('Enter')                                         # last field -> Next
+    page.get_by_label('الحد الأدنى للتنبيه').press('Enter')                                   # step 4 is all optional: Enter = Next from any field
     expect(counter()).to_have_text('5 من 5')
     page.keyboard.press('Enter'); page.keyboard.press('Enter')                                # focus is on the save button: two quick Enters = ONE item
     expect(page.get_by_text('تمت إضافة «بطارية كيبورد»')).to_be_visible()

@@ -38,7 +38,7 @@ export class SupplierService {
 
   // ---- suppliers --------------------------------------------------------------------------------------
   list(q: string, owingOnly: boolean): SupplierWithBalance[] { return this.suppliers.listWithBalances(q, owingOnly); }
-  summary() { return this.suppliers.summary(); }
+  summary() { return this.suppliers.memo('suppliers.summary', () => this.suppliers.summary()); }
   totalOutstanding(): number { return this.suppliers.getTotalOutstanding(); }
 
   get(id: number): SupplierWithBalance {

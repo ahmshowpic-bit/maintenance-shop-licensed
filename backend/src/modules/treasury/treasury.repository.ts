@@ -46,16 +46,19 @@ abstract class LedgerRepository<K extends string, R extends string> extends Base
    */
   page(p: LedgerListParams = {}): { rows: Array<LedgerEntry<K>>; total: number } {
     const binds = { kind: p.kind ?? null, from: p.from ?? null, to: p.to ?? null };
-    const inner = `SELECT t.*, SUM(t.amount) OVER (ORDER BY t.id) AS balance_after,
-        CASE t.ref_type
-          WHEN 'repair' THEN (SELECT r.device_code FROM repairs r WHERE r.id = t.ref_id)
-          WHEN 'supplier_payment' THEN (SELECT s.name FROM supplier_payments sp JOIN suppliers s ON s.id = sp.supplier_id WHERE sp.id = t.ref_id)
-          WHEN 'stock_movement' THEN (SELECT i.name FROM stock_movements m JOIN items i ON i.id = m.item_id WHERE m.id = t.ref_id)
-        END AS ref_label
-      FROM ${this.table} t`;
+    // the running balance is computed over the WHOLE ledger (a window over every row), then filtered; the readable label of what a row refers to
+    // is looked up only for the rows of this page (not for every row of the ledger as before)
     const where = `WHERE (@kind IS NULL OR kind = @kind) AND (@from IS NULL OR created_at >= @from) AND (@to IS NULL OR created_at < @to)`;
-    const total = (this.stmt(`SELECT COUNT(*) AS n FROM (${inner}) ${where}`).get(binds) as { n: number }).n;
-    const rows = mapRows<LedgerEntry<K>>(this.stmt(`SELECT * FROM (${inner}) ${where} ORDER BY id DESC LIMIT @limit OFFSET @offset`)
+    // the count needs no running balance and no labels: a plain count over the filtered ledger
+    const total = (this.stmt(`SELECT COUNT(*) AS n FROM ${this.table} ${where}`).get(binds) as { n: number }).n;
+    const rows = mapRows<LedgerEntry<K>>(this.stmt(`WITH w AS (SELECT t.*, SUM(t.amount) OVER (ORDER BY t.id) AS balance_after FROM ${this.table} t)
+      SELECT w.*,
+        CASE w.ref_type
+          WHEN 'repair' THEN (SELECT r.device_code FROM repairs r WHERE r.id = w.ref_id)
+          WHEN 'supplier_payment' THEN (SELECT s.name FROM supplier_payments sp JOIN suppliers s ON s.id = sp.supplier_id WHERE sp.id = w.ref_id)
+          WHEN 'stock_movement' THEN (SELECT i.name FROM stock_movements m JOIN items i ON i.id = m.item_id WHERE m.id = w.ref_id)
+        END AS ref_label
+      FROM w ${where} ORDER BY w.id DESC LIMIT @limit OFFSET @offset`)
       .all({ ...binds, limit: Math.min(p.limit ?? 50, 500), offset: p.offset ?? 0 }));
     return { rows, total };
   }

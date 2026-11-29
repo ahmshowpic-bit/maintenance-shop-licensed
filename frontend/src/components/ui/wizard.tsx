@@ -1,6 +1,6 @@
 import * as D from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
-import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react';
+import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/cn';
 
@@ -18,6 +18,19 @@ export function WizardShell({
   /** a sticky note above the buttons (warnings, why Next is disabled, live profit…) */ infoBar?: ReactNode;
   /** key handling for the whole dialog (Enter / Ctrl+Enter), wherever the focus is inside it */ onKeyDownCapture?: (e: ReactKeyboardEvent) => void;
 }) {
+  // Focus can end up on the page body (e.g. after the focused chip or field is removed): key events then never reach the dialog's own handler.
+  // While the wizard is open, the same handler also hears keys whose target is the body itself.
+  const keyRef = useRef(onKeyDownCapture);
+  keyRef.current = onKeyDownCapture;
+  useEffect(() => {
+    if (!open) return;
+    const onDoc = (e: KeyboardEvent) => {
+      if (e.target !== document.body && e.target !== document.documentElement) return;
+      keyRef.current?.({ nativeEvent: e, target: e.target, currentTarget: e.target, preventDefault: () => e.preventDefault(), stopPropagation: () => e.stopPropagation() } as unknown as ReactKeyboardEvent);
+    };
+    document.addEventListener('keydown', onDoc);
+    return () => document.removeEventListener('keydown', onDoc);
+  }, [open]);
   return (
     <D.Root open={open} onOpenChange={onOpenChange}>
       <D.Portal>

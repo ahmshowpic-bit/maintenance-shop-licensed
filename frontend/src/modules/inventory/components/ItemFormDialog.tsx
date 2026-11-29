@@ -71,7 +71,7 @@ function Inner({ onOpenChange, item, onUseWizard }: { onOpenChange: (o: boolean)
   const modelChips = (modelSug.data ?? []).filter((m) => !f.models.some((x) => x.toLowerCase() === m.name.toLowerCase())).slice(0, 8);
 
   return (
-    <DialogShell
+    <DialogShell enterSubmits
       open onOpenChange={onOpenChange} size="lg" title={editing ? `تعديل: ${item.name}` : 'صنف جديد'}
       description={editing ? 'الكمية تتغير فقط بالشراء أو الجرد أو الصيانة' : 'اختر التصنيف والشركة، واكتب الاسم والأسعار، وهذا يكفي. الباقي اختياري.'}
       footer={<>
@@ -146,7 +146,7 @@ function Inner({ onOpenChange, item, onUseWizard }: { onOpenChange: (o: boolean)
                   ))}
                 </div>
               )}
-              <Input id="it-models" value={modelText} onChange={(e) => setModelText(e.target.value)} onBlur={() => commitModel()}
+              <Input id="it-models" data-wizard-enter="own" value={modelText} onChange={(e) => setModelText(e.target.value)} onBlur={() => commitModel()}
                 onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ',' || e.key === '،') { e.preventDefault(); commitModel(); } }} placeholder="A12 ، Note 8 …" />
               <SuggestionChips label="موديلات مقترحة" onPick={(k) => commitModel(String(k))} items={modelChips.map((m) => ({ key: m.name, label: m.name }))} />
             </Field>

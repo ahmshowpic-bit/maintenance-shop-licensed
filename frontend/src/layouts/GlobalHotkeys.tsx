@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
-import { KEYS } from '@/lib/hotkeys';
+import { KEYS, physicalCode } from '@/lib/hotkeys';
 import { useHotkey } from '@/lib/useHotkey';
 
 const HINT_KEY = 'ms.shortcutsHintShown';
@@ -25,7 +25,7 @@ export function GlobalHotkeys({ paths, canLock, onLock, onHelp }: { paths: strin
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const m = /^Digit([1-9])$/.exec(e.code);
+      const m = /^(?:Digit|Numpad)([1-9])$/.exec(physicalCode(e));
       if (!m || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.repeat) return;
       if (document.querySelector('[role="dialog"]')) return;
       const to = paths[Number(m[1]) - 1];

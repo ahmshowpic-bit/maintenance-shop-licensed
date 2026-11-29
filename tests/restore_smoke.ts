@@ -43,7 +43,7 @@ A.app.db.prepare(`INSERT INTO categories (name, is_screen, is_system) VALUES ('�
 const marker = count(A.app.db, 'SELECT COUNT(*) AS n FROM categories');
 A.app.db.pragma('wal_checkpoint(TRUNCATE)');
 const msbak = path.join(A.dataDir, 'backups', 'backup-2026-10-10T10-00-00.msbak');
-writeBackup({ dbPath: A.dbPath, outPath: msbak, key: A.key, password: 'سر-النسخة', now: new Date('2026-10-10T10:00:00Z') });
+writeBackup({ dbPath: A.dbPath, outPath: msbak, key: A.key, password: '4321', now: new Date('2026-10-10T10:00:00Z') });
 A.app.close();
 
 // ---------- PC B: a different Windows user, its own empty shop ----------
@@ -59,10 +59,10 @@ t('setup: two PCs with different keys; a key record from another Windows user ca
 const sealB = (k: Buffer) => new KeyManager(B.store, [new SafeStorageKeyProvider(fakeSafeStorage('userB'))]).sealExisting(k);
 
 // ---------- staging ----------
-assert.throws(() => stageRestore({ dataDir: B.dataDir, backupFile: msbak, password: 'غلط غلط', sourceName: 'x', sealKey: sealB }), /غير صحيحة/);
+assert.throws(() => stageRestore({ dataDir: B.dataDir, backupFile: msbak, password: '0000', sourceName: 'x', sealKey: sealB }), /غير صحيحة/);
 assert.equal(hasPendingRestore(B.dataDir), false); assert.ok(!fs.existsSync(path.join(B.dataDir, 'restore')));
 const sizeBefore = fs.statSync(B.dbPath).size;
-stageRestore({ dataDir: B.dataDir, backupFile: msbak, password: 'سر-النسخة', sourceName: 'backup-2026-10-10T10-00-00.msbak', sealKey: sealB });
+stageRestore({ dataDir: B.dataDir, backupFile: msbak, password: '4321', sourceName: 'backup-2026-10-10T10-00-00.msbak', sealKey: sealB });
 assert.equal(hasPendingRestore(B.dataDir), true);
 assert.equal(fs.statSync(B.dbPath).size, sizeBefore);                                 // staging does not touch the live database
 assert.ok(B.store.load()!.encryptedKey === B.store.load()!.encryptedKey);
@@ -91,7 +91,7 @@ t('start-up swap: PC B now has A\'s data and key; B\'s old data and config are k
 // ---------- rollback when something fails mid-swap ----------
 const C = bootPc('pcC', 'userC'); C.app.db.prepare(`INSERT INTO categories (name, is_screen, is_system) VALUES ('بيانات ج', 0, 0)`).run(); C.app.close();
 const sealC = (k: Buffer) => new KeyManager(C.store, [new SafeStorageKeyProvider(fakeSafeStorage('userC'))]).sealExisting(k);
-stageRestore({ dataDir: C.dataDir, backupFile: msbak, password: 'سر-النسخة', sourceName: 'x', sealKey: sealC });
+stageRestore({ dataDir: C.dataDir, backupFile: msbak, password: '4321', sourceName: 'x', sealKey: sealC });
 const before = fs.readFileSync(C.dbPath);
 const failing = { save: () => { throw new Error('disk full'); } };
 const bad = applyPendingRestore({ dataDir: C.dataDir, store: failing });
@@ -136,14 +136,22 @@ assert.equal((await call('GET', '/settings/backups')).body.data.length, 1);
 t('import: the backup arrives intact; duplicates, junk and truncated uploads are refused without leftovers');
 
 const name = 'backup-2026-10-10T10-00-00.msbak';
-assert.equal((await call('POST', `/settings/backups/${name}/restore`, { password: 'سر-النسخة' })).status, 422);          // confirm is required
-let r = await call('POST', `/settings/backups/${name}/restore`, { password: 'غلط غلط', confirm: true });
+assert.equal((await call('POST', `/settings/backups/${name}/restore`, { password: '4321' })).status, 422);          // confirm is required
+let r = await call('POST', `/settings/backups/${name}/restore`, { password: '0000', confirm: true });
 assert.equal(r.status, 422); assert.equal(hasPendingRestore(E.dataDir), false); assert.equal(relaunched, 0);
-r = await call('POST', `/settings/backups/${name}/restore`, { password: 'سر-النسخة', confirm: true });
+r = await call('POST', `/settings/backups/${name}/restore`, { password: '4321', confirm: true });
 assert.equal(r.status, 200, JSON.stringify(r.body)); assert.deepEqual(r.body.data, { staged: true, name });
 await new Promise((res) => setTimeout(res, 100));
 assert.equal(hasPendingRestore(E.dataDir), true); assert.equal(relaunched, 1);          // the restart was requested AFTER the reply
 assert.equal(count(E.app.db, 'SELECT COUNT(*) AS n FROM categories') === marker, false);   // the running database is untouched until restart
+{
+  // the 4-digit rule is enforced at the API for restore and verify (owner's decision 29 Nov 2026); the FILE FORMAT itself still takes any password
+  for (const bad of ['123', 'abcd', 'سر-النسخة-الطويلة', '12345']) {
+    assert.equal((await call('POST', `/settings/backups/${name}/restore`, { password: bad, confirm: true })).status, 422);
+    assert.equal((await call('POST', `/settings/backups/${name}/verify`, { password: bad })).status, 422);
+  }
+  assert.equal(hasPendingRestore(E.dataDir), true);   // (the earlier valid restore left its staged copy; the rejected ones changed nothing)
+}
 t('restore endpoint: confirm + password required; stages and asks for a restart only after replying');
 server.close(); E.app.close();
 

@@ -36,6 +36,7 @@ function Inner({ action, onClose }: { action: BackupAction; onClose: () => void 
       setErrors(e);
       if (!e.password && !e.confirm) create.mutate(password);
     } else if (!password) setErrors({ password: 'كلمة المرور مطلوبة' });
+    else if (password.length !== PASSWORD_LENGTH) setErrors({ password: `كلمة المرور يجب أن تكون ${PASSWORD_LENGTH} أرقام فقط` });
     else if (action.kind === 'verify') verify.mutate(password);
     else if (understood) restore.mutate(password);
   };
@@ -75,7 +76,7 @@ function Inner({ action, onClose }: { action: BackupAction; onClose: () => void 
           </div>
         )}
         <Field label={action.kind === 'create' ? 'كلمة المرور' : 'كلمة مرور النسخة'} htmlFor="bk-pw" required error={errors.password}>
-          <Input id="bk-pw" type="password" autoFocus autoComplete="new-password" {...(action.kind === 'create' ? { inputMode: 'numeric' as const, maxLength: PASSWORD_LENGTH, placeholder: '4 أرقام' } : {})} value={password} onChange={(e) => { const v = action.kind === 'create' ? onlyDigits(e.target.value) : e.target.value; setPassword(v); setErrors({}); if (action.kind === 'create' && v.length === PASSWORD_LENGTH) document.getElementById('bk-pw2')?.focus(); }} onKeyDown={(e) => e.key === 'Enter' && action.kind !== 'create' && submit()} />
+          <Input id="bk-pw" type="password" autoFocus autoComplete="new-password" inputMode="numeric" maxLength={PASSWORD_LENGTH} placeholder="4 أرقام" value={password} onChange={(e) => { const v = onlyDigits(e.target.value); setPassword(v); setErrors({}); if (action.kind === 'create' && v.length === PASSWORD_LENGTH) document.getElementById('bk-pw2')?.focus(); }} onKeyDown={(e) => e.key === 'Enter' && action.kind !== 'create' && submit()} />
         </Field>
         {action.kind === 'create' && (
           <Field label="تأكيد كلمة المرور" htmlFor="bk-pw2" required error={errors.confirm}>

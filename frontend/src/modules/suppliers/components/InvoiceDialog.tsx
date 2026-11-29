@@ -70,7 +70,9 @@ function Inner({ supplier, onClose }: { supplier: SupplierRow; onClose: () => vo
     if (!hasErrors(e)) save.mutate(toInvoiceBody(lines, paidNow, note));
   };
 
-  const needItems = (alerts.data ?? []).slice(0, 8);
+  const shortages = alerts.data ?? [];
+  // from the shortages filter inside the item search: add the item with the quantity that restocks it
+  const addShortage = async (a: (typeof shortages)[number]) => { const it = await inventoryApi.get(a.itemId); add(lineFromItem(key(), it, restockQuantity(a))); };
   const previous = previousItems(statement.data?.purchases ?? []);
 
   return (
@@ -83,25 +85,13 @@ function Inner({ supplier, onClose }: { supplier: SupplierRow; onClose: () => vo
       </>}
     >
       <div className="space-y-4">
-        {(needItems.length > 0 || previous.length > 0) && (
+        {previous.length > 0 && (
           <div className="space-y-2 rounded-lg bg-background p-3">
-            {needItems.length > 0 && (
-              <div className="space-y-1.5">
-                <div className="text-xs font-bold text-muted">نواقص المخزون (اضغط للإضافة)</div>
-                <SuggestionChips label="نواقص المخزون" onPick={async (id) => {
-                  const a = needItems.find((x) => x.itemId === id)!;
-                  const it = await inventoryApi.get(a.itemId);
-                  add(lineFromItem(key(), it, restockQuantity(a)));
-                }} items={needItems.map((a) => ({ key: a.itemId, label: itemLabel(a.name, a.brand), hint: a.quantity === 0 ? 'نافد' : `باقي ${a.quantity}` }))} />
-              </div>
-            )}
-            {previous.length > 0 && (
-              <div className="space-y-1.5">
-                <div className="text-xs font-bold text-muted">اشتريتها من هذا المورد من قبل (بآخر سعر)</div>
-                <SuggestionChips label="أصناف سابقة" onPick={(id) => { const p = previous.find((x) => x.itemId === id)!; add(lineFromItem(key(), { id: p.itemId, name: p.name, purchasePrice: p.purchasePrice })); }}
-                  items={previous.map((p) => ({ key: p.itemId, label: itemLabel(p.name, p.brand), hint: formatEgp(p.purchasePrice) }))} />
-              </div>
-            )}
+            <div className="space-y-1.5">
+              <div className="text-xs font-bold text-muted">اشتريتها من هذا المورد من قبل (بآخر سعر)</div>
+              <SuggestionChips label="أصناف سابقة" onPick={(id) => { const p = previous.find((x) => x.itemId === id)!; add(lineFromItem(key(), { id: p.itemId, name: p.name, purchasePrice: p.purchasePrice })); }}
+                items={previous.map((p) => ({ key: p.itemId, label: itemLabel(p.name, p.brand), hint: formatEgp(p.purchasePrice) }))} />
+            </div>
           </div>
         )}
 
@@ -118,6 +108,7 @@ function Inner({ supplier, onClose }: { supplier: SupplierRow; onClose: () => vo
                     {l.mode === 'empty' ? (
                       <ItemCombobox lineKey={l.key} autoFocus={idx === 0 && lines.length === 1} invalid={!!le.item}
                         onPickItem={(it) => pick(l.key, lineFromItem(l.key, it), 'qty')}
+                        shortages={shortages} onPickShortage={(a) => void addShortage(a)}
                         onPickNew={(name) => pick(l.key, newItemLine(l.key, name, lastCategory ?? (categories.length === 1 ? categories[0]!.id : null)), 'cost')} />
                     ) : l.mode === 'item' ? (
                       <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-primary-soft/40 px-3 py-2">

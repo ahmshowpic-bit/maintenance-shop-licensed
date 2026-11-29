@@ -39,6 +39,21 @@ describe('Enter keeps its own job where it has one', () => {
   it('lower-case tag names are handled the same', () => { expect(act({}, { tagName: 'textarea' })).toBe('none'); expect(act({}, { tagName: 'button' }, true)).toBe('none'); });
 });
 
+describe('chipsNext (wizards: Enter on a chip = Next, Space/click toggles)', () => {
+  const chip: TargetInfo = { tagName: 'BUTTON', chip: true };
+  const k = (t: TargetInfo, last = false, e: Partial<KeyInfo> = {}) => wizardKeyAction({ ...enter, ...e }, t, last, true);
+  it('chip: Enter = Next, or save on the last step', () => { expect(k(chip)).toBe('next'); expect(k(chip, true)).toBe('save'); });
+  it('chip held down: swallowed, no advance', () => { expect(k(chip, false, { repeat: true })).toBe('swallow'); });
+  it('a chip that keeps its own Enter stays alone', () => { expect(k({ ...chip, own: true })).toBe('none'); });
+  it('an ordinary button is still left alone', () => { expect(k({ tagName: 'BUTTON' })).toBe('none'); });
+  it('without chipsNext a chip keeps its old behaviour', () => { expect(wizardKeyAction(enter, chip, false)).toBe('none'); });
+});
+describe('plain textarea (notes of the customer / supplier wizards): Enter = Next / save, Shift+Enter = new line', () => {
+  const notes: TargetInfo = { tagName: 'TEXTAREA', plain: true };
+  it('Enter saves on the last step, goes Next otherwise', () => { expect(act({}, notes, true)).toBe('save'); expect(act({}, notes, false)).toBe('next'); });
+  it('Shift+Enter stays a new line', () => { expect(act({ shiftKey: true }, notes, true)).toBe('none'); });
+  it('held-down Enter is swallowed; an ordinary textarea is still left alone', () => { expect(act({ repeat: true }, notes, true)).toBe('swallow'); expect(act({}, { tagName: 'TEXTAREA' }, true)).toBe('none'); });
+});
 describe('IME composition, modifiers and key repeat', () => {
   it('Enter that confirms IME text is not a Next', () => {
     expect(act({ isComposing: true }, text)).toBe('none');
@@ -76,7 +91,10 @@ describe('targetInfo', () => {
     expect(targetInfo(null)).toEqual({});
     expect(targetInfo({} as EventTarget)).toEqual({});
     const el = { tagName: 'INPUT', type: 'text', isContentEditable: false, getAttribute: (n: string) => (n === 'role' ? 'combobox' : null), dataset: { wizardEnter: 'own' } };
-    expect(targetInfo(el as unknown as EventTarget)).toEqual({ tagName: 'INPUT', type: 'text', role: 'combobox', isContentEditable: false, own: true });
+    expect(targetInfo(el as unknown as EventTarget)).toEqual({ tagName: 'INPUT', type: 'text', role: 'combobox', isContentEditable: false, chip: false, own: true, plain: false });
+    const own2 = (v: string) => targetInfo({ tagName: 'INPUT', type: 'text', value: v, isContentEditable: false, getAttribute: () => null, dataset: { wizardEnter: 'own-if-text' } } as unknown as EventTarget);
+    expect(own2('').own).toBe(false); expect(own2('  ').own).toBe(false); expect(own2('x').own).toBe(true);
+    expect(targetInfo({ tagName: 'BUTTON', isContentEditable: false, getAttribute: (n: string) => (n === 'aria-pressed' ? 'false' : null), dataset: {} } as unknown as EventTarget).chip).toBe(true);
   });
 });
 

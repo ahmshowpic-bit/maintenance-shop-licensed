@@ -59,7 +59,7 @@ export class DevicesService {
   }
 
   summary(): RepairSummary {
-    return { ...this.d.repairs.getStats(), byStatus: this.d.repairs.countByStatus() };
+    return this.d.repairs.memo('repairs.summary', () => ({ ...this.d.repairs.getStats(), byStatus: this.d.repairs.countByStatus() }));
   }
 
   getDetails(id: number): RepairDetails { return this.loadDetails(id); }

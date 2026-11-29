@@ -9,7 +9,8 @@ describe('Drive backup progress', () => {
   it('shows a moving label with the real percentage while uploading', () => {
     expect(cloudProgressView({ phase: 'packing', percent: 0, sent: 0, total: 0 }, true)).toEqual({ label: 'جارٍ تجهيز النسخة…', percent: 0 });
     expect(cloudProgressView({ phase: 'uploading', percent: 0, sent: 0, total: 400 }, true)!.label).toContain('0%');
-    expect(cloudProgressView({ phase: 'uploading', percent: 42, sent: 168, total: 400 }, true)).toEqual({ label: 'جارٍ الرفع على Drive… 42%', percent: 42 });
+    expect(cloudProgressView({ phase: 'uploading', percent: 42, sent: 168, total: 400 }, true)).toMatchObject({ percent: 42 });
+    expect(cloudProgressView({ phase: 'uploading', percent: 42, sent: 168, total: 400 }, true)!.label).toMatch(/^جارٍ الرفع على Drive… 42%/);
     expect(cloudProgressView({ phase: 'cleanup', percent: 100, sent: 400, total: 400 }, true)).toEqual({ label: 'تنظيف النسخ القديمة على Drive…', percent: 100 });
   });
   it('is indeterminate (no number) while busy before the first progress arrives', () => {

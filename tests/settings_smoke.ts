@@ -79,8 +79,8 @@ ok(await api('POST', '/inventory/items', { name: 'شاشة A12', categoryId: cat
 ok(await api('POST', '/treasury/capital/deposit', { amount: 123456 }), 201);
 
 // ---------- backup ----------
-fail(await api('POST', '/settings/backups', { password: '123' }), 422, 'VALIDATION_ERROR');
-const b = ok(await api('POST', '/settings/backups', { password: 'كلمة-سر-قوية' }), 201);
+for (const bad of ['123', 'abcd', '12345', 'كلمة-سر-قوية', '']) fail(await api('POST', '/settings/backups', { password: bad }), 422, 'VALIDATION_ERROR');   // the 4-digit rule: too short, letters, too long, long text, empty
+const b = ok(await api('POST', '/settings/backups', { password: '4321' }), 201);
 assert.match(b.name, /^backup-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.msbak$/); assert.ok(b.size > fs.statSync(dbPath).size);
 assert.equal(ok(await api('GET', '/settings')).backup.lastBackupAt, b.createdAt);
 assert.equal(ok(await api('GET', '/settings/backups')).length, 1);
@@ -97,7 +97,7 @@ t('nothing readable inside the backup (no key, no data)');
 
 // restore into a brand-new location, as if on another PC: only the file + the password
 const restored = path.join(tmp, 'other-pc', 'shop.db');
-const { key: gotKey, header } = extractBackup(file, 'كلمة-سر-قوية', restored);
+const { key: gotKey, header } = extractBackup(file, '4321', restored);
 assert.ok(gotKey.equals(key)); assert.equal(header.v, 1);
 const reopened = openDatabase({ path: restored, key: gotKey });
 assert.equal((reopened.db.prepare('SELECT COUNT(*) n FROM items').get() as any).n, 1);
@@ -109,31 +109,32 @@ t('the backup restores on another machine with the password alone (data intact)'
 assert.throws(() => extractBackup(file, 'غلط غلط', path.join(tmp, 'x.db')), /غير صحيحة/);
 assert.ok(!fs.existsSync(path.join(tmp, 'x.db')));
 const damaged = path.join(tmp, 'damaged.msbak'); const bytes = Buffer.from(raw); bytes[bytes.length - 100] ^= 0xff; fs.writeFileSync(damaged, bytes);
-assert.throws(() => extractBackup(damaged, 'كلمة-سر-قوية', path.join(tmp, 'y.db')), /تالفة/);
+assert.throws(() => extractBackup(damaged, '4321', path.join(tmp, 'y.db')), /تالفة/);
 assert.ok(!fs.existsSync(path.join(tmp, 'y.db')) && !fs.existsSync(path.join(tmp, 'y.db.tmp')));
 const truncated = path.join(tmp, 'cut.msbak'); fs.writeFileSync(truncated, raw.subarray(0, raw.length - 1000));
-assert.throws(() => extractBackup(truncated, 'كلمة-سر-قوية', path.join(tmp, 'z.db')), /ناقصة|تالفة/);
+assert.throws(() => extractBackup(truncated, '4321', path.join(tmp, 'z.db')), /ناقصة|تالفة/);
 fs.writeFileSync(path.join(tmp, 'junk.msbak'), 'not a backup at all');
 assert.throws(() => readBackupHeader(path.join(tmp, 'junk.msbak')), /ليس نسخة/);
 t('wrong password, flipped byte, truncated file and junk file are all refused (nothing left behind)');
 
 // verify / download / delete through the API
-fail(await api('POST', `/settings/backups/${b.name}/verify`, { password: 'غلط غلط' }), 422, 'VALIDATION_ERROR');
-const v = ok(await api('POST', `/settings/backups/${b.name}/verify`, { password: 'كلمة-سر-قوية' }));
+fail(await api('POST', `/settings/backups/${b.name}/verify`, { password: '0000' }), 422, 'VALIDATION_ERROR');
+const v = ok(await api('POST', `/settings/backups/${b.name}/verify`, { password: '4321' }));
 assert.ok(v.dbBytes > 0);
 const dl = await fetch(`${root}/settings/backups/${b.name}/file`);
 assert.equal(dl.status, 200); assert.match(dl.headers.get('content-disposition') ?? '', /attachment/);
 assert.ok(Buffer.from(await dl.arrayBuffer()).equals(raw));
 fail(await api('GET', '/settings/backups/..%2F..%2Fshop.db/file'), 404, 'NOT_FOUND');
 fail(await api('DELETE', '/settings/backups/shop.db'), 404, 'NOT_FOUND');
-fail(await api('POST', '/settings/backups/backup-2000-01-01T00-00-00.msbak/verify', { password: 'abcdef' }), 404, 'NOT_FOUND');
+fail(await api('POST', '/settings/backups/backup-2000-01-01T00-00-00.msbak/verify', { password: '1234' }), 404, 'NOT_FOUND');
 ok(await api('DELETE', `/settings/backups/${b.name}`));
 assert.equal(ok(await api('GET', '/settings/backups')).length, 0); assert.ok(fs.existsSync(dbPath));
 t('verify, download (same bytes), delete; path traversal and unknown names refused');
 
 // the live database was not disturbed by backing up
 ok(await api('POST', '/inventory/items', { name: 'بعد النسخ', categoryId: cats[0]!.id, purchasePrice: 1, sellPrice: 2 }), 201);
-const b2 = ok(await api('POST', '/settings/backups', { password: 'abcdef' }), 201);
+await new Promise((r) => setTimeout(r, 1100));   // backup file names carry the second: two in the same second would be one file
+const b2 = ok(await api('POST', '/settings/backups', { password: '8765' }), 201);
 assert.notEqual(b2.name, b.name);
 t('the app keeps working after a backup; a second backup is a new file');
 

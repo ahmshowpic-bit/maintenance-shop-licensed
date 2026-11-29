@@ -70,7 +70,7 @@ function Inner({ item, installAfter, onClose, onPickSupplier, onBought }: {
   );
 
   return (
-    <DialogShell
+    <DialogShell enterSubmits
       open onOpenChange={(o) => !o && onClose()} size="md" title={`${installAfter ? 'شراء وتركيب' : 'شراء'}: ${item.name}`}
       description={installAfter ? 'القطعة نافدة. اشتريها وسنضيفها لعملية الصيانة تلقائياً.' : `الكمية الحالية ${item.quantity}`}
       footer={<>

@@ -4,9 +4,21 @@
  */
 export interface Combo { code: string; ctrl?: boolean; shift?: boolean }
 
-type KeyLike = Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'altKey'>
+type KeyLike = Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'altKey'> & { key?: string }
+
+const ARABIC_DIGITS = '٠١٢٣٤٥٦٧٨٩';
+/** Normal case: the physical key (`code`). Only when the system gives no code (some remote-desktop / virtual keyboards), fall back to the typed character, Arabic or Latin. */
+export function physicalCode(e: Pick<KeyboardEvent, 'code'> & { key?: string }): string {
+  if (e.code && e.code !== 'Unidentified') return e.code;
+  const k = e.key ?? '';
+  if (/^[0-9]$/.test(k)) return `Digit${k}`;
+  const ar = ARABIC_DIGITS.indexOf(k);
+  if (ar >= 0) return `Digit${ar}`;
+  const letter: Record<string, string> = { f: 'KeyF', F: 'KeyF', 'ب': 'KeyF', l: 'KeyL', L: 'KeyL', 'م': 'KeyL', s: 'KeyS', S: 'KeyS', 'س': 'KeyS', p: 'KeyP', P: 'KeyP', 'ح': 'KeyP', '/': 'Slash', '؟': 'Slash', '?': 'Slash', 'ظ': 'Slash' };
+  return letter[k] ?? '';
+}
 export function matchesCombo(e: KeyLike, c: Combo): boolean {
-  return e.code === c.code && (e.ctrlKey || e.metaKey) === !!c.ctrl && e.shiftKey === !!c.shift && !e.altKey;
+  return physicalCode(e) === c.code && (e.ctrlKey || e.metaKey) === !!c.ctrl && e.shiftKey === !!c.shift && !e.altKey;
 }
 
 /** Typing in a field: single-key shortcuts such as "/" must not steal the character. */
@@ -18,7 +30,8 @@ export function isTypingTarget(t: EventTarget | null): boolean {
 
 /** Ctrl+Enter or Ctrl+S inside a form: save. */
 export function isSaveKey(e: KeyLike): boolean {
-  return (e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'KeyS') && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey;
+  const code = physicalCode(e);
+  return (code === 'Enter' || code === 'NumpadEnter' || code === 'KeyS') && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey;
 }
 
 export const KEYS = {

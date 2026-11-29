@@ -9,7 +9,7 @@ import { Input, Textarea } from '@/components/ui/input';
 import { WizardShell } from '@/components/ui/wizard';
 import { cn } from '@/lib/cn';
 import { pasteText } from '@/lib/clipboard';
-import { isSaveKey } from '@/lib/hotkeys';
+import { targetInfo, wizardKeyAction } from '@/lib/wizardKeys';
 import { formatEgp } from '@/lib/money';
 import type { CustomerBrief } from '@shared/types/repairs';
 import { useDebounced } from '../hooks/useDebounced';
@@ -81,14 +81,16 @@ function Inner({ onOpenChange, onCreated, customer, onUseClassic }: {
   const cancel = () => onOpenChange(false);
   const close = (o: boolean) => { if (!o && !create.isPending) onOpenChange(false); };
 
+  const saving = useRef(false);   // blocks a second save fired before the first one has even re-rendered (double Enter)
   const submit = () => {
-    if (create.isPending) return;
+    if (create.isPending || saving.current) return;
     const block = saveBlock(s, { debounced, fetching: lookup.isFetching });
     if (block) {
       if (block === MSG.nameRequired) { setShowError(block); setStep(STEP_NAME); } else toast.info(block);
       return;
     }
-    create.mutate(toPayload(s, match?.id ?? null));
+    saving.current = true;
+    create.mutate(toPayload(s, match?.id ?? null), { onSettled: () => { saving.current = false; } });
   };
 
   const pastePhone = async () => {
@@ -103,13 +105,12 @@ function Inner({ onOpenChange, onCreated, customer, onUseClassic }: {
   const chosen = splitProblems(s.problem);
   const last = step === STEP_REVIEW;
 
-  // Enter moves to the next step (never inside the note box); Ctrl+Enter saves, and only on the last step
+  // Enter = Next (same validation as the button), Enter on the last step = save; Ctrl+Enter still saves on the last step. Rules: lib/wizardKeys.ts
   const onKeyDownCapture = (e: React.KeyboardEvent) => {
-    if (isSaveKey(e.nativeEvent)) { e.preventDefault(); e.stopPropagation(); if (last) submit(); return; }
-    if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && (e.target as HTMLElement).tagName === 'INPUT') {
-      e.preventDefault();
-      if (!last) next();
-    }
+    const a = wizardKeyAction(e.nativeEvent, targetInfo(e.target), last, true);
+    if (a === 'none') return;
+    e.preventDefault(); e.stopPropagation();
+    if (a === 'next') next(); else if (a === 'save') submit();
   };
 
   const goClassic = onUseClassic && !create.isPending ? (

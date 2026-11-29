@@ -46,7 +46,7 @@ function Inner({ mode, item, onClose }: { mode: StockMode; item: InventoryItem; 
   };
 
   return (
-    <DialogShell
+    <DialogShell enterSubmits
       open onOpenChange={(o) => !o && onClose()} size="md"
       title={mode === 'adjust' ? `جرد: ${itemLabel(item.name, item.brand)}` : `شراء من الدرج: ${itemLabel(item.name, item.brand)}`}
       description={mode === 'adjust' ? `الكمية المسجلة الآن ${item.quantity}. اكتب الكمية الفعلية الموجودة.` : 'شراء مباشر بدون مورد: يزيد المخزون ويخصم من الدرج.'}

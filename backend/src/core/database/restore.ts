@@ -1,8 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import Database from 'better-sqlite3-multiple-ciphers';
 import { AppError } from '../errors';
 import { openDatabase } from './connection';
 import type { KeyringRecord } from './keyManager';
+import { ensureSchemaObjects } from './ensureSchema';
 import { APP_SCHEMA_MAX, loadMigrationFiles } from './migrator';
 import { extractBackup, type BackupHeader } from '../../modules/settings/backupFormat';
 
@@ -73,7 +75,14 @@ export function stageRestore(a: {
     const android = header.v === 2;
     // the restored database must really open with the key from the backup and be intact
     let opened;
-    try { opened = openDatabase({ path: staged, key, readonly: true }); } catch {
+    try {
+      try { opened = openDatabase({ path: staged, key, readonly: true }); } catch (first) {
+        // A real Android file is written by SQLCipher 4 (its own page layout). This app's engine reads that only in "legacy=4" mode, so convert the
+        // STAGED copy once to this app's native layout (same key, same data) and open it normally. A wrong PIN fails here too and keeps the same message.
+        if (!android || !convertSqlcipher4(staged, key)) throw first;
+        opened = openDatabase({ path: staged, key, readonly: true });
+      }
+    } catch {
       throw android
         ? new AppError('VALIDATION_ERROR', 'الرقم السري غلط أو الملف تالف. جرّب تاني، ولو نفس المشكلة اتأكد إن النسخة اتنقلت كاملة.', 422)
         : new AppError('VALIDATION_ERROR', 'تعذّر فتح قاعدة البيانات داخل النسخة الاحتياطية', 422);
@@ -83,6 +92,20 @@ export function stageRestore(a: {
       if (!rows.every((r) => Object.values(r)[0] === 'ok')) throw damagedDb(android);
       checkSchema(opened.db, a.migrationsDir, android);
     } finally { opened.close(); }
+
+    // A file that carries the tables only (an older Android build) lacks the views / triggers / indexes / search table: fill in what is MISSING
+    // on the staged copy (never on live data), then check it again. Objects that exist are left alone.
+    if (a.migrationsDir) {
+      const rw = openDatabase({ path: staged, key });
+      try {
+        const r = ensureSchemaObjects(rw.db, a.migrationsDir, rw.capabilities);
+        const fatal = r.failed.filter((f) => f.type !== 'index');       // an index that cannot be built (e.g. duplicate rows) only slows things down; a missing view or trigger breaks screens or money rules
+        if (fatal.length) throw new AppError('VALIDATION_ERROR', `تعذّر تجهيز بنية الملف (${fatal.map((f) => f.name).join('، ')}). الملف لم يُسترجع.`, 422);
+        const q = rw.db.pragma('quick_check') as Array<Record<string, string>>;
+        if (!q.every((x) => Object.values(x)[0] === 'ok')) throw damagedDb(android);
+        rw.db.pragma('journal_mode = DELETE');
+      } finally { rw.close(); }
+    }
 
     const pending: PendingRestore = { version: 1, stagedAt: (a.now ?? new Date()).toISOString(), sourceName: a.sourceName, record: a.sealKey(key) };
     const tmp = `${pendingFile(a.dataDir)}.tmp`;
@@ -130,4 +153,19 @@ export function applyPendingRestore(a: { dataDir: string; store: { save(record: 
     } catch { /* nothing more we can do; originals were only renamed, never deleted */ }
     return { applied: false, error: e instanceof Error ? e.message : String(e) };
   }
+}
+
+/** Re-encrypts a SQLCipher 4 file (Android) into this app's native layout, in place, with the same raw key. False when the file is not that format or the key is wrong. */
+function convertSqlcipher4(file: string, key: Buffer): boolean {
+  const hex = key.toString('hex');
+  let d: InstanceType<typeof Database> | undefined;
+  try {
+    d = new Database(file);
+    d.pragma(`cipher = 'sqlcipher'`); d.pragma('legacy = 4'); d.pragma(`key = "x'${hex}'"`);
+    d.prepare('SELECT count(*) FROM sqlite_master').get();                 // wrong key / other format throws here
+    d.pragma('journal_mode = DELETE');
+    d.pragma('legacy = 0'); d.pragma(`rekey = "x'${hex}'"`);
+    d.close(); d = undefined;
+    return true;
+  } catch { try { d?.close(); } catch { /* ignore */ } return false; }
 }

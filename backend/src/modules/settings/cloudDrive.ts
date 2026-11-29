@@ -14,7 +14,7 @@ export interface CloudDrive {
    * are written, so a backup header can be read without downloading the whole database. Optional: a drive without it can still
    * back up and list; only "restore from Drive" needs it.
    */
-  download?(refreshToken: string, id: string, destPath: string, range?: { start: number; end: number }): Promise<void>;
+  download?(refreshToken: string, id: string, destPath: string, range?: { start: number; end: number }, onProgress?: (p: UploadProgress) => void): Promise<void>;
 }
 
 /**

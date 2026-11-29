@@ -145,6 +145,57 @@ with sync_playwright() as p:
     assert count() == n0 + 2
     ok('lookup of the new customer; «عميل آخر؟» back to step 1 with empty phone; classic form and back to wizard; Cancel saves nothing')
 
+    print('\n[G] keyboard only: Enter = Next, Enter on the last step saves once; chips / textarea / validation keep their rules')
+    n1 = count()
+    page.keyboard.press('F3')
+    expect(counter()).to_have_text('1 من 6')
+    page.get_by_label('رقم الهاتف').fill('01088889999')
+    page.get_by_label('رقم الهاتف').press('Enter')
+    expect(counter()).to_have_text('2 من 6')
+    nm = page.get_by_label(re.compile('^اسم العميل'))
+    nm.press('Enter')                                   # empty name: Enter is blocked exactly like the button
+    expect(counter()).to_have_text('2 من 6')
+    expect(page.get_by_role('alert')).to_be_visible()
+    nm.fill('عميل الكيبورد'); nm.press('Enter')
+    expect(counter()).to_have_text('3 من 6')
+    page.get_by_label('موديل الجهاز').fill('A15'); page.get_by_label('موديل الجهاز').press('Enter')
+    expect(counter()).to_have_text('4 من 6')
+    chip = page.get_by_role('button', name='بطارية', exact=True).first
+    chip.focus(); chip.press('Space')                   # Space toggles the chip, the step does not move
+    expect(counter()).to_have_text('4 من 6')
+    expect(page.get_by_label('العطل')).to_have_value('بطارية')
+    chip.press('Enter')                                 # Enter on a chip = Next (the chip is NOT toggled back)
+    expect(counter()).to_have_text('5 من 6')
+    page.get_by_test_id('wizard-back').click(); expect(counter()).to_have_text('4 من 6')
+    expect(page.get_by_label('العطل')).to_have_value('بطارية')
+    page.get_by_label('العطل').press('Enter')
+    expect(counter()).to_have_text('5 من 6')
+    page.get_by_label('مبلغ العربون (ج.م)').fill('75'); page.get_by_label('مبلغ العربون (ج.م)').press('Enter')
+    expect(counter()).to_have_text('6 من 6')
+    assert count() == n1
+    page.get_by_role('button', name='+ إضافة ملاحظة').focus(); page.keyboard.press('Enter')   # Enter on the button opens the note box, no save
+    ta = page.get_by_label('ملاحظات'); expect(ta).to_be_visible()
+    ta.fill('سطر 1'); ta.press('Enter')                 # Enter in the note box is a new line, no save
+    assert count() == n1 and ta.input_value() == 'سطر 1\n'
+    ta.press('Shift+Tab'); 
+    page.get_by_test_id('wizard-next').focus()
+    page.keyboard.press('Enter'); page.keyboard.press('Enter')    # two quick Enters: ONE repair
+    expect(page.get_by_text(re.compile('تم تسجيل استلام الجهاز DV-0009'))).to_be_visible()
+    page.wait_for_timeout(800)
+    assert count() == n1 + 1, (count(), n1)
+    d = repair(9); assert d['repair']['paidTotal'] == 7500 and d['repair']['problem'] == 'بطارية' and d['repair']['notes'].strip() == 'سطر 1', d['repair']
+    ok('Enter walks all 6 steps; empty name blocks Enter like the button; Space toggles a chip and Enter on it = Next; note-box/«+ note» keep their own Enter; double Enter on the last step saves exactly one repair (deposit 75)')
+    page.get_by_role('button', name=re.compile('^تمام')).click(); page.wait_for_timeout(400); page.keyboard.press('Escape'); page.wait_for_timeout(400)
+
+    print('\n[H] Esc closes the wizard (nothing saved)')
+    nE = count()
+    page.keyboard.press('F3')
+    expect(counter()).to_have_text('1 من 6')
+    page.keyboard.press('Escape')
+    expect(counter()).to_have_count(0)
+    assert count() == nE
+    ok('Esc closes the wizard without saving')
+
     b.close()
     print('\nproblems:', problems or 'none')
     assert not problems, problems
