@@ -9,6 +9,10 @@ import { AppError } from '../../core/errors';
 
 const S = {
   connect: { body: z.strictObject({ password: z.string({ error: 'الرمز مطلوب' }).regex(/^\d{4}$/, 'الرمز يجب أن يكون 4 أرقام') }) },
+  driveRestore: {
+    params: z.strictObject({ id: z.string({ error: 'النسخة غير موجودة' }).min(1).max(200) }),
+    body: z.strictObject({ pin: z.string({ error: 'الرقم السري مطلوب' }).min(1, 'الرقم السري مطلوب').max(16, 'الرقم السري غير صالح') }),
+  },
   androidRestore: {
     params: z.strictObject({ id: z.string({ error: 'النسخة غير موجودة' }).min(1).max(200) }),
     body: z.strictObject({ pin: z.string({ error: 'الرقم السري مطلوب' }).min(1, 'الرقم السري مطلوب').max(16, 'الرقم السري غير صالح') }),
@@ -34,6 +38,15 @@ export function createCloudBackupRouter(svc: CloudBackupService): Router {
     const { params, body } = valid<typeof S.androidRestore>(res);
     try { ok(res, await svc.restoreAndroid(params.id, body.pin)); } catch (e) { if (e instanceof CloudError) throw new AppError('CONFLICT', e.message, 502); throw e; }
     res.once('finish', () => svc.onRestoreStaged?.());                        // restart only after the answer reached the screen
+  }));
+  // Both kinds in one answer (the card's two lists, one refresh bar), and a restore path per kind.
+  r.get('/backups', h(async (_req, res) => {
+    try { ok(res, await svc.listDrive()); } catch (e) { if (e instanceof CloudError) throw new AppError('CONFLICT', e.message, 502); throw e; }
+  }));
+  r.post('/windows/:id/restore', validate(S.driveRestore), h(async (_req, res) => {
+    const { params, body } = valid<typeof S.driveRestore>(res);
+    try { ok(res, await svc.restoreWindows(params.id, body.pin)); } catch (e) { if (e instanceof CloudError) throw new AppError('CONFLICT', e.message, 502); throw e; }
+    res.once('finish', () => svc.onRestoreStaged?.());
   }));
   return r;
 }

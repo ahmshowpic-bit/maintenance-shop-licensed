@@ -42,6 +42,10 @@ const TEXT: Record<string, string> = {
   quota: 'مساحة Google Drive ممتلئة',
   loopback: 'تعذّر تشغيل المستقبل المحلي لرد Google (127.0.0.1)',
   upload_no_session: 'Google لم يفتح جلسة رفع للنسخة. جرّب مرة تانية',
+  db_check_failed: 'قاعدة البيانات فيها مشكلة، فمارفعناش نسخة ومامسحنا حاجة من Drive. اتأكد من سلامة البيانات الأول',
+  verify_missing: 'النسخة اترفعت لكن مش ظاهرة على Drive، فمامسحنا أي نسخة قديمة. هنجرّب تاني تلقائي',
+  verify_size: 'النسخة اللي على Drive حجمها مختلف عن الأصل، فمامسحنا أي نسخة قديمة. هنجرّب تاني تلقائي',
+  verify_header: 'النسخة اللي على Drive مش مطابقة للأصل، فمامسحنا أي نسخة قديمة. هنجرّب تاني تلقائي',
   no_download: 'قراءة نسخ الأندرويد من Drive غير متاحة في هذا الإصدار',
 };
 export function cloudText(code: string, extra?: string): string {

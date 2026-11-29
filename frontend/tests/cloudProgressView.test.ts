@@ -30,3 +30,11 @@ describe('cloudProgressView', () => {
     expect(v.percent).toBe(50); expect(v.label).toContain('تحديث القائمة');
   });
 });
+
+describe('checking phase (verify before delete)', () => {
+  it('shows the check label at 100% and is not the refresh bar', () => {
+    const v = cloudProgressView({ phase: 'checking', percent: 100, sent: 5, total: 5 }, true)!;
+    expect(v.percent).toBe(100); expect(v.label).toContain('التأكد من النسخة على Drive');
+    expect(refreshProgressView({ phase: 'checking', percent: 100, sent: 5, total: 5 }, true)!.percent).toBe(0);
+  });
+});

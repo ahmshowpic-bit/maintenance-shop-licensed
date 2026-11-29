@@ -9,7 +9,7 @@ import { openDatabase } from '../backend/src/core/database/connection';
 import { FileKeyringStore, KeyManager, SafeStorageKeyProvider, type SafeStorageLike } from '../backend/src/core/database/keyManager';
 import { migrate } from '../backend/src/core/database/migrator';
 import { CloudBackupService, type CloudNotice } from '../backend/src/modules/settings/cloudBackup.service';
-import { cloudError, type CloudDrive } from '../backend/src/modules/settings/cloudDrive';
+import { cloudError, type CloudDrive, type CloudFile } from '../backend/src/modules/settings/cloudDrive';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 let n = 0; const t = (s: string) => { n++; console.log(`  ✓ ${s}`); };
@@ -26,13 +26,14 @@ migrate({ db: app.db, dir: path.join(here, '../backend/src/migrations'), capabil
 let clock = new Date(2026, 10, 1, 3, 0, 0);
 let failUpload = false;
 const uploads: string[] = [];
+const stored: CloudFile[] = [];
 const phases: string[] = [];          // what the card would have drawn during the upload
 let svc: CloudBackupService;
 
 const drive: CloudDrive = {
   authorize: async () => 'REFRESH-TOKEN',
   upload: async (_refresh, name, filePath, _props, onProgress) => {
-    uploads.push(name);
+    uploads.push(name); stored.push({ id: 'f' + uploads.length, name, createdTime: new Date(clock).toISOString(), size: fs.statSync(filePath).size, appProperties: _props });
     assert.ok(fs.existsSync(filePath), 'the backup file exists when the upload starts');
     const before = svc.status();
     assert.equal(before.busy, true);
@@ -44,7 +45,7 @@ const drive: CloudDrive = {
     phases.push(`${svc.status().progress?.phase}:${svc.status().progress?.percent}`);
     if (failUpload) throw cloudError('network', 'ENOTFOUND');
   },
-  list: async () => [],
+  list: async () => [...stored],
   remove: async () => undefined,
   revoke: async () => undefined,
 };

@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { APP_SCHEMA_MAX, type AndroidBackupInfo, type CloudBackupStatus } from '@shared/types/settings';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { androidBackupApi } from '@/api/androidBackup';
+import { driveBackupsApi } from '@/api/androidBackup';
 import { settingsApi } from '@/api/settings';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -14,7 +14,8 @@ import { cleanPinDigit, pinBoxes, pinComplete, PIN_BOXES } from '../lib/pinInput
 import { useSettingsWrite } from '../hooks/useSettings';
 
 const KEY = ['settings', 'cloud-backup'] as const;
-const ANDROID_KEY = ['settings', 'cloud-backup', 'android'] as const;
+const LISTS_KEY = ['settings', 'cloud-backup', 'backups'] as const;
+type Kind = 'windows' | 'android';
 
 /** Automatic backup to the owner's Google Drive (hidden app folder). The real reason of a failure is shown here and in a toast. */
 export function CloudBackupCard() {
@@ -31,7 +32,7 @@ export function CloudBackupCard() {
   const state = s?.state ?? 'disconnected';
   const linked = state === 'connected' || state === 'needs_reauth';
   // the phone's backups live in the same hidden folder: listed only while the account is linked
-  const android = useQuery({ queryKey: ANDROID_KEY, queryFn: androidBackupApi.list, enabled: linked, staleTime: 60_000 });
+  const android = useQuery({ queryKey: LISTS_KEY, queryFn: driveBackupsApi.list, enabled: linked, staleTime: 60_000 });
   fetchingList.current = android.isFetching;
   // a new refresh must not start from the previous refresh's last number still sitting in the cached status
   const refreshStatus = () => { void qc.invalidateQueries({ queryKey: KEY, exact: true }); };   // exact: the Android list key starts with KEY and must not be refetched by this
@@ -41,7 +42,7 @@ export function CloudBackupCard() {
   };
   const wasFetching = useRef(false);
   useEffect(() => { if (wasFetching.current && !android.isFetching) refreshStatus(); wasFetching.current = android.isFetching; });
-  const [restoring, setRestoring] = useState<AndroidBackupInfo | null>(null);
+  const [restoring, setRestoring] = useState<{ kind: Kind; backup: AndroidBackupInfo } | null>(null);
 
   // a failure that happens in the browser step arrives through the status: show its real reason once
   const shown = useRef<string | null>(null);
@@ -63,7 +64,7 @@ export function CloudBackupCard() {
       <p className="text-sm">الحالة: {state === 'connected' ? '✅ متصل' : state === 'connecting' ? '⏳ جارٍ الربط… كمّل في المتصفح' : state === 'needs_reauth' ? '⚠️ لازم تعيد الربط' : 'غير متصل'}</p>
       {linked && (
         <p className="text-sm text-muted">
-          {s?.lastBackupAt ? `آخر نسخة: ${formatDateTime(s.lastBackupAt)}${s.lastBytes ? ` • ${formatBytes(s.lastBytes)}` : ''}${s.count ? ` • ${s.count} نسخ محفوظة` : ''}` : 'لم يتم رفع نسخة بعد'}
+          {s?.lastBackupAt ? `آخر نسخة: ${formatDateTime(s.lastBackupAt)}${s.lastBytes ? ` • ${formatBytes(s.lastBytes)}` : ''}${s.count || s.androidCount ? ` • ${(s.count ?? 0).toLocaleString('ar-EG')} ويندوز / ${(s.androidCount ?? 0).toLocaleString('ar-EG')} أندرويد` : ''}` : 'لم يتم رفع نسخة بعد'}
         </p>
       )}
       {s?.lastError ? <p role="alert" dir="auto" className="rounded-lg bg-warning-soft px-3 py-1.5 text-sm text-warning">⚠️ {s.lastError.message}</p> : null}
@@ -93,7 +94,7 @@ export function CloudBackupCard() {
 
       <div className="space-y-2 border-t border-border pt-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-bold">نسخ الأندرويد (من الموبايل)</h3>
+          <h3 className="text-sm font-bold">النسخ على Google Drive</h3>
           {linked && (
             <Button size="sm" variant="outline" disabled={android.isFetching} onClick={startRefresh}>
               {android.isFetching ? 'جارٍ التحديث…' : 'تحديث'}
@@ -108,38 +109,55 @@ export function CloudBackupCard() {
             <p className="text-xs text-muted">{listProg.label}</p>
           </div>
         ) : null}
-        <p className="text-xs text-muted">النسخ اللي بترفعها من تطبيق الأندرويد على نفس حساب Google Drive. بنقرأها من غير ما نمسحها أو نغيّرها.</p>
         {!linked ? (
-          <p className="rounded-lg border border-dashed border-border p-3 text-center text-sm text-muted">اربط حساب Google الأول عشان تشوف نسخ الأندرويد.</p>
+          <p className="rounded-lg border border-dashed border-border p-3 text-center text-sm text-muted">اربط حساب Google الأول عشان تشوف النسخ.</p>
         ) : android.isError ? (
           <p role="alert" className="text-sm text-danger">{android.error.message}</p>
         ) : android.isPending ? (
           <p className="text-sm text-muted">جارٍ التحميل…</p>
-        ) : (android.data?.length ?? 0) === 0 ? (
-          <p className="rounded-lg border border-dashed border-border p-3 text-center text-sm text-muted">لا توجد نسخ أندرويد على Drive</p>
         ) : (
-          <ul className="divide-y divide-border rounded-lg border border-border">
-            {android.data!.map((b) => {
-              const tooNew = b.schemaVersion !== null && b.schemaVersion > APP_SCHEMA_MAX;
-              return (
-                <li key={b.id} className="flex items-center justify-between gap-2 px-3 py-1.5">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-1.5 text-sm font-semibold">
-                      {formatDateTime(b.createdAt)}
-                      {b.newest && <span className="rounded-full bg-success-soft px-2 py-0.5 text-[11px] font-semibold text-success">الأحدث</span>}
-                      {tooNew && <span className="rounded-full bg-warning-soft px-2 py-0.5 text-[11px] font-semibold text-warning">أحدث من البرنامج</span>}
-                    </div>
-                    <div className="ltr truncate text-start text-[11px] text-muted" title={b.name}>{b.name} · <span dir="rtl">{formatBytes(b.bytes)}</span></div>
-                  </div>
-                  <Button size="sm" variant="outline" disabled={tooNew} title={tooNew ? 'حدّث البرنامج الأول' : 'استعادة نسخة الموبايل'} onClick={() => setRestoring(b)}>استعادة</Button>
-                </li>
-              );
-            })}
-          </ul>
+          <>
+            <BackupList kind="windows" title="نسخ ويندوز (هذا الجهاز)" total={android.data!.windowsCount} items={android.data!.windows}
+              hint="بنحتفظ بآخر نسختين بس من نسخ ويندوز على Drive، وبنمسح الأقدم بعد ما نتأكد إن النسخة الجديدة اترفعت سليمة." empty="لا توجد نسخ ويندوز على Drive" onRestore={(b) => setRestoring({ kind: 'windows', backup: b })} />
+            <BackupList kind="android" title="نسخ الأندرويد (من الموبايل)" total={android.data!.androidCount} items={android.data!.android}
+              hint="النسخ اللي بترفعها من تطبيق الأندرويد على نفس الحساب. بنقرأها من غير ما نمسحها أو نغيّرها أبدًا." empty="لا توجد نسخ أندرويد على Drive" onRestore={(b) => setRestoring({ kind: 'android', backup: b })} />
+          </>
         )}
       </div>
-      {restoring && <AndroidRestoreDialog backup={restoring} onClose={() => setRestoring(null)} />}
+      {restoring && <DriveRestoreDialog kind={restoring.kind} backup={restoring.backup} onClose={() => setRestoring(null)} />}
     </Card>
+  );
+}
+
+/** One list of the Drive card: newest first (two at most), the newest flagged; `total` is how many of this kind are on Drive. */
+function BackupList({ kind, title, total, items, hint, empty, onRestore }: { kind: Kind; title: string; total: number; items: AndroidBackupInfo[]; hint: string; empty: string; onRestore: (b: AndroidBackupInfo) => void }) {
+  return (
+    <section className="space-y-1" data-testid={`${kind}-list`}>
+      <h4 className="text-sm font-semibold">{title} <span className="text-xs font-normal text-muted">({total.toLocaleString('ar-EG')})</span></h4>
+      <p className="text-xs text-muted">{hint}</p>
+      {items.length === 0 ? (
+        <p className="rounded-lg border border-dashed border-border p-3 text-center text-sm text-muted">{empty}</p>
+      ) : (
+        <ul className="divide-y divide-border rounded-lg border border-border">
+          {items.map((b) => {
+            const tooNew = b.schemaVersion !== null && b.schemaVersion > APP_SCHEMA_MAX;
+            return (
+              <li key={b.id} className="flex items-center justify-between gap-2 px-3 py-1.5">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5 text-sm font-semibold">
+                    {formatDateTime(b.createdAt)}
+                    {b.newest && <span className="rounded-full bg-success-soft px-2 py-0.5 text-[11px] font-semibold text-success">الأحدث</span>}
+                    {tooNew && <span className="rounded-full bg-warning-soft px-2 py-0.5 text-[11px] font-semibold text-warning">أحدث من البرنامج</span>}
+                  </div>
+                  <div className="ltr truncate text-start text-[11px] text-muted" title={b.name}>{b.name} · <span dir="rtl">{formatBytes(b.bytes)}</span></div>
+                </div>
+                <Button size="sm" variant="outline" disabled={tooNew} title={tooNew ? 'حدّث البرنامج الأول' : kind === 'windows' ? 'استعادة نسخة ويندوز' : 'استعادة نسخة الموبايل'} onClick={() => onRestore(b)}>استعادة</Button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
   );
 }
 
@@ -148,11 +166,12 @@ export function CloudBackupCard() {
  * boxes, Arabic digits accepted) and the button stays disabled until all four are there. The server stages the swap; the program
  * then restarts and applies it before the database opens.
  */
-function AndroidRestoreDialog({ backup, onClose }: { backup: AndroidBackupInfo; onClose: () => void }) {
+function DriveRestoreDialog({ kind, backup, onClose }: { kind: Kind; backup: AndroidBackupInfo; onClose: () => void }) {
+  const win = kind === 'windows';
   const [digits, setDigits] = useState<string[]>(() => pinBoxes(''));
   const [restarting, setRestarting] = useState(false);
   const boxes = useRef<Array<HTMLInputElement | null>>([]);
-  const restore = useSettingsWrite((pin: string) => androidBackupApi.restore(backup.id, pin), () => setRestarting(true));
+  const restore = useSettingsWrite((pin: string) => driveBackupsApi.restore(kind, backup.id, pin), () => setRestarting(true));
   const pin = digits.join('');
   const ready = pinComplete(pin);
 
@@ -167,15 +186,15 @@ function AndroidRestoreDialog({ backup, onClose }: { backup: AndroidBackupInfo; 
   if (restarting) {
     return (
       <DialogShell open onOpenChange={() => undefined} size="md" title="جارٍ إعادة تشغيل البرنامج">
-        <p className="p-2 text-sm leading-7">تم تجهيز الاستعادة بنجاح. سيُغلق البرنامج ويُفتح من جديد خلال ثوانٍ، وستجد بيانات نسخة الموبايل جاهزة. <strong>لا تُغلق الجهاز الآن.</strong></p>
+        <p className="p-2 text-sm leading-7">تم تجهيز الاستعادة بنجاح. سيُغلق البرنامج ويُفتح من جديد خلال ثوانٍ، {win ? 'وستجد بيانات النسخة جاهزة.' : 'وستجد بيانات نسخة الموبايل جاهزة.'} <strong>لا تُغلق الجهاز الآن.</strong></p>
       </DialogShell>
     );
   }
 
   return (
     <DialogShell
-      open onOpenChange={(o) => !o && !restore.isPending && onClose()} size="md" title="استعادة نسخة من الموبايل"
-      description={formatDateTime(backup.createdAt)}
+      open onOpenChange={(o) => !o && !restore.isPending && onClose()} size="md" title={win ? 'استعادة نسخة ويندوز' : 'استعادة نسخة من الموبايل'}
+      description={`${formatDateTime(backup.createdAt)} • ${formatBytes(backup.bytes)}`}
       footer={<>
         <Button variant="danger" disabled={!ready || restore.isPending} onClick={() => restore.mutate(pin)}>
           {restore.isPending ? 'جارٍ التجهيز…' : 'استعادة وإعادة التشغيل'}
@@ -186,11 +205,11 @@ function AndroidRestoreDialog({ backup, onClose }: { backup: AndroidBackupInfo; 
       <div className="space-y-4">
         <div className="ltr truncate text-start text-[11px] text-muted" title={backup.name}>{backup.name}</div>
         <p className="rounded-lg bg-danger-soft p-3 text-sm leading-7 text-danger">
-          <strong>الاستعادة دي هتغيّر كل البيانات: العملاء والمخزون والموردين والصيانة والدرج وكل حاجة، وهتستبدلها ببيانات النسخة اللي على الموبايل</strong>، والبرنامج هيعيد التشغيل. الاستثناء: رمز قفل البرنامج وإعدادات القفل (القفل التلقائي وملخص شاشة القفل) هيفضلوا زي ما هم على الجهاز ده، والفنيين بيتدمجوا بالاسم: الفني الموجود عندك بيحتفظ برمزه، والفني اللي في النسخة بس بيتضاف برمزه. خد نسخة احتياطية من بيانات ويندوز الأول، وبياناتك الحالية هتتحفظ في مجلد النسخ باسم يبدأ بـ pre-restore.
+          <strong>الاستعادة دي هتغيّر كل البيانات: العملاء والمخزون والموردين والصيانة والدرج وكل حاجة، وهتستبدلها ببيانات النسخة اللي على {win ? 'Drive' : 'الموبايل'}</strong>، والبرنامج هيعيد التشغيل. الاستثناء: رمز قفل البرنامج وإعدادات القفل (القفل التلقائي وملخص شاشة القفل) هيفضلوا زي ما هم على الجهاز ده، والفنيين بيتدمجوا بالاسم: الفني الموجود عندك بيحتفظ برمزه، والفني اللي في النسخة بس بيتضاف برمزه. خد نسخة احتياطية من بيانات ويندوز الأول، وبياناتك الحالية هتتحفظ في مجلد النسخ باسم يبدأ بـ pre-restore.
         </p>
         {restore.isError ? <p role="alert" dir="auto" className="rounded-lg bg-warning-soft px-3 py-1.5 text-sm text-warning">⚠️ {restore.error.message}</p> : null}
         <div>
-          <div className="mb-1 text-sm font-semibold">الرقم السري اللي على الموبايل</div>
+          <div className="mb-1 text-sm font-semibold">{win ? 'رمز النسخة (4 أرقام)' : 'الرقم السري اللي على الموبايل'}</div>
           <div dir="ltr" className="flex justify-end gap-2">
             {Array.from({ length: PIN_BOXES }, (_, i) => (
               <input

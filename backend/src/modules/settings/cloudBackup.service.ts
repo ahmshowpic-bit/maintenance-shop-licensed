@@ -5,14 +5,16 @@ import type { Db } from '../../core/database/connection';
 import type { KeyringRecord } from '../../core/database/keyManager';
 import { stageRestore } from '../../core/database/restore';
 import { AppError } from '../../core/errors';
-import { ANDROID_BACKUP_NAME, readBackupHeader, writeBackup } from './backupFormat';
+import { ANDROID_BACKUP_NAME, readBackupHeader, writeBackup, type BackupHeader } from './backupFormat';
 import { CloudError, cloudError, cloudText, type CloudDrive, type CloudFile, type UploadProgress } from './cloudDrive';
 
 export const CLOUD_NAME = /^pc-backup-(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-(\d{2})\.msbak$/;
 export const CLOUD_PROPS = { app: 'fixmanager', platform: 'pc', format: 'msbak-v1' } as const;
 export const RETRY_MINUTES = [15, 30, 60];
-const DAY = 86_400_000;
-const MAX_FILES = 40;
+/** Windows backups kept on Drive: the newest two. Android files are never deleted by this program. */
+export const KEEP_PC = 2;
+/** The Drive card lists the newest two of each kind. */
+const SHOW_PER_LIST = 2;
 
 export interface CloudSeal { available(): boolean; enc(plain: string): string; dec(sealed: string): string }
 /** One Windows notification: a manual backup says when it worked and when it failed; an automatic one only when it failed. */
@@ -35,19 +37,21 @@ export interface CloudBackupOptions {
 
 /** One backup the Android app left in the same hidden Drive folder. */
 export interface AndroidBackup { id: string; name: string; createdAt: string; bytes: number; schemaVersion: number | null; newest: boolean }
+/** What the card shows: each kind newest first (two at most), plus how many of that kind are on Drive. */
+export interface DriveBackups { windows: AndroidBackup[]; android: AndroidBackup[]; windowsCount: number; androidCount: number }
 const ANDROID_PROPS = { platform: 'android', format: 'msbak-v2' } as const;
 /** Only the first bytes of a file are fetched to read its header (the header is a few hundred bytes). */
 const HEADER_BYTES = 64 * 1024;
 interface State {
   refreshTokenEnc?: string; passwordEnc?: string; connectedAt?: string; needsReauth?: boolean;
   lastBackupAt?: string; lastBytes?: number; lastDbSha?: string; lastError?: { code: string; message: string; at: string };
-  failures?: number; nextAttemptAt?: string; lastNoticeDay?: string; lastSuccessDay?: string;
+  failures?: number; /** Drive file ids whose upload failed the size/header check: never listed, counted or deleted. */ badIds?: string[]; nextAttemptAt?: string; lastNoticeDay?: string; lastSuccessDay?: string;
 }
 export type CloudStatus = {
   state: 'disconnected' | 'connecting' | 'connected' | 'needs_reauth'; busy: boolean;
-  lastBackupAt: string | null; lastBytes: number | null; count: number | null; lastError: { code: string; message: string } | null;
+  lastBackupAt: string | null; lastBytes: number | null; count: number | null; androidCount: number | null; lastError: { code: string; message: string } | null;
   /** Live progress of the running backup (null when nothing is running). */
-  progress: { phase: 'packing' | 'uploading' | 'downloading' | 'verifying' | 'listing' | 'cleanup'; percent: number; sent: number; total: number } | null;
+  progress: { phase: 'packing' | 'uploading' | 'downloading' | 'verifying' | 'listing' | 'checking' | 'cleanup'; percent: number; sent: number; total: number } | null;
 };
 
 const pad = (n: number): string => String(n).padStart(2, '0');
@@ -56,28 +60,25 @@ export const localStamp = (d: Date): string => `${d.getFullYear()}-${pad(d.getMo
 const dayOf = (d: Date): string => localStamp(d).slice(0, 10);
 const dateFromName = (n: string): Date | null => { const m = CLOUD_NAME.exec(n); return m ? new Date(+m[1]!, +m[2]! - 1, +m[3]!, +m[4]!, +m[5]!, +m[6]!) : null; };
 
-/** Which of OUR (platform=pc) files to delete: keep newest per day for 7 days, newest per week for the 4 weeks before, and at most 40 in all. */
-export function filesToDelete(files: CloudFile[], now: Date): CloudFile[] {
-  const mine = files.filter((f) => f.appProperties.app === CLOUD_PROPS.app && f.appProperties.platform === 'pc' && CLOUD_NAME.test(f.name))
-    .sort((a, b) => b.name.localeCompare(a.name));
-  const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const keep = new Set<string>(); const seen = new Set<string>();
-  for (const f of mine) {
-    const d = dateFromName(f.name)!;
-    const ageDays = Math.floor((startToday - new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()) / DAY);
-    let bucket: string | null = null;
-    if (ageDays < 7) bucket = `d${dayOf(d)}`;
-    else if (ageDays < 7 + 28) bucket = `w${Math.floor((ageDays - 7) / 7)}`;
-    if (bucket && !seen.has(bucket)) { seen.add(bucket); keep.add(f.id); }
-  }
-  let kept = mine.filter((f) => keep.has(f.id));
-  if (kept.length > MAX_FILES) { for (const f of kept.slice(MAX_FILES)) keep.delete(f.id); kept = kept.slice(0, MAX_FILES); }
-  return mine.filter((f) => !keep.has(f.id));
+/** Our Windows files on Drive (app=fixmanager, platform=pc, our name), without the ones that failed the upload check. */
+export function pcFiles(files: CloudFile[], bad: ReadonlySet<string> = new Set()): CloudFile[] {
+  return files.filter((f) => f.appProperties.app === CLOUD_PROPS.app && f.appProperties.platform === 'pc' && CLOUD_NAME.test(f.name) && !bad.has(f.id));
+}
+const timeOf = (f: CloudFile): number => { const t = Date.parse(f.createdTime); if (Number.isFinite(t)) return t; return dateFromName(f.name)?.getTime() ?? 0; };
+
+/**
+ * Which files to delete after a VERIFIED upload: our Windows (platform=pc) files beyond the newest KEEP_PC. Nothing else is ever returned,
+ * so an Android file (or any file that is not ours) can never be deleted here. Newest = Drive's creation time, then the name stamp.
+ */
+export function filesToDelete(files: CloudFile[], _now: Date, bad: ReadonlySet<string> = new Set()): CloudFile[] {
+  const mine = pcFiles(files, bad).sort((a, b) => timeOf(b) - timeOf(a) || b.name.localeCompare(a.name));
+  return mine.slice(KEEP_PC);
 }
 
 export class CloudBackupService {
   private connecting = false; private running = false; private timer: NodeJS.Timeout | null = null;
-  private count: number | null = null;
+  private count: number | null = null;          // Windows backups on Drive
+  private androidCount: number | null = null;   // Android backups on Drive
   constructor(private readonly db: Db, private readonly o: CloudBackupOptions) {}
   private now(): Date { return this.o.now?.() ?? new Date(); }
   private log(level: string, m: string, e?: Record<string, string | number>): void { try { this.o.log?.(level, m, e); } catch { /* ignore */ } }
@@ -114,7 +115,7 @@ export class CloudBackupService {
     const linked = !!s.refreshTokenEnc;
     return {
       state: this.connecting ? 'connecting' : !linked ? 'disconnected' : s.needsReauth ? 'needs_reauth' : 'connected', busy: this.running,
-      lastBackupAt: s.lastBackupAt ?? null, lastBytes: s.lastBytes ?? null, count: this.count, lastError: s.lastError ? { code: s.lastError.code, message: s.lastError.message } : null,
+      lastBackupAt: s.lastBackupAt ?? null, lastBytes: s.lastBytes ?? null, count: this.count, androidCount: this.androidCount, lastError: s.lastError ? { code: s.lastError.code, message: s.lastError.message } : null,
       progress: this.running || this.listing ? this.progress : null,
     };
   }
@@ -160,7 +161,7 @@ export class CloudBackupService {
     const s = this.load();
     if (s.refreshTokenEnc) { try { await this.o.drive.revoke(this.token(s)); } catch { /* offline is fine */ } }
     this.save({});
-    this.count = null;
+    this.count = null; this.androidCount = null;
     this.log('INFO', 'cloud backup: unlinked');
   }
 
@@ -177,6 +178,9 @@ export class CloudBackupService {
       const now = this.now();
       const name = `pc-backup-${localStamp(now)}.msbak`;
       const out = path.join(dir, name);
+      // the database must be healthy BEFORE anything is written or uploaded: a damaged database never becomes a backup (and nothing is deleted)
+      const check = this.db.pragma('quick_check') as Array<Record<string, string>>;
+      if (!check.every((r) => Object.values(r)[0] === 'ok')) throw cloudError('db_check_failed');
       this.db.pragma('wal_checkpoint(TRUNCATE)');
       const header = writeBackup({ dbPath: this.o.dbPath, outPath: out, key: this.o.key, password, now });
       if (!force && header.dbSha256 === s0.lastDbSha) {
@@ -186,13 +190,37 @@ export class CloudBackupService {
       const bytes = fs.statSync(out).size;
       this.progress = { phase: 'uploading', percent: 0, sent: 0, total: bytes };
       await this.o.drive.upload(refresh, name, out, { ...CLOUD_PROPS }, (p: UploadProgress) => this.report('uploading', p));
+      // VERIFY before anything is deleted: the file must be on Drive with exactly our size, and its header must be readable and describe our database
+      this.progress = { phase: 'checking', percent: 100, sent: bytes, total: bytes };
+      const bad = new Set(this.load().badIds ?? []);
+      const after = await this.o.drive.list(refresh);
+      const up = pcFiles(after, bad).filter((f) => f.name === name).sort((x, y) => timeOf(y) - timeOf(x))[0];
+      if (!up) throw cloudError('verify_missing');
+      const reject = (code: string, extra?: string): never => { this.patch({ badIds: [...bad, up.id] }); throw cloudError(code, extra); };
+      if (up.size !== bytes) reject('verify_size', `${up.size}/${bytes}`);
+      const download = this.o.drive.download?.bind(this.o.drive);
+      if (download) {
+        const vdir = fs.mkdtempSync(path.join(os.tmpdir(), 'fm-verify-'));
+        try {
+          const vtmp = path.join(vdir, 'header.msbak');
+          await download(refresh, up.id, vtmp, { start: 0, end: HEADER_BYTES - 1 });       // a network failure here is NOT proof the file is bad: it just stops (nothing deleted)
+          let got: BackupHeader | null = null;
+          try { got = readBackupHeader(vtmp).header; } catch { got = null; }
+          if (!got || got.dbSha256 !== header.dbSha256 || got.dbBytes !== header.dbBytes) reject('verify_header');
+        }
+        finally { fs.rmSync(vdir, { recursive: true, force: true }); }
+      }
       this.progress = { phase: 'cleanup', percent: 100, sent: bytes, total: bytes };
       this.patch({ lastBackupAt: now.toISOString(), lastBytes: bytes, lastDbSha: header.dbSha256, lastSuccessDay: dayOf(now), failures: 0, nextAttemptAt: undefined, lastError: undefined, needsReauth: false });
       if (manual) this.notice({ kind: 'success', message: `تم رفع نسخة احتياطية على Google Drive (${kb(bytes)})` });
       try {
-        const files = await this.o.drive.list(refresh);
-        for (const f of filesToDelete(files, now)) await this.o.drive.remove(refresh, f.id);
-        this.count = filesToDelete(files, now).length === 0 ? files.length : files.length - filesToDelete(files, now).length;
+        const doomed = filesToDelete(after, now, bad);                           // Windows files beyond the newest two; never an Android file
+        for (const f of doomed) await this.o.drive.remove(refresh, f.id);
+        const gone = new Set(doomed.map((f) => f.id));
+        this.count = pcFiles(after, bad).filter((f) => !gone.has(f.id)).length;
+        this.androidCount = after.filter((f) => f.appProperties.platform === ANDROID_PROPS.platform && ANDROID_BACKUP_NAME.test(f.name)).length;
+        const still = new Set(after.map((f) => f.id)); const keepBad = [...bad].filter((id) => still.has(id));
+        if (keepBad.length !== bad.size) this.patch({ badIds: keepBad });
       } catch (e) { this.fail(e, 'retention'); }
     } catch (e) {
       const ce = this.fail(e, 'backup');
@@ -219,8 +247,12 @@ export class CloudBackupService {
   }
   get onRestoreStaged(): (() => void) | undefined { return this.o.onRestoreStaged; }
 
-  /** The Android backups in the owner's hidden Drive folder. Header read only (64 KiB): the version shown is a hint. */
-  async listAndroid(): Promise<AndroidBackup[]> {
+  /**
+   * The backups in the owner's hidden Drive folder, as the card shows them: our own Windows ones and the phone's, each list newest first
+   * with the newest flagged and only the newest two kept in the answer. The counts are of EVERYTHING of that kind on Drive.
+   * Headers only (64 KiB each): the schema shown is a hint. One Drive listing and one header read per file drive the progress bar.
+   */
+  async listDrive(): Promise<DriveBackups> {
     const s = this.load();
     if (!s.refreshTokenEnc) throw new AppError('CONFLICT', 'حساب Google غير مربوط', 409);
     const download = this.o.drive.download?.bind(this.o.drive);
@@ -230,37 +262,48 @@ export class CloudBackupService {
     if (track) { this.listing = true; this.progress = { phase: 'listing', percent: 0, sent: 0, total: 0 }; }
     try {
       let files: CloudFile[];
-      try { files = await this.o.drive.list(refresh); } catch (e) { throw this.fail(e, 'android-list'); }
-      const mine = files.filter((f) => f.appProperties.platform === ANDROID_PROPS.platform
+      try { files = await this.o.drive.list(refresh); } catch (e) { throw this.fail(e, 'drive-list'); }
+      const bad = new Set(s.badIds ?? []);
+      const win = pcFiles(files, bad);
+      const and = files.filter((f) => f.appProperties.platform === ANDROID_PROPS.platform
         && f.appProperties.format === ANDROID_PROPS.format && ANDROID_BACKUP_NAME.test(f.name));
-      const steps = mine.length + 1;                                                      // the Drive listing is step 1, then one header per file
+      const steps = win.length + and.length + 1;                                         // the Drive listing is step 1, then one header per file
       if (track) this.report('listing', { sent: 1, total: steps });
-      const rows: Array<Omit<AndroidBackup, 'newest'> & { driveTime: string }> = [];
       let done = 1;
-      for (const f of mine) {
-        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fm-head-'));
-        const tmp = path.join(dir, 'header.msbak');
-        let schemaVersion: number | null = null; let made = f.createdTime;
-        try {
-          await download(refresh, f.id, tmp, { start: 0, end: HEADER_BYTES - 1 });
-          const { header } = readBackupHeader(tmp);
-          schemaVersion = header.v === 2 ? header.schemaVersion ?? null : null;
-          if (Number.isFinite(Date.parse(header.createdAt))) made = header.createdAt;   // when the PHONE made the backup (not when it was uploaded)
-        } catch { /* the file still shows in the list; a restore explains what is wrong with it */ }
-        finally { fs.rmSync(dir, { recursive: true, force: true }); }
-        rows.push({ id: f.id, name: f.name, createdAt: made, bytes: f.size, schemaVersion, driveTime: f.createdTime });
-        done++; if (track) this.report('listing', { sent: done, total: steps });
-      }
-      return markNewest(rows);
+      const rowsOf = async (list: CloudFile[]): Promise<Array<Omit<AndroidBackup, 'newest'> & { driveTime: string }>> => {
+        const rows: Array<Omit<AndroidBackup, 'newest'> & { driveTime: string }> = [];
+        for (const f of list) {
+          const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fm-head-'));
+          const tmp = path.join(dir, 'header.msbak');
+          let schemaVersion: number | null = null; let made = f.createdTime || (dateFromName(f.name)?.toISOString() ?? '');
+          try {
+            await download(refresh, f.id, tmp, { start: 0, end: HEADER_BYTES - 1 });
+            const { header } = readBackupHeader(tmp);
+            schemaVersion = header.v === 2 ? header.schemaVersion ?? null : null;
+            if (Number.isFinite(Date.parse(header.createdAt))) made = header.createdAt;   // when the backup was MADE (not when it was uploaded)
+          } catch { /* the file still shows in the list; a restore explains what is wrong with it */ }
+          finally { fs.rmSync(dir, { recursive: true, force: true }); }
+          rows.push({ id: f.id, name: f.name, createdAt: made, bytes: f.size, schemaVersion, driveTime: f.createdTime });
+          done++; if (track) this.report('listing', { sent: done, total: steps });
+        }
+        return rows;
+      };
+      const windows = markNewest(await rowsOf(win)); const android = markNewest(await rowsOf(and));
+      this.count = win.length; this.androidCount = and.length;
+      return { windows: windows.slice(0, SHOW_PER_LIST), android: android.slice(0, SHOW_PER_LIST), windowsCount: win.length, androidCount: and.length };
     } finally { if (track) { this.listing = false; this.progress = null; } }
   }
 
+  /** Kept for the older /android route: the Android list only. */
+  async listAndroid(): Promise<AndroidBackup[]> { return (await this.listDrive()).android; }
+
   /**
-   * Restores one Android backup from Drive: download it, check it exactly like a local backup (PIN, integrity, schema) and stage
-   * it. The running database is not touched; the card then restarts the program and the swap happens before the database opens.
-   * Android files are only ever read here: nothing on Drive is deleted or overwritten.
+   * Restores one backup from Drive: download it, check it exactly like a local backup (PIN, integrity, schema) and stage it (this device's app
+   * lock and technicians are kept, see restoreMerge.ts). The running database is not touched; the card then restarts the program and the swap
+   * happens before the database opens. `kind` decides which files the id may name: a Windows id is refused on the Android path and the other
+   * way round. Nothing on Drive is deleted or overwritten here.
    */
-  async restoreAndroid(id: string, pin: string): Promise<{ staged: true; name: string }> {
+  async restoreFromDrive(kind: 'windows' | 'android', id: string, pin: string): Promise<{ staged: true; name: string }> {
     const s = this.load();
     if (!s.refreshTokenEnc) throw new AppError('CONFLICT', 'حساب Google غير مربوط', 409);
     if (this.running) throw new AppError('CONFLICT', 'في نسخة شغّالة على Drive الآن. استنى تخلص وجرّب تاني.', 409);
@@ -269,24 +312,27 @@ export class CloudBackupService {
     if (!download) throw new AppError('INTERNAL_ERROR', cloudText('no_download'), 503);
     const refresh = this.token(s);
     let files: CloudFile[];
-    try { files = await this.o.drive.list(refresh); } catch (e) { throw this.fail(e, 'android-list'); }
+    try { files = await this.o.drive.list(refresh); } catch (e) { throw this.fail(e, 'drive-list'); }
     const file = files.find((f) => f.id === id);
-    if (!file || file.appProperties.platform !== ANDROID_PROPS.platform || !ANDROID_BACKUP_NAME.test(file.name)) {
-      throw new AppError('NOT_FOUND', 'النسخة غير موجودة على Drive', 404);
-    }
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fm-android-'));
+    const isWindows = !!file && pcFiles([file], new Set(s.badIds ?? [])).length === 1;
+    const isAndroid = !!file && file.appProperties.platform === ANDROID_PROPS.platform && ANDROID_BACKUP_NAME.test(file.name);
+    if (!file || (kind === 'windows' ? !isWindows : !isAndroid)) throw new AppError('NOT_FOUND', 'النسخة غير موجودة على Drive', 404);
+    const password = kind === 'windows' ? pin.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660)) : pin;   // Arabic digits are accepted for both
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fm-drive-'));
     const tmp = path.join(dir, file.name);
     this.running = true; this.progress = { phase: 'downloading', percent: 0, sent: 0, total: file.size };
     try {
-      try { await download(refresh, id, tmp, undefined, (p: UploadProgress) => this.report('downloading', p)); } catch (e) { throw this.fail(e, 'android-download'); }
+      try { await download(refresh, id, tmp, undefined, (p: UploadProgress) => this.report('downloading', p)); } catch (e) { throw this.fail(e, 'drive-download'); }
       this.progress = { phase: 'verifying', percent: 100, sent: file.size, total: file.size };
       stageRestore({
-        dataDir: path.dirname(this.o.dbPath), backupFile: tmp, password: pin, sourceName: file.name, sealKey: this.o.sealKey, localDb: this.db,
+        dataDir: path.dirname(this.o.dbPath), backupFile: tmp, password, sourceName: file.name, sealKey: this.o.sealKey, localDb: this.db,
         ...(this.o.migrationsDir ? { migrationsDir: this.o.migrationsDir } : {}),
       });
       return { staged: true, name: file.name };
     } finally { this.running = false; this.progress = null; fs.rmSync(dir, { recursive: true, force: true }); }
   }
+  restoreAndroid(id: string, pin: string): Promise<{ staged: true; name: string }> { return this.restoreFromDrive('android', id, pin); }
+  restoreWindows(id: string, pin: string): Promise<{ staged: true; name: string }> { return this.restoreFromDrive('windows', id, pin); }
 
   start(): void { if (!this.timer) { this.timer = setInterval(() => { void this.tick(); }, 60_000); this.timer.unref?.(); setTimeout(() => { void this.tick(); }, 30_000).unref?.(); } }
   stop(): void { if (this.timer) clearInterval(this.timer); this.timer = null; }

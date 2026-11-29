@@ -257,4 +257,82 @@ assert.equal(restarts, 1);                                                      
 server.close(); live.close();
 t('Drive list + restore route: only android files listed with their header version, bad/unknown refused, staging + restart');
 
+
+// ---------- [10] Windows backups on Drive: two lists, restore by kind, retention and verify-before-delete ----------
+const pc7 = bootPc('pc7');
+const v1b = path.join(tmp('v1b-'), 'pc-backup-2026-11-29T09-00-00.msbak');
+writeBackup({ dbPath: pcA.dbPath, outPath: v1b, key: pcA.key, password: '1234', now: new Date('2026-11-29T09:00:00Z') });
+const pcFiles7 = new Map<string, { name: string; props: Record<string, string>; data: Buffer; created: string; sizeLie?: number }>();
+const PCP = { app: 'fixmanager', platform: 'pc', format: 'msbak-v1' };
+pcFiles7.set('pc-old', { name: 'pc-backup-2026-11-25T09-00-00.msbak', props: PCP, data: fs.readFileSync(v1), created: '2026-11-25T09:00:00.000Z' });
+pcFiles7.set('pc-new', { name: 'pc-backup-2026-11-29T09-00-00.msbak', props: PCP, data: fs.readFileSync(v1b), created: '2026-11-29T09:00:00.000Z' });
+pcFiles7.set('and-1', { name: path.basename(v2), props: { platform: 'android', format: 'msbak-v2' }, data: fs.readFileSync(v2), created: '2026-11-28T20:15:00.000Z' });
+pcFiles7.set('other', { name: 'notes.txt', props: {}, data: Buffer.from('x'), created: '2026-01-01T00:00:00.000Z' });
+const removed: string[] = []; let lieOnUpload = 0; let upN = 0; let hdrCorrupt = false;
+const drive7: CloudDrive = {
+  authorize: async () => 'R',
+  upload: async (_r, name, filePath, props) => {
+    upN++; const data = fs.readFileSync(filePath);
+    pcFiles7.set('up' + upN, { name, props, data: hdrCorrupt ? Buffer.concat([data.subarray(0, 20), Buffer.alloc(data.length - 20)]) : data, created: new Date(clock7).toISOString(), ...(lieOnUpload ? { sizeLie: data.length - lieOnUpload } : {}) });
+  },
+  list: async () => [...pcFiles7].map(([id, f]) => ({ id, name: f.name, createdTime: f.created, size: f.sizeLie ?? f.data.length, appProperties: f.props })),
+  remove: async (_r, id) => { removed.push(id); pcFiles7.delete(id); },
+  revoke: async () => undefined,
+  download: async (_r, id, dest, range) => { const f = pcFiles7.get(id)!; fs.writeFileSync(dest, range ? f.data.subarray(range.start, Math.min(range.end + 1, f.data.length)) : f.data); },
+};
+let clock7 = new Date('2026-11-29T21:00:00Z').getTime();
+const stateFile7 = path.join(pc7.dataDir, 'cloud-backup.json');
+fs.writeFileSync(stateFile7, JSON.stringify({ refreshTokenEnc: 's:REFRESH', passwordEnc: 's:1234' }));
+const live7 = openDatabase({ path: pc7.dbPath, key: pc7.key }); migrate({ db: live7.db, dir: migrationsDir, capabilities: live7.capabilities });
+let restarts7 = 0;
+const svc7 = new CloudBackupService(live7.db, { dbPath: pc7.dbPath, key: pc7.key, stateFile: stateFile7, seal, drive: drive7, sealKey: pc7.seal, onRestoreStaged: () => { restarts7++; }, migrationsDir, log: () => {}, now: () => new Date(clock7) });
+const l7 = await svc7.listDrive();
+assert.deepEqual(l7.windows.map((b) => b.id), ['pc-new', 'pc-old']); assert.equal(l7.windows[0]!.newest, true); assert.equal(l7.windows[1]!.newest, false);
+assert.deepEqual(l7.android.map((b) => b.id), ['and-1']); assert.equal(l7.windowsCount, 2); assert.equal(l7.androidCount, 1);
+assert.ok(l7.windows[0]!.bytes > 0);
+t('listDrive: two lists, newest first, newest flagged, counts, other files ignored');
+const server7 = createApp({ routers: { '/settings/cloud-backup': createCloudBackupRouter(svc7) }, logger: { error: () => {} } }).listen(0);
+const root7 = `http://127.0.0.1:${(server7.address() as { port: number }).port}/api`;
+const post7 = async (url: string, body: unknown) => { const r = await fetch(root7 + url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); return { status: r.status, body: (await r.json()) as { error?: { message: string } } }; };
+const get7 = await fetch(root7 + '/settings/cloud-backup/backups'); assert.equal(get7.status, 200);
+assert.equal(((await get7.json()) as { data: { windowsCount: number } }).data.windowsCount, 2);
+assert.equal((await post7('/settings/cloud-backup/windows/and-1/restore', { pin: PIN })).status, 404);      // an Android file on the Windows path
+assert.equal((await post7('/settings/cloud-backup/android/pc-new/restore', { pin: '1234' })).status, 404);  // a Windows file on the Android path
+assert.equal((await post7('/settings/cloud-backup/windows/other/restore', { pin: '1234' })).status, 404);
+assert.equal(hasPendingRestore(pc7.dataDir), false);
+const wrong = await post7('/settings/cloud-backup/windows/pc-new/restore', { pin: '9999' });
+assert.ok(wrong.status >= 400 && wrong.status < 500); assert.equal(hasPendingRestore(pc7.dataDir), false);
+const okR = await post7('/settings/cloud-backup/windows/pc-new/restore', { pin: '١٢٣٤' });
+assert.equal(okR.status, 200, JSON.stringify(okR.body)); await new Promise((res) => setTimeout(res, 100));
+assert.equal(hasPendingRestore(pc7.dataDir), true); assert.equal(restarts7, 1); assert.equal(removed.length, 0);
+t('Windows restore: right PIN (Arabic digits too) stages + restarts; wrong PIN refused; Android/other ids refused on each path; nothing deleted');
+server7.close();
+
+// retention + verification: a change in the data makes the next manual backup upload
+const bump = (): void => { live7.db.prepare("INSERT INTO customers (name) VALUES (?)").run('c' + Math.random()); clock7 += 3600_000; };
+bump(); await svc7.runNow(true, true);
+assert.equal(removed.length, 1); assert.equal(removed[0], 'pc-old');                           // 3 Windows files -> the oldest goes
+assert.ok(pcFiles7.has('and-1') && pcFiles7.has('other'));
+assert.equal(svc7.status().count, 2); assert.equal(svc7.status().androidCount, 1);
+t('after a verified upload only the oldest Windows file beyond 2 is deleted; Android and other files stay');
+bump(); lieOnUpload = 1;
+await assert.rejects(svc7.runNow(true, true), /verify_size/);
+assert.equal(removed.length, 1); assert.equal([...pcFiles7.keys()].filter((k) => k.startsWith('up')).length, 2);
+const st = JSON.parse(fs.readFileSync(stateFile7, 'utf8')) as { badIds?: string[] }; assert.deepEqual(st.badIds, ['up2']);
+lieOnUpload = 0;
+const l8 = await svc7.listDrive(); assert.ok(!l8.windows.some((b) => b.id === 'up2')); assert.equal(l8.windowsCount, 2);
+assert.equal((await post7('/settings/cloud-backup/windows/up2/restore', { pin: '1234' }).catch(() => ({ status: 404 }))).status, 404);
+t('size mismatch after upload: error, NOTHING deleted, bad file recorded and never listed/counted');
+bump(); hdrCorrupt = true;
+await assert.rejects(svc7.runNow(true, true), /verify_header/); assert.equal(removed.length, 1); hdrCorrupt = false;
+t('header mismatch after upload: error, nothing deleted');
+bump(); const keepFiles = new Map(pcFiles7); const origList = drive7.list; drive7.list = async (r) => (await origList(r)).filter((f) => !f.name.endsWith('T' + new Date(clock7).toISOString().slice(11, 13) + '-00-00.msbak') || true).filter((f) => !f.id.startsWith('up4'));
+await assert.rejects(svc7.runNow(true, true), /verify_missing/); drive7.list = origList; assert.equal(removed.length, 1); void keepFiles;
+t('uploaded file not found on Drive: error, nothing deleted');
+// quick_check failure -> no upload
+const upBefore = upN; (svc7 as unknown as { db: { pragma: (s: string) => unknown } }).db = { ...live7.db, pragma: (q: string) => (/quick_check/.test(q) ? [{ quick_check: 'row 1 missing' }] : live7.db.pragma(q)) } as never;
+bump(); await assert.rejects(svc7.runNow(true, true), /db_check_failed/); assert.equal(upN, upBefore); assert.equal(removed.length, 1);
+t('quick_check failure: nothing uploaded, nothing deleted');
+live7.close();
+
 console.log(`\nandroidRestore_smoke: ALL ${passed} GROUPS PASSED`);

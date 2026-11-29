@@ -20,6 +20,7 @@ export function cloudProgressView(p: CloudProgress | null | undefined, busy: boo
     const percent = clamp(p.percent);
     return { label: `جارٍ تحديث القائمة… ${percent}%${p.total > 1 ? ` (${(p.sent).toLocaleString('ar-EG')} من ${p.total.toLocaleString('ar-EG')})` : ''}`, percent };
   }
+  if (p.phase === 'checking') return { label: 'جارٍ التأكد من النسخة على Drive قبل مسح أي قديم…', percent: 100 };
   if (p.phase === 'verifying') return { label: 'جارٍ فحص النسخة وتجهيز الاسترجاع…', percent: 100 };
   return { label: 'تنظيف النسخ القديمة على Drive…', percent: 100 };
 }
