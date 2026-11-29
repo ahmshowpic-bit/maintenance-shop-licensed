@@ -126,7 +126,7 @@ with sync_playwright() as p:
     ok('empty name stays on step 2 with an error; empty fields saved as null; skip = no payment; new customer created with phone')
     page.get_by_role('button', name=re.compile('^تمام')).click(); page.wait_for_timeout(400); page.keyboard.press('Escape'); page.wait_for_timeout(400)   # closes the «تم استلام الجهاز» label dialog (existing flow)
 
-    print('\n[F] same number again finds the customer just created; «عميل آخر؟» clears; classic form reachable')
+    print('\n[F] same number again finds the customer just created; «عميل آخر؟» clears; no old-form link')
     page.get_by_role('button', name=re.compile('عملية صيانة جديدة')).first.click()
     page.get_by_label('رقم الهاتف').fill('01066667777')
     page.get_by_label('رقم الهاتف').press('Enter')
@@ -135,15 +135,11 @@ with sync_playwright() as p:
     page.get_by_role('button', name='عميل آخر؟').click()
     expect(counter()).to_have_text('1 من 6')
     expect(page.get_by_label('رقم الهاتف')).to_have_value('')
-    page.get_by_role('button', name='النموذج القديم').click()
-    expect(page.get_by_label('اسم العميل')).to_be_visible()
-    expect(page.get_by_test_id('wizard-counter')).to_have_count(0)
-    page.screenshot(path=SHOTS + '/w10_classic.png')
-    page.get_by_role('button', name='المعالج خطوة بخطوة').click()
+    expect(page.get_by_role('button', name='النموذج القديم')).to_have_count(0)      # no way out to the old form
     expect(counter()).to_have_text('1 من 6')
     page.get_by_test_id('wizard-cancel').click()
     assert count() == n0 + 2
-    ok('lookup of the new customer; «عميل آخر؟» back to step 1 with empty phone; classic form and back to wizard; Cancel saves nothing')
+    ok('lookup of the new customer; «عميل آخر؟» back to step 1 with empty phone; no old-form link; Cancel saves nothing')
 
     print('\n[G] keyboard only: Enter = Next, Enter on the last step saves once; chips / textarea / validation keep their rules')
     n1 = count()

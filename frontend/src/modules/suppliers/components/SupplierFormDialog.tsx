@@ -4,7 +4,6 @@ import { toast } from 'sonner';
 import { suppliersApi } from '@/api/suppliers';
 import { Button } from '@/components/ui/button';
 import { PartyWizard, type PartyBody } from '@/components/PartyWizard';
-import { getPartyMode, setPartyMode } from '@/lib/partyMode';
 import { DialogShell } from '@/components/ui/dialog';
 import { Field, Input, Textarea } from '@/components/ui/input';
 import { useSupplierWrite } from '../hooks/useSuppliers';
@@ -13,22 +12,21 @@ export function SupplierFormDialog({ open, onOpenChange, supplier }: { open: boo
   return open ? <Chooser key={supplier?.id ?? 'new'} onOpenChange={onOpenChange} supplier={supplier} /> : null;
 }
 
-/** Creating opens the step-by-step wizard (remembered choice); editing, and the «النموذج القديم» button, use the classic single form. */
+/** Creating always opens the step-by-step wizard; editing uses the single form. */
 function Chooser({ onOpenChange, supplier }: { onOpenChange: (o: boolean) => void; supplier: SupplierRow | null }) {
-  const [classic, setClassic] = useState(() => supplier !== null || getPartyMode('supplier') === 'classic');
-  if (!classic) return <Wizard onOpenChange={onOpenChange} onUseClassic={() => { setPartyMode('supplier', 'classic'); setClassic(true); }} />;
-  return <Inner onOpenChange={onOpenChange} supplier={supplier} onUseWizard={supplier === null ? () => { setPartyMode('supplier', 'wizard'); setClassic(false); } : undefined} />;
+  if (supplier === null) return <Wizard onOpenChange={onOpenChange} />;
+  return <Inner onOpenChange={onOpenChange} supplier={supplier} />;
 }
 
-function Wizard({ onOpenChange, onUseClassic }: { onOpenChange: (o: boolean) => void; onUseClassic: () => void }) {
+function Wizard({ onOpenChange }: { onOpenChange: (o: boolean) => void }) {
   const save = useSupplierWrite(
     (body: PartyBody) => suppliersApi.create(body),
     (r) => { toast.success(`تمت إضافة «${r.name}»`); onOpenChange(false); },
   );
-  return <PartyWizard kind="supplier" onOpenChange={onOpenChange} onUseClassic={onUseClassic} onSave={(b) => save.mutate(b)} saving={save.isPending} error={save.error as Error | null} />;
+  return <PartyWizard kind="supplier" onOpenChange={onOpenChange} onSave={(b) => save.mutate(b)} saving={save.isPending} error={save.error as Error | null} />;
 }
 
-function Inner({ onOpenChange, supplier, onUseWizard }: { onOpenChange: (o: boolean) => void; supplier: SupplierRow | null; onUseWizard?: () => void }) {
+function Inner({ onOpenChange, supplier }: { onOpenChange: (o: boolean) => void; supplier: SupplierRow | null }) {
   const editing = supplier !== null;
   const [name, setName] = useState(supplier?.name ?? '');
   const [phone, setPhone] = useState(supplier?.phone ?? '');
@@ -50,7 +48,6 @@ function Inner({ onOpenChange, supplier, onUseWizard }: { onOpenChange: (o: bool
       </>}
     >
       <div className="space-y-4">
-        {onUseWizard && <button type="button" onClick={onUseWizard} className="text-xs font-semibold text-primary hover:underline">فتح الإضافة خطوة بخطوة</button>}
         <Field label="اسم المورد" htmlFor="su-name" required error={error || undefined}>
           <Input id="su-name" autoFocus value={name} aria-invalid={!!error} onChange={(e) => { setName(e.target.value); setError(''); }} />
         </Field>

@@ -1,5 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { getReceiveMode, setReceiveMode } from '../src/lib/receiveMode';
+import { describe, expect, it } from 'vitest';
 import {
   applyMatch, depositOf, emptyWizard, findMatch, linkedIntact, lookupView, nameLocked, otherCustomer, phoneDigits, reviewRows, saveBlock, splitProblems, startStep,
   STEP_COUNT, STEP_NAME, stepError, toggleProblem, toPayload, wizardFor, MSG, type WizardState,
@@ -136,21 +135,5 @@ describe('review table', () => {
     expect(reviewRows(st({ name: 'أحمد' })).map((r) => [r.label, r.value])).toEqual([['العميل', 'أحمد'], ['الهاتف', '—'], ['الجهاز', '—'], ['العطل', '—'], ['العربون', '—']]);
     const r = reviewRows(st({ name: 'أحمد', phone: '٠١٠١٢٣٤٥٦٧٨', model: 'A12', problem: 'شاشة', deposit: 15050 }));
     expect(r.map((x) => x.value)).toEqual(['أحمد', '01012345678', 'A12', 'شاشة', '150.50 ج.م']);
-  });
-});
-
-describe('receive mode (wizard default, classic stays selectable)', () => {
-  const store = new Map<string, string>();
-  const g = globalThis as { localStorage?: unknown };
-  afterEach(() => { delete g.localStorage; store.clear(); });
-  it('defaults to the wizard; remembers the classic choice; survives a broken storage', () => {
-    expect(getReceiveMode()).toBe('wizard');                                   // no storage at all (node): never throws
-    g.localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) };
-    expect(getReceiveMode()).toBe('wizard');
-    setReceiveMode('classic'); expect(getReceiveMode()).toBe('classic');
-    setReceiveMode('wizard'); expect(getReceiveMode()).toBe('wizard');
-    store.set('fixmanager.receiveMode', 'garbage'); expect(getReceiveMode()).toBe('wizard');
-    g.localStorage = { getItem: () => { throw new Error('denied'); }, setItem: () => { throw new Error('denied'); } };
-    expect(getReceiveMode()).toBe('wizard'); expect(() => setReceiveMode('classic')).not.toThrow();
   });
 });

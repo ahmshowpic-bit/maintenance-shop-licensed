@@ -1,5 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { getItemMode, setItemMode } from '../src/lib/itemMode';
+import { describe, expect, it } from 'vitest';
 import { emptyItemForm, suggestName, toCreatePayload, type ItemFormState } from '../src/modules/inventory/lib/itemForm';
 import {
   blockedNote, IS_CATEGORY, IS_EXTRA, IS_NAME, IS_PRICES, IS_REVIEW, ITEM_MSG, ITEM_STEP_COUNT, itemReviewRows, profitView, withPendingModel,
@@ -79,19 +78,5 @@ describe('new item wizard: payload and review', () => {
     expect([get('التصنيف'), get('الشركة'), get('الاسم'), get('سعر الجملة'), get('سعر البيع'), get('الكمية الموجودة'), get('الموديلات المتوافقة')]).toEqual(['شاشة', '—', 'ن', '100 ج.م', '150 ج.م', '0', '—']);
     expect(itemReviewRows(f({ models: ['A', 'B'], openingQuantity: '4', screenType: 'LCD', hasFrame: 'yes', internalCode: 'X1', notes: 'م' }), 'شاشة').map((x) => x.label)).toEqual(
       expect.arrayContaining(['نوع الشاشة', 'الإطار', 'الكود الداخلي', 'ملاحظات']));
-  });
-});
-
-describe('item mode (wizard default, classic stays selectable)', () => {
-  const store = new Map<string, string>();
-  const g = globalThis as { localStorage?: unknown };
-  afterEach(() => { delete g.localStorage; store.clear(); });
-  it('defaults to the wizard, remembers the classic choice, survives broken storage', () => {
-    expect(getItemMode()).toBe('wizard');
-    g.localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) };
-    setItemMode('classic'); expect(getItemMode()).toBe('classic');
-    setItemMode('wizard'); expect(getItemMode()).toBe('wizard');
-    g.localStorage = { getItem: () => { throw new Error('x'); }, setItem: () => { throw new Error('x'); } };
-    expect(getItemMode()).toBe('wizard'); expect(() => setItemMode('classic')).not.toThrow();
   });
 });

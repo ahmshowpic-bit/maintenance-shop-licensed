@@ -23,16 +23,16 @@ import {
 const hintCls = 'text-xs text-muted';
 const bigField = 'h-12 text-base';
 
-/** «استلام جهاز جديد» step by step (same steps and rules as the Android app). The classic one-page form stays available through «النموذج القديم». */
-export function ReceiveWizard({ open, onOpenChange, onCreated, customer = null, onUseClassic }: {
-  open: boolean; onOpenChange: (o: boolean) => void; customer?: CustomerBrief | null; onUseClassic?: () => void;
+/** «استلام جهاز جديد» step by step (same steps and rules as the Android app). */
+export function ReceiveWizard({ open, onOpenChange, onCreated, customer = null }: {
+  open: boolean; onOpenChange: (o: boolean) => void; customer?: CustomerBrief | null;
   onCreated: (repairId: number, deviceCode: string, info?: { model: string | null; customer: string | null }) => void;
 }) {
-  return open ? <Inner key="wizard" onOpenChange={onOpenChange} onCreated={onCreated} customer={customer} onUseClassic={onUseClassic} /> : null;
+  return open ? <Inner key="wizard" onOpenChange={onOpenChange} onCreated={onCreated} customer={customer} /> : null;
 }
 
-function Inner({ onOpenChange, onCreated, customer, onUseClassic }: {
-  onOpenChange: (o: boolean) => void; customer: CustomerBrief | null; onUseClassic: (() => void) | undefined;
+function Inner({ onOpenChange, onCreated, customer }: {
+  onOpenChange: (o: boolean) => void; customer: CustomerBrief | null;
   onCreated: (repairId: number, deviceCode: string, info?: { model: string | null; customer: string | null }) => void;
 }) {
   const [step, setStep] = useState(() => startStep(customer));
@@ -113,14 +113,10 @@ function Inner({ onOpenChange, onCreated, customer, onUseClassic }: {
     if (a === 'next') next(); else if (a === 'save') submit();
   };
 
-  const goClassic = onUseClassic && !create.isPending ? (
-    <button type="button" onClick={() => { onOpenChange(false); onUseClassic(); }} className="text-xs font-semibold text-primary hover:underline">النموذج القديم</button>
-  ) : undefined;
-
   return (
     <WizardShell
       open onOpenChange={close} title="استلام جهاز جديد" steps={STEP_NAMES} step={step} onNext={last ? submit : next} onBack={back} onCancel={cancel}
-      nextLabel={last ? 'حفظ العملية' : 'التالي'} nextBusy={create.isPending} canGoBack={step > 0} headerExtra={goClassic} onKeyDownCapture={onKeyDownCapture}
+      nextLabel={last ? 'حفظ العملية' : 'التالي'} nextBusy={create.isPending} canGoBack={step > 0} onKeyDownCapture={onKeyDownCapture}
     >
       <div ref={bodyRef} className="space-y-4">
         {step === STEP_PHONE && (

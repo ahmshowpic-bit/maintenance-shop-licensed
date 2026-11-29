@@ -1,3 +1,4 @@
+import os
 # New customer / new supplier as 3-step wizards (real Chromium, real demo API). Run: E2E_SCRIPT=party-wizard.e2e.py bash frontend/e2e/run.sh
 import json, re, urllib.error, urllib.parse, urllib.request
 from playwright.sync_api import sync_playwright, expect
@@ -59,18 +60,16 @@ with sync_playwright() as p:
     page.keyboard.press('Escape'); expect(dlg).to_have_count(0); assert customers('عميل فوكس') == []
     ok('body focus, Back keeps values, Esc cancels without saving')
 
-    print('\n[D] «النموذج القديم» opens the single form (remembered); the classic form can go back; editing stays one form')
-    page.keyboard.press('F5'); page.get_by_role('button', name='النموذج القديم').click()
-    expect(page.locator('#cu-name')).to_be_visible()
+    print('\n[D] no old-form link; a saved old "classic" choice is ignored; editing stays one form')
+    page.evaluate("localStorage.setItem('fixmanager.customerMode','classic')")
+    page.keyboard.press('F5'); expect(counter()).to_have_text('1 من 3')
+    expect(page.get_by_role('button', name='النموذج القديم')).to_have_count(0)
+    page.screenshot(path=os.environ.get('E2E_SHOTS', '/tmp') + '/party-no-old-link.png')
     page.keyboard.press('Escape'); expect(dlg).to_have_count(0)
-    page.keyboard.press('F5'); expect(page.locator('#cu-name')).to_be_visible()
-    page.get_by_role('button', name='فتح الإضافة خطوة بخطوة').click(); expect(counter()).to_have_text('1 من 3')
-    page.keyboard.press('Escape'); expect(dlg).to_have_count(0)
-    page.keyboard.press('F5'); expect(counter()).to_have_text('1 من 3'); page.keyboard.press('Escape')
     page.get_by_text('أحمد علي').first.click(); page.get_by_role('button', name='تعديل البيانات').click()
     expect(page.locator('#cu-name')).to_be_visible(); assert page.get_by_test_id('wizard-counter').count() == 0
     page.keyboard.press('Escape'); expect(dlg).to_have_count(0)
-    ok('classic button, back to the wizard, editing uses the single form')
+    ok('no old-form link, old saved choice ignored (wizard opens), editing uses the single form')
 
     print('\n[E] supplier wizard')
     page.goto('http://localhost:5173/#/suppliers'); page.wait_for_timeout(800)

@@ -3,13 +3,9 @@ import { useNavigate } from 'react-router-dom';
 import type { CustomerBrief } from '@shared/types/repairs';
 import { KEYS } from '@/lib/hotkeys';
 import { useHotkey } from '@/lib/useHotkey';
-import { NewRepairDialog } from '@/modules/devices/components/NewRepairDialog';
 import { ReceiveWizard } from '@/modules/devices/components/ReceiveWizard';
-import { getReceiveMode, setReceiveMode, type ReceiveMode } from '@/lib/receiveMode';
 import { CustomerFormDialog } from '@/modules/customers/components/CustomerFormDialog';
-import { ItemFormDialog } from '@/modules/inventory/components/ItemFormDialog';
 import { NewItemWizard } from '@/modules/inventory/components/NewItemWizard';
-import { getItemMode, setItemMode, type ItemMode } from '@/lib/itemMode';
 import { QuickRepairDialog } from '@/modules/devices/components/QuickRepairDialog';
 import { FindDeviceDialog } from '@/modules/devices/components/FindDeviceDialog';
 import { DeviceReceivedDialog } from '@/modules/devices/components/DeviceReceivedDialog';
@@ -28,14 +24,9 @@ export function QuickActionsProvider({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
   const [quickOpen, setQuickOpen] = useState(false);
   const [newOpen, setNewOpen] = useState(false);
-  /** Which receive-device form opens: the step-by-step wizard (default) or the classic one-page form. Remembered on this PC. */
-  const [receiveMode, setMode] = useState<ReceiveMode>(getReceiveMode);
-  const switchReceive = (m: ReceiveMode) => { setReceiveMode(m); setMode(m); setNewOpen(true); };
   /** «جهاز جديد لنفس العميل»: the customer the intake form is pre-filled with (the device stays empty) */
   const [newFor, setNewFor] = useState<CustomerBrief | null>(null);
   const [itemOpen, setItemOpen] = useState(false);
-  const [itemMode, setIMode] = useState<ItemMode>(getItemMode);   // new item: step-by-step wizard (default) or the classic form; remembered on this PC
-  const switchItem = (m: ItemMode) => { setItemMode(m); setIMode(m); setItemOpen(true); };
   const [customerOpen, setCustomerOpen] = useState(false);
   const [findOpen, setFindOpen] = useState(false);
   /** A device was just received: show its number first, then go on to its details. */
@@ -56,12 +47,9 @@ export function QuickActionsProvider({ children }: { children: ReactNode }) {
       {children}
       <QuickRepairDialog open={quickOpen} onOpenChange={setQuickOpen} />
       <CustomerFormDialog open={customerOpen} onOpenChange={setCustomerOpen} customer={null} />
-      <NewItemWizard open={itemOpen && itemMode === 'wizard'} onOpenChange={setItemOpen} onUseClassic={() => switchItem('classic')} />
-      <ItemFormDialog open={itemOpen && itemMode === 'classic'} onOpenChange={setItemOpen} item={null} onUseWizard={() => switchItem('wizard')} />
+      <NewItemWizard open={itemOpen} onOpenChange={setItemOpen} />
       <FindDeviceDialog open={findOpen} onOpenChange={setFindOpen} onOpenDetails={(id) => { setFindOpen(false); navigate(`/repairs?open=${id}`); }} />
-      <ReceiveWizard open={newOpen && receiveMode === 'wizard'} onOpenChange={setNewOpen} customer={newFor} onUseClassic={() => switchReceive('classic')}
-        onCreated={(id, code, info) => setReceived({ id, code, model: info?.model ?? null, customer: info?.customer ?? null })} />
-      <NewRepairDialog open={newOpen && receiveMode === 'classic'} onOpenChange={setNewOpen} customer={newFor} onUseWizard={() => switchReceive('wizard')}
+      <ReceiveWizard open={newOpen} onOpenChange={setNewOpen} customer={newFor}
         onCreated={(id, code, info) => setReceived({ id, code, model: info?.model ?? null, customer: info?.customer ?? null })} />
       <DeviceReceivedDialog deviceCode={received?.code ?? null} model={received?.model ?? null} customer={received?.customer ?? null} onClose={() => { if (received) navigate(`/repairs?open=${received.id}`); setReceived(null); }} />
     </Ctx.Provider>

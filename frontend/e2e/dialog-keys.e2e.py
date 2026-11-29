@@ -16,7 +16,8 @@ def ok(n): passed.append(n); print('  ✓', n)
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
     page = b.new_page(viewport={'width': 1152, 'height': 800}, locale='ar-EG')
-    page.add_init_script("try{localStorage.setItem('fixmanager.customerMode','classic');localStorage.setItem('fixmanager.supplierMode','classic')}catch(e){}")   # this script tests the classic single forms
+    # the old saved "classic form" choice from earlier versions must be ignored: the wizard is the only way to create
+    page.add_init_script("try{localStorage.setItem('fixmanager.customerMode','classic');localStorage.setItem('fixmanager.supplierMode','classic');localStorage.setItem('fixmanager.itemMode','classic');localStorage.setItem('fixmanager.receiveMode','classic')}catch(e){}")
     problems = []
     page.on('console', lambda m: problems.append(f'console.{m.type}: {m.text}') if m.type in ('error', 'warning') and 'Failed to load resource' not in m.text and 'AudioContext' not in m.text else None)
     page.on('pageerror', lambda e: problems.append(f'PAGEERROR: {e}'))
@@ -25,44 +26,42 @@ with sync_playwright() as p:
     expect(page.get_by_text('أحمد علي').first).to_be_visible()
     dlg = page.get_by_role('dialog')
 
-    print('\n[A] customer dialog: Enter in the name saves once, Enter in the note box does not, Esc closes')
-    page.keyboard.press('F5')
-    expect(dlg).to_be_visible()
-    page.get_by_label('الاسم', exact=False).first.fill('')
+    def open_edit():
+        page.get_by_text('أحمد علي').first.click(); page.get_by_role('button', name='تعديل البيانات').click(); expect(dlg).to_be_visible()
+    print('\n[A] customer EDIT dialog (the single form): Enter in the name saves once, Enter in the note box does not, Esc closes')
+    page.keyboard.press('F5'); expect(page.get_by_test_id('wizard-counter')).to_have_text('1 من 3'); page.keyboard.press('Escape'); expect(dlg).to_have_count(0)   # F5 = wizard, even with the old saved choice
+    open_edit()
+    page.locator('#cu-name').fill('')
     page.locator('#cu-name').press('Enter')
     expect(dlg.get_by_text('اسم العميل مطلوب')).to_be_visible()            # validation still blocks Enter exactly like the button
-    page.locator('#cu-name').fill('عميل انتر')
+    page.locator('#cu-name').fill('أحمد علي انتر')
     page.locator('#cu-notes').fill('س1'); page.locator('#cu-notes').press('Enter')
-    assert customers('عميل انتر') == []                                    # Enter in the textarea: new line, no save
+    assert customers('أحمد علي انتر') == []                                # Enter in the textarea: new line, no save
     page.wait_for_timeout(400)
     page.locator('#cu-name').press('Enter'); page.locator('#cu-name').press('Enter')
-    expect(page.get_by_text('تمت إضافة «عميل انتر»')).to_be_visible()
+    expect(page.get_by_text('تم تعديل «أحمد علي انتر»')).to_be_visible()
     page.wait_for_timeout(700)
-    assert len(customers('عميل انتر')) == 1, customers('عميل انتر')
-    page.keyboard.press('F5'); expect(dlg).to_be_visible()
-    page.keyboard.press('Escape'); expect(dlg).to_have_count(0)
-    ok('validation blocks Enter; textarea Enter = new line; Enter saves exactly one customer even when pressed twice; Esc closes')
+    assert len(customers('أحمد علي انتر')) == 1, customers('أحمد علي انتر')
+    page.keyboard.press('Escape')
+    ok('validation blocks Enter; textarea Enter = new line; Enter saves once even when pressed twice; F5 opens the wizard despite the old saved choice')
 
-    print('\n[B] classic item form: Enter in the models box adds a model (no save); Enter in another field saves')
+    print('\n[B] item EDIT form (the single form): Enter in the models box adds a model (no save); Enter in the name saves')
     page.goto('http://localhost:5173/#/inventory')
     expect(page.get_by_text('Samsung A12 بطارية').first).to_be_visible()
-    page.evaluate("localStorage.setItem('fixmanager.itemMode','classic')")
-    page.reload()
-    expect(page.get_by_text('Samsung A12 بطارية').first).to_be_visible()
-    page.keyboard.press('F4')
-    expect(dlg.get_by_text('صنف جديد')).to_be_visible()
-    dlg.get_by_role('radio', name='بطارية').click()
+    page.keyboard.press('F4'); expect(page.get_by_test_id('wizard-counter')).to_have_text('1 من 5'); page.keyboard.press('Escape'); expect(dlg).to_have_count(0)
+    page.get_by_role('button', name=re.compile('^المزيد لـ')).first.click(); page.get_by_role('menuitem', name='تعديل').click()
+    expect(dlg.get_by_role('heading', name=re.compile('^تعديل'))).to_be_visible()
     dlg.get_by_label('اسم الصنف').fill('صنف انتر')
-    dlg.get_by_label(re.compile('^سعر الجملة')).fill('10'); dlg.get_by_label(re.compile('^سعر البيع')).fill('20')
-    dlg.get_by_role('button', name=re.compile('^تفاصيل إضافية')).click()
-    m = dlg.get_by_label('الموديلات المتوافقة'); m.fill('Z9'); m.press('Enter')
+    m = dlg.get_by_label('الموديلات المتوافقة')
+    if not m.is_visible(): dlg.get_by_role('button', name=re.compile('^تفاصيل إضافية')).click()      # an existing item may already show its details
+    m.fill('Z9'); m.press('Enter')
     expect(dlg.get_by_text('Z9', exact=True)).to_have_count(1)
     assert items('صنف انتر') == []
     dlg.get_by_label('اسم الصنف').press('Enter')
-    expect(page.get_by_text('تمت إضافة «صنف انتر»')).to_be_visible()
+    expect(page.get_by_text('تم تعديل «صنف انتر»')).to_be_visible()
     page.wait_for_timeout(500)
     assert len([i for i in items('صنف انتر') if i['name'] == 'صنف انتر']) == 1
-    ok('models-box Enter keeps its own job; Enter in the name saves one item')
+    ok('models-box Enter keeps its own job; Enter in the name saves one edited item')
 
     print('\n[C] destructive dialogs are NOT wired for Enter (source check, not a browser check)')
     import pathlib, re
@@ -75,11 +74,11 @@ with sync_playwright() as p:
 
     print('\n[D] Ctrl+S saves once from a note box; first field is focused on open; Ctrl+P prints on Reports only')
     page.goto('http://localhost:5173/#/customers'); expect(page.get_by_text('أحمد علي').first).to_be_visible()
-    page.keyboard.press('F5'); expect(dlg).to_be_visible()
+    open_edit()
     assert page.evaluate("document.activeElement && document.activeElement.id") == 'cu-name'
     page.locator('#cu-name').fill('عميل سيف'); page.locator('#cu-notes').click()
     page.keyboard.press('Control+s'); page.keyboard.press('Control+s')
-    expect(page.get_by_text('تمت إضافة «عميل سيف»')).to_be_visible(); page.wait_for_timeout(700)
+    expect(page.get_by_text('تم تعديل «عميل سيف»')).to_be_visible(); page.wait_for_timeout(700)
     assert len(customers('عميل سيف')) == 1
     page.goto('http://localhost:5173/#/suppliers'); page.wait_for_timeout(800)
     page.get_by_role('button', name=re.compile('مورد جديد')).first.click(); expect(dlg).to_be_visible()
@@ -94,7 +93,7 @@ with sync_playwright() as p:
     page.keyboard.press('Escape')
     page.goto('http://localhost:5173/#/customers'); page.wait_for_timeout(600)
     page.keyboard.press('Control+p'); assert page.evaluate('window.__prints || 0') in (0, 1)
-    ok('Ctrl+S saves one customer even twice; first field focused on open (customer + supplier dialogs); Ctrl+P prints once on Reports, not with a window open')
+    ok('Ctrl+S saves one edited customer even twice; first field focused on open (customer + supplier dialogs); Ctrl+P prints once on Reports, not with a window open')
 
     b.close()
     print('\nproblems:', problems or 'none')

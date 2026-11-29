@@ -24,12 +24,12 @@ const bigField = 'h-12 text-base';
 /** Enter walks the fields of a step in this order, then moves to the next step (Android: "Enter moves to the next field then step"). */
 const FIELD_ORDER: Record<number, string[]> = { [IS_NAME]: ['iw-brand-custom', 'iw-name'], [IS_PRICES]: ['iw-cost', 'iw-sell', 'iw-open'] };   // step 4 (all optional): Enter = Next from anywhere
 
-/** «صنف جديد» step by step (same 5 steps and rules as the Android app). The classic one-page form stays available through «النموذج القديم». */
-export function NewItemWizard({ open, onOpenChange, onUseClassic }: { open: boolean; onOpenChange: (o: boolean) => void; onUseClassic?: () => void }) {
-  return open ? <Inner key="item-wizard" onOpenChange={onOpenChange} onUseClassic={onUseClassic} /> : null;
+/** «صنف جديد» step by step (same 5 steps and rules as the Android app). */
+export function NewItemWizard({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
+  return open ? <Inner key="item-wizard" onOpenChange={onOpenChange} /> : null;
 }
 
-function Inner({ onOpenChange, onUseClassic }: { onOpenChange: (o: boolean) => void; onUseClassic: (() => void) | undefined }) {
+function Inner({ onOpenChange }: { onOpenChange: (o: boolean) => void }) {
   const cats = useCategories();
   const brands = useBrands();
   const [step, setStep] = useState(IS_CATEGORY);
@@ -122,15 +122,11 @@ function Inner({ onOpenChange, onUseClassic }: { onOpenChange: (o: boolean) => v
     </>
   );
 
-  const goClassic = onUseClassic && !save.isPending ? (
-    <button type="button" onClick={() => { onOpenChange(false); onUseClassic(); }} className="text-xs font-semibold text-primary hover:underline">النموذج القديم</button>
-  ) : undefined;
-
   return (
     <WizardShell
       open onOpenChange={(o) => { if (!o && !save.isPending) onOpenChange(false); }} title="صنف جديد" steps={ITEM_STEP_NAMES} step={step}
       onNext={last ? submit : next} onBack={() => go(step - 1)} onCancel={() => onOpenChange(false)}
-      nextLabel={last ? 'إضافة الصنف' : 'التالي'} nextBusy={save.isPending} nextDisabled={!!blocked} canGoBack={step > 0} headerExtra={goClassic} onKeyDownCapture={onKeyDownCapture}
+      nextLabel={last ? 'إضافة الصنف' : 'التالي'} nextBusy={save.isPending} nextDisabled={!!blocked} canGoBack={step > 0} onKeyDownCapture={onKeyDownCapture}
       footerExtra={step === IS_EXTRA ? <Button variant="ghost" onClick={() => go(IS_REVIEW)} disabled={!!blocked} data-testid="wizard-skip">تخطي</Button> : undefined}
       infoBar={blocked || duplicates.length > 0 || otherBrands.length > 0 || (step === IS_PRICES && profit.kind !== 'none') ? info : undefined}
     >

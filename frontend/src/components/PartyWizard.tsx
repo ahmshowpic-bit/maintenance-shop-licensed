@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent }
 import { WizardShell } from '@/components/ui/wizard';
 import { Input, Textarea } from '@/components/ui/input';
 import { targetInfo, wizardKeyAction } from '@/lib/wizardKeys';
-import type { PartyKind } from '@/lib/partyMode';
 
 export interface PartyBody { name: string; phone: string | null; notes: string | null }
 
@@ -14,10 +13,12 @@ const STEPS = ['الاسم', 'رقم الهاتف', 'ملاحظات'] as const;
 
 /**
  * «عميل جديد» / «مورد جديد» step by step: name, phone, notes (one field per step). Enter = Next; on the notes step Enter saves and Shift+Enter is a new line.
- * The same checks as the classic form (name required; the server refuses a phone number that belongs to someone else). The classic form stays one click away.
+ * The same checks as the classic form (name required; the server refuses a phone number that belongs to someone else).
  */
-export function PartyWizard({ kind, onOpenChange, onUseClassic, onSave, saving, error }: {
-  kind: PartyKind; onOpenChange: (o: boolean) => void; onUseClassic: () => void; onSave: (body: PartyBody) => void; saving: boolean; error?: Error | null;
+export type PartyKind = 'customer' | 'supplier';
+
+export function PartyWizard({ kind, onOpenChange, onSave, saving, error }: {
+  kind: PartyKind; onOpenChange: (o: boolean) => void; onSave: (body: PartyBody) => void; saving: boolean; error?: Error | null;
 }) {
   const T = TEXT[kind];
   const [step, setStep] = useState(0);
@@ -57,7 +58,6 @@ export function PartyWizard({ kind, onOpenChange, onUseClassic, onSave, saving, 
       open onOpenChange={(o) => { if (!o && !saving) onOpenChange(false); }} title={T.title} steps={STEPS} step={step}
       onNext={last ? submit : next} onBack={() => setStep((s) => Math.max(s - 1, 0))} onCancel={() => onOpenChange(false)}
       nextLabel={last ? T.save : 'التالي'} nextBusy={saving} canGoBack={step > 0} onKeyDownCapture={onKeyDownCapture}
-      headerExtra={!saving ? <button type="button" onClick={onUseClassic} className="text-xs font-semibold text-primary hover:underline">النموذج القديم</button> : undefined}
     >
       {step === 0 && (
         <div className="space-y-4">

@@ -106,7 +106,7 @@ with sync_playwright() as p:
     assert sorted(m['name'] for m in full['compatibleModels']) == ['A99', 'Note 9'], full['compatibleModels']
     ok('model typed but not yet confirmed still saved; duplicate (A99/a99) ignored; Ctrl+Enter ignored before review; saved: cost 200, sale 300, qty 4, SAMSUNG, 2 models')
 
-    print('\n[E] suggested name, classic form and back, cancel')
+    print('\n[E] suggested name, no old-form link, cancel')
     page.keyboard.press('F4')
     page.get_by_role('radio', name='شاشة').click(); nxt().click()
     page.get_by_label('الشركة', exact=True).select_option('SAMSUNG')
@@ -114,15 +114,11 @@ with sync_playwright() as p:
     expect(chip).to_contain_text('SAMSUNG شاشة')
     chip.click()
     expect(page.get_by_label(re.compile('^اسم الصنف'))).to_have_value('SAMSUNG شاشة')
-    page.get_by_role('button', name='النموذج القديم').click()
-    expect(page.get_by_label('اسم الصنف')).to_be_visible()
-    expect(counter()).to_have_count(0)
-    page.screenshot(path=SHOTS + '/i6_classic.png')
-    page.get_by_role('button', name='المعالج خطوة بخطوة').click()
-    expect(counter()).to_have_text('1 من 5')
+    expect(page.get_by_role('button', name='النموذج القديم')).to_have_count(0)      # no way out to the old form
+    expect(counter()).to_have_text('2 من 5')
     page.get_by_test_id('wizard-cancel').click()
     assert total() == n0 + 1
-    ok('company+category suggestion fills the name; classic form reachable and back; cancel saves nothing')
+    ok('company+category suggestion fills the name; no old-form link; cancel saves nothing')
 
     print('\n[F] a screen category shows the screen-only details')
     page.keyboard.press('F4')
