@@ -21,11 +21,11 @@ import { ChoiceChips, SuggestionChips } from './ChoiceChips';
 const LAST_CATEGORY: { id: number | null } = { id: null };      // remembered while the app is open: the next new item starts in the same category
 
 /** Create (item = null) or edit. The essentials come first; everything else sits under "more details". Quantity changes only by purchase / stocktaking. */
-export function ItemFormDialog({ open, onOpenChange, item }: { open: boolean; onOpenChange: (o: boolean) => void; item: InventoryItem | null }) {
-  return open ? <Inner key={item?.id ?? 'new'} onOpenChange={onOpenChange} item={item} /> : null;
+export function ItemFormDialog({ open, onOpenChange, item, onUseWizard }: { open: boolean; onOpenChange: (o: boolean) => void; item: InventoryItem | null; /** create mode only: switch to the step-by-step wizard */ onUseWizard?: () => void }) {
+  return open ? <Inner key={item?.id ?? 'new'} onOpenChange={onOpenChange} item={item} onUseWizard={onUseWizard} /> : null;
 }
 
-function Inner({ onOpenChange, item }: { onOpenChange: (o: boolean) => void; item: InventoryItem | null }) {
+function Inner({ onOpenChange, item, onUseWizard }: { onOpenChange: (o: boolean) => void; item: InventoryItem | null; onUseWizard: (() => void) | undefined }) {
   const editing = item !== null;
   const cats = useCategories();
   const brands = useBrands();
@@ -77,6 +77,7 @@ function Inner({ onOpenChange, item }: { onOpenChange: (o: boolean) => void; ite
       footer={<>
         <Button disabled={save.isPending} onClick={submit}>{save.isPending ? 'جارٍ الحفظ…' : editing ? 'حفظ التعديلات' : 'إضافة الصنف'}</Button>
         <Button variant="outline" onClick={() => onOpenChange(false)}>إلغاء</Button>
+        {!editing && onUseWizard && <Button variant="ghost" onClick={() => { onOpenChange(false); onUseWizard(); }}>المعالج خطوة بخطوة</Button>}
       </>}
     >
       <div className="space-y-5">

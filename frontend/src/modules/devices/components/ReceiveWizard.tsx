@@ -64,8 +64,10 @@ function Inner({ onOpenChange, onCreated, customer, onUseClassic }: {
   // focus the field of the step we are on
   useEffect(() => {
     const id = ['rw-phone', 'rw-name', 'rw-model', 'rw-problem', 'rw-deposit'][step];
-    if (!id) return;
-    const t = setTimeout(() => { const el = document.getElementById(id) as HTMLInputElement | null; if (el && !el.readOnly) el.focus(); }, 40);
+    const t = setTimeout(() => {
+      if (!id) { document.querySelector<HTMLElement>('[data-testid="wizard-next"]')?.focus(); return; }   // review: focus the save button so Ctrl+Enter works at once
+      const el = document.getElementById(id) as HTMLInputElement | null; if (el && !el.readOnly) el.focus();
+    }, 40);
     return () => clearTimeout(t);
   }, [step]);
 
@@ -117,9 +119,9 @@ function Inner({ onOpenChange, onCreated, customer, onUseClassic }: {
   return (
     <WizardShell
       open onOpenChange={close} title="استلام جهاز جديد" steps={STEP_NAMES} step={step} onNext={last ? submit : next} onBack={back} onCancel={cancel}
-      nextLabel={last ? 'حفظ العملية' : 'التالي'} nextBusy={create.isPending} canGoBack={step > 0} headerExtra={goClassic}
+      nextLabel={last ? 'حفظ العملية' : 'التالي'} nextBusy={create.isPending} canGoBack={step > 0} headerExtra={goClassic} onKeyDownCapture={onKeyDownCapture}
     >
-      <div ref={bodyRef} onKeyDownCapture={onKeyDownCapture} className="space-y-4">
+      <div ref={bodyRef} className="space-y-4">
         {step === STEP_PHONE && (
           <>
             <StepTitle title="رقم هاتف العميل" sub="اكتب الرقم أولاً: لو العميل مسجَّل يظهر اسمه تلقائياً" />

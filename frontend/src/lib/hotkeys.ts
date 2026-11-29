@@ -46,7 +46,7 @@ export const SHORTCUT_GROUPS: Array<{ title: string; items: ShortcutInfo[] }> = 
     { keys: ['↑', '↓', 'Enter'], label: 'التنقل بين نتائج القطع واختيار قطعة' },
     { keys: ['Esc'], label: 'قفل النافذة' },
   ] },
-  { title: 'داخل معالج استلام جهاز (F3)', items: [
+  { title: 'داخل المعالجات (استلام جهاز F3 / صنف جديد F4)', items: [
     { keys: ['Enter'], label: 'الخطوة التالية' },
     { keys: ['Ctrl', 'Enter'], label: 'حفظ العملية (في الخطوة الأخيرة فقط)' },
     { keys: ['Esc'], label: 'قفل المعالج' },
