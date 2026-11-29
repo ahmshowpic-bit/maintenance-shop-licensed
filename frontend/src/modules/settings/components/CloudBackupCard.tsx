@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { APP_SCHEMA_MAX, type AndroidBackupInfo } from '@shared/types/settings';
+import { APP_SCHEMA_MAX, type AndroidBackupInfo, type CloudBackupStatus } from '@shared/types/settings';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { androidBackupApi } from '@/api/androidBackup';
@@ -9,7 +9,7 @@ import { Card } from '@/components/ui/card';
 import { DialogShell } from '@/components/ui/dialog';
 import { formatDateTime } from '@/lib/dates';
 import { formatBytes } from '../lib/backupForm';
-import { cloudProgressView } from '../lib/cloudProgress';
+import { cloudProgressView, forwardOnly, refreshProgressView } from '../lib/cloudProgress';
 import { cleanPinDigit, pinBoxes, pinComplete, PIN_BOXES } from '../lib/pinInput';
 import { useSettingsWrite } from '../hooks/useSettings';
 
@@ -19,7 +19,8 @@ const ANDROID_KEY = ['settings', 'cloud-backup', 'android'] as const;
 /** Automatic backup to the owner's Google Drive (hidden app folder). The real reason of a failure is shown here and in a toast. */
 export function CloudBackupCard() {
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: KEY, queryFn: settingsApi.cloudStatus, refetchInterval: (query) => (query.state.data?.state === 'connecting' ? 2000 : query.state.data?.busy ? 1000 : 30_000) });
+  const fetchingList = useRef(false);                                          // the status is polled faster while the Android list refreshes
+  const q = useQuery({ queryKey: KEY, queryFn: settingsApi.cloudStatus, refetchInterval: (query) => (query.state.data?.state === 'connecting' ? 2000 : query.state.data?.busy || fetchingList.current ? (fetchingList.current ? 400 : 1000) : 30_000) });
   const [code, setCode] = useState('');
   const refresh = () => { void qc.invalidateQueries({ queryKey: KEY }); };
   const connect = useSettingsWrite((c: string) => settingsApi.cloudConnect(c), () => { toast.info('كمّل الموافقة في المتصفح'); refresh(); });
@@ -31,6 +32,15 @@ export function CloudBackupCard() {
   const linked = state === 'connected' || state === 'needs_reauth';
   // the phone's backups live in the same hidden folder: listed only while the account is linked
   const android = useQuery({ queryKey: ANDROID_KEY, queryFn: androidBackupApi.list, enabled: linked, staleTime: 60_000 });
+  fetchingList.current = android.isFetching;
+  // a new refresh must not start from the previous refresh's last number still sitting in the cached status
+  const refreshStatus = () => { void qc.invalidateQueries({ queryKey: KEY, exact: true }); };   // exact: the Android list key starts with KEY and must not be refetched by this
+  const startRefresh = () => {
+    qc.setQueryData<CloudBackupStatus>(KEY, (old) => (old && old.progress?.phase === 'listing' ? { ...old, progress: null } : old));
+    void android.refetch(); refreshStatus();
+  };
+  const wasFetching = useRef(false);
+  useEffect(() => { if (wasFetching.current && !android.isFetching) refreshStatus(); wasFetching.current = android.isFetching; });
   const [restoring, setRestoring] = useState<AndroidBackupInfo | null>(null);
 
   // a failure that happens in the browser step arrives through the status: show its real reason once
@@ -38,7 +48,14 @@ export function CloudBackupCard() {
   const err = q.data?.lastError?.message ?? null;
   useEffect(() => { if (err && err !== shown.current) toast.error(err, { duration: 12_000 }); shown.current = err; }, [err]);
 
-  const prog = cloudProgressView(s?.progress, !!s?.busy || run.isPending);
+  const shownPct = useRef(0);                                                  // highest percent drawn in the current operation
+  const fwd = forwardOnly(shownPct.current, cloudProgressView(s?.progress?.phase === 'listing' ? null : s?.progress, !!s?.busy || run.isPending));
+  shownPct.current = fwd.kept;
+  const prog = fwd.view;
+  const listPct = useRef(0);                                                   // same rule for the refresh bar: forward only, back to 0 for the next refresh
+  const lf = forwardOnly(listPct.current, refreshProgressView(s?.progress, android.isFetching));
+  listPct.current = lf.kept;
+  const listProg = lf.view;
   return (
     <Card className="space-y-2.5 p-4">
       <h2 className="text-lg font-bold">نسخ احتياطي تلقائي على Google Drive</h2>
@@ -53,7 +70,7 @@ export function CloudBackupCard() {
       {prog ? (
         <div role="progressbar" aria-label={prog.label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={prog.percent ?? undefined} className="space-y-1">
           <div className="h-2 w-full overflow-hidden rounded-full bg-border">
-            <div className={`h-full rounded-full bg-primary transition-all ${prog.percent === null ? 'w-1/3 animate-pulse' : ''}`} style={prog.percent === null ? undefined : { width: `${prog.percent}%` }} />
+            <div className="h-full rounded-full bg-primary transition-[width] duration-300 ease-out" style={{ width: `${prog.percent ?? 0}%` }} />
           </div>
           <p className="text-xs text-muted">{prog.label}</p>
         </div>
@@ -78,11 +95,19 @@ export function CloudBackupCard() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-bold">نسخ الأندرويد (من الموبايل)</h3>
           {linked && (
-            <Button size="sm" variant="outline" disabled={android.isFetching} onClick={() => void android.refetch()}>
+            <Button size="sm" variant="outline" disabled={android.isFetching} onClick={startRefresh}>
               {android.isFetching ? 'جارٍ التحديث…' : 'تحديث'}
             </Button>
           )}
         </div>
+        {listProg ? (
+          <div role="progressbar" aria-label={listProg.label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={listProg.percent ?? 0} data-testid="android-refresh-bar" className="space-y-1">
+            <div className="h-2 w-full overflow-hidden rounded-full bg-border">
+              <div className="h-full rounded-full bg-primary transition-[width] duration-300 ease-out" style={{ width: `${listProg.percent ?? 0}%` }} />
+            </div>
+            <p className="text-xs text-muted">{listProg.label}</p>
+          </div>
+        ) : null}
         <p className="text-xs text-muted">النسخ اللي بترفعها من تطبيق الأندرويد على نفس حساب Google Drive. بنقرأها من غير ما نمسحها أو نغيّرها.</p>
         {!linked ? (
           <p className="rounded-lg border border-dashed border-border p-3 text-center text-sm text-muted">اربط حساب Google الأول عشان تشوف نسخ الأندرويد.</p>
@@ -101,6 +126,7 @@ export function CloudBackupCard() {
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5 text-sm font-semibold">
                       {formatDateTime(b.createdAt)}
+                      {b.newest && <span className="rounded-full bg-success-soft px-2 py-0.5 text-[11px] font-semibold text-success">الأحدث</span>}
                       {tooNew && <span className="rounded-full bg-warning-soft px-2 py-0.5 text-[11px] font-semibold text-warning">أحدث من البرنامج</span>}
                     </div>
                     <div className="ltr truncate text-start text-[11px] text-muted" title={b.name}>{b.name} · <span dir="rtl">{formatBytes(b.bytes)}</span></div>
@@ -160,7 +186,7 @@ function AndroidRestoreDialog({ backup, onClose }: { backup: AndroidBackupInfo; 
       <div className="space-y-4">
         <div className="ltr truncate text-start text-[11px] text-muted" title={backup.name}>{backup.name}</div>
         <p className="rounded-lg bg-danger-soft p-3 text-sm leading-7 text-danger">
-          <strong>الاستعادة دي هتستبدل كل بيانات ويندوز الحالية</strong> ببيانات النسخة اللي على الموبايل، والبرنامج هيعيد التشغيل. خد نسخة احتياطية من بيانات ويندوز الأول، وبياناتك الحالية هتتحفظ في مجلد النسخ باسم يبدأ بـ pre-restore.
+          <strong>الاستعادة دي هتغيّر كل البيانات: العملاء والمخزون والموردين والصيانة والدرج وكل حاجة، وهتستبدلها ببيانات النسخة اللي على الموبايل</strong>، والبرنامج هيعيد التشغيل. الاستثناء: رمز قفل البرنامج وإعدادات القفل (القفل التلقائي وملخص شاشة القفل) هيفضلوا زي ما هم على الجهاز ده، والفنيين بيتدمجوا بالاسم: الفني الموجود عندك بيحتفظ برمزه، والفني اللي في النسخة بس بيتضاف برمزه. خد نسخة احتياطية من بيانات ويندوز الأول، وبياناتك الحالية هتتحفظ في مجلد النسخ باسم يبدأ بـ pre-restore.
         </p>
         {restore.isError ? <p role="alert" dir="auto" className="rounded-lg bg-warning-soft px-3 py-1.5 text-sm text-warning">⚠️ {restore.error.message}</p> : null}
         <div>

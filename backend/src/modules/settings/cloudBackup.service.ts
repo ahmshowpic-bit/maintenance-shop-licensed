@@ -34,7 +34,7 @@ export interface CloudBackupOptions {
 }
 
 /** One backup the Android app left in the same hidden Drive folder. */
-export interface AndroidBackup { id: string; name: string; createdAt: string; bytes: number; schemaVersion: number | null }
+export interface AndroidBackup { id: string; name: string; createdAt: string; bytes: number; schemaVersion: number | null; newest: boolean }
 const ANDROID_PROPS = { platform: 'android', format: 'msbak-v2' } as const;
 /** Only the first bytes of a file are fetched to read its header (the header is a few hundred bytes). */
 const HEADER_BYTES = 64 * 1024;
@@ -47,7 +47,7 @@ export type CloudStatus = {
   state: 'disconnected' | 'connecting' | 'connected' | 'needs_reauth'; busy: boolean;
   lastBackupAt: string | null; lastBytes: number | null; count: number | null; lastError: { code: string; message: string } | null;
   /** Live progress of the running backup (null when nothing is running). */
-  progress: { phase: 'packing' | 'uploading' | 'downloading' | 'verifying' | 'cleanup'; percent: number; sent: number; total: number } | null;
+  progress: { phase: 'packing' | 'uploading' | 'downloading' | 'verifying' | 'listing' | 'cleanup'; percent: number; sent: number; total: number } | null;
 };
 
 const pad = (n: number): string => String(n).padStart(2, '0');
@@ -91,11 +91,12 @@ export class CloudBackupService {
   private token(s: State): string { return this.o.seal.dec(s.refreshTokenEnc as string); }
   private progress: CloudStatus['progress'] = null;
   private progressAt = 0;
+  private listing = false;                      // refreshing the Android list (a backup run keeps the progress for itself)
   /**
    * One place that updates the card's numbers: never above 99 until the step really ends, never backwards inside a step, and at most
    * about 4 updates a second (the first and the last of a step always pass).
    */
-  private report(phase: 'uploading' | 'downloading', p: UploadProgress): void {
+  private report(phase: 'uploading' | 'downloading' | 'listing', p: UploadProgress): void {
     if (!(p.total > 0)) return;
     const sent = Math.max(0, Math.min(p.sent, p.total));
     const percent = Math.min(99, Math.floor((sent / p.total) * 100));
@@ -114,7 +115,7 @@ export class CloudBackupService {
     return {
       state: this.connecting ? 'connecting' : !linked ? 'disconnected' : s.needsReauth ? 'needs_reauth' : 'connected', busy: this.running,
       lastBackupAt: s.lastBackupAt ?? null, lastBytes: s.lastBytes ?? null, count: this.count, lastError: s.lastError ? { code: s.lastError.code, message: s.lastError.message } : null,
-      progress: this.running ? this.progress : null,
+      progress: this.running || this.listing ? this.progress : null,
     };
   }
 
@@ -225,24 +226,33 @@ export class CloudBackupService {
     const download = this.o.drive.download?.bind(this.o.drive);
     if (!download) throw new AppError('INTERNAL_ERROR', cloudText('no_download'), 503);
     const refresh = this.token(s);
-    let files: CloudFile[];
-    try { files = await this.o.drive.list(refresh); } catch (e) { throw this.fail(e, 'android-list'); }
-    const mine = files.filter((f) => f.appProperties.platform === ANDROID_PROPS.platform
-      && f.appProperties.format === ANDROID_PROPS.format && ANDROID_BACKUP_NAME.test(f.name));
-    const out: AndroidBackup[] = [];
-    for (const f of mine) {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fm-head-'));
-      const tmp = path.join(dir, 'header.msbak');
-      let schemaVersion: number | null = null;
-      try {
-        await download(refresh, f.id, tmp, { start: 0, end: HEADER_BYTES - 1 });
-        const { header } = readBackupHeader(tmp);
-        schemaVersion = header.v === 2 ? header.schemaVersion ?? null : null;
-      } catch { /* the file still shows in the list; a restore explains what is wrong with it */ }
-      finally { fs.rmSync(dir, { recursive: true, force: true }); }
-      out.push({ id: f.id, name: f.name, createdAt: f.createdTime, bytes: f.size, schemaVersion });
-    }
-    return out.sort((a, b) => b.name.localeCompare(a.name));
+    const track = !this.running;                                                         // never touch a running backup's numbers
+    if (track) { this.listing = true; this.progress = { phase: 'listing', percent: 0, sent: 0, total: 0 }; }
+    try {
+      let files: CloudFile[];
+      try { files = await this.o.drive.list(refresh); } catch (e) { throw this.fail(e, 'android-list'); }
+      const mine = files.filter((f) => f.appProperties.platform === ANDROID_PROPS.platform
+        && f.appProperties.format === ANDROID_PROPS.format && ANDROID_BACKUP_NAME.test(f.name));
+      const steps = mine.length + 1;                                                      // the Drive listing is step 1, then one header per file
+      if (track) this.report('listing', { sent: 1, total: steps });
+      const rows: Array<Omit<AndroidBackup, 'newest'> & { driveTime: string }> = [];
+      let done = 1;
+      for (const f of mine) {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fm-head-'));
+        const tmp = path.join(dir, 'header.msbak');
+        let schemaVersion: number | null = null; let made = f.createdTime;
+        try {
+          await download(refresh, f.id, tmp, { start: 0, end: HEADER_BYTES - 1 });
+          const { header } = readBackupHeader(tmp);
+          schemaVersion = header.v === 2 ? header.schemaVersion ?? null : null;
+          if (Number.isFinite(Date.parse(header.createdAt))) made = header.createdAt;   // when the PHONE made the backup (not when it was uploaded)
+        } catch { /* the file still shows in the list; a restore explains what is wrong with it */ }
+        finally { fs.rmSync(dir, { recursive: true, force: true }); }
+        rows.push({ id: f.id, name: f.name, createdAt: made, bytes: f.size, schemaVersion, driveTime: f.createdTime });
+        done++; if (track) this.report('listing', { sent: done, total: steps });
+      }
+      return markNewest(rows);
+    } finally { if (track) { this.listing = false; this.progress = null; } }
   }
 
   /**
@@ -271,7 +281,7 @@ export class CloudBackupService {
       try { await download(refresh, id, tmp, undefined, (p: UploadProgress) => this.report('downloading', p)); } catch (e) { throw this.fail(e, 'android-download'); }
       this.progress = { phase: 'verifying', percent: 100, sent: file.size, total: file.size };
       stageRestore({
-        dataDir: path.dirname(this.o.dbPath), backupFile: tmp, password: pin, sourceName: file.name, sealKey: this.o.sealKey,
+        dataDir: path.dirname(this.o.dbPath), backupFile: tmp, password: pin, sourceName: file.name, sealKey: this.o.sealKey, localDb: this.db,
         ...(this.o.migrationsDir ? { migrationsDir: this.o.migrationsDir } : {}),
       });
       return { staged: true, name: file.name };
@@ -280,4 +290,15 @@ export class CloudBackupService {
 
   start(): void { if (!this.timer) { this.timer = setInterval(() => { void this.tick(); }, 60_000); this.timer.unref?.(); setTimeout(() => { void this.tick(); }, 30_000).unref?.(); } }
   stop(): void { if (this.timer) clearInterval(this.timer); this.timer = null; }
+}
+
+/**
+ * Newest first, and flag the newest one. "Newest" = when the backup was MADE: the phone's own header time (UTC), else Drive's creation time
+ * (upload time, a little later) when the header could not be read. Equal times are broken by Drive's time, then by the file name.
+ * A time that cannot be read at all (not a date) sorts last.
+ */
+export function markNewest(rows: Array<Omit<AndroidBackup, 'newest'> & { driveTime: string }>): AndroidBackup[] {
+  const t = (v: string): number => { const n = Date.parse(v); return Number.isFinite(n) ? n : -Infinity; };
+  const sorted = [...rows].sort((a, b) => t(b.createdAt) - t(a.createdAt) || t(b.driveTime) - t(a.driveTime) || b.name.localeCompare(a.name));
+  return sorted.map(({ driveTime: _d, ...r }, i) => ({ ...r, newest: i === 0 && t(r.createdAt) > -Infinity }));
 }

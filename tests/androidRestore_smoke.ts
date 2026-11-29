@@ -237,6 +237,8 @@ const listed = await svc.listAndroid();
 assert.deepEqual(listed.map((b) => b.id).sort(), ['android-1', 'android-2']);          // the PC backup is not in this list
 assert.equal(listed.find((b) => b.id === 'android-1')!.schemaVersion, 18);             // read from the header, not downloaded whole
 assert.equal(listed.find((b) => b.id === 'android-2')!.schemaVersion, 19);
+assert.equal(listed.filter((b) => b.newest).length, 1);                                  // exactly one row is flagged newest
+assert.equal(listed[0]!.newest, true);                                                   // and it is the first row
 const server = createApp({ routers: { '/settings/cloud-backup': createCloudBackupRouter(svc) }, logger: { error: () => {} } }).listen(0);
 const root = `http://127.0.0.1:${(server.address() as { port: number }).port}/api`;
 const post = async (url: string, body: unknown) => {

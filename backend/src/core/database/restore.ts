@@ -6,6 +6,8 @@ import { openDatabase } from './connection';
 import type { KeyringRecord } from './keyManager';
 import { ensureSchemaObjects } from './ensureSchema';
 import { APP_SCHEMA_MAX, loadMigrationFiles } from './migrator';
+import { mergeLocalLock } from './restoreMerge';
+import type { Db } from './connection';
 import { extractBackup, type BackupHeader } from '../../modules/settings/backupFormat';
 
 /**
@@ -64,6 +66,8 @@ export function stageRestore(a: {
   sealKey: (key: Buffer) => KeyringRecord;
   /** The shipped migrations folder: when given, the staged schema_migrations is compared with it before anything is written. */
   migrationsDir?: string;
+  /** The live database: this device's app lock (code, recovery key, auto-lock options) and technicians are carried into the staged copy (restoreMerge.ts). Omit = plain replace. */
+  localDb?: Db;
   now?: Date;
 }): void {
   const dir = restoreDir(a.dataDir);
@@ -105,6 +109,22 @@ export function stageRestore(a: {
         if (!q.every((x) => Object.values(x)[0] === 'ok')) throw damagedDb(android);
         rw.db.pragma('journal_mode = DELETE');
       } finally { rw.close(); }
+    }
+
+    if (a.localDb) {
+      let readable = true;
+      try { a.localDb.prepare('SELECT 1 FROM settings LIMIT 1').get(); } catch { readable = false; }      // a damaged live database is a main reason to restore: then nothing local can be kept
+      if (readable) {
+        const rw = openDatabase({ path: staged, key });
+        try {
+          try { mergeLocalLock(rw.db, a.localDb); } catch {
+            throw new AppError('INTERNAL_ERROR', 'تعذّر الإبقاء على قفل هذا الجهاز والفنيين أثناء الاستعادة. لم يتغيّر شيء في بياناتك.', 500);
+          }
+          const q = rw.db.pragma('quick_check') as Array<Record<string, string>>;
+          if (!q.every((x) => Object.values(x)[0] === 'ok')) throw damagedDb(android);
+          rw.db.pragma('journal_mode = DELETE');
+        } finally { rw.close(); }
+      }
     }
 
     const pending: PendingRestore = { version: 1, stagedAt: (a.now ?? new Date()).toISOString(), sourceName: a.sourceName, record: a.sealKey(key) };

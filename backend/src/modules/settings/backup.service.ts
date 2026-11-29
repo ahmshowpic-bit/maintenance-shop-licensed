@@ -80,7 +80,7 @@ export class BackupService {
   /** Step 1 of a restore (see core/database/restore.ts). The live database is not touched until the app restarts. */
   restore(name: string, password: string): { staged: true; name: string } {
     if (!this.opts.sealKey || !this.opts.onRestoreStaged) throw new AppError('INTERNAL_ERROR', 'الاسترجاع غير متاح في هذا الوضع', 503);
-    stageRestore({ dataDir: path.dirname(this.opts.dbPath), backupFile: this.pathOf(name), password, sourceName: name, sealKey: this.opts.sealKey,
+    stageRestore({ dataDir: path.dirname(this.opts.dbPath), backupFile: this.pathOf(name), password, sourceName: name, sealKey: this.opts.sealKey, localDb: this.db,
       ...(this.opts.migrationsDir ? { migrationsDir: this.opts.migrationsDir } : {}) });
     return { staged: true, name };
   }
