@@ -1,4 +1,3 @@
-import { itemLabel } from '@/lib/itemName';
 import type { SupplierRow } from '@shared/types/parties';
 import { Plus, Trash2, X } from 'lucide-react';
 import { useRef, useState } from 'react';
@@ -13,10 +12,10 @@ import { formatEgp, type Piastres } from '@/lib/money';
 import { ChoiceChips, SuggestionChips } from '@/modules/inventory/components/ChoiceChips';
 import { useBrands, useCategories, useStockAlerts } from '@/modules/inventory/hooks/useInventory';
 import {
-  addLine, emptyLine, pickInto, filledLines, hasErrors, invoiceTotal, lineFromItem, lineTotal, newItemLine, previousItems, priceWithMargin,
-  restockQuantity, toInvoiceBody, validateInvoice, type InvoiceErrors, type InvoiceLine,
+  addLine, emptyLine, pickInto, filledLines, hasErrors, invoiceTotal, lineFromItem, lineTotal, newItemLine, priceWithMargin,
+  toInvoiceBody, validateInvoice, type InvoiceErrors, type InvoiceLine,
 } from '../lib/invoiceForm';
-import { useStatement, useSupplierWrite } from '../hooks/useSuppliers';
+import { useSupplierWrite } from '../hooks/useSuppliers';
 import { ItemCombobox } from './ItemCombobox';
 
 /** A whole supplier invoice: many lines, every line an inventory item (existing, or created on the spot). */
@@ -37,7 +36,6 @@ function Inner({ supplier, onClose }: { supplier: SupplierRow; onClose: () => vo
   const cats = useCategories();
   const brands = useBrands();
   const alerts = useStockAlerts();
-  const statement = useStatement(supplier.id);
   const categories = cats.data ?? [];
   const total = invoiceTotal(lines);
 
@@ -71,9 +69,8 @@ function Inner({ supplier, onClose }: { supplier: SupplierRow; onClose: () => vo
   };
 
   const shortages = alerts.data ?? [];
-  // from the shortages filter inside the item search: add the item with the quantity that restocks it
-  const addShortage = async (a: (typeof shortages)[number]) => { const it = await inventoryApi.get(a.itemId); add(lineFromItem(key(), it, restockQuantity(a))); };
-  const previous = previousItems(statement.data?.purchases ?? []);
+  // from the shortages filter inside the item search: added like any other item, quantity 1
+  const addShortage = async (a: (typeof shortages)[number]) => { const it = await inventoryApi.get(a.itemId); add(lineFromItem(key(), it)); };
 
   return (
     <DialogShell
@@ -85,16 +82,6 @@ function Inner({ supplier, onClose }: { supplier: SupplierRow; onClose: () => vo
       </>}
     >
       <div className="space-y-4">
-        {previous.length > 0 && (
-          <div className="space-y-2 rounded-lg bg-background p-3">
-            <div className="space-y-1.5">
-              <div className="text-xs font-bold text-muted">اشتريتها من هذا المورد من قبل (بآخر سعر)</div>
-              <SuggestionChips label="أصناف سابقة" onPick={(id) => { const p = previous.find((x) => x.itemId === id)!; add(lineFromItem(key(), { id: p.itemId, name: p.name, purchasePrice: p.purchasePrice })); }}
-                items={previous.map((p) => ({ key: p.itemId, label: itemLabel(p.name, p.brand), hint: formatEgp(p.purchasePrice) }))} />
-            </div>
-          </div>
-        )}
-
         {errors.general && <p role="alert" className="text-sm text-danger">{errors.general}</p>}
 
         <div className="space-y-3">
@@ -167,7 +154,7 @@ function Inner({ supplier, onClose }: { supplier: SupplierRow; onClose: () => vo
               </div>
             );
           })}
-          <Button variant="outline" onClick={addEmptyRow}><Plus size={16} />إضافة صنف</Button>
+          <Button onClick={addEmptyRow}><Plus size={16} />إضافة صنف</Button>
         </div>
 
         <div className="grid gap-3 rounded-xl bg-primary-soft/50 p-4 md:grid-cols-[1fr_1fr]">
