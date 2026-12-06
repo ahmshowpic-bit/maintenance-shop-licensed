@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -44,7 +45,7 @@ const ANDROID_PROPS = { platform: 'android', format: 'msbak-v2' } as const;
 const HEADER_BYTES = 64 * 1024;
 interface State {
   refreshTokenEnc?: string; passwordEnc?: string; connectedAt?: string; needsReauth?: boolean;
-  lastBackupAt?: string; lastBytes?: number; lastDbSha?: string; lastError?: { code: string; message: string; at: string };
+  lastBackupAt?: string; lastBytes?: number; lastDbSha?: string; /** Fingerprint of the shop's DATA at the last upload (see dataSignature): bookkeeping writes do not change it. */ lastDataSig?: string; lastError?: { code: string; message: string; at: string };
   failures?: number; /** Drive file ids whose upload failed the size/header check: never listed, counted or deleted. */ badIds?: string[]; nextAttemptAt?: string; lastNoticeDay?: string; lastSuccessDay?: string;
 }
 export type CloudStatus = {
@@ -165,6 +166,34 @@ export class CloudBackupService {
     this.log('INFO', 'cloud backup: unlinked');
   }
 
+  /**
+   * Fingerprint of the shop's DATA (rows of every table), used by the «only if the data changed» check.
+   * Bookkeeping is left out on purpose: the activity log, the security log, the last-login stamp and the local-backup stamp
+   * change on their own (a login, a page view, a local backup) and must never count as «the shop's data changed».
+   * Read-only, one pass, and cheap: no table here holds files (photos stay on the phone).
+   */
+  private dataSignature(): string {
+    const h = crypto.createHash('sha256');
+    const NOISE_TABLES = new Set(['activity_log', 'security_events']);
+    const NOISE_SETTINGS = new Set(['last_manager_login_at', 'last_backup_at']);
+    // every real table, but not SQLite's own and not the FTS index (items_fts and its shadow tables mirror the items table)
+    const tables = this.db.prepare(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '%\\_fts%' ESCAPE '\\' ORDER BY name",
+    ).all() as Array<{ name: string }>;
+    for (const { name } of tables) {
+      if (NOISE_TABLES.has(name)) continue;
+      h.update(`#${name}\u0000`);
+      if (name === 'settings') {
+        const rows = this.db.prepare('SELECT key, value FROM settings ORDER BY key').all() as Array<{ key: string; value: string }>;
+        for (const r of rows) { if (!NOISE_SETTINGS.has(r.key)) h.update(`${r.key}\u0000${r.value}\u0000`); }
+        continue;
+      }
+      const rows = this.db.prepare(`SELECT * FROM "${name}"`).raw().all() as unknown[][];
+      for (const row of rows) for (const cell of row) h.update(cell === null ? '\u0001' : `\u0002${String(cell)}`).update('\u0000');
+    }
+    return h.digest('hex');
+  }
+
   /** One backup now. `force` skips the "only if the data changed" check (the owner pressed the button). `manual` = the owner asked for it now. */
   async runNow(force: boolean, manual = false): Promise<void> {
     const s0 = this.load();
@@ -182,11 +211,15 @@ export class CloudBackupService {
       const check = this.db.pragma('quick_check') as Array<Record<string, string>>;
       if (!check.every((r) => Object.values(r)[0] === 'ok')) throw cloudError('db_check_failed');
       this.db.pragma('wal_checkpoint(TRUNCATE)');
-      const header = writeBackup({ dbPath: this.o.dbPath, outPath: out, key: this.o.key, password, now });
-      if (!force && header.dbSha256 === s0.lastDbSha) {
+      // «only if the data changed» compares the DATA, not the database file: a login row, the last-login stamp or any other
+      // bookkeeping write changes the file's bytes without touching one repair, item or customer, and that made a backup every
+      // day for nothing (it looked like «opening Settings makes a backup»).
+      const dataSig = this.dataSignature();
+      if (!force && dataSig === s0.lastDataSig) {
         this.patch({ lastSuccessDay: dayOf(now), failures: 0, nextAttemptAt: undefined, lastError: undefined });   // nothing changed: nothing to upload
         return;
       }
+      const header = writeBackup({ dbPath: this.o.dbPath, outPath: out, key: this.o.key, password, now });
       const bytes = fs.statSync(out).size;
       this.progress = { phase: 'uploading', percent: 0, sent: 0, total: bytes };
       await this.o.drive.upload(refresh, name, out, { ...CLOUD_PROPS }, (p: UploadProgress) => this.report('uploading', p));
@@ -211,7 +244,7 @@ export class CloudBackupService {
         finally { fs.rmSync(vdir, { recursive: true, force: true }); }
       }
       this.progress = { phase: 'cleanup', percent: 100, sent: bytes, total: bytes };
-      this.patch({ lastBackupAt: now.toISOString(), lastBytes: bytes, lastDbSha: header.dbSha256, lastSuccessDay: dayOf(now), failures: 0, nextAttemptAt: undefined, lastError: undefined, needsReauth: false });
+      this.patch({ lastBackupAt: now.toISOString(), lastBytes: bytes, lastDbSha: header.dbSha256, lastDataSig: dataSig, lastSuccessDay: dayOf(now), failures: 0, nextAttemptAt: undefined, lastError: undefined, needsReauth: false });
       if (manual) this.notice({ kind: 'success', message: `تم رفع نسخة احتياطية على Google Drive (${kb(bytes)})` });
       try {
         const doomed = filesToDelete(after, now, bad);                           // Windows files beyond the newest two; never an Android file
@@ -239,10 +272,17 @@ export class CloudBackupService {
   /** Called every minute: one automatic backup per day, retrying 15 / 30 / 60 minutes after a failure. */
   async tick(): Promise<void> {
     const s = this.load();
-    if (!s.refreshTokenEnc || s.needsReauth || this.running || this.connecting) return;
+    // Runs on its own timer from the moment the program starts: it does not depend on the screen, the manager/technician mode or Settings.
+    // Each skip is logged (reason only) so app.log shows why no automatic backup ran.
+    const skip = (why: string): void => { this.log('INFO', `cloud backup: auto skipped (${why})`); };
+    if (!s.refreshTokenEnc) return;                       // not linked: nothing to do, nothing to log every minute
+    if (!s.passwordEnc) { skip('no saved code, link again'); this.patch({ lastError: { code: 'no_password', message: 'الرمز المحفوظ مفقود. افصل الحساب واربطه من جديد.', at: this.now().toISOString() } }); return; }
+    if (s.needsReauth) return skip('needs reauth');
+    if (this.running || this.connecting) return;
     const now = this.now();
     if (s.lastSuccessDay === dayOf(now)) return;
-    if (s.nextAttemptAt && now.getTime() < Date.parse(s.nextAttemptAt)) return;
+    if (s.nextAttemptAt && now.getTime() < Date.parse(s.nextAttemptAt)) return skip('waiting for retry time');
+    this.log('INFO', 'cloud backup: auto run starting');
     try { await this.runNow(false); } catch { /* already recorded */ }
   }
   get onRestoreStaged(): (() => void) | undefined { return this.o.onRestoreStaged; }
@@ -334,7 +374,7 @@ export class CloudBackupService {
   restoreAndroid(id: string, pin: string): Promise<{ staged: true; name: string }> { return this.restoreFromDrive('android', id, pin); }
   restoreWindows(id: string, pin: string): Promise<{ staged: true; name: string }> { return this.restoreFromDrive('windows', id, pin); }
 
-  start(): void { if (!this.timer) { this.timer = setInterval(() => { void this.tick(); }, 60_000); this.timer.unref?.(); setTimeout(() => { void this.tick(); }, 30_000).unref?.(); } }
+  start(): void { if (!this.timer) { this.timer = setInterval(() => { void this.tick(); }, 60_000); this.timer.unref?.(); setTimeout(() => { void this.tick(); }, 10_000).unref?.(); } }
   stop(): void { if (this.timer) clearInterval(this.timer); this.timer = null; }
 }
 
