@@ -12,6 +12,8 @@ import { CloudError, cloudError, cloudText, type CloudDrive, type CloudFile, typ
 export const CLOUD_NAME = /^pc-backup-(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-(\d{2})\.msbak$/;
 export const CLOUD_PROPS = { app: 'fixmanager', platform: 'pc', format: 'msbak-v1' } as const;
 export const RETRY_MINUTES = [15, 30, 60];
+/** How often the automatic backup may compare the data. The DATA decides (not the calendar day), so work done later today is backed up. */
+export const CHECK_MINUTES = 15;
 /** Windows backups kept on Drive: the newest two. Android files are never deleted by this program. */
 export const KEEP_PC = 2;
 /** The Drive card lists the newest two of each kind. */
@@ -46,7 +48,7 @@ const HEADER_BYTES = 64 * 1024;
 interface State {
   refreshTokenEnc?: string; passwordEnc?: string; connectedAt?: string; needsReauth?: boolean;
   lastBackupAt?: string; lastBytes?: number; lastDbSha?: string; /** Fingerprint of the shop's DATA at the last upload (see dataSignature): bookkeeping writes do not change it. */ lastDataSig?: string; lastError?: { code: string; message: string; at: string };
-  failures?: number; /** Drive file ids whose upload failed the size/header check: never listed, counted or deleted. */ badIds?: string[]; nextAttemptAt?: string; lastNoticeDay?: string; lastSuccessDay?: string;
+  failures?: number; /** Drive file ids whose upload failed the size/header check: never listed, counted or deleted. */ badIds?: string[]; nextAttemptAt?: string; lastNoticeDay?: string; lastSuccessDay?: string; /** When the data was last compared (skip or upload): the automatic check waits CHECK_MINUTES between comparisons. */ lastCheckAt?: string;
 }
 export type CloudStatus = {
   state: 'disconnected' | 'connecting' | 'connected' | 'needs_reauth'; busy: boolean;
@@ -207,18 +209,21 @@ export class CloudBackupService {
       const now = this.now();
       const name = `pc-backup-${localStamp(now)}.msbak`;
       const out = path.join(dir, name);
+      // «only if the data changed» compares the DATA, not the database file: a login row, the last-login stamp or any other
+      // bookkeeping write changes the file's bytes without touching one repair, item or customer. It runs FIRST, before the
+      // integrity check and the WAL checkpoint, so a check that finds nothing new costs one read-only pass and nothing else.
+      const dataSig = this.dataSignature();
+      if (!force && dataSig === s0.lastDataSig) {
+        // nothing changed: nothing to upload. The DAY is not closed here: lastSuccessDay stays as it was, so a real change later
+        // today is compared again on the next check. (A «no change» skip used to end the day, and that is why a shop that worked
+        // afterwards was not backed up until the next day.)
+        this.patch({ lastCheckAt: now.toISOString(), failures: 0, nextAttemptAt: undefined, lastError: undefined });
+        return;
+      }
       // the database must be healthy BEFORE anything is written or uploaded: a damaged database never becomes a backup (and nothing is deleted)
       const check = this.db.pragma('quick_check') as Array<Record<string, string>>;
       if (!check.every((r) => Object.values(r)[0] === 'ok')) throw cloudError('db_check_failed');
       this.db.pragma('wal_checkpoint(TRUNCATE)');
-      // «only if the data changed» compares the DATA, not the database file: a login row, the last-login stamp or any other
-      // bookkeeping write changes the file's bytes without touching one repair, item or customer, and that made a backup every
-      // day for nothing (it looked like «opening Settings makes a backup»).
-      const dataSig = this.dataSignature();
-      if (!force && dataSig === s0.lastDataSig) {
-        this.patch({ lastSuccessDay: dayOf(now), failures: 0, nextAttemptAt: undefined, lastError: undefined });   // nothing changed: nothing to upload
-        return;
-      }
       const header = writeBackup({ dbPath: this.o.dbPath, outPath: out, key: this.o.key, password, now });
       const bytes = fs.statSync(out).size;
       this.progress = { phase: 'uploading', percent: 0, sent: 0, total: bytes };
@@ -244,7 +249,7 @@ export class CloudBackupService {
         finally { fs.rmSync(vdir, { recursive: true, force: true }); }
       }
       this.progress = { phase: 'cleanup', percent: 100, sent: bytes, total: bytes };
-      this.patch({ lastBackupAt: now.toISOString(), lastBytes: bytes, lastDbSha: header.dbSha256, lastDataSig: dataSig, lastSuccessDay: dayOf(now), failures: 0, nextAttemptAt: undefined, lastError: undefined, needsReauth: false });
+      this.patch({ lastBackupAt: now.toISOString(), lastBytes: bytes, lastDbSha: header.dbSha256, lastDataSig: dataSig, lastCheckAt: now.toISOString(), lastSuccessDay: dayOf(now), failures: 0, nextAttemptAt: undefined, lastError: undefined, needsReauth: false });
       if (manual) this.notice({ kind: 'success', message: `تم رفع نسخة احتياطية على Google Drive (${kb(bytes)})` });
       try {
         const doomed = filesToDelete(after, now, bad);                           // Windows files beyond the newest two; never an Android file
@@ -280,9 +285,12 @@ export class CloudBackupService {
     if (s.needsReauth) return skip('needs reauth');
     if (this.running || this.connecting) return;
     const now = this.now();
-    if (s.lastSuccessDay === dayOf(now)) return;
+    // no daily gate any more: the DATA decides. The comparison is repeated every CHECK_MINUTES, so work done later today is
+    // backed up, and a check that found nothing new does not block the next one. A pending retry keeps its own 15/30/60 minute
+    // time, so the retry time is checked first. A failure does not stamp lastCheckAt, or the retry would wait for a whole interval.
     if (s.nextAttemptAt && now.getTime() < Date.parse(s.nextAttemptAt)) return skip('waiting for retry time');
-    this.log('INFO', 'cloud backup: auto run starting');
+    if (s.lastCheckAt && now.getTime() - Date.parse(s.lastCheckAt) < CHECK_MINUTES * 60_000) return;
+    this.log('INFO', 'cloud backup: auto check starting');
     try { await this.runNow(false); } catch { /* already recorded */ }
   }
   get onRestoreStaged(): (() => void) | undefined { return this.o.onRestoreStaged; }

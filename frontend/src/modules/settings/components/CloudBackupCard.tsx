@@ -36,12 +36,14 @@ export function CloudBackupCard() {
   fetchingList.current = android.isFetching;
   // a new refresh must not start from the previous refresh's last number still sitting in the cached status
   const refreshStatus = () => { void qc.invalidateQueries({ queryKey: KEY, exact: true }); };   // exact: the Android list key starts with KEY and must not be refetched by this
+  const manualRefresh = useRef(false);                                        // the bar belongs to the «تحديث» button, not to a normal load
   const startRefresh = () => {
+    manualRefresh.current = true;
     qc.setQueryData<CloudBackupStatus>(KEY, (old) => (old && old.progress?.phase === 'listing' ? { ...old, progress: null } : old));
     void android.refetch(); refreshStatus();
   };
   const wasFetching = useRef(false);
-  useEffect(() => { if (wasFetching.current && !android.isFetching) refreshStatus(); wasFetching.current = android.isFetching; });
+  useEffect(() => { if (wasFetching.current && !android.isFetching) { manualRefresh.current = false; refreshStatus(); } wasFetching.current = android.isFetching; });
   const [restoring, setRestoring] = useState<{ kind: Kind; backup: AndroidBackupInfo } | null>(null);
 
   // a failure that happens in the browser step arrives through the status: show its real reason once
@@ -54,7 +56,9 @@ export function CloudBackupCard() {
   shownPct.current = fwd.kept;
   const prog = fwd.view;
   const listPct = useRef(0);                                                   // same rule for the refresh bar: forward only, back to 0 for the next refresh
-  const lf = forwardOnly(listPct.current, refreshProgressView(s?.progress, android.isFetching));
+  // The refresh bar appears only for the owner's own «تحديث» press. Merely opening Settings loads the list (one Drive listing plus a
+  // 64 KiB header per file); drawing a percentage for that made it look like a backup was running every time he opened Settings.
+  const lf = forwardOnly(listPct.current, refreshProgressView(s?.progress, android.isFetching && manualRefresh.current));
   listPct.current = lf.kept;
   const listProg = lf.view;
   return (
