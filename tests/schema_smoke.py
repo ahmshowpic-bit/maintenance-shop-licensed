@@ -75,11 +75,11 @@ fails("INSERT INTO profit_transactions(amount,kind) VALUES(-10001,'withdraw')", 
 db.execute("INSERT INTO profit_transactions(amount,kind) VALUES(-10000,'withdraw')")
 fails("DELETE FROM profit_transactions", contains="LEDGER_IMMUTABLE")
 
-print("-- sync schema (019-029), the same set the phone now carries")
+print("-- sync schema (019-032), the same set the phone now carries")
 # the newest schema this build can open must be the newest migration on disk, or a backup from the other side is refused
 newest = max(int(os.path.basename(f)[:3]) for f in glob.glob(os.path.join(here, "../backend/src/migrations/*.sql")))
-assert newest == 29, f"newest migration is {newest}, expected 29"
-print("  newest migration is 029 ok")
+assert newest == 32, f"newest migration is {newest}, expected 32"
+print("  newest migration is 032 ok")
 
 # additive columns: every pre-existing repair keeps a NULL prefix, so it still shows its DV- code
 cols = {r[1] for r in q("PRAGMA table_info(repairs)")}
@@ -92,7 +92,7 @@ assert q("SELECT code_prefix, code_number FROM repairs WHERE id=1")[0] == ('PC',
 print("  code_prefix / code_number ok")
 
 # the journal: one entry per change, and nothing at all while a merge is being applied
-for t in ('change_log', 'sync_state', 'id_map', 'sync_row', 'sync_conflict', 'sync_uid', 'sync_notice', 'sync_alias', 'sync_peer'):
+for t in ('change_log', 'sync_state', 'id_map', 'sync_row', 'sync_conflict', 'sync_uid', 'sync_notice', 'sync_alias', 'sync_peer', 'sync_agreed'):
     assert q("SELECT name FROM sqlite_master WHERE type='table' AND name=?", t), t
 db.execute("UPDATE sync_state SET applying=1 WHERE id=1")
 before = q("SELECT COUNT(*) FROM change_log")[0][0]

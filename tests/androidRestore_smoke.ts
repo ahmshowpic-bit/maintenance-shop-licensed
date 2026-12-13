@@ -22,8 +22,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const migrationsDir = path.join(here, '../backend/src/migrations');
 const PIN = '0420';
 const PIN_SHA_018 = '874374aa6851b407203296a8fa775fa3cfd724a7156acc6c13a513b2278c1a31';
-/** The newest migration this build carries (029_sync_peer.sql), byte-identical to the phone's copy. */
-const PIN_SHA_MAX = 'e8bcd3b0f9762c7d586743f3a8301b0af2b9f4654c8d2f8bfd9ecb275bdb1d86';
+/** The newest migration this build carries (032_sync_peer_reset.sql), byte-identical to the phone's copy. */
+const PIN_SHA_MAX = '9a6f9c893f8359bbf6a039bfe5846db325ec6d290dadefdfbdfb9172c211be6e';
 let passed = 0; const t = (s: string) => { passed++; console.log(`  ✓ ${s}`); };
 const tmp = (p: string): string => fs.mkdtempSync(path.join(os.tmpdir(), p));
 const count = (db: Db, sql: string): number => (db.prepare(sql).get() as { n: number }).n;
@@ -104,7 +104,7 @@ assert.equal(read.header.v === 2 && read.header.schemaVersion, 18);
 assert.equal(fs.statSync(v2).size, read.dataOffset + read.header.dbBytes);
 // the newest migration this build carries is the same file the phone carries, byte for byte
 assert.equal(loadMigrationFiles(migrationsDir).find((m) => m.version === APP_SCHEMA_MAX)!.checksum, PIN_SHA_MAX);
-assert.equal(APP_SCHEMA_MAX, 29);
+assert.equal(APP_SCHEMA_MAX, 32);
 assert.equal(normalizePin('٠٤٢٠'), PIN);                                                                        // Arabic-Indic digits
 t('the phone\'s v2 file is read: platform android, schema 18, size matches, and 018 here is byte-identical to the phone\'s');
 
@@ -122,13 +122,14 @@ assert.ok(qc.every((r) => Object.values(r)[0] === 'ok'));
 assert.equal(count(db1.db, 'SELECT MAX(version) AS n FROM schema_migrations'), 18);
 assert.equal(count(db1.db, "SELECT COUNT(*) AS n FROM repair_photos WHERE file_name = 'photo-1.jpg'"), 1);
 // the file is from the previous release: this build upgrades it at start-up, keeping its rows
+const rowsBefore = count(db1.db, 'SELECT COUNT(*) AS n FROM schema_migrations');
 const upgrade = migrate({ db: db1.db, dir: migrationsDir, capabilities: db1.capabilities });
 assert.ok(upgrade.applied.length > 0, JSON.stringify(upgrade.applied));
 assert.equal(upgrade.currentVersion, APP_SCHEMA_MAX);
 assert.equal(count(db1.db, "SELECT COUNT(*) AS n FROM repair_photos WHERE file_name = 'photo-1.jpg'"), 1);
 const qc2 = db1.db.pragma('quick_check') as Array<Record<string, string>>;
 assert.ok(qc2.every((r) => Object.values(r)[0] === 'ok'));
-assert.equal(count(db1.db, "SELECT COUNT(*) AS n FROM schema_migrations"), 26);
+assert.equal(count(db1.db, 'SELECT COUNT(*) AS n FROM schema_migrations'), rowsBefore + upgrade.applied.length);
 const again = migrate({ db: db1.db, dir: migrationsDir, capabilities: db1.capabilities });
 assert.deepEqual(again.applied, []); assert.equal(again.currentVersion, APP_SCHEMA_MAX);
 db1.close();

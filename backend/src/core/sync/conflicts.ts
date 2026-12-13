@@ -1,0 +1,134 @@
+/**
+ * Rows both devices changed. The merge never picks a side: it files the two versions here, leaves the live row exactly
+ * as it was, and the owner resolves each one from a list. A resolution is recorded, so the same row is never asked
+ * about twice and the decision stays as evidence.
+ */
+import type { ADb } from '../database/adb';
+import { snapshotOf, type Row } from './merge';
+
+/** Columns that say when, not what: they never make two versions of a row a conflict. */
+const NOT_CONTENT = new Set(['created_at', 'updated_at', 'updated_by', 'snapshot', 'device_code', 'repair_number']);
+
+/** Columns this device owns: the storage number behind the sticker code is never taken from the other device. */
+const LOCAL_ONLY = new Set(['device_code', 'repair_number', 'deleted_at']);
+
+export interface ConflictField { column: string; local: unknown; remote: unknown }
+export interface OpenConflict {
+  id: number; tbl: string; remoteId: number; localId: number; reason: 'changed-here' | 'missing-reference';
+  at: string; fields: ConflictField[];
+  /** The row this device has (null when the incoming row's parent never arrived). */
+  localRow: Row | null;
+}
+
+const content = (row: Row | null): Row => {
+  const out: Row = {};
+  for (const [k, v] of Object.entries(row ?? {})) if (!NOT_CONTENT.has(k)) out[k] = v;
+  return out;
+};
+
+/** What the two sides disagree about, column by column. Order is stable, so the list reads the same every time. */
+export function differingFields(local: Row | null, remote: Row | null): ConflictField[] {
+  const a = content(local), b = content(remote);
+  const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => k !== 'id').sort();
+  return keys.filter((k) => String(a[k] ?? '') !== String(b[k] ?? '')).map((k) => ({ column: k, local: a[k] ?? null, remote: b[k] ?? null }));
+}
+
+export async function openConflicts(db: ADb, limit = 100): Promise<OpenConflict[]> {
+  const rows = await db.all<{ id: number; tbl: string; remote_id: number; local_id: number; reason: OpenConflict['reason']; at: string; local_row: string | null; remote_row: string }>(
+    'SELECT id, tbl, remote_id, local_id, reason, at, local_row, remote_row FROM sync_conflict WHERE resolved_at IS NULL ORDER BY id LIMIT ?', limit);
+  return rows.map((r) => ({
+    id: r.id, tbl: r.tbl, remoteId: r.remote_id, localId: r.local_id, reason: r.reason, at: r.at,
+    localRow: r.local_row ? JSON.parse(r.local_row) as Row : null,
+    fields: differingFields(r.local_row ? JSON.parse(r.local_row) as Row : null, JSON.parse(r.remote_row) as Row),
+  }));
+}
+
+export const openConflictCount = async (db: ADb): Promise<number> =>
+  (await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM sync_conflict WHERE resolved_at IS NULL'))?.n ?? 0;
+
+/**
+ * His answer for one row.
+ *   'local'  keep this device's version; the row is marked as agreed so it stops coming back
+ *   'remote' take the other device's version (its ids are already translated); same marking afterwards
+ *   'dropped' the row cannot be applied at all (a missing parent): just close the question
+ * Never touches any other row, and never guesses.
+ */
+export async function resolveConflict(db: ADb, id: number, choice: 'local' | 'remote' | 'dropped'): Promise<{ resolved: true; tbl: string; localId: number }> {
+  const c = await db.get<{ tbl: string; remote_id: number; local_id: number; local_row: string | null; remote_row: string; resolved_at: string | null }>(
+    'SELECT tbl, remote_id, local_id, local_row, remote_row, resolved_at FROM sync_conflict WHERE id = ?', id);
+  if (!c) throw new Error('CONFLICT_NOT_FOUND');
+  if (c.resolved_at) throw new Error('ALREADY_RESOLVED');
+  const quote = (s: string): string => `"${s.replace(/"/g, '""')}"`;
+
+  if (choice === 'remote' && c.local_row) {
+    const remote = JSON.parse(c.remote_row) as Row;
+    // the storage number stays this device's: the other device's value is UNIQUE over there, not here. Its DISPLAY code
+    // travels in code_prefix + code_number, so taking its version still shows its sticker number.
+    const keys = Object.keys(remote).filter((k) => k !== 'id' && !LOCAL_ONLY.has(k));
+    await db.run(`UPDATE ${quote(c.tbl)} SET ${keys.map((k) => `${quote(k)} = ?`).join(', ')} WHERE id = ?`, ...keys.map((k) => remote[k] as never), c.local_id);
+  }
+  // the answer must travel: the row is marked as settled and touched, so it is published once and the other device takes
+  // this value instead of putting its own back.
+  const rejected = choice === 'local' ? snapshotOf(JSON.parse(c.remote_row) as Row) : null;
+  await db.run('INSERT INTO sync_agreed (tbl, local_id, rejected) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET at = strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\'), rejected = excluded.rejected', c.tbl, c.local_id, rejected);
+  await db.run(`UPDATE ${quote(c.tbl)} SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`, c.local_id).catch(() => undefined);
+  if (c.local_row) {
+    const row = await db.get<Row>(`SELECT * FROM ${quote(c.tbl)} WHERE id = ?`, c.local_id);
+    if (row) {
+      const snapshot = JSON.stringify(Object.keys(row).sort().map((k) => [k, row[k] ?? null]));
+      await db.run('INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot, synced_at = strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\')', c.tbl, c.local_id, snapshot);
+    }
+  }
+  await db.run('UPDATE sync_conflict SET resolved_at = strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\'), resolution = ? WHERE id = ?', choice, id);
+  return { resolved: true, tbl: c.tbl, localId: c.local_id };
+}
+
+export interface OpenNotice { id: number; tbl: string; remoteId: number; localId: number | null; at: string }
+
+/** Deletions the other device reported. Shown next to the questions; answering one is his call, never ours. */
+export async function openNotices(db: ADb, limit = 100): Promise<OpenNotice[]> {
+  return await db.all<OpenNotice>(
+    'SELECT id, tbl, remote_id AS remoteId, local_id AS localId, at FROM sync_notice WHERE resolved_at IS NULL ORDER BY id LIMIT ?', limit);
+}
+
+export const openNoticeCount = async (db: ADb): Promise<number> =>
+  (await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM sync_notice WHERE resolved_at IS NULL'))?.n ?? 0;
+
+/**
+ * His answer for a reported deletion.
+ *   'deleted-here'  delete the row on this device too, as an ordinary local change (journaled, so both sides agree)
+ *   'kept'          keep it; the notice closes and the row is untouched
+ */
+export async function resolveNotice(db: ADb, id: number, choice: 'deleted-here' | 'kept'): Promise<{ resolved: true; tbl: string; localId: number | null }> {
+  const n = await db.get<{ tbl: string; local_id: number | null; resolved_at: string | null }>(
+    'SELECT tbl, local_id, resolved_at FROM sync_notice WHERE id = ?', id);
+  if (!n) throw new Error('NOTICE_NOT_FOUND');
+  if (n.resolved_at) throw new Error('ALREADY_RESOLVED');
+  const quote = (s: string): string => `"${s.replace(/"/g, '""')}"`;
+  if (choice === 'deleted-here' && n.local_id !== null) {
+    await db.run(`UPDATE ${quote(n.tbl)} SET deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND deleted_at IS NULL`, n.local_id);
+  }
+  await db.run("UPDATE sync_notice SET resolved_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), resolution = ? WHERE id = ?", choice, id);
+  return { resolved: true, tbl: n.tbl, localId: n.local_id };
+}
+
+/**
+ * The compensating entry: when the two devices recorded genuinely different money for the same repair, the merge keeps
+ * both (they are real events) and the owner posts one adjustment row to bring the ledger to what he knows is right.
+ * This is an ordinary local change: it IS journaled, so the other device learns about it on the next sync.
+ */
+export async function postCompensation(db: ADb, a: { repairId: number; book: 'capital' | 'profit'; amount: number; note: string }): Promise<{ id: number }> {
+  if (!Number.isInteger(a.amount) || a.amount === 0) throw new Error('BAD_AMOUNT');
+  const table = a.book === 'capital' ? 'capital_transactions' : 'profit_transactions';
+  const info = await db.run(
+    `INSERT INTO ${table} (amount, kind, note, ref_type, ref_id) VALUES (?, 'adjustment', ?, 'repair', ?)`,
+    a.amount, a.note.trim() || null, a.repairId);
+  return { id: Number(info.lastId) };
+}
+
+/** What this device currently holds for a repair in one book: the sum of its entries, which is what he is correcting. */
+export async function repairLedgerTotal(db: ADb, a: { repairId: number; book: 'capital' | 'profit' }): Promise<number> {
+  const table = a.book === 'capital' ? 'capital_transactions' : 'profit_transactions';
+  const row = await db.get<{ n: number | null }>(`SELECT SUM(amount) AS n FROM ${table} WHERE ref_type = 'repair' AND ref_id = ?`, a.repairId);
+  return row?.n ?? 0;
+}
