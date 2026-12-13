@@ -77,6 +77,7 @@ export function stageRestore(a: {
     const staged = path.join(dir, STAGED_DB);
     const { key, header }: { key: Buffer; header: BackupHeader } = extractBackup(a.backupFile, a.password, staged);   // wrong password/PIN or damaged file throw here
     const android = header.v === 2;
+    let stagedVersion = 0;
     // the restored database must really open with the key from the backup and be intact
     let opened;
     try {
@@ -94,7 +95,7 @@ export function stageRestore(a: {
     try {
       const rows = opened.db.pragma('quick_check') as Array<Record<string, string>>;
       if (!rows.every((r) => Object.values(r)[0] === 'ok')) throw damagedDb(android);
-      checkSchema(opened.db, a.migrationsDir, android);
+      stagedVersion = checkSchema(opened.db, a.migrationsDir, android);
     } finally { opened.close(); }
 
     // A file that carries the tables only (an older Android build) lacks the views / triggers / indexes / search table: fill in what is MISSING
@@ -102,7 +103,8 @@ export function stageRestore(a: {
     if (a.migrationsDir) {
       const rw = openDatabase({ path: staged, key });
       try {
-        const r = ensureSchemaObjects(rw.db, a.migrationsDir, rw.capabilities);
+        // only the objects this file's own version should already have: later ones belong to the upgrade that runs next
+        const r = ensureSchemaObjects(rw.db, a.migrationsDir, rw.capabilities, undefined, stagedVersion);
         const fatal = r.failed.filter((f) => f.type !== 'index');       // an index that cannot be built (e.g. duplicate rows) only slows things down; a missing view or trigger breaks screens or money rules
         if (fatal.length) throw new AppError('VALIDATION_ERROR', `تعذّر تجهيز بنية الملف (${fatal.map((f) => f.name).join('، ')}). الملف لم يُسترجع.`, 422);
         const q = rw.db.pragma('quick_check') as Array<Record<string, string>>;

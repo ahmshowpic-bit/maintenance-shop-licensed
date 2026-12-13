@@ -74,4 +74,48 @@ db.execute("INSERT INTO profit_transactions(amount,kind,ref_type,ref_id) VALUES(
 fails("INSERT INTO profit_transactions(amount,kind) VALUES(-10001,'withdraw')", contains="PROFIT_OVERDRAW")
 db.execute("INSERT INTO profit_transactions(amount,kind) VALUES(-10000,'withdraw')")
 fails("DELETE FROM profit_transactions", contains="LEDGER_IMMUTABLE")
+
+print("-- sync schema (019-029), the same set the phone now carries")
+# the newest schema this build can open must be the newest migration on disk, or a backup from the other side is refused
+newest = max(int(os.path.basename(f)[:3]) for f in glob.glob(os.path.join(here, "../backend/src/migrations/*.sql")))
+assert newest == 29, f"newest migration is {newest}, expected 29"
+print("  newest migration is 029 ok")
+
+# additive columns: every pre-existing repair keeps a NULL prefix, so it still shows its DV- code
+cols = {r[1] for r in q("PRAGMA table_info(repairs)")}
+assert {'code_prefix', 'updated_by', 'code_number'} <= cols, sorted(cols)
+assert q("SELECT COUNT(*) FROM repairs WHERE code_prefix IS NOT NULL")[0][0] == 0
+assert q("SELECT COUNT(*) FROM repairs WHERE code_number IS NOT NULL")[0][0] == 0
+fails("UPDATE repairs SET code_prefix='XX' WHERE id=1", contains="CHECK")
+db.execute("UPDATE repairs SET code_prefix='PC', code_number=1 WHERE id=1")
+assert q("SELECT code_prefix, code_number FROM repairs WHERE id=1")[0] == ('PC', 1)
+print("  code_prefix / code_number ok")
+
+# the journal: one entry per change, and nothing at all while a merge is being applied
+for t in ('change_log', 'sync_state', 'id_map', 'sync_row', 'sync_conflict', 'sync_uid', 'sync_notice', 'sync_alias', 'sync_peer'):
+    assert q("SELECT name FROM sqlite_master WHERE type='table' AND name=?", t), t
+db.execute("UPDATE sync_state SET applying=1 WHERE id=1")
+before = q("SELECT COUNT(*) FROM change_log")[0][0]
+db.execute("UPDATE customers SET notes='while applying' WHERE id=1")
+assert q("SELECT COUNT(*) FROM change_log")[0][0] == before
+db.execute("UPDATE sync_state SET applying=0 WHERE id=1")
+logged = q("SELECT COUNT(*) FROM change_log WHERE tbl='customers'")[0][0]
+db.execute("UPDATE customers SET notes='after applying' WHERE id=1")
+assert q("SELECT COUNT(*) FROM change_log WHERE tbl='customers'")[0][0] == logged + 1
+print("  journal pauses while applying ok")
+
+# every merged row gets an identity, and two rows never share one
+uids = q("SELECT uid FROM sync_uid WHERE tbl='customers'")
+assert len(uids) == q("SELECT COUNT(*) FROM customers")[0][0] and all(len(u[0]) == 32 for u in uids)
+assert len({u[0] for u in uids}) == len(uids)
+print("  sync_uid filled for existing rows ok")
+
+# a journal id exists and is unique to this database
+inst = q("SELECT instance FROM sync_state WHERE id=1")[0][0]
+assert inst and len(inst) == 32, inst
+print("  sync_state.instance ok")
+
+# the ledger is still immutable: the sync tables did not loosen anything
+fails("UPDATE capital_transactions SET amount=1", contains="LEDGER_IMMUTABLE")
+
 print("ALL OK")

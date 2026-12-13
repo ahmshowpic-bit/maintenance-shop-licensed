@@ -22,6 +22,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const migrationsDir = path.join(here, '../backend/src/migrations');
 const PIN = '0420';
 const PIN_SHA_018 = '874374aa6851b407203296a8fa775fa3cfd724a7156acc6c13a513b2278c1a31';
+/** The newest migration this build carries (029_sync_peer.sql), byte-identical to the phone's copy. */
+const PIN_SHA_MAX = 'e8bcd3b0f9762c7d586743f3a8301b0af2b9f4654c8d2f8bfd9ecb275bdb1d86';
 let passed = 0; const t = (s: string) => { passed++; console.log(`  ✓ ${s}`); };
 const tmp = (p: string): string => fs.mkdtempSync(path.join(os.tmpdir(), p));
 const count = (db: Db, sql: string): number => (db.prepare(sql).get() as { n: number }).n;
@@ -100,7 +102,9 @@ assert.equal(read.header.v, 2);
 assert.equal(read.header.v === 2 && read.header.platform, 'android');
 assert.equal(read.header.v === 2 && read.header.schemaVersion, 18);
 assert.equal(fs.statSync(v2).size, read.dataOffset + read.header.dbBytes);
-assert.equal(loadMigrationFiles(migrationsDir).find((m) => m.version === APP_SCHEMA_MAX)!.checksum, PIN_SHA_018);   // same 018 as the phone
+// the newest migration this build carries is the same file the phone carries, byte for byte
+assert.equal(loadMigrationFiles(migrationsDir).find((m) => m.version === APP_SCHEMA_MAX)!.checksum, PIN_SHA_MAX);
+assert.equal(APP_SCHEMA_MAX, 29);
 assert.equal(normalizePin('٠٤٢٠'), PIN);                                                                        // Arabic-Indic digits
 t('the phone\'s v2 file is read: platform android, schema 18, size matches, and 018 here is byte-identical to the phone\'s');
 
@@ -117,10 +121,18 @@ const qc = db1.db.pragma('quick_check') as Array<Record<string, string>>;
 assert.ok(qc.every((r) => Object.values(r)[0] === 'ok'));
 assert.equal(count(db1.db, 'SELECT MAX(version) AS n FROM schema_migrations'), 18);
 assert.equal(count(db1.db, "SELECT COUNT(*) AS n FROM repair_photos WHERE file_name = 'photo-1.jpg'"), 1);
+// the file is from the previous release: this build upgrades it at start-up, keeping its rows
+const upgrade = migrate({ db: db1.db, dir: migrationsDir, capabilities: db1.capabilities });
+assert.ok(upgrade.applied.length > 0, JSON.stringify(upgrade.applied));
+assert.equal(upgrade.currentVersion, APP_SCHEMA_MAX);
+assert.equal(count(db1.db, "SELECT COUNT(*) AS n FROM repair_photos WHERE file_name = 'photo-1.jpg'"), 1);
+const qc2 = db1.db.pragma('quick_check') as Array<Record<string, string>>;
+assert.ok(qc2.every((r) => Object.values(r)[0] === 'ok'));
+assert.equal(count(db1.db, "SELECT COUNT(*) AS n FROM schema_migrations"), 26);
 const again = migrate({ db: db1.db, dir: migrationsDir, capabilities: db1.capabilities });
-assert.deepEqual(again.applied, []); assert.equal(again.currentVersion, 18);
+assert.deepEqual(again.applied, []); assert.equal(again.currentVersion, APP_SCHEMA_MAX);
 db1.close();
-t('restore: staged, swapped at the next start, opens at 18 with the phone rows, quick_check ok, nothing left to migrate');
+t('restore: staged, swapped at the next start, opens at 18 with the phone rows, then upgrades to ' + APP_SCHEMA_MAX + ' keeping them, nothing left to migrate');
 
 // ---------- [3] wrong PIN ----------
 const pc2 = bootPc('pc2');
@@ -143,25 +155,26 @@ stageRestore({ dataDir: pc3.dataDir, backupFile: v17, password: PIN, sourceName:
 assert.equal(applyPendingRestore({ dataDir: pc3.dataDir, store: pc3.store }).applied, true);
 const db3 = openDatabase({ path: pc3.dbPath, key: pc3.reopenKey() });
 const up = migrate({ db: db3.db, dir: migrationsDir, capabilities: db3.capabilities });
-assert.deepEqual(up.applied, ['018_repair_photos.sql']); assert.equal(up.currentVersion, 18);
+const expectedUpgrade = fs.readdirSync(migrationsDir).filter((f) => Number(/^(\d{3,})_/.exec(f)?.[1] ?? 0) > 17).sort();
+assert.deepEqual(up.applied, expectedUpgrade); assert.equal(up.currentVersion, APP_SCHEMA_MAX);
 assert.equal(count(db3.db, "SELECT COUNT(*) AS n FROM customers WHERE name = 'عميل من الموبايل'"), 1);
 assert.equal(count(db3.db, 'SELECT COUNT(*) AS n FROM repair_photos'), 0);
 db3.close();
-t('a schema 17 phone backup restores and upgrades to 18 at the next start (018 applied, phone rows kept)');
+t('a schema 17 phone backup restores and upgrades to the current schema at the next start (phone rows kept)');
 
 // ---------- [5] a newer phone backup is refused ----------
 const salt19 = crypto.randomBytes(16);
 const phone19 = phoneDb({
   key: deriveAndroidKey(kdfWith(salt19), PIN), upTo: 18,
-  fill: (db) => { db.prepare("INSERT INTO schema_migrations (version, name, checksum) VALUES (19, 'future', 'x')").run(); },
+  fill: (db) => { db.prepare('INSERT INTO schema_migrations (version, name, checksum) VALUES (?, ?, ?)').run(APP_SCHEMA_MAX + 1, 'future', 'x'); },
 });
 const v19 = path.join(tmp('v19-'), 'android-backup-2026-11-29T08-00-00.msbak');
-writeAndroidV2({ dbPath: phone19.dbPath, outPath: v19, salt: salt19, schemaVersion: 19 });
+writeAndroidV2({ dbPath: phone19.dbPath, outPath: v19, salt: salt19, schemaVersion: APP_SCHEMA_MAX + 1 });
 const pc4 = bootPc('pc4');
 assert.throws(() => stageRestore({ dataDir: pc4.dataDir, backupFile: v19, password: PIN, sourceName: 'x', sealKey: pc4.seal, migrationsDir }),
   /أحدث من البرنامج/);
 assert.equal(hasPendingRestore(pc4.dataDir), false);
-t('a backup above APP_SCHEMA_MAX (19) is refused: "newer than the program", nothing staged');
+t('a backup above APP_SCHEMA_MAX is refused: "newer than the program", nothing staged');
 
 // ---------- [6] a backup whose 018 does not match this program is refused ----------
 const saltBad = crypto.randomBytes(16);
@@ -202,7 +215,7 @@ stageRestore({ dataDir: pcB.dataDir, backupFile: v1, password: '1234', sourceNam
 assert.equal(applyPendingRestore({ dataDir: pcB.dataDir, store: pcB.store }).applied, true);
 const dbB = openDatabase({ path: pcB.dbPath, key: pcB.reopenKey() });
 assert.equal(count(dbB.db, "SELECT COUNT(*) AS n FROM customers WHERE name = 'عميل ويندوز'"), 1);
-assert.equal(count(dbB.db, 'SELECT MAX(version) AS n FROM schema_migrations'), 18);
+assert.equal(count(dbB.db, 'SELECT MAX(version) AS n FROM schema_migrations'), APP_SCHEMA_MAX);
 dbB.close();
 t('a Windows v1 backup still restores with its 4-digit password (the old path is untouched)');
 
@@ -236,7 +249,7 @@ const svc = new CloudBackupService(live.db, {
 const listed = await svc.listAndroid();
 assert.deepEqual(listed.map((b) => b.id).sort(), ['android-1', 'android-2']);          // the PC backup is not in this list
 assert.equal(listed.find((b) => b.id === 'android-1')!.schemaVersion, 18);             // read from the header, not downloaded whole
-assert.equal(listed.find((b) => b.id === 'android-2')!.schemaVersion, 19);
+assert.equal(listed.find((b) => b.id === 'android-2')!.schemaVersion, APP_SCHEMA_MAX + 1);
 assert.equal(listed.filter((b) => b.newest).length, 1);                                  // exactly one row is flagged newest
 assert.equal(listed[0]!.newest, true);                                                   // and it is the first row
 const server = createApp({ routers: { '/settings/cloud-backup': createCloudBackupRouter(svc) }, logger: { error: () => {} } }).listen(0);
@@ -330,7 +343,12 @@ bump(); const keepFiles = new Map(pcFiles7); const origList = drive7.list; drive
 await assert.rejects(svc7.runNow(true, true), /verify_missing/); drive7.list = origList; assert.equal(removed.length, 1); void keepFiles;
 t('uploaded file not found on Drive: error, nothing deleted');
 // quick_check failure -> no upload
-const upBefore = upN; (svc7 as unknown as { db: { pragma: (s: string) => unknown } }).db = { ...live7.db, pragma: (q: string) => (/quick_check/.test(q) ? [{ quick_check: 'row 1 missing' }] : live7.db.pragma(q)) } as never;
+// The backup service must see a database whose quick_check reports damage, and everything else must still work: a spread
+// of a native handle loses its prototype methods, so the real handle is proxied instead.
+const upBefore = upN;
+(svc7 as unknown as { db: unknown }).db = new Proxy(live7.db as object, {
+  get: (target, prop, receiver) => (prop === 'pragma' ? (q: string) => (/quick_check/.test(q) ? [{ quick_check: 'row 1 missing' }] : (target as { pragma: (s: string) => unknown }).pragma(q)) : Reflect.get(target, prop, receiver)),
+}) as never;
 bump(); await assert.rejects(svc7.runNow(true, true), /db_check_failed/); assert.equal(upN, upBefore); assert.equal(removed.length, 1);
 t('quick_check failure: nothing uploaded, nothing deleted');
 live7.close();
