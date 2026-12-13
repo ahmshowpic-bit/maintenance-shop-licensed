@@ -93,6 +93,12 @@ export class CloudBackupService {
   }
   private patch(p: Partial<State>): State { const s = { ...this.load(), ...p }; this.save(s); return s; }
   private token(s: State): string { return this.o.seal.dec(s.refreshTokenEnc as string); }
+  /** The same Drive link, for the sync folder that shares it. Null when Google is not linked on this PC. */
+  tokenForSync(): string | null {
+    const s = this.load();
+    if (!s.refreshTokenEnc) return null;
+    try { return this.token(s); } catch { return null; }
+  }
   private progress: CloudStatus['progress'] = null;
   private progressAt = 0;
   private listing = false;                      // refreshing the Android list (a backup run keeps the progress for itself)

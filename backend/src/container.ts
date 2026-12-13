@@ -17,6 +17,8 @@ import { createSettingsModule } from './modules/settings/settings.module';
 import type { BackupOptions } from './modules/settings/backup.service';
 import type { CloudBackupService } from './modules/settings/cloudBackup.service';
 import { createCloudBackupRouter } from './modules/settings/cloudBackup.routes';
+import type { SyncService } from './modules/sync/sync.service';
+import { createSyncRouter } from './modules/sync/sync.routes';
 import { createReportsModule } from './modules/reports/reports.module';
 import { createTreasuryRouter } from './modules/treasury/treasury.routes';
 import { TreasuryService } from './modules/treasury/treasury.service';
@@ -30,6 +32,8 @@ export function buildContainer(args: {
   db: Db; capabilities: Pick<DbCapabilities, 'fts5Trigram'>; backup?: BackupOptions;
   /** Automatic Google Drive backup (the real program only). */
   cloud?: CloudBackupService;
+  /** The exchange with the phone (the real program only: it needs the Drive link). */
+  sync?: SyncService;
   /** The real program turns this on: stock and supplier money may only leave a drawer that covers it (see TreasuryService.ensureDrawerCovers). */
   strictDrawer?: boolean;
 }) {
@@ -58,6 +62,7 @@ export function buildContainer(args: {
     '/dashboard': guarded(reports.dashboardRouter),
     '/reports': guarded(reports.reportsRouter),
     ...(args.cloud ? { '/settings/cloud-backup': guarded(createCloudBackupRouter(args.cloud)) } : {}),   // before /settings so it is matched first
+    ...(args.sync ? { '/sync': guarded(createSyncRouter(args.sync)) } : {}),
     '/settings': guarded(settings.router),
   };
 

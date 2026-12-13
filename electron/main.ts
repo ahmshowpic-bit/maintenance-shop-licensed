@@ -36,6 +36,8 @@ import { MAX_LABEL_HTML, printLabelHtml, validLabelSize, type LabelPrinter } fro
 import { FileLicenseStorage } from './license-storage';
 import { readDeviceId } from './machine-id';
 import { GoogleDrive } from './gdrive';
+import { DriveSyncFolder } from './syncDrive';
+import { SyncService } from '../backend/src/modules/sync/sync.service';
 import { GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, googleSecretNote } from './oauth-config';
 import { CloudBackupService } from '../backend/src/modules/settings/cloudBackup.service';
 
@@ -124,6 +126,11 @@ function startBackend(profile: Profile, license: LicenseService): Promise<{ port
   // a database that came from outside (e.g. an Android file with tables only) may lack views / triggers / indexes: fill in what is missing, never change what exists
   ensureSchemaObjects(db.db, path.join(__dirname, 'migrations'), db.capabilities, (level, msg, data) => log(level === 'info' ? 'INFO' : level === 'warn' ? 'WARN' : 'ERROR', msg, data));
 
+  const gdrive = new GoogleDrive({
+    clientId: GOOGLE_CLIENT_ID, clientSecret: GOOGLE_CLIENT_SECRET,
+    openUrl: (url) => shell.openExternal(url),
+    log: (m, e) => log('INFO', `gdrive ${m}`, e),
+  });
   // portable backups need the database key (to wrap it with the owner's password) and the folder next to the data
   // automatic Google Drive backup. Its link (sealed with DPAPI) lives in its own file, so restoring a backup never replaces it.
   // Logs hold only step names and Google error codes: never tokens, the client secret or response bodies.
@@ -134,11 +141,7 @@ function startBackend(profile: Profile, license: LicenseService): Promise<{ port
       enc: (p) => safeStorage.encryptString(p).toString('base64'),
       dec: (x) => safeStorage.decryptString(Buffer.from(x, 'base64')),
     },
-    drive: new GoogleDrive({
-      clientId: GOOGLE_CLIENT_ID, clientSecret: GOOGLE_CLIENT_SECRET,
-      openUrl: (url) => shell.openExternal(url),
-      log: (m, e) => log('INFO', `gdrive ${m}`, e),
-    }),
+    drive: gdrive,
     log: (level, m, e) => log(level, m, e),
     onFailureNotice: (message) => { try { new Notification({ title: PRODUCT, body: `فشل النسخ الاحتياطي على Google Drive: ${message}` }).show(); } catch { /* ignore */ } },
     // a backup the owner started (the button, or the first one right after linking) always reports back; the daily automatic one stays quiet unless it fails
@@ -154,7 +157,12 @@ function startBackend(profile: Profile, license: LicenseService): Promise<{ port
   // also try right after the PC wakes, unlocks, or the window comes to the front (tick() itself decides if a backup is due today)
   try { powerMonitor.on('resume', () => { void cloud.tick(); }); powerMonitor.on('unlock-screen', () => { void cloud.tick(); }); } catch { /* ignore */ }
   app.on('browser-window-focus', () => { void cloud.tick(); });
-  const c = buildContainer({ db: db.db, capabilities: db.capabilities, strictDrawer: true, cloud, backup: {
+  // the exchange with the phone rides the same Google link: same hidden folder, one file per name
+  const sync = new SyncService({
+    db: db.db, device: 'pc', peer: 'android',
+    drive: () => (cloud.tokenForSync() ? new DriveSyncFolder({ drive: gdrive, token: () => cloud.tokenForSync(), log: (m) => log('INFO', m) }) : null),
+  });
+  const c = buildContainer({ db: db.db, capabilities: db.capabilities, strictDrawer: true, cloud, sync, backup: {
       dbPath, dir: path.join(dataDir, 'backups'), key, migrationsDir: path.join(__dirname, 'migrations'),
       sealKey: (k) => keys.sealExisting(k),
       onRestoreStaged: () => { setTimeout(() => { app.relaunch(); app.quit(); }, 800); },   // restart: the swap happens before the database opens
@@ -172,7 +180,18 @@ function startBackend(profile: Profile, license: LicenseService): Promise<{ port
   });
 
   return new Promise((resolve, reject) => {
-    const s = api.listen(0, '127.0.0.1', () => { server = s; resolve({ port: (s.address() as AddressInfo).port, token }); });
+    const s = api.listen(0, '127.0.0.1', () => {
+      server = s; resolve({ port: (s.address() as AddressInfo).port, token });
+      // Ahmed's rule: the exchange happens when the program opens — nothing after a save, no button, no timer.
+      // A short delay so it never competes with the window's first paint and first queries.
+      if (cloud.tokenForSync()) {
+        setTimeout(() => {
+          void sync.run()
+            .then((r) => log('INFO', `sync: sent ${r.sent}, acked ${r.acknowledged}, received ${r.received}, questions ${r.questions}, pending ${r.pending}`))
+            .catch((e) => log('WARN', `sync: ${(e as Error).message}`));   // offline is not an error the owner must see
+        }, 1500);
+      }
+    });
     s.on('error', reject);
   });
 }

@@ -1,0 +1,30 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { ok } from '../../core/http/response';
+import { asyncHandler as h } from '../../core/middleware/asyncHandler';
+import { valid, validate } from '../../core/middleware/validate';
+import { AppError } from '../../core/errors';
+import { SyncService } from './sync.service';
+
+const S = {
+  conflict: { body: z.strictObject({ id: z.number().int().positive(), choice: z.enum(['local', 'remote', 'dropped']) }) },
+  notice: { body: z.strictObject({ id: z.number().int().positive(), choice: z.enum(['deleted-here', 'kept']) }) },
+} as const;
+
+/** Mounted at /api/sync. The exchange with the phone: what is waiting, the run, and his answers. */
+export function createSyncRouter(svc: SyncService): Router {
+  const r = Router();
+  r.get('/', h(async (_req, res) => ok(res, await svc.status())));
+  r.post('/run', h(async (_req, res) => {
+    try { ok(res, await svc.run()); } catch (e) {
+      // a Drive failure is shown with its own reason, never the generic 500 text
+      if (e instanceof AppError) throw e;
+      throw new AppError('CONFLICT', (e as Error).message || 'تعذّر الاتصال بـ Google Drive', 502);
+    }
+  }));
+  r.get('/conflicts', h(async (_req, res) => ok(res, await svc.conflicts())));
+  r.get('/notices', h(async (_req, res) => ok(res, await svc.notices())));
+  r.post('/conflicts/resolve', validate(S.conflict), h(async (_req, res) => ok(res, await svc.resolveConflict(valid<typeof S.conflict>(res).body.id, valid<typeof S.conflict>(res).body.choice))));
+  r.post('/notices/resolve', validate(S.notice), h(async (_req, res) => ok(res, await svc.resolveNotice(valid<typeof S.notice>(res).body.id, valid<typeof S.notice>(res).body.choice))));
+  return r;
+}
