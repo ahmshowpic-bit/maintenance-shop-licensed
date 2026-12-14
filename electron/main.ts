@@ -158,9 +158,17 @@ function startBackend(profile: Profile, license: LicenseService): Promise<{ port
   try { powerMonitor.on('resume', () => { void cloud.tick(); }); powerMonitor.on('unlock-screen', () => { void cloud.tick(); }); } catch { /* ignore */ }
   app.on('browser-window-focus', () => { void cloud.tick(); });
   // the exchange with the phone rides the same Google link: same hidden folder, one file per name
+  // a dropped payment he says was real is recorded through the same path a typed payment takes, so the ledger follows it
+  let devices: { addPayment(id: number, a: { amount: number; note?: string | null; paidAt?: string }): unknown } | null = null;
   const sync = new SyncService({
     db: db.db, device: 'pc', peer: 'android',
     drive: () => (cloud.tokenForSync() ? new DriveSyncFolder({ drive: gdrive, token: () => cloud.tokenForSync(), log: (m) => log('INFO', m) }) : null),
+    addPayment: (repairId, a) => {
+      if (!devices) return null;
+      devices.addPayment(repairId, { amount: a.amount, note: a.note, paidAt: a.paidAt });
+      const row = db.db.prepare('SELECT id FROM repair_payments WHERE repair_id = ? AND paid_at = ? ORDER BY id DESC LIMIT 1').get(repairId, a.paidAt) as { id: number } | undefined;
+      return row?.id ?? null;
+    },
   });
   const c = buildContainer({ db: db.db, capabilities: db.capabilities, strictDrawer: true, cloud, sync, backup: {
       dbPath, dir: path.join(dataDir, 'backups'), key, migrationsDir: path.join(__dirname, 'migrations'),
@@ -168,6 +176,7 @@ function startBackend(profile: Profile, license: LicenseService): Promise<{ port
       onRestoreStaged: () => { setTimeout(() => { app.relaunch(); app.quit(); }, 800); },   // restart: the swap happens before the database opens
     },
   });
+  devices = c.services.devices as unknown as typeof devices;
   if (profile === 'demo' && (db.db.prepare('SELECT COUNT(*) n FROM items').get() as { n: number }).n === 0) {
     seedItems(c, db.db, db.capabilities);
     seedRepairs(c);

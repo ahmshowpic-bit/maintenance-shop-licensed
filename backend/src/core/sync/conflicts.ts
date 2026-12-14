@@ -132,3 +132,49 @@ export async function repairLedgerTotal(db: ADb, a: { repairId: number; book: 'c
   const row = await db.get<{ n: number | null }>(`SELECT SUM(amount) AS n FROM ${table} WHERE ref_type = 'repair' AND ref_id = ?`, a.repairId);
   return row?.n ?? 0;
 }
+
+export interface DroppedPayment {
+  id: number; tbl: string; remoteId: number; localId: number; at: string;
+  /** the payment it was folded onto and the copy that was not counted */
+  row: Row; kept: Row | null;
+}
+
+/** Payments the exchange recognised as one and did not count twice: shown to him, never thrown away. */
+export async function openDropped(db: ADb, limit = 100): Promise<DroppedPayment[]> {
+  const rows = await db.all<{ id: number; tbl: string; remote_id: number; local_id: number; at: string; row: string }>(
+    'SELECT id, tbl, remote_id, local_id, at, row FROM sync_dropped WHERE restored_id IS NULL ORDER BY id LIMIT ?', limit);
+  const out: DroppedPayment[] = [];
+  for (const r of rows) {
+    const kept = await db.get<Row>(`SELECT * FROM "${r.tbl}" WHERE id = ?`, r.local_id);
+    out.push({ id: r.id, tbl: r.tbl, remoteId: r.remote_id, localId: r.local_id, at: r.at, row: JSON.parse(r.row) as Row, kept: kept ?? null });
+  }
+  return out;
+}
+
+export const droppedCount = async (db: ADb): Promise<number> =>
+  ((await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM sync_dropped WHERE restored_id IS NULL'))?.n ?? 0);
+
+/**
+ * «دي كانت دفعة تانية»: the dropped copy is recorded again as its own payment, through the same path a payment he types
+ * takes (so the ledger and the journal follow it to the other device), and the note closes.
+ */
+export async function restoreDropped(
+  db: ADb, id: number,
+  createPayment: (a: { tbl: string; repairId: number; supplierId: number | null; amount: number; note: string | null }) => Promise<number | null>,
+): Promise<{ createdId: number }> {
+  const d = await db.get<{ tbl: string; row: string; restored_id: number | null }>(
+    'SELECT tbl, row, restored_id FROM sync_dropped WHERE id = ?', id);
+  if (!d) throw new Error('DROPPED_NOT_FOUND');
+  if (d.restored_id) throw new Error('ALREADY_RESTORED');
+  const row = JSON.parse(d.row) as Row;
+  const created = await createPayment({
+    tbl: d.tbl,
+    repairId: Number(row.repair_id ?? 0),
+    supplierId: row.supplier_id === undefined || row.supplier_id === null ? null : Number(row.supplier_id),
+    amount: Number(row.amount ?? 0),
+    note: typeof row.note === 'string' ? row.note : null,
+  });
+  if (!created) throw new Error('PAYMENT_NOT_RECORDED');
+  await db.run("UPDATE sync_dropped SET restored_id = ?, restored_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", created, id);
+  return { createdId: created };
+}

@@ -80,7 +80,15 @@ const phoneFolder = new DriveSyncFolder({ drive, token: () => 'RT' });
 
 const PC = open('pc.db'); const PH = open('ph.db');
 const pc = new NodeADb(PC.db); const ph = new NodeADb(PH.db);
-const svc = new SyncService({ db: PC.db, device: 'pc', peer: 'android', drive: () => pcFolder });
+const svc = new SyncService({
+  db: PC.db, device: 'pc', peer: 'android', drive: () => pcFolder,
+  // what the app's payment path does: the payment row, then the cash row the ledger posts for it
+  addPayment: (repairId, a) => {
+    const id = Number(PC.db.prepare('INSERT INTO repair_payments (repair_id, amount, paid_at, note) VALUES (?,?,?,?)').run(repairId, a.amount, a.paidAt, a.note).lastInsertRowid);
+    PC.db.prepare("INSERT INTO capital_transactions (amount, kind, ref_type, ref_id, created_at) VALUES (?,'repair_collection','repair',?,?)").run(a.amount, repairId, a.paidAt);
+    return id;
+  },
+});
 const phone = () => syncOnce(ph, { device: 'android', peer: 'pc', store: phoneFolder });
 
 // ---- the shop: a customer and a repair on the phone, before anything is linked on the PC
@@ -123,9 +131,34 @@ check('…the computer stays behind and the phone still holds the work', phonePe
 await phone(); await svc.run();
 check('…and the next exchange catches up', (PC.db.prepare('SELECT COUNT(*) AS n FROM repairs').get() as { n: number }).n === 2, `pc repairs=${(PC.db.prepare('SELECT COUNT(*) AS n FROM repairs').get() as { n: number }).n}`);
 
+// a payment typed on both devices at the same moment: counted once, and he is TOLD one was dropped
+const stamp = '2026-12-14T09:00:00.000Z';
+const pay = (db: typeof PC.db, created: string) => {
+  db.prepare('INSERT INTO repair_payments (repair_id, amount, paid_at) VALUES (1,20000,?)').run(stamp);
+  db.prepare("INSERT INTO capital_transactions (amount, kind, ref_type, ref_id, created_at) VALUES (20000,'repair_collection','repair',1,?)").run(created);
+};
+pay(PH.db, '2026-12-14T09:00:01.000Z'); pay(PC.db, '2026-12-14T09:00:44.000Z');
+await phone(); await svc.run(); await phone(); await svc.run();
+const droppedNotes = await svc.dropped();
+check('a payment typed on both devices is counted once', (PC.db.prepare('SELECT COUNT(*) AS n FROM repair_payments').get() as { n: number }).n === 1, `pc payments=${(PC.db.prepare('SELECT COUNT(*) AS n FROM repair_payments').get() as { n: number }).n}`);
+check('…and the copy that was not counted is shown, with its amount and the row it belongs to',
+  droppedNotes.length === 1 && droppedNotes[0]!.amount === 20000 && droppedNotes[0]!.label.endsWith('-0001'),
+  JSON.stringify(droppedNotes));
+
+// «دي كانت دفعة تانية»: back as its own payment, and the other device gets exactly one more
+const restored = await svc.restoreDropped(droppedNotes[0]!.id);
+await phone(); await svc.run(); await phone(); await svc.run();
+const cash = (db: typeof PC.db) => (db.prepare("SELECT COALESCE(SUM(amount),0) AS n FROM capital_transactions WHERE kind='repair_collection'").get() as { n: number }).n;
+check('restoring it gives two payments and 400 in the book on both sides',
+  (PC.db.prepare('SELECT COUNT(*) AS n FROM repair_payments').get() as { n: number }).n === 2
+  && (PH.db.prepare('SELECT COUNT(*) AS n FROM repair_payments').get() as { n: number }).n === 2
+  && cash(PC.db) === 40000 && cash(PH.db) === 40000,
+  `payments pc=${(PC.db.prepare('SELECT COUNT(*) AS n FROM repair_payments').get() as { n: number }).n} ph=${(PH.db.prepare('SELECT COUNT(*) AS n FROM repair_payments').get() as { n: number }).n} cash pc=${cash(PC.db)} ph=${cash(PH.db)} restored=${restored.createdId}`);
+check('…and the note closes', (await svc.dropped()).length === 0, `${(await svc.dropped()).length} left`);
+
 // the status the window shows
 const st = await svc.status();
-check('the status the card shows is the three numbers', typeof st.pending === 'number' && typeof st.conflicts === 'number' && typeof st.notices === 'number', JSON.stringify(st));
+check('the status the card shows is the four numbers', typeof st.pending === 'number' && typeof st.conflicts === 'number' && typeof st.notices === 'number' && typeof st.dropped === 'number', JSON.stringify(st));
 check('nothing in the folder is a stray copy', [...files.values()].every((f) => /^sync\/(packet|ack)-(android|pc)\.json$/.test(f.name)) && files.size === 4, [...files.values()].map((f) => f.name).join(', '));
 check('reads went through the same code path (list + media download)', listings > 0 && reads > 0, `listings=${listings} reads=${reads}`);
 // every exchange rewrites the same four names in place: Drive must not collect a copy per exchange

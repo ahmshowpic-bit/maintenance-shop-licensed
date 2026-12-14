@@ -254,6 +254,15 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
               await remember(tbl, remoteId, found.id);
               await db.run('INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot', tbl, found.id, snapshotOf((await db.get<Row>(`SELECT * FROM ${quote(tbl)} WHERE id = ?`, found.id)) ?? values));
               result.deduped[tbl] = (result.deduped[tbl] ?? 0) + 1;
+              // A payment is the one kind of row where "the same event" can also be a second real payment. The copy that
+              // was not counted is kept, with the values it arrived with, so he can put it back if it was real. Never a
+              // silent loss, and never a double count until he says so.
+              if (tbl === 'repair_payments' || tbl === 'supplier_payments') {
+                await db.run(
+                  `INSERT INTO sync_dropped (tbl, remote_id, local_id, row) VALUES (?, ?, ?, ?)
+                   ON CONFLICT(tbl, remote_id) DO UPDATE SET local_id = excluded.local_id, row = excluded.row
+                   WHERE sync_dropped.restored_id IS NULL`, tbl, remoteId, found.id, JSON.stringify(values));
+              }
               if (tbl === 'repair_payments') dedupedCollections.add(`repair_collection|repair|${values.repair_id}|${values.amount}`);
               continue;
             }

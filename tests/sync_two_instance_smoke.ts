@@ -20,7 +20,7 @@ import { openDatabase } from '../backend/src/core/database/connection';
 import { migrate } from '../backend/src/core/database/migrator';
 import { NodeADb } from '../backend/src/core/database/adb-node';
 import { syncOnce, buildPacket, PacketTooLargeError, PACKET_MAX_BYTES } from '../backend/src/core/sync/transport';
-import { openConflicts, openNotices, resolveConflict, resolveNotice } from '../backend/src/core/sync/conflicts';
+import { openConflicts, openDropped, openNotices, resolveConflict, resolveNotice, restoreDropped } from '../backend/src/core/sync/conflicts';
 import { rotateInstance, ensureInstance } from '../backend/src/core/sync/instance';
 import { DriveFolder } from './harness/drive-folder';
 
@@ -97,6 +97,29 @@ scenario('the same 200 EGP payment typed on both devices', 'one payment and one 
   && count(phone.db, "SELECT COALESCE(SUM(amount),0) AS n FROM capital_transactions WHERE kind='repair_collection'") === 20000
   && count(pc.db, "SELECT COALESCE(SUM(amount),0) AS n FROM capital_transactions WHERE kind='repair_collection'") === 20000,
   `payments phone=${count(phone.db, 'SELECT count(*) AS n FROM repair_payments')} pc=${count(pc.db, 'SELECT count(*) AS n FROM repair_payments')} cash phone=${count(phone.db, "SELECT COALESCE(SUM(amount),0) AS n FROM capital_transactions WHERE kind='repair_collection'")}`);
+
+// …the copy that was not counted is kept and shown, never silently dropped
+const dropped = await openDropped(phone.adb);
+scenario('…and the copy that was not counted is kept, not thrown away', 'one note telling him a payment was dropped, with its amount',
+  dropped.length === 1 && Number(dropped[0]!.row.amount) === 20000 && dropped[0]!.localId > 0,
+  `notes=${dropped.length} amount=${dropped[0] ? String(dropped[0].row.amount) : '-'}`);
+
+// «دي كانت دفعة تانية»: it comes back as its own payment, through the same path a typed payment takes
+const restored = await restoreDropped(phone.adb, dropped[0]!.id, async (a) => {
+  const at2 = new Date().toISOString();
+  const id = Number(phone.db.prepare('INSERT INTO repair_payments (repair_id, amount, paid_at) VALUES (?,?,?)').run(a.repairId, a.amount, at2).lastInsertRowid);
+  phone.db.prepare("INSERT INTO capital_transactions (amount, kind, ref_type, ref_id, created_at) VALUES (?,'repair_collection','repair',?,?)").run(a.amount, a.repairId, at2);
+  return id;
+});
+scenario('…and «دي كانت دفعة تانية» records it again as its own payment', 'two payments on the phone and the note closes',
+  count(phone.db, 'SELECT count(*) AS n FROM repair_payments') === 2 && (await openDropped(phone.adb)).length === 0,
+  `payments=${count(phone.db, 'SELECT count(*) AS n FROM repair_payments')} restoredId=${restored.createdId}`);
+await both();
+scenario('…and the other device gets exactly the second payment, not a third', 'two payments and 400 in the book on both sides',
+  count(phone.db, 'SELECT count(*) AS n FROM repair_payments') === 2 && count(pc.db, 'SELECT count(*) AS n FROM repair_payments') === 2
+  && count(phone.db, "SELECT COALESCE(SUM(amount),0) AS n FROM capital_transactions WHERE kind='repair_collection'") === 40000
+  && count(pc.db, "SELECT COALESCE(SUM(amount),0) AS n FROM capital_transactions WHERE kind='repair_collection'") === 40000,
+  `payments phone=${count(phone.db, 'SELECT count(*) AS n FROM repair_payments')} pc=${count(pc.db, 'SELECT count(*) AS n FROM repair_payments')} cash phone=${count(phone.db, "SELECT COALESCE(SUM(amount),0) AS n FROM capital_transactions WHERE kind='repair_collection'")} pc=${count(pc.db, "SELECT COALESCE(SUM(amount),0) AS n FROM capital_transactions WHERE kind='repair_collection'")}`);
 
 // ---- 4. a delete on the computer
 pc.db.prepare("INSERT INTO customers (name) VALUES ('عميل قديم')").run();

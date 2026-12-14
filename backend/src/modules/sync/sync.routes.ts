@@ -9,6 +9,7 @@ import { SyncService } from './sync.service';
 const S = {
   conflict: { body: z.strictObject({ id: z.number().int().positive(), choice: z.enum(['local', 'remote', 'dropped']) }) },
   notice: { body: z.strictObject({ id: z.number().int().positive(), choice: z.enum(['deleted-here', 'kept']) }) },
+  dropped: { body: z.strictObject({ id: z.number().int().positive() }) },
 } as const;
 
 /** Mounted at /api/sync. The exchange with the phone: what is waiting, the run, and his answers. */
@@ -24,6 +25,8 @@ export function createSyncRouter(svc: SyncService): Router {
   }));
   r.get('/conflicts', h(async (_req, res) => ok(res, await svc.conflicts())));
   r.get('/notices', h(async (_req, res) => ok(res, await svc.notices())));
+  r.get('/dropped', h(async (_req, res) => ok(res, await svc.dropped())));
+  r.post('/dropped/restore', validate(S.dropped), h(async (_req, res) => ok(res, await svc.restoreDropped(valid<typeof S.dropped>(res).body.id))));
   r.post('/conflicts/resolve', validate(S.conflict), h(async (_req, res) => ok(res, await svc.resolveConflict(valid<typeof S.conflict>(res).body.id, valid<typeof S.conflict>(res).body.choice))));
   r.post('/notices/resolve', validate(S.notice), h(async (_req, res) => ok(res, await svc.resolveNotice(valid<typeof S.notice>(res).body.id, valid<typeof S.notice>(res).body.choice))));
   return r;

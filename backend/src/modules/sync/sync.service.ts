@@ -11,8 +11,8 @@ import { NodeADb } from '../../core/database/adb-node';
 import { pendingCount } from '../../core/database/changeLog';
 import { syncOnce } from '../../core/sync/transport';
 import {
-  differingFields, openConflictCount, openConflicts, openNoticeCount, openNotices, resolveConflict, resolveNotice,
-  type ConflictField,
+  differingFields, droppedCount, openConflictCount, openConflicts, openDropped, openNoticeCount, openNotices,
+  resolveConflict, resolveNotice, restoreDropped, type ConflictField, type DroppedPayment,
 } from '../../core/sync/conflicts';
 import { displayDeviceCode } from '../../../../shared/deviceCode';
 
@@ -28,7 +28,7 @@ export interface SyncRunResult {
   questions: number; pending: number; conflicts: number; notices: number;
   skipped: SyncSkipped[];
 }
-export interface SyncStatus { pending: number; conflicts: number; notices: number }
+export interface SyncStatus { pending: number; conflicts: number; notices: number; dropped: number }
 export interface SyncConflictDto {
   id: number; tbl: string; remoteId: number; localId: number; reason: 'changed-here' | 'missing-reference'; at: string;
   fields: ConflictField[];
@@ -36,6 +36,8 @@ export interface SyncConflictDto {
   label: string;
 }
 export interface SyncNoticeDto { id: number; tbl: string; remoteId: number; localId: number | null; at: string; label: string }
+/** A payment the exchange did not count twice. Shown next to the questions; one action puts it back. */
+export interface SyncDroppedDto { id: number; tbl: string; at: string; amount: number; label: string; note: string | null }
 
 const sum = (m: Record<string, number> | undefined): number => Object.values(m ?? {}).reduce((s, n) => s + n, 0);
 
@@ -43,7 +45,7 @@ const sum = (m: Record<string, number> | undefined): number => Object.values(m ?
 const labelOf = (tbl: string, row: Record<string, unknown> | null): string => {
   if (!row) return '';
   const s = (k: string): string => (typeof row[k] === 'string' ? (row[k] as string) : '');
-  if (tbl === 'repairs') return displayDeviceCode(s('device_code'), s('code_prefix'), Number(row.code_number) || null);
+  if (tbl === 'repairs') return displayDeviceCode(s('device_code'), s('code_prefix') || null, Number(row.code_number) || null);
   if (tbl === 'customers' || tbl === 'suppliers' || tbl === 'items' || tbl === 'technicians') return s('name');
   if (tbl === 'device_models') return s('name');
   if (tbl === 'categories') return s('name');
@@ -52,13 +54,17 @@ const labelOf = (tbl: string, row: Record<string, unknown> | null): string => {
 
 export class SyncService {
   private running: Promise<SyncRunResult> | null = null;
-  constructor(private readonly o: { db: Db; device: string; peer: string; drive: () => SyncDrivePort | null }) {}
+  constructor(private readonly o: {
+    db: Db; device: string; peer: string; drive: () => SyncDrivePort | null;
+    /** Records a payment exactly as one he types (the ledger and the journal follow it). Null when not wired. */
+    addPayment?: (repairId: number, a: { amount: number; note: string | null; paidAt: string }) => Promise<number | null> | number | null;
+  }) {}
 
   private adb(): NodeADb { return new NodeADb(this.o.db); }
 
   async status(): Promise<SyncStatus> {
     const db = this.adb();
-    return { pending: await pendingCount(db), conflicts: await openConflictCount(db), notices: await openNoticeCount(db) };
+    return { pending: await pendingCount(db), conflicts: await openConflictCount(db), notices: await openNoticeCount(db), dropped: await droppedCount(db) };
   }
 
   /** One exchange. Safe to call on every open: a second run in the same moment joins the first instead of stacking. */
@@ -111,6 +117,38 @@ export class SyncService {
   async resolveConflict(id: number, choice: 'local' | 'remote' | 'dropped'): Promise<{ resolved: true }> {
     await resolveConflict(this.adb(), id, choice);
     return { resolved: true };
+  }
+
+  /** The payments the exchange recognised as one and did not count twice. */
+  async dropped(): Promise<SyncDroppedDto[]> {
+    const db = this.adb();
+    const rows: DroppedPayment[] = await openDropped(db);
+    const out: SyncDroppedDto[] = [];
+    for (const d of rows) {
+      // the row it belongs to, named the way he knows it («MB-0001», «مورد النور»)
+      const parent = d.tbl === 'repair_payments'
+        ? await db.get<Record<string, unknown>>('SELECT device_code, code_prefix, code_number FROM repairs WHERE id = ?', Number(d.row.repair_id ?? 0))
+        : await db.get<Record<string, unknown>>('SELECT name FROM suppliers WHERE id = ?', Number(d.row.supplier_id ?? 0));
+      const label = d.tbl === 'repair_payments'
+        ? labelOf('repairs', parent ?? null)
+        : labelOf('suppliers', parent ?? null);
+      out.push({
+        id: d.id, tbl: d.tbl, at: d.at, amount: Number(d.row.amount ?? 0), label,
+        note: typeof d.row.note === 'string' ? d.row.note : null,
+      });
+    }
+    return out;
+  }
+
+  /** «دي كانت دفعة تانية»: recorded again as its own payment, through the same path a typed payment takes. */
+  async restoreDropped(id: number): Promise<{ createdId: number }> {
+    const add = this.o.addPayment;
+    if (!add) throw new AppError('CONFLICT', 'مش متاح على النسخة دي', 409);
+    return await restoreDropped(this.adb(), id, async (a) => {
+      if (a.tbl !== 'repair_payments') return null;      // a supplier payment goes through its own screen
+      const id2 = await add(a.repairId, { amount: a.amount, note: a.note, paidAt: new Date().toISOString() });
+      return typeof id2 === 'number' ? id2 : null;
+    });
   }
 
   async resolveNotice(id: number, choice: 'deleted-here' | 'kept'): Promise<{ resolved: true }> {
