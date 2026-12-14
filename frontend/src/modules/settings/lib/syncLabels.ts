@@ -1,0 +1,40 @@
+import { formatEgp } from '@/lib/money';
+import { REPAIR_STATUS_LABEL } from '@/lib/labels';
+import type { SyncConflict } from '@/api/sync';
+
+/** The wording of the sync card: which row, which column, and how a value is shown. Kept out of the card so it can be
+ * checked without a screen. Money is stored in piastres; everything else is shown as it is. */
+export const MONEY = new Set(['amount', 'total', 'parts_total', 'labor_cost', 'discount', 'price', 'cost_price', 'sale_price', 'paid', 'remaining']);
+export const COLUMN_LABEL: Record<string, string> = {
+  name: 'الاسم', phone: 'التليفون', address: 'العنوان', notes: 'ملاحظات', note: 'ملاحظة',
+  problem: 'العيب', device_model: 'الموديل', device_type: 'النوع', status: 'الحالة', to_status: 'الحالة الجديدة',
+  labor_cost: 'المصنعية', parts_total: 'قيمة القطع', discount: 'الخصم', total: 'الإجمالي',
+  amount: 'المبلغ', quantity: 'الكمية', min_quantity: 'أقل كمية', price: 'السعر',
+  cost_price: 'سعر الشراء', sale_price: 'سعر البيع', reason: 'السبب', kind: 'النوع',
+  code_prefix: 'بادئة الكود', code_number: 'رقم الكود',
+};
+export const TABLE_LABEL: Record<string, string> = {
+  repairs: 'جهاز في الإصلاح', customers: 'عميل', items: 'صنف', suppliers: 'مورد', categories: 'قسم', device_models: 'موديل',
+  technicians: 'فني', repair_items: 'قطعة في جهاز', repair_payments: 'دفعة على جهاز', repair_status_history: 'تغيير حالة',
+  supplier_purchases: 'فاتورة مورد', supplier_payments: 'دفعة لمورد', supplier_payment_allocations: 'توزيع دفعة',
+  stock_movements: 'حركة مخزون', capital_transactions: 'حركة خزنة', profit_transactions: 'حركة أرباح',
+};
+
+/** «حاجة واحدة اتغيرت», «حاجتين اتغيروا», «٥ حاجات اتغيروا»: he reads the count, not a number next to a singular. */
+export const changed = (n: number): string =>
+  n === 1 ? 'فيه حاجة واحدة اتغيرت على الجهازين' : `فيه ${n === 2 ? 'حاجتين' : `${n} حاجات`} اتغيروا على الجهازين`;
+
+export const money = (v: unknown): string => (typeof v === 'number' ? formatEgp(v) : String(v ?? ''));
+export const shownValue = (column: string, value: unknown): string => {
+  if (value === null || value === undefined || value === '') return 'فاضي';
+  if (column === 'status' || column === 'to_status') return REPAIR_STATUS_LABEL[value as keyof typeof REPAIR_STATUS_LABEL] ?? String(value);
+  if (MONEY.has(column)) return money(value);
+  return String(value);
+};
+
+/** Which row the question is about, in his words: «جهاز في الإصلاح: DV-0001», «عميل: محمد». */
+export const subject = (c: SyncConflict): string => {
+  const base = TABLE_LABEL[c.tbl] ?? 'بيانات';
+  return c.label ? `${base}: ${c.label}` : base;
+};
+

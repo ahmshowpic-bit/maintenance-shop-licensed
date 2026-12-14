@@ -1,0 +1,143 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { CloudDownload, TriangleAlert } from 'lucide-react';
+import { useState } from 'react';
+import { toast } from 'sonner';
+import { syncApi, type SyncConflict } from '@/api/sync';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { formatDateTime } from '@/lib/dates';
+import { formatEgp } from '@/lib/money';
+import { changed, COLUMN_LABEL, subject, shownValue, TABLE_LABEL } from '../lib/syncLabels';
+
+const key = ['sync', 'conflicts'] as const;
+
+/**
+ * The exchange with the phone, and the three things that need him: two devices changed the same thing, the phone
+ * deleted something, or a payment was recognised as a repeat of one already counted. Nothing is overwritten or thrown
+ * away behind his back; every one of them is a question with an answer.
+ */
+export function SyncCard() {
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: key, queryFn: syncApi.conflicts });
+  const notices = useQuery({ queryKey: ['sync', 'notices'] as const, queryFn: syncApi.notices });
+  const dropped = useQuery({ queryKey: ['sync', 'dropped'] as const, queryFn: syncApi.dropped });
+  const [later, setLater] = useState<number[]>([]);
+  const [busy, setBusy] = useState<number | null>(null);
+
+  const open = (q.data ?? []).filter((c) => !later.includes(c.id));
+
+  const answerNotice = async (id: number, choice: 'deleted-here' | 'kept'): Promise<void> => {
+    setBusy(id);
+    try {
+      await syncApi.resolveNotice(id, choice);
+      toast.success(choice === 'deleted-here' ? 'تم شيله من عندك كمان' : 'سبناه زي ما هو');
+      await qc.invalidateQueries({ queryKey: ['sync', 'notices'] });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'تعذّر تسجيل الاختيار');
+    } finally { setBusy(null); }
+  };
+
+  const answer = async (c: SyncConflict, choice: 'local' | 'remote' | 'dropped'): Promise<void> => {
+    setBusy(c.id);
+    try {
+      await syncApi.resolve(c.id, choice);
+      toast.success(choice === 'remote' ? 'تم أخذ قيمة الموبايل' : 'تم الاحتفاظ بقيمة الكومبيوتر');
+      await qc.invalidateQueries({ queryKey: key });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'تعذّر تسجيل الاختيار');
+    } finally { setBusy(null); }
+  };
+
+  const restore = async (id: number): Promise<void> => {
+    setBusy(id);
+    try {
+      await syncApi.restoreDropped(id);
+      toast.success('تم تسجيلها دفعة تانية');
+      await qc.invalidateQueries({ queryKey: ['sync', 'dropped'] });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'تعذّر تسجيل الدفعة');
+    } finally { setBusy(null); }
+  };
+
+  return (
+    <Card className="p-4">
+      <h2 className="flex items-center gap-2 text-lg font-bold"><CloudDownload size={18} aria-hidden="true" />المزامنة مع الموبايل</h2>
+      <p className="mt-1 text-xs leading-6 text-muted">
+        الشغل اللي بتعمله على الكومبيوتر بيروح للموبايل، واللي بيتعمل على الموبايل بيرجع للكومبيوتر، كل مرة تفتح البرنامج. لو نفس الحاجة اتغيرت على الجهازين، مش بنختار عنك: بنسألك.
+      </p>
+
+      {q.isError ? <p className="mt-3 text-sm text-muted">تعذّر قراءة قائمة الأسئلة.</p> : null}
+
+      {(dropped.data ?? []).length ? (
+        <div className="mt-4">
+          <h3 className="flex items-center gap-2 text-sm font-bold"><TriangleAlert size={16} aria-hidden="true" />دفعات متكررة</h3>
+          <ul className="mt-2 space-y-3">
+            {(dropped.data ?? []).map((d) => (
+              <li key={`d${d.id}`} className="rounded-xl border border-border p-3">
+                <p className="text-sm font-bold">{TABLE_LABEL[d.tbl] ?? 'دفعة'}{d.label ? `: ${d.label}` : ''} — {formatEgp(d.amount)}</p>
+                <p className="mt-1 text-xs leading-6 text-muted">
+                  الدفعة دي طلعت نفس دفعة تانية بنفس المبلغ ونفس الوقت، فاتحسبت مرة واحدة. لو دي كانت دفعة حقيقية، سجّلها تاني.
+                </p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <Button size="sm" variant="outline" disabled={busy === d.id} onClick={() => void restore(d.id)}>دي كانت دفعة تانية</Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      {(notices.data ?? []).length ? (
+        <div className="mt-4">
+          <h3 className="flex items-center gap-2 text-sm font-bold"><TriangleAlert size={16} aria-hidden="true" />الموبايل شال</h3>
+          <ul className="mt-2 space-y-3">
+            {(notices.data ?? []).map((n) => (
+              <li key={`n${n.id}`} className="rounded-xl border border-border p-3">
+                <p className="text-sm font-bold">{TABLE_LABEL[n.tbl] ?? 'بيانات'}{n.label ? `: ${n.label}` : ''}</p>
+                <p className="mt-1 text-xs leading-6 text-muted">الموبايل شال الحاجة دي. لسه موجودة عندك زي ما هي، وانت اللي تقرر.</p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <Button size="sm" variant="outline" disabled={busy === n.id} onClick={() => void answerNotice(n.id, 'deleted-here')}>شيلها من عندي كمان</Button>
+                  <Button size="sm" variant="outline" disabled={busy === n.id} onClick={() => void answerNotice(n.id, 'kept')}>سيبها</Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      {open.length ? (
+        <div className="mt-4">
+          <h3 className="flex items-center gap-2 text-sm font-bold"><TriangleAlert size={16} aria-hidden="true" />{changed(open.length)}</h3>
+          <ul className="mt-2 space-y-3">
+            {open.map((c) => (
+              <li key={c.id} className="rounded-xl border border-border p-3">
+                <p className="text-sm font-bold">{subject(c)}</p>
+                <p className="mt-1 text-[11px] text-muted">{formatDateTime(c.at)}</p>
+                <dl className="mt-2 space-y-2">
+                  {c.fields.map((f) => (
+                    <div key={f.column}>
+                      <dt className="text-xs font-bold">{COLUMN_LABEL[f.column] ?? f.column}</dt>
+                      <dd className="mt-1 text-xs leading-6">
+                        <span className="text-muted">على الكومبيوتر:</span> {shownValue(f.column, f.local)}
+                        <br />
+                        <span className="text-muted">على الموبايل:</span> {shownValue(f.column, f.remote)}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+                {/* the two real choices stay together; «بعدين» is always last and on its own */}
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <Button size="sm" variant="outline" disabled={busy === c.id} onClick={() => void answer(c, 'local')}>احتفظ بقيمة الكومبيوتر</Button>
+                  <Button size="sm" variant="outline" disabled={busy === c.id} onClick={() => void answer(c, 'remote')}>خد قيمة الموبايل</Button>
+                </div>
+                <div className="mt-1">
+                  <Button size="sm" variant="ghost" disabled={busy === c.id} onClick={() => setLater((x) => [...x, c.id])}>بعدين</Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+    </Card>
+  );
+}
