@@ -22,8 +22,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const migrationsDir = path.join(here, '../backend/src/migrations');
 const PIN = '0420';
 const PIN_SHA_018 = '874374aa6851b407203296a8fa775fa3cfd724a7156acc6c13a513b2278c1a31';
-/** The newest migration this build carries (033_sync_dropped.sql), byte-identical to the phone's copy. */
-const PIN_SHA_MAX = '38d120f939c8b938a8c8f14b67d73840b4e78ce49e13f3d33f04a577eec6a24c';
+/** The newest migration this build carries (034_sync_suspect.sql), byte-identical to the phone's copy. */
+const PIN_SHA_MAX = '18ca502000e21bd532c2956cc5323ac8c01b4f6bb1792b29da8bbeec33b133af';
 let passed = 0; const t = (s: string) => { passed++; console.log(`  ✓ ${s}`); };
 const tmp = (p: string): string => fs.mkdtempSync(path.join(os.tmpdir(), p));
 const count = (db: Db, sql: string): number => (db.prepare(sql).get() as { n: number }).n;
@@ -104,7 +104,7 @@ assert.equal(read.header.v === 2 && read.header.schemaVersion, 18);
 assert.equal(fs.statSync(v2).size, read.dataOffset + read.header.dbBytes);
 // the newest migration this build carries is the same file the phone carries, byte for byte
 assert.equal(loadMigrationFiles(migrationsDir).find((m) => m.version === APP_SCHEMA_MAX)!.checksum, PIN_SHA_MAX);
-assert.equal(APP_SCHEMA_MAX, 33);
+assert.equal(APP_SCHEMA_MAX, 34);
 assert.equal(normalizePin('٠٤٢٠'), PIN);                                                                        // Arabic-Indic digits
 t('the phone\'s v2 file is read: platform android, schema 18, size matches, and 018 here is byte-identical to the phone\'s');
 

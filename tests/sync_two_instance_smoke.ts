@@ -20,7 +20,7 @@ import { openDatabase } from '../backend/src/core/database/connection';
 import { migrate } from '../backend/src/core/database/migrator';
 import { NodeADb } from '../backend/src/core/database/adb-node';
 import { syncOnce, buildPacket, PacketTooLargeError, PACKET_MAX_BYTES } from '../backend/src/core/sync/transport';
-import { openConflicts, openDropped, openNotices, resolveConflict, resolveNotice, restoreDropped } from '../backend/src/core/sync/conflicts';
+import { dismissSuspect, openConflicts, openDropped, openNotices, openSuspects, resolveConflict, resolveNotice, restoreDropped } from '../backend/src/core/sync/conflicts';
 import { rotateInstance, ensureInstance } from '../backend/src/core/sync/instance';
 import { DriveFolder } from './harness/drive-folder';
 
@@ -120,6 +120,40 @@ scenario('…and the other device gets exactly the second payment, not a third',
   && count(phone.db, "SELECT COALESCE(SUM(amount),0) AS n FROM capital_transactions WHERE kind='repair_collection'") === 40000
   && count(pc.db, "SELECT COALESCE(SUM(amount),0) AS n FROM capital_transactions WHERE kind='repair_collection'") === 40000,
   `payments phone=${count(phone.db, 'SELECT count(*) AS n FROM repair_payments')} pc=${count(pc.db, 'SELECT count(*) AS n FROM repair_payments')} cash phone=${count(phone.db, "SELECT COALESCE(SUM(amount),0) AS n FROM capital_transactions WHERE kind='repair_collection'")} pc=${count(pc.db, "SELECT COALESCE(SUM(amount),0) AS n FROM capital_transactions WHERE kind='repair_collection'")}`);
+
+// ---- 3b. the same note typed by hand on both devices, four minutes apart: a NOTE, never a change
+const payAt = (db: Database.Database, stamp: string, amount = 20000) => {
+  db.prepare('INSERT INTO repair_payments (repair_id, amount, paid_at) VALUES (1,?,?)').run(amount, stamp);
+  db.prepare("INSERT INTO capital_transactions (amount, kind, ref_type, ref_id, created_at) VALUES (?,'repair_collection','repair',1,?)").run(amount, stamp);
+};
+const p0 = count(phone.db, 'SELECT count(*) AS n FROM repair_payments');
+const c0 = count(phone.db, "SELECT COALESCE(SUM(amount),0) AS n FROM capital_transactions WHERE kind='repair_collection'");
+payAt(phone.db, '2026-12-13T11:00:00.000Z');
+payAt(pc.db, '2026-12-13T11:04:00.000Z');
+await both();
+const suspects = await openSuspects(phone.adb);
+scenario('the same note typed on both devices four minutes apart', 'both are counted (his rule is exact) and ONE note says they might be one',
+  suspects.length === 1 && suspects[0]!.amount === 20000 && suspects[0]!.aAt === '2026-12-13T11:00:00.000Z' && suspects[0]!.bAt === '2026-12-13T11:04:00.000Z',
+  `notes=${suspects.length} ${suspects[0] ? `${suspects[0].aAt} / ${suspects[0].bAt}` : '-'}`);
+scenario('…and the books are untouched by the note', 'both payments counted on each side (+2 and +400), nothing voided or merged',
+  count(phone.db, 'SELECT count(*) AS n FROM repair_payments') === p0 + 2 && count(pc.db, 'SELECT count(*) AS n FROM repair_payments') === p0 + 2
+  && count(phone.db, "SELECT COALESCE(SUM(amount),0) AS n FROM capital_transactions WHERE kind='repair_collection'") === c0 + 40000,
+  `payments phone=${count(phone.db, 'SELECT count(*) AS n FROM repair_payments')} (was ${p0}) pc=${count(pc.db, 'SELECT count(*) AS n FROM repair_payments')} cash=${count(phone.db, "SELECT COALESCE(SUM(amount),0) AS n FROM capital_transactions WHERE kind='repair_collection'")} (was ${c0})`);
+// a genuinely separate second payment of the same amount, hours later: outside the window, no note
+const p1 = count(phone.db, 'SELECT count(*) AS n FROM repair_payments');
+payAt(pc.db, '2026-12-13T15:30:00.000Z');
+await both();
+scenario('a second 200 EGP payment the same day, hours later', 'no new note: it is outside the 30 minute window, and it counts',
+  (await openSuspects(phone.adb)).length === 1 && count(phone.db, 'SELECT count(*) AS n FROM repair_payments') === p1 + 1,
+  `notes=${(await openSuspects(phone.adb)).length} payments=${count(phone.db, 'SELECT count(*) AS n FROM repair_payments')} (was ${p1})`);
+// «دي دفعتين»: the note closes and nothing else moves
+const before = count(phone.db, "SELECT COALESCE(SUM(amount),0) AS n FROM capital_transactions WHERE kind='repair_collection'");
+const p2 = count(phone.db, 'SELECT count(*) AS n FROM repair_payments');
+await dismissSuspect(phone.adb, suspects[0]!.id);
+scenario('…and «دي دفعتين» only closes the note', 'no note left, the payments and the book exactly as they were',
+  (await openSuspects(phone.adb)).length === 0 && count(phone.db, 'SELECT count(*) AS n FROM repair_payments') === p2
+  && count(phone.db, "SELECT COALESCE(SUM(amount),0) AS n FROM capital_transactions WHERE kind='repair_collection'") === before,
+  `notes=0 payments=${count(phone.db, 'SELECT count(*) AS n FROM repair_payments')} cash ${before}->${count(phone.db, "SELECT COALESCE(SUM(amount),0) AS n FROM capital_transactions WHERE kind='repair_collection'")}`);
 
 // ---- 4. a delete on the computer
 pc.db.prepare("INSERT INTO customers (name) VALUES ('عميل قديم')").run();

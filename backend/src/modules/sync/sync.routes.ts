@@ -26,6 +26,10 @@ export function createSyncRouter(svc: SyncService): Router {
   r.get('/conflicts', h(async (_req, res) => ok(res, await svc.conflicts())));
   r.get('/notices', h(async (_req, res) => ok(res, await svc.notices())));
   r.get('/dropped', h(async (_req, res) => ok(res, await svc.dropped())));
+  r.post('/dropped/dismiss', validate(S.dropped), h(async (_req, res) => {
+    try { ok(res, await svc.dismissSuspect(valid<typeof S.dropped>(res).body.id)); }
+    catch { throw new AppError('VALIDATION_ERROR', 'التنبيه ده اتقفل قبل كده', 422); }
+  }));
   r.post('/dropped/restore', validate(S.dropped), h(async (_req, res) => ok(res, await svc.restoreDropped(valid<typeof S.dropped>(res).body.id))));
   r.post('/conflicts/resolve', validate(S.conflict), h(async (_req, res) => ok(res, await svc.resolveConflict(valid<typeof S.conflict>(res).body.id, valid<typeof S.conflict>(res).body.choice))));
   r.post('/notices/resolve', validate(S.notice), h(async (_req, res) => ok(res, await svc.resolveNotice(valid<typeof S.notice>(res).body.id, valid<typeof S.notice>(res).body.choice))));

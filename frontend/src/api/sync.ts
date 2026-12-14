@@ -16,7 +16,13 @@ export interface SyncConflict {
   label: string;
 }
 /** A payment the exchange did not count twice: shown next to the questions, one action puts it back. */
-export interface SyncDropped { id: number; tbl: string; at: string; amount: number; label: string; note: string | null }
+export interface SyncDropped {
+  id: number; tbl: string; at: string; amount: number; label: string; note: string | null;
+  /** folded = counted once (he can record it again) | suspect = both counted, it might be the same payment */
+  kind: 'folded' | 'suspect';
+  /** for a suspect note: the two times */
+  aAt?: string; bAt?: string;
+}
 
 /** The exchange with the phone. It runs by itself when the program opens; these read the result and take his answers. */
 export const syncApi = {
@@ -28,6 +34,8 @@ export const syncApi = {
     (await request<{ resolved: true }>({ method: 'POST', url: '/sync/conflicts/resolve', data: { id, choice } })).data,
   resolveNotice: async (id: number, choice: 'deleted-here' | 'kept') =>
     (await request<{ resolved: true }>({ method: 'POST', url: '/sync/notices/resolve', data: { id, choice } })).data,
+  dismissSuspect: async (id: number) =>
+    (await request<{ dismissed: true }>({ method: 'POST', url: '/sync/dropped/dismiss', data: { id } })).data,
   restoreDropped: async (id: number) =>
     (await request<{ createdId: number }>({ method: 'POST', url: '/sync/dropped/restore', data: { id } })).data,
 };

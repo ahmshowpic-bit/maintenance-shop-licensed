@@ -133,6 +133,33 @@ export async function noteDeletedElsewhere(db: ADb, tbl: string, remoteId: numbe
     tbl, remoteId, localId);
 }
 
+/** How close two payments of the same amount must be to be worth showing him. A note, never a rule. */
+export const SUSPECT_WINDOW_MINUTES = 30;
+
+/**
+ * The same payment typed by hand on both devices is rarely the same second: the two rows are different timestamps, so his
+ * exact-match rule counts both, and the shop can be paid twice. This files a note saying so — with both times — and
+ * changes nothing. Dismissing it is his answer that they really are two payments.
+ */
+async function noteSuspectDuplicate(db: ADb, tbl: string, localId: number, values: Row): Promise<void> {
+  const amount = Number(values.amount ?? 0);
+  const at = typeof values.paid_at === 'string' ? values.paid_at : '';
+  if (!amount || !at) return;
+  const parentCol = tbl === 'repair_payments' ? 'repair_id' : 'supplier_id';
+  const other = await db.get<{ id: number; paid_at: string }>(
+    `SELECT id, paid_at FROM "${tbl}"
+      WHERE ${parentCol} IS ? AND amount IS ? AND id <> ? AND deleted_at IS NULL
+        AND paid_at <> ?
+        AND ABS(julianday(paid_at) - julianday(?)) <= (? / 1440.0)
+      ORDER BY ABS(julianday(paid_at) - julianday(?)) LIMIT 1`,
+    values[parentCol] as never, amount, localId, at, at, SUSPECT_WINDOW_MINUTES, at);
+  if (!other) return;
+  const [a, b] = other.paid_at <= at ? [other.paid_at, at] : [at, other.paid_at];
+  await db.run(
+    `INSERT INTO sync_suspect (tbl, local_id, other_id, amount, a_at, b_at) VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(tbl, local_id, other_id) DO NOTHING`, tbl, other.id, localId, amount, a, b);
+}
+
 export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<MergeResult> {
   const result: MergeResult = { inserted: {}, updated: {}, deduped: {}, unchanged: 0, conflicts: [], skipped: [] };
   const touched = new Map<string, Set<number>>();   // rows this run wrote, re-snapshotted at the end
@@ -301,6 +328,7 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
           const inserted = await db.get<Row>(`SELECT * FROM ${quote(tbl)} WHERE id = ?`, localId);
           await db.run('INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot, synced_at = strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\')', tbl, localId, snapshotOf(inserted ?? values));
           if (remoteDeleted) await noteDeletedElsewhere(db, tbl, remoteId, localId);
+          if (tbl === 'repair_payments' || tbl === 'supplier_payments') await noteSuspectDuplicate(db, tbl, localId, values);
           result.inserted[tbl] = (result.inserted[tbl] ?? 0) + 1;
           if (!touched.has(tbl)) touched.set(tbl, new Set());
           touched.get(tbl)!.add(localId);

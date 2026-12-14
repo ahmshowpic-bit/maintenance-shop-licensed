@@ -11,8 +11,8 @@ import { NodeADb } from '../../core/database/adb-node';
 import { pendingCount } from '../../core/database/changeLog';
 import { syncOnce } from '../../core/sync/transport';
 import {
-  differingFields, droppedCount, openConflictCount, openConflicts, openDropped, openNoticeCount, openNotices,
-  resolveConflict, resolveNotice, restoreDropped, type ConflictField, type DroppedPayment,
+  differingFields, dismissSuspect, droppedCount, openConflictCount, openConflicts, openDropped, openNoticeCount, openNotices,
+  openSuspects, resolveConflict, resolveNotice, restoreDropped, suspectCount, type ConflictField, type DroppedPayment,
 } from '../../core/sync/conflicts';
 import { displayDeviceCode } from '../../../../shared/deviceCode';
 
@@ -37,7 +37,13 @@ export interface SyncConflictDto {
 }
 export interface SyncNoticeDto { id: number; tbl: string; remoteId: number; localId: number | null; at: string; label: string }
 /** A payment the exchange did not count twice. Shown next to the questions; one action puts it back. */
-export interface SyncDroppedDto { id: number; tbl: string; at: string; amount: number; label: string; note: string | null }
+export interface SyncDroppedDto {
+  id: number; tbl: string; at: string; amount: number; label: string; note: string | null;
+  /** folded = counted once (he can record it again) | suspect = both counted, it might be the same payment */
+  kind: 'folded' | 'suspect';
+  /** for a suspect note: the two times */
+  aAt?: string; bAt?: string;
+}
 
 const sum = (m: Record<string, number> | undefined): number => Object.values(m ?? {}).reduce((s, n) => s + n, 0);
 
@@ -64,7 +70,10 @@ export class SyncService {
 
   async status(): Promise<SyncStatus> {
     const db = this.adb();
-    return { pending: await pendingCount(db), conflicts: await openConflictCount(db), notices: await openNoticeCount(db), dropped: await droppedCount(db) };
+    return {
+      pending: await pendingCount(db), conflicts: await openConflictCount(db), notices: await openNoticeCount(db),
+      dropped: await droppedCount(db) + await suspectCount(db),
+    };
   }
 
   /** One exchange. Safe to call on every open: a second run in the same moment joins the first instead of stacking. */
@@ -133,11 +142,27 @@ export class SyncService {
         ? labelOf('repairs', parent ?? null)
         : labelOf('suppliers', parent ?? null);
       out.push({
-        id: d.id, tbl: d.tbl, at: d.at, amount: Number(d.row.amount ?? 0), label,
+        id: d.id, kind: 'folded', tbl: d.tbl, at: d.at, amount: Number(d.row.amount ?? 0), label,
         note: typeof d.row.note === 'string' ? d.row.note : null,
       });
     }
+    // two payments that MIGHT be one: information only, both times, nothing changed
+    for (const s2 of await openSuspects(db)) {
+      const parent = s2.tbl === 'repair_payments'
+        ? await db.get<Record<string, unknown>>('SELECT device_code, code_prefix, code_number FROM repairs WHERE id = (SELECT repair_id FROM repair_payments WHERE id = ?)', s2.localId)
+        : await db.get<Record<string, unknown>>('SELECT name FROM suppliers WHERE id = (SELECT supplier_id FROM supplier_payments WHERE id = ?)', s2.localId);
+      out.push({
+        id: s2.id, kind: 'suspect', tbl: s2.tbl, at: s2.at, amount: s2.amount,
+        label: labelOf(s2.tbl === 'repair_payments' ? 'repairs' : 'suppliers', parent ?? null),
+        note: null, aAt: s2.aAt, bAt: s2.bAt,
+      });
+    }
     return out;
+  }
+
+  /** «دي دفعتين»: the note closes and nothing else happens — no payment touched, no total moved. */
+  async dismissSuspect(id: number): Promise<{ dismissed: true }> {
+    return await dismissSuspect(this.adb(), id);
   }
 
   /** «دي كانت دفعة تانية»: recorded again as its own payment, through the same path a typed payment takes. */

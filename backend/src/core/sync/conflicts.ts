@@ -133,6 +133,11 @@ export async function repairLedgerTotal(db: ADb, a: { repairId: number; book: 'c
   return row?.n ?? 0;
 }
 
+/** Two payments that might be the same one: both times, so he can tell. Nothing has been changed. */
+export interface SuspectPayment {
+  id: number; tbl: string; amount: number; aAt: string; bAt: string; localId: number; otherId: number; at: string;
+}
+
 export interface DroppedPayment {
   id: number; tbl: string; remoteId: number; localId: number; at: string;
   /** the payment it was folded onto and the copy that was not counted */
@@ -177,4 +182,20 @@ export async function restoreDropped(
   if (!created) throw new Error('PAYMENT_NOT_RECORDED');
   await db.run("UPDATE sync_dropped SET restored_id = ?, restored_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", created, id);
   return { createdId: created };
+}
+
+export async function openSuspects(db: ADb, limit = 100): Promise<SuspectPayment[]> {
+  const rows = await db.all<{ id: number; tbl: string; amount: number; a_at: string; b_at: string; local_id: number; other_id: number; at: string }>(
+    'SELECT id, tbl, amount, a_at, b_at, local_id, other_id, at FROM sync_suspect WHERE dismissed_at IS NULL ORDER BY id LIMIT ?', limit);
+  return rows.map((r) => ({ id: r.id, tbl: r.tbl, amount: r.amount, aAt: r.a_at, bAt: r.b_at, localId: r.local_id, otherId: r.other_id, at: r.at }));
+}
+
+export const suspectCount = async (db: ADb): Promise<number> =>
+  ((await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM sync_suspect WHERE dismissed_at IS NULL'))?.n ?? 0);
+
+/** «دي دفعتين»: the note closes and NOTHING else happens — no payment is touched, no total moves. */
+export async function dismissSuspect(db: ADb, id: number): Promise<{ dismissed: true }> {
+  const r = await db.run("UPDATE sync_suspect SET dismissed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND dismissed_at IS NULL", id);
+  if (!r.changes) throw new Error('SUSPECT_NOT_FOUND');
+  return { dismissed: true };
 }

@@ -37,6 +37,17 @@ export function SyncCard() {
     } finally { setBusy(null); }
   };
 
+  const dismiss = async (id: number): Promise<void> => {
+    setBusy(id);
+    try {
+      await syncApi.dismissSuspect(id);
+      toast.success('تمام، دي دفعتين');
+      await qc.invalidateQueries({ queryKey: ['sync', 'dropped'] });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'تعذّر تسجيل الاختيار');
+    } finally { setBusy(null); }
+  };
+
   const answer = async (c: SyncConflict, choice: 'local' | 'remote' | 'dropped'): Promise<void> => {
     setBusy(c.id);
     try {
@@ -75,12 +86,25 @@ export function SyncCard() {
             {(dropped.data ?? []).map((d) => (
               <li key={`d${d.id}`} className="rounded-xl border border-border p-3">
                 <p className="text-sm font-bold">{TABLE_LABEL[d.tbl] ?? 'دفعة'}{d.label ? `: ${d.label}` : ''} — {formatEgp(d.amount)}</p>
-                <p className="mt-1 text-xs leading-6 text-muted">
-                  الدفعة دي طلعت نفس دفعة تانية بنفس المبلغ ونفس الوقت، فاتحسبت مرة واحدة. لو دي كانت دفعة حقيقية، سجّلها تاني.
-                </p>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <Button size="sm" variant="outline" disabled={busy === d.id} onClick={() => void restore(d.id)}>دي كانت دفعة تانية</Button>
-                </div>
+                {d.kind === 'suspect' ? (
+                  <>
+                    <p className="mt-1 text-xs leading-6 text-muted">
+                      في دفعة تانية بنفس المبلغ على نفس الجهاز: {d.aAt ? formatDateTime(d.aAt) : ''} و{d.bAt ? formatDateTime(d.bAt) : ''}. الاتنين محسوبين زي ما هما، ولو دول دفعة واحدة تقدر تشيل واحدة من الجهاز.
+                    </p>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <Button size="sm" variant="outline" disabled={busy === d.id} onClick={() => void dismiss(d.id)}>دي دفعتين</Button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <p className="mt-1 text-xs leading-6 text-muted">
+                      الدفعة دي طلعت نفس دفعة تانية بنفس المبلغ ونفس الوقت، فاتحسبت مرة واحدة. لو دي كانت دفعة حقيقية، سجّلها تاني.
+                    </p>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <Button size="sm" variant="outline" disabled={busy === d.id} onClick={() => void restore(d.id)}>دي كانت دفعة تانية</Button>
+                    </div>
+                  </>
+                )}
               </li>
             ))}
           </ul>
