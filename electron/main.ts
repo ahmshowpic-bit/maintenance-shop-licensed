@@ -38,6 +38,8 @@ import { readDeviceId } from './machine-id';
 import { GoogleDrive } from './gdrive';
 import { DriveSyncFolder } from './syncDrive';
 import { SyncService } from '../backend/src/modules/sync/sync.service';
+import { NodeADb } from '../backend/src/core/database/adb-node';
+import { resetJournalWindow } from '../backend/src/core/sync/instance';
 import { GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, googleSecretNote } from './oauth-config';
 import { CloudBackupService } from '../backend/src/modules/settings/cloudBackup.service';
 
@@ -98,7 +100,7 @@ function resolveProfile(): Profile {
   return profile;
 }
 
-function startBackend(profile: Profile, license: LicenseService): Promise<{ port: number; token: string }> {
+async function startBackend(profile: Profile, license: LicenseService): Promise<{ port: number; token: string }> {
   const dataDir = path.join(app.getPath('userData'), profile === 'demo' ? 'data-demo' : 'data');
   fs.mkdirSync(dataDir, { recursive: true });
   const dbPath = path.join(dataDir, 'shop.db');
@@ -125,6 +127,8 @@ function startBackend(profile: Profile, license: LicenseService): Promise<{ port
   });
   // a database that came from outside (e.g. an Android file with tables only) may lack views / triggers / indexes: fill in what is missing, never change what exists
   ensureSchemaObjects(db.db, path.join(__dirname, 'migrations'), db.capabilities, (level, msg, data) => log(level === 'info' ? 'INFO' : level === 'warn' ? 'WARN' : 'ERROR', msg, data));
+  // a program closed in the middle of an exchange leaves the journal window open, which would silence every later change
+  await resetJournalWindow(new NodeADb(db.db));
 
   const gdrive = new GoogleDrive({
     clientId: GOOGLE_CLIENT_ID, clientSecret: GOOGLE_CLIENT_SECRET,

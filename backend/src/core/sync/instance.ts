@@ -18,3 +18,13 @@ export async function rotateInstance(db: ADb): Promise<string> {
   await db.run('UPDATE sync_state SET instance = ? WHERE id = 1', fresh!.instance);
   return fresh!.instance;
 }
+
+/**
+ * The journal stops recording while another device's rows are being written, and the flag that says so is cleared when
+ * the apply ends. A program that is closed in the middle of an apply never reaches that line, and every later change on
+ * this device would then be written without a journal entry — silent, invisible loss. So the window is closed at every
+ * start, before anything else touches the database.
+ */
+export async function resetJournalWindow(db: ADb): Promise<number> {
+  return (await db.run('UPDATE sync_state SET applying = 0 WHERE id = 1 AND applying <> 0')).changes;
+}

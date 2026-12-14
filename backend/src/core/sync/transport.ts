@@ -216,7 +216,22 @@ export async function notePeerInstance(db: ADb, peer: string, instance: string |
  * One exchange with the other device: take its ack, apply its packet, ack it back, then leave this device's packet for
  * it. Safe to run as often as you like; running it twice in a row sends nothing the second time.
  */
+/**
+ * One exchange per database at a time. Two runs on the same database would both read the journal and both apply the same
+ * packet; the second call joins the one already running instead. (The journal window, the ack and the packet are all
+ * shared state: this is not optional.)
+ */
+const inFlight = new WeakMap<ADb, Promise<SyncSummary>>();
+
 export async function syncOnce(db: ADb, opts: { device: string; peer: string; store: PacketStore; maxBytes?: number }): Promise<SyncSummary> {
+  const running = inFlight.get(db);
+  if (running) return running;
+  const run = syncOnceUnlocked(db, opts).finally(() => { inFlight.delete(db); });
+  inFlight.set(db, run);
+  return run;
+}
+
+async function syncOnceUnlocked(db: ADb, opts: { device: string; peer: string; store: PacketStore; maxBytes?: number }): Promise<SyncSummary> {
   const { device, peer, store } = opts;
   const summary: SyncSummary = { pruned: 0, sent: 0, deletes: 0, applied: null, acknowledged: 0, packet: null };
 
