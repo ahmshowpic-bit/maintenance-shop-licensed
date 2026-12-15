@@ -56,6 +56,16 @@ const LEDGER_IDENTITY: Partial<Record<MergeTable, readonly string[]>> = {
 };
 
 /** The polymorphic reference columns: ref_type says which table ref_id points at. */
+/**
+ * Money rows, and the row they belong to. A payment never lands before the repair it is for has settled here: while the
+ * repair is under a question this device shows it as it was, and a payment applied on top of that would make the card say
+ * «nothing left to pay» about a repair still sitting in الصيانة.
+ */
+const MONEY_PARENT: Partial<Record<MergeTable, { tbl: string; column: string }>> = {
+  repair_payments: { tbl: 'repairs', column: 'repair_id' },
+  supplier_payments: { tbl: 'suppliers', column: 'supplier_id' },
+};
+
 export const POLYMORPHIC: Record<string, { typeColumn: string; tables: Record<string, string> }> = {
   stock_movements: { typeColumn: 'ref_type', tables: { repair: 'repairs', supplier_purchase: 'supplier_purchases' } },
   capital_transactions: { typeColumn: 'ref_type', tables: { repair: 'repairs', supplier_payment: 'supplier_payments', stock_movement: 'stock_movements', profit_transaction: 'profit_transactions' } },
@@ -65,7 +75,7 @@ export const POLYMORPHIC: Record<string, { typeColumn: string; tables: Record<st
 export type Row = Record<string, unknown>;
 export interface MergeBundle { from: string; rows: Partial<Record<MergeTable, Row[]>> }
 export interface MergeConflict { tbl: MergeTable; remoteId: number; localId: number; reason: 'changed-here' | 'missing-reference'; column?: string }
-export interface MergeResult { inserted: Record<string, number>; updated: Record<string, number>; deduped: Record<string, number>; unchanged: number; conflicts: MergeConflict[]; skipped: Array<{ tbl: string; remoteId: number; why: string }> }
+export interface MergeResult { inserted: Record<string, number>; updated: Record<string, number>; deduped: Record<string, number>; unchanged: number; conflicts: MergeConflict[]; skipped: Array<{ tbl: string; remoteId: number; why: string }>; deferred: Array<{ tbl: string; remoteId: number; parent: string }> }
 
 const quote = (s: string): string => `"${s.replace(/"/g, '""')}"`;
 
@@ -169,8 +179,32 @@ async function noteSuspectDuplicate(db: ADb, tbl: string, localId: number, value
      ON CONFLICT(tbl, local_id, other_id) DO NOTHING`, tbl, other.id, localId, amount, a, b);
 }
 
+/** Is this row waiting on his answer right now? */
+async function parentHeld(db: ADb, tbl: string, localId: number): Promise<boolean> {
+  return !!(await db.get<{ x: number }>(
+    'SELECT 1 AS x FROM sync_conflict WHERE tbl = ? AND local_id = ? AND resolved_at IS NULL LIMIT 1', tbl, localId));
+}
+
+/**
+ * The money that was waiting for his answer on this row, applied now that he has answered. It goes through the ordinary
+ * merge, with the row exactly as it arrived, so a payment recognised as the same one recorded on both devices is still
+ * deduped instead of counted twice.
+ */
+export async function drainDeferred(db: ADb, parentTbl: string, parentLocalId: number): Promise<MergeResult | null> {
+  const waiting = await db.all<{ tbl: string; row: string }>(
+    'SELECT tbl, row FROM sync_deferred WHERE parent_tbl = ? AND parent_local_id = ? ORDER BY id', parentTbl, parentLocalId);
+  if (!waiting.length) return null;
+  await db.run('DELETE FROM sync_deferred WHERE parent_tbl = ? AND parent_local_id = ?', parentTbl, parentLocalId);
+  const rows: Partial<Record<MergeTable, Row[]>> = {};
+  for (const w of waiting) {
+    const tbl = w.tbl as MergeTable;
+    (rows[tbl] ??= []).push(JSON.parse(w.row) as Row);
+  }
+  return await applyMergeBundle(db, { from: 'deferred', rows });
+}
+
 export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<MergeResult> {
-  const result: MergeResult = { inserted: {}, updated: {}, deduped: {}, unchanged: 0, conflicts: [], skipped: [] };
+  const result: MergeResult = { inserted: {}, updated: {}, deduped: {}, unchanged: 0, conflicts: [], skipped: [], deferred: [] };
   const touched = new Map<string, Set<number>>();   // rows this run wrote, re-snapshotted at the end
   // A payment deduped in this apply means its cash and profit rows were written by the device that recorded it first;
   // their own created_at differs by seconds between the two devices, so they cannot match on identity. Remember what
@@ -238,6 +272,22 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
           await holdConflict(db, { tbl, remoteId, localId: 0, reason: 'missing-reference', column: missing, localRow: null, remoteRow: values });
           result.conflicts.push({ tbl, remoteId, localId: 0, reason: 'missing-reference', column: missing });
           continue;
+        }
+
+        // The repair this money belongs to is still waiting on his answer here: the money waits with it, in the shape it
+        // arrived, and goes in the moment he answers (drainDeferred). Otherwise the card shows a repair with nothing left
+        // to pay while it is still in the workshop.
+        const money = MONEY_PARENT[tbl];
+        if (money) {
+          const parentLocal = Number(values[money.column]);
+          if (Number.isInteger(parentLocal) && await parentHeld(db, money.tbl, parentLocal)) {
+            await db.run(
+              `INSERT INTO sync_deferred (tbl, remote_id, parent_tbl, parent_local_id, row) VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT(tbl, remote_id) DO UPDATE SET parent_local_id = excluded.parent_local_id, row = excluded.row`,
+              tbl, remoteId, money.tbl, parentLocal, JSON.stringify(remote));
+            result.deferred.push({ tbl, remoteId, parent: money.tbl });
+            continue;
+          }
         }
 
         // a row that has been here before comes back under this device's uid, whatever id it carries now
@@ -385,9 +435,20 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
           // timestamps always differ and say nothing about whether it changed the row
           const theirsMoved = Object.keys(values).some((k) => !LOCAL_ONLY.has(k) && k in agreed && String(agreed[k] ?? '') !== String(values[k] ?? ''));
           if (!theirsMoved) { result.skipped.push({ tbl, remoteId, why: 'nothing new from the other device' }); continue; }
-          await holdConflict(db, { tbl, remoteId, localId: known, reason: 'changed-here', localRow: current, remoteRow: values });
-          result.conflicts.push({ tbl, remoteId, localId: known, reason: 'changed-here' });
-          continue;
+          // The other device has already read this device's change and built on it: every column changed here carries the
+          // same value over there. Nothing of ours can be lost by taking its version, so there is nothing to ask about —
+          // this is the ordinary case of one device editing and the other delivering, and it must not become a question.
+          const mine = Object.keys(current).filter((k) => !LOCAL_ONLY.has(k) && k in agreed && String(agreed[k] ?? '') !== String(current[k] ?? ''));
+          const theirsHasMine = mine.every((k) => k in values && String(values[k] ?? '') === String(current[k] ?? ''));
+          if (!theirsHasMine) {
+            await holdConflict(db, { tbl, remoteId, localId: known, reason: 'changed-here', localRow: current, remoteRow: values });
+            result.conflicts.push({ tbl, remoteId, localId: known, reason: 'changed-here' });
+            continue;
+          }
+          // our own version of those columns is what arrived, so anything of ours still waiting to be sent about this row
+          // would only put the older row back on the other device
+          await db.run(`UPDATE change_log SET superseded_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                        WHERE tbl = ? AND row_id = ? AND sent_at IS NULL AND superseded_at IS NULL`, tbl, known);
         }
         const changedHere = stored === undefined && !agreed;   // never synced before: treat as a conflict only if it differs
         const keys = Object.keys(values).filter((k) => !LOCAL_ONLY.has(k) && String(current[k] ?? '') !== String(values[k] ?? ''));

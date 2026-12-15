@@ -319,15 +319,18 @@ async function syncOnceUnlocked(db: ADb, opts: { device: string; peer: string; s
       // be applied as if it were new and his own confirmed edit would be undone. It carries nothing new: any change of
       // theirs advances that number. The ack is still refreshed below, so a run that applied this packet and died before
       // acknowledging is recovered instead of leaving the other device waiting for ever.
-      summary.applied = { inserted: {}, updated: {}, deduped: {}, unchanged: 0, conflicts: [], skipped: [] };
+      summary.applied = { inserted: {}, updated: {}, deduped: {}, unchanged: 0, conflicts: [], skipped: [], deferred: [] };
     } else {
       summary.applied = await applyPacket(db, packet);
       await db.run('UPDATE sync_peer SET applied_through = ? WHERE peer = ?', packet.throughSeq, peer);
     }
     // the rows we did NOT apply (a question, a row waiting on a reference, a row the owner already settled):
     // the sender may advance its baseline for everything else, and must leave these alone
+    // a payment waiting for its repair's answer is held too: the other device keeps it unsent, so if anything happens to
+    // this database before he answers, the money is still on its way instead of existing only here
     const held = [...(summary.applied?.conflicts ?? []).map((c) => ({ tbl: c.tbl, remoteId: c.remoteId })),
-      ...(summary.applied?.skipped ?? []).map((s) => ({ tbl: s.tbl, remoteId: s.remoteId }))];
+      ...(summary.applied?.skipped ?? []).map((s) => ({ tbl: s.tbl, remoteId: s.remoteId })),
+      ...(summary.applied?.deferred ?? []).map((d) => ({ tbl: d.tbl, remoteId: d.remoteId }))];
     await store.put(ackName(peer), JSON.stringify({ throughSeq: packet.throughSeq, instance: packet.instance ?? null, at: new Date().toISOString(), held } satisfies AckBody));
   }
 

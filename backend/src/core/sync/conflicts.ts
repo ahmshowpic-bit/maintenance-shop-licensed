@@ -4,7 +4,7 @@
  * about twice and the decision stays as evidence.
  */
 import type { ADb } from '../database/adb';
-import { snapshotOf, type Row } from './merge';
+import { drainDeferred, snapshotOf, type Row } from './merge';
 
 /**
  * Columns that say when, not what: they never make two versions of a row a conflict.
@@ -84,6 +84,8 @@ export async function resolveConflict(db: ADb, id: number, choice: 'local' | 're
     }
   }
   await db.run('UPDATE sync_conflict SET resolved_at = strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\'), resolution = ? WHERE id = ?', choice, id);
+  // the money that was waiting on this row goes in now that it has settled
+  if (c.local_id > 0) await drainDeferred(db, c.tbl, c.local_id);
   return { resolved: true, tbl: c.tbl, localId: c.local_id };
 }
 
