@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changed, COLUMN_LABEL, columnLabel, lastRunLine, subject, shownValue } from '../src/modules/settings/lib/syncLabels';
+import { changed, COLUMN_LABEL, columnLabel, lastRunLine, recentLine, RECENT_DIRECTION, subject, shownValue } from '../src/modules/settings/lib/syncLabels';
 
 const conflict = (over: object = {}) => ({ id: 1, tbl: 'customers', remoteId: 3, localId: 1, reason: 'changed-here' as const, at: '2026-12-14T09:00:00.000Z', fields: [], label: 'محمد', ...over });
 
@@ -55,6 +55,15 @@ describe('the sync card wording', () => {
     expect(shownValue('deleted_at', null)).toBe('موجود');
     expect(shownValue('received_at', '2026-12-15T19:17:00.210Z')).not.toContain('T19:17');
     expect(shownValue('is_quick', true)).toBe('آه');
+  });
+
+  it('names a change that moved between the devices, and which way it went', () => {
+    expect(recentLine({ key: 'k', tbl: 'repairs', label: 'DV-0001', op: 'update', at: '2026-12-15T19:00:00.000Z', direction: 'out' })).toBe('جهاز في الإصلاح: DV-0001');
+    expect(recentLine({ key: 'k', tbl: 'customers', label: 'محمد', op: 'insert', at: '2026-12-15T19:00:00.000Z', direction: 'in' })).toBe('عميل: محمد');
+    expect(recentLine({ key: 'k', tbl: 'customers', label: '', op: 'insert', at: '2026-12-15T19:00:00.000Z', direction: 'in' })).toBe('عميل');
+    expect(recentLine({ key: 'k', tbl: 'unknown_table', label: '', op: 'update', at: '2026-12-15T19:00:00.000Z', direction: 'in' })).toBe('بيانات');
+    expect(RECENT_DIRECTION.in).toBe('من الموبايل');
+    expect(RECENT_DIRECTION.out).toBe('للموبايل');
   });
 
   it('labels the columns he will read', () => {

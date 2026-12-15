@@ -23,6 +23,7 @@ export function createSyncRouter(svc: SyncService): Router {
       throw new AppError('CONFLICT', (e as Error).message || 'تعذّر الاتصال بـ Google Drive', 502);
     }
   }));
+  r.get('/recent', h(async (_req, res) => ok(res, await svc.recent())));
   r.get('/conflicts', h(async (_req, res) => ok(res, await svc.conflicts())));
   r.get('/notices', h(async (_req, res) => ok(res, await svc.notices())));
   r.get('/dropped', h(async (_req, res) => ok(res, await svc.dropped())));

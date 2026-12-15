@@ -8,6 +8,10 @@ export interface SyncRunResult {
 }
 export interface SyncLastRun { at: string; sent: number; received: number; updated: number; questions: number; pending: number }
 export interface SyncProblem { at: string; kind: 'skipped' | 'error'; message: string }
+/** One row of the "what moved lately" list: which row, in his words, and which way it went. */
+export interface SyncRecent {
+  key: string; tbl: string; label: string; op: 'insert' | 'update'; at: string; direction: 'in' | 'out';
+}
 export interface SyncStatus {
   pending: number; conflicts: number; notices: number; dropped: number;
   last: SyncLastRun | null;
@@ -33,6 +37,7 @@ export interface SyncDropped {
 /** The exchange with the phone. It runs by itself when the program opens; these read the result and take his answers. */
 export const syncApi = {
   status: async () => (await request<SyncStatus>({ method: 'GET', url: '/sync' })).data,
+  recent: async () => (await request<SyncRecent[]>({ method: 'GET', url: '/sync/recent' })).data,
   conflicts: async () => (await request<SyncConflict[]>({ method: 'GET', url: '/sync/conflicts' })).data,
   notices: async () => (await request<SyncNotice[]>({ method: 'GET', url: '/sync/notices' })).data,
   dropped: async () => (await request<SyncDropped[]>({ method: 'GET', url: '/sync/dropped' })).data,

@@ -12,6 +12,7 @@
  */
 import type { ADb } from '../database/adb';
 import { withJournalPaused } from '../database/changeLog';
+import { noteRecent } from './recent';
 
 /** Parents before children: a row's references are translated through the map, so the target must be there first. */
 export const MERGE_ORDER = [
@@ -337,6 +338,7 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
           await db.run('INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot, synced_at = strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\')', tbl, localId, snapshotOf(inserted ?? values));
           if (remoteDeleted) await noteDeletedElsewhere(db, tbl, remoteId, localId);
           if (tbl === 'repair_payments' || tbl === 'supplier_payments') await noteSuspectDuplicate(db, tbl, localId, values);
+          await noteRecent(db, tbl, localId, 'insert');          // what the settings screen lists as "came from the other device"
           result.inserted[tbl] = (result.inserted[tbl] ?? 0) + 1;
           if (!touched.has(tbl)) touched.set(tbl, new Set());
           touched.get(tbl)!.add(localId);
@@ -414,6 +416,7 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
         }
         const after = await db.get<Row>(`SELECT * FROM ${quote(tbl)} WHERE id = ?`, known);
         await db.run('INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot, synced_at = strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\')', tbl, known, snapshotOf(after ?? {}));
+        await noteRecent(db, tbl, known, 'update');
         result.updated[tbl] = (result.updated[tbl] ?? 0) + 1;
         if (!touched.has(tbl)) touched.set(tbl, new Set());
         touched.get(tbl)!.add(known);

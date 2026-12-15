@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { CloudDownload, TriangleAlert } from 'lucide-react';
+import { CloudDownload, History, TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { syncApi, type SyncConflict } from '@/api/sync';
@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { formatDateTime } from '@/lib/dates';
 import { formatEgp } from '@/lib/money';
-import { changed, columnLabel, lastRunLine, subject, shownValue, TABLE_LABEL } from '../lib/syncLabels';
+import { changed, columnLabel, lastRunLine, recentLine, RECENT_DIRECTION, subject, shownValue, TABLE_LABEL } from '../lib/syncLabels';
 
 const key = ['sync', 'conflicts'] as const;
 
@@ -20,6 +20,7 @@ export function SyncCard() {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: key, queryFn: syncApi.conflicts });
   const status = useQuery({ queryKey: ['sync', 'status'] as const, queryFn: syncApi.status });
+  const recent = useQuery({ queryKey: ['sync', 'recent'] as const, queryFn: syncApi.recent });
   const notices = useQuery({ queryKey: ['sync', 'notices'] as const, queryFn: syncApi.notices });
   const dropped = useQuery({ queryKey: ['sync', 'dropped'] as const, queryFn: syncApi.dropped });
   const [later, setLater] = useState<number[]>([]);
@@ -161,6 +162,20 @@ export function SyncCard() {
                 <div className="mt-1">
                   <Button size="sm" variant="ghost" disabled={busy === c.id} onClick={() => setLater((x) => [...x, c.id])}>بعدين</Button>
                 </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      {(recent.data ?? []).length ? (
+        <div className="mt-4">
+          <h3 className="flex items-center gap-2 text-sm font-bold"><History size={16} aria-hidden="true" />آخر اللي اتحرك بين الجهازين</h3>
+          <ul className="mt-2 space-y-1">
+            {(recent.data ?? []).slice(0, 8).map((r) => (
+              <li key={r.key} className="text-xs leading-6">
+                <span className="block">{recentLine(r)}</span>
+                <span className="block text-[11px] text-muted">{RECENT_DIRECTION[r.direction]} · {formatDateTime(r.at)}</span>
               </li>
             ))}
           </ul>

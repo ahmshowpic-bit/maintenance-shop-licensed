@@ -1,7 +1,7 @@
 import { formatEgp } from '@/lib/money';
 import { formatDateTime } from '@/lib/dates';
 import { REPAIR_STATUS_LABEL } from '@/lib/labels';
-import type { SyncConflict, SyncLastRun, SyncProblem } from '@/api/sync';
+import type { SyncConflict, SyncLastRun, SyncProblem, SyncRecent } from '@/api/sync';
 
 /** The wording of the sync card: which row, which column, and how a value is shown. Kept out of the card so it can be
  * checked without a screen. Money is stored in piastres; everything else is shown as it is. */
@@ -56,6 +56,15 @@ export const lastRunLine = (s: { last: SyncLastRun | null; problem: SyncProblem 
   if (!last) return null;
   if (last.sent === 0 && last.received === 0 && last.updated === 0) return { tone: 'muted', text: 'آخر مرة فتحت البرنامج: مفيش جديد على الجهازين' };
   return { tone: 'muted', text: `آخر مرة فتحت البرنامج: اتبعت ${last.sent} تغيير، ووصل ${last.received + last.updated}` };
+};
+
+/** Which way a change went, in the words of the device he is holding. */
+export const RECENT_DIRECTION: Record<SyncRecent['direction'], string> = { in: 'من الموبايل', out: 'للموبايل' };
+
+/** One line of the "what moved lately" list: the row in his words, and whether it came or went. */
+export const recentLine = (r: SyncRecent): string => {
+  const base = TABLE_LABEL[r.tbl] ?? 'بيانات';
+  return r.label ? `${base}: ${r.label}` : base;
 };
 
 /** Which row the question is about, in his words: «جهاز في الإصلاح: DV-0001», «عميل: محمد». */

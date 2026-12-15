@@ -10,6 +10,7 @@ import type { Db } from '../../core/database/connection';
 import { NodeADb } from '../../core/database/adb-node';
 import { pendingCount } from '../../core/database/changeLog';
 import { syncOnce } from '../../core/sync/transport';
+import { pruneRecent, recentChanges, type RecentChange } from '../../core/sync/recent';
 import {
   differingFields, dismissSuspect, droppedCount, openConflictCount, openConflicts, openDropped, openNoticeCount, openNotices,
   openSuspects, resolveConflict, resolveNotice, restoreDropped, suspectCount, type ConflictField, type DroppedPayment,
@@ -117,6 +118,7 @@ export class SyncService {
     const db = this.adb();
     const store = { put: (n: string, b: string) => drive.put(n, b), get: (n: string) => drive.get(n) };
     const summary = await syncOnce(db, { device: this.o.device, peer: this.o.peer, store });
+    await pruneRecent(db);
     const applied = summary.applied;
     return {
       sent: summary.sent,
@@ -129,6 +131,11 @@ export class SyncService {
       notices: await openNoticeCount(db),
       skipped: (applied?.skipped ?? []).map((s) => ({ tbl: s.tbl, remoteId: s.remoteId, why: s.why })),
     };
+  }
+
+  /** What moved between the two devices lately, newest first: the answer to "is sync actually working?". */
+  async recent(limit?: number): Promise<RecentChange[]> {
+    return recentChanges(this.adb(), limit);
   }
 
   async conflicts(): Promise<SyncConflictDto[]> {
