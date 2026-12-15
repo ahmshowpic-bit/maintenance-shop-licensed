@@ -1,5 +1,6 @@
 import type { Router } from 'express';
 import type { Db } from '../../core/database/connection';
+import type { DeviceCodePrefix } from '../../../../shared/deviceCode';
 import type { SequenceRepository } from '../../core/database/coreRepositories';
 import type { TransactionManager } from '../../core/database/transaction';
 import { DevicesController } from './devices.controller';
@@ -12,6 +13,8 @@ import { DevicesService } from './devices.service';
 
 export interface DevicesModuleDeps {
   db: Db; tx: TransactionManager; sequences: SequenceRepository;
+  /** Which platform stamps the code of a new repair: PC- on this program, MB- on the phone. */
+  codePrefix?: DeviceCodePrefix;
   inventory: InventoryPort; treasury: TreasuryPort; customers: CustomerPort;
 }
 export interface DevicesModule { service: DevicesService; router: Router }
@@ -20,7 +23,7 @@ export interface DevicesModule { service: DevicesService; router: Router }
 export function createDevicesModule(deps: DevicesModuleDeps): DevicesModule {
   const service = new DevicesService({
     tx: deps.tx,
-    repairs: new RepairRepository(deps.db, deps.sequences),
+    repairs: new RepairRepository(deps.db, deps.sequences, deps.codePrefix),
     repairItems: new RepairItemRepository(deps.db),
     payments: new RepairPaymentRepository(deps.db),
     history: new RepairStatusHistoryRepository(deps.db),

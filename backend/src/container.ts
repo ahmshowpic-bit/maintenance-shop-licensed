@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { PREFIX_DESKTOP, type DeviceCodePrefix } from '../../shared/deviceCode';
 import type { Db, DbCapabilities } from './core/database/connection';
 import { SequenceRepository } from './core/database/coreRepositories';
 import { TransactionManager } from './core/database/transaction';
@@ -36,6 +37,8 @@ export function buildContainer(args: {
   sync?: SyncService;
   /** The real program turns this on: stock and supplier money may only leave a drawer that covers it (see TreasuryService.ensureDrawerCovers). */
   strictDrawer?: boolean;
+  /** The platform prefix a new repair's code gets. This program's default is PC. */
+  codePrefix?: DeviceCodePrefix;
 }) {
   const { db, capabilities } = args;
   const tx = new TransactionManager(db);
@@ -44,7 +47,7 @@ export function buildContainer(args: {
   const treasury = new TreasuryService(new CapitalRepository(db), new ProfitRepository(db), tx, { strictDrawer: args.strictDrawer ?? false, settings: new SettingsRepository(db) });
   const inventory = new InventoryService(new ItemRepository(db, capabilities), new StockMovementRepository(db), new CategoryRepository(db), tx, treasury, new DeviceModelRepository(db));
   const customers = new CustomerService(new CustomerRepository(db), tx);
-  const devices = createDevicesModule({ db, tx, sequences, inventory, treasury, customers });
+  const devices = createDevicesModule({ db, tx, sequences, codePrefix: args.codePrefix ?? PREFIX_DESKTOP, inventory, treasury, customers });
 
   const suppliers = createSuppliersModule({ db, tx, inventory, treasury });
   const reports = createReportsModule({ db });

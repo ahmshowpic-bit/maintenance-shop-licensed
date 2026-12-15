@@ -6,6 +6,7 @@ import { isFailedSql } from '../../core/database/repairSql';
 import { nowIso } from '../../core/utils/dates';
 import { assertPiastres } from '../../core/utils/money';
 import { REPAIR_STATUSES, type RepairStatus } from '../../../../shared/types/enums';
+import { LEGACY_PREFIX, type DeviceCodePrefix } from '../../../../shared/deviceCode';
 import type {
   CustomerOutstanding, NewRepair, NewRepairItem, RepairAmountsPatch, RepairItem, RepairLedgerTarget,
   RepairListParams, RepairPayment, RepairStats, RepairStatusHistoryRow, RepairWithFinancials,
@@ -17,7 +18,7 @@ const FIN_SELECT = `SELECT r.*, f.paid_total, f.remaining, f.parts_cost, f.opera
 const BOOLS = ['isQuick', 'isFailed'] as const;
 
 export class RepairRepository extends BaseRepository {
-  constructor(db: Db, private readonly sequences: SequenceRepository) { super(db); }
+  constructor(db: Db, private readonly sequences: SequenceRepository, private readonly codePrefix: DeviceCodePrefix = LEGACY_PREFIX) { super(db); }
 
   private computeTotal(a: RepairAmountsPatch): number {
     assertPiastres(a.partsTotal, 'partsTotal'); assertPiastres(a.laborCost, 'laborCost'); assertPiastres(a.discount, 'discount');
@@ -26,18 +27,27 @@ export class RepairRepository extends BaseRepository {
     return total;
   }
 
-  /** Allocates repair_number + device_code (DV-0001…) from sequences: never reused, even after deletion. */
+  /**
+   * Allocates repair_number + device_code (DV-0001…) from sequences: never reused, even after deletion.
+   *
+   * The number is this device's own; `code_prefix` records WHICH platform wrote it, so the app shows PC-0025 here and
+   * MB-0025 for one made on the phone (the stored device_code keeps its DV- shape: that column's CHECK is part of the
+   * shipped schema). Until this was written, every repair made on the PC was stamped as legacy and showed DV- forever,
+   * while the phone has been writing MB- all along.
+   */
   create(input: NewRepair): { id: number; repairNumber: number; deviceCode: string } {
     this.requireTx('repairs.create');
     const repairNumber = this.sequences.next('repair_number');
-    const deviceCode = `DV-${String(this.sequences.next('device_code')).padStart(4, '0')}`;
+    const codeNumber = this.sequences.next('device_code');
+    const deviceCode = `DV-${String(codeNumber).padStart(4, '0')}`;
+    const codePrefix = this.codePrefix === LEGACY_PREFIX ? null : this.codePrefix;
     const total = this.computeTotal(input);
     const id = Number(this.stmt(`
-      INSERT INTO repairs (repair_number, device_code, customer_id, device_type, device_model, problem,
+      INSERT INTO repairs (repair_number, device_code, code_prefix, code_number, customer_id, device_type, device_model, problem,
                            parts_total, labor_cost, discount, total, status, received_at, notes, is_quick)
-      VALUES (@repairNumber, @deviceCode, @customerId, @deviceType, @deviceModel, @problem,
+      VALUES (@repairNumber, @deviceCode, @codePrefix, @codeNumber, @customerId, @deviceType, @deviceModel, @problem,
               @partsTotal, @laborCost, @discount, @total, 'in_repair', @receivedAt, @notes, @isQuick)`).run({
-      repairNumber, deviceCode, customerId: input.customerId, deviceType: input.deviceType ?? 'موبايل',
+      repairNumber, deviceCode, codePrefix, codeNumber, customerId: input.customerId, deviceType: input.deviceType ?? 'موبايل',
       deviceModel: input.deviceModel ?? null, problem: input.problem ?? null, partsTotal: input.partsTotal,
       laborCost: input.laborCost, discount: input.discount, total, receivedAt: input.receivedAt ?? nowIso(), notes: input.notes ?? null, isQuick: input.isQuick ? 1 : 0,
     }).lastInsertRowid);
