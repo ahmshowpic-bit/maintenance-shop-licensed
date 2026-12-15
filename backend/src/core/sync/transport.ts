@@ -206,8 +206,9 @@ export async function notePeerInstance(db: ADb, peer: string, instance: string |
     // The maps are kept: a restore or a reinstall comes back with the same rows, so the translations we learned are
     // still the right ones. If it ever comes back as a DIFFERENT shop, the row's uid does not match and its content does
     // not match the snapshot we hold, so it arrives as a question for him rather than an overwrite.
-    await db.run(`INSERT INTO sync_peer (peer, instance, at, reset_at) VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now'))
-                  ON CONFLICT(peer) DO UPDATE SET instance = excluded.instance, at = excluded.at, reset_at = excluded.reset_at`, peer, instance);
+    // a different journal: what we had applied of the old one says nothing about the new one
+    await db.run(`INSERT INTO sync_peer (peer, instance, at, reset_at, applied_through) VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now'), NULL)
+                  ON CONFLICT(peer) DO UPDATE SET instance = excluded.instance, at = excluded.at, reset_at = excluded.reset_at, applied_through = NULL`, peer, instance);
     return { reset: true };
   }
   await db.run('INSERT INTO sync_peer (peer, instance, at) VALUES (?, ?, strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\')) ON CONFLICT(peer) DO UPDATE SET instance = excluded.instance, at = excluded.at', peer, instance);
@@ -306,9 +307,23 @@ async function syncOnceUnlocked(db: ADb, opts: { device: string; peer: string; s
   const theirs = await store.get(packetName(peer));
   if (theirs) {
     const packet = JSON.parse(theirs) as SyncPacket;
+    // how far into the other device's journal this database has already applied, and which journal that was
+    const known = await db.get<{ instance: string; applied_through: number | null }>('SELECT instance, applied_through FROM sync_peer WHERE peer = ?', peer);
     // the other device may have come back as a different journal since we last heard from it
     await notePeerInstance(db, peer, packet.instance);
-    summary.applied = await applyPacket(db, packet);
+    const applied = known && packet.instance && known.instance === packet.instance ? Number(known.applied_through ?? -1) : -1;
+    if (packet.throughSeq <= applied) {
+      // The packet still sitting in the folder is the one we already applied: it stays there until the other device has
+      // something new to send. Reading it again would take the OLD version of rows this device has since changed — and
+      // once the other device has confirmed one of those changes, the baseline IS that change, so the old version would
+      // be applied as if it were new and his own confirmed edit would be undone. It carries nothing new: any change of
+      // theirs advances that number. The ack is still refreshed below, so a run that applied this packet and died before
+      // acknowledging is recovered instead of leaving the other device waiting for ever.
+      summary.applied = { inserted: {}, updated: {}, deduped: {}, unchanged: 0, conflicts: [], skipped: [] };
+    } else {
+      summary.applied = await applyPacket(db, packet);
+      await db.run('UPDATE sync_peer SET applied_through = ? WHERE peer = ?', packet.throughSeq, peer);
+    }
     // the rows we did NOT apply (a question, a row waiting on a reference, a row the owner already settled):
     // the sender may advance its baseline for everything else, and must leave these alone
     const held = [...(summary.applied?.conflicts ?? []).map((c) => ({ tbl: c.tbl, remoteId: c.remoteId })),
