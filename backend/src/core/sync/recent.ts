@@ -9,7 +9,7 @@ import type { ADb } from '../database/adb';
 import { displayDeviceCode } from '../../../../shared/deviceCode';
 
 export interface RecentChange {
-  /** stable key for a list: direction + table + row */
+  /** stable key for a list: one line per row, so table + row */
   key: string;
   tbl: string;
   /** the row in his words: «جهاز في الإصلاح: DV-0001», «عميل: محمد» */
@@ -55,20 +55,30 @@ export async function pruneRecent(db: ADb, now = new Date()): Promise<number> {
   return (await db.run('DELETE FROM sync_recent WHERE at < ?', cutoff)).changes;
 }
 
-/** Newest first, both directions, capped. */
+/** Newest first, one line per row, capped.
+ *
+ * The journal keeps a separate entry for every change this device made, so a row he edited four times would otherwise
+ * fill four lines of the list, and a row that arrived and then went back out would show twice. Both sides are merged
+ * and then collapsed to the newest move of each row: this is a list of things that moved, and the line says which way
+ * that thing went last. An arrival wins an exact tie, because it is the one thing this device can prove happened here.
+ */
 export async function recentChanges(db: ADb, limit = RECENT_LIMIT): Promise<RecentChange[]> {
   const rows = await db.all<{ tbl: string; local_id: number; op: 'insert' | 'update'; at: string; direction: 'in' | 'out' }>(
     `SELECT tbl, local_id, op, at, direction FROM (
-       SELECT tbl, local_id, op, at, 'in' AS direction FROM sync_recent
-       UNION ALL
-       SELECT tbl, row_id AS local_id, op, COALESCE(sent_at, at) AS at, 'out' AS direction
-         FROM change_log WHERE sent_at IS NOT NULL AND superseded_at IS NULL
+       SELECT tbl, local_id, op, at, direction,
+              ROW_NUMBER() OVER (PARTITION BY tbl, local_id ORDER BY at DESC, direction ASC) AS rn
+         FROM (
+           SELECT tbl, local_id, op, at, 'in' AS direction FROM sync_recent
+           UNION ALL
+           SELECT tbl, row_id AS local_id, op, COALESCE(sent_at, at) AS at, 'out' AS direction
+             FROM change_log WHERE sent_at IS NOT NULL AND superseded_at IS NULL
+         )
      )
+     WHERE rn = 1
      ORDER BY at DESC LIMIT ?`, limit);
   const out: RecentChange[] = [];
   for (const r of rows) {
-    // a row that arrived and was then sent back would otherwise show twice for the same moment; the newer one wins
-    out.push({ key: `${r.direction}:${r.tbl}:${r.local_id}`, tbl: r.tbl, label: await labelFor(db, r.tbl, r.local_id), op: r.op, at: r.at, direction: r.direction });
+    out.push({ key: `${r.tbl}:${r.local_id}`, tbl: r.tbl, label: await labelFor(db, r.tbl, r.local_id), op: r.op, at: r.at, direction: r.direction });
   }
   return out;
 }

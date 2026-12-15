@@ -50,6 +50,22 @@ check('the PC shows the status it sent as going out', pcList.some((r) => r.direc
 check('the phone shows it as arriving', phList.some((r) => r.direction === 'in' && r.tbl === 'repairs'), phList.map((r) => `${r.direction}:${r.tbl}`).join(', '));
 check('and the phone applied it, so nothing is waiting as a question', (ph.db.prepare("SELECT status FROM repairs WHERE id = 1").get() as { status: string }).status === 'ready');
 
+// one line per row, not one per event: the journal keeps a separate entry for every change this device made, so a
+// row he edits four more times must still be one thing in the list, showing where it moved last
+for (const status of ['in_repair', 'ready', 'in_repair']) {
+  ph.db.prepare('UPDATE repairs SET status = ? WHERE id = 1').run(status);
+  await phone(); await computer(); await phone();
+}
+const journalEntries = (ph.db.prepare("SELECT COUNT(*) AS n FROM change_log WHERE tbl = 'repairs' AND row_id = 1 AND sent_at IS NOT NULL").get() as { n: number }).n;
+const repairLines = (await recentChanges(ph.adb)).filter((r) => r.tbl === 'repairs');
+check('the journal really does hold several entries for that one row', journalEntries >= 4, `${journalEntries} entries`);
+check('but the list shows the repair once', repairLines.length === 1, `${repairLines.length} lines: ${repairLines.map((r) => `${r.direction}:${r.op}`).join(', ')}`);
+check('and the newest move is the one that names the direction', repairLines[0]?.direction === 'out', repairLines[0] ? `${repairLines[0].direction} at ${repairLines[0].at}` : 'none');
+const pcRepairLines = (await recentChanges(pc.adb)).filter((r) => r.tbl === 'repairs');
+check('the other side lists it once too, and says it came in', pcRepairLines.length === 1 && pcRepairLines[0]?.direction === 'in', pcRepairLines.map((r) => r.direction).join(',') || 'none');
+const wholeList = await recentChanges(ph.adb);
+check('no row appears twice anywhere in the list', new Set(wholeList.map((r) => r.key)).size === wholeList.length, `${wholeList.length} lines, ${new Set(wholeList.map((r) => r.key)).size} keys`);
+
 // the cap
 const capped = await recentChanges(pc.adb, 1);
 check('the list is capped when asked', capped.length === 1, `${capped.length}`);
