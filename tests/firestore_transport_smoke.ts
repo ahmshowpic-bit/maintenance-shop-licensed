@@ -32,8 +32,8 @@ const phClient = createFirestoreClient(target, { fetchImpl });
 const pcClient = createFirestoreClient(target, { fetchImpl });
 await phClient.signIn('shop@example.com', 'pw'); await pcClient.signIn('shop@example.com', 'pw');
 check('both devices are the same shop, and the shop id comes from the sign-in', phClient.shopId() === pcClient.shopId() && phClient.shopId() === 'emulator-shop', phClient.shopId());
-const phone = () => firestoreExchange(ph.adb, phClient, 'phone', 'pc');
-const computer = () => firestoreExchange(pc.adb, pcClient, 'pc', 'phone');
+const phone = () => firestoreExchange(ph.adb, phClient, 'phone');
+const computer = () => firestoreExchange(pc.adb, pcClient, 'pc');
 const count = (db: typeof ph.db, sql: string): number => (db.prepare(sql).get() as { n: number }).n;
 
 // ---- both directions

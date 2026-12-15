@@ -158,9 +158,37 @@ export async function applyRemote(db: ADb, client: FirestoreClient, peer: string
   return { read: docs.length, applied: total };
 }
 
-/** One exchange: publish ours, then take theirs. Safe to run as often as he likes. */
-export async function firestoreExchange(db: ADb, client: FirestoreClient, device: string, peer: string): Promise<FirestoreRunSummary> {
+/** Register this device in the shop, so the other one knows there is something to read. */
+export async function announce(db: ADb, client: FirestoreClient, device: string, name: string): Promise<void> {
+  await client.publishDevice(device, { name, at: new Date().toISOString() });
+}
+
+/**
+ * One exchange: publish ours, then take everything the shop's other devices published. Safe to run as often as he likes.
+ * The peers are discovered, not configured: the shop is the account, and every device signed in as that shop is a peer.
+ */
+export async function firestoreExchange(db: ADb, client: FirestoreClient, device: string, peers?: string[]): Promise<FirestoreRunSummary> {
+  await announce(db, client, device, device);
   const sent = await publishPending(db, client, device);
-  const { read, applied } = await applyRemote(db, client, peer);
-  return { sent, received: Object.values(applied?.inserted ?? {}).reduce((s, n) => s + n, 0) + Object.values(applied?.updated ?? {}).reduce((s, n) => s + n, 0), applied, read };
+  const list = peers ?? (await client.devices()).filter((d) => d !== device);
+  let read = 0;
+  let applied: MergeResult | null = null;
+  for (const peer of list) {
+    const one = await applyRemote(db, client, peer);
+    read += one.read;
+    if (one.applied) {
+      if (!applied) applied = one.applied;
+      else {
+        for (const [k, v] of Object.entries(one.applied.inserted)) applied.inserted[k] = (applied.inserted[k] ?? 0) + v;
+        for (const [k, v] of Object.entries(one.applied.updated)) applied.updated[k] = (applied.updated[k] ?? 0) + v;
+        for (const [k, v] of Object.entries(one.applied.deduped)) applied.deduped[k] = (applied.deduped[k] ?? 0) + v;
+        applied.unchanged += one.applied.unchanged;
+        applied.conflicts.push(...one.applied.conflicts);
+        applied.skipped.push(...one.applied.skipped);
+        applied.deferred.push(...one.applied.deferred);
+      }
+    }
+  }
+  const sum = (m: Record<string, number> | undefined): number => Object.values(m ?? {}).reduce((s, n) => s + n, 0);
+  return { sent, received: sum(applied?.inserted) + sum(applied?.updated), applied, read };
 }

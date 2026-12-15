@@ -18,9 +18,13 @@ export async function fakeFirestore(): Promise<{ url: string; docs: Map<string, 
       const m = /^\/v1\/projects\/[^/]+\/databases\/\(default\)\/documents\/(.+)$/.exec(url.split('?')[0]!);
       if (!m) return send(404, { error: { message: 'not found' } });
       const path = m[1]!;
-      if (req.method === 'PATCH' && path.includes('/changes/')) {
+      if (req.method === 'GET' && path.endsWith('/devices')) {
+        const seen = [...docs.entries()].filter(([k]) => k.includes('/devices/')).map(([, d]) => ({ name: d.name }));
+        return send(200, { documents: seen });
+      }
+      if (req.method === 'PATCH' && (path.includes('/changes/') || path.includes('/devices/'))) {
         const name = `projects/p/databases/(default)/documents/${path}`;
-        docs.set(path.split('/').pop()!, { name, fields: (body.fields ?? {}) as FakeDoc['fields'] });
+        docs.set(path, { name, fields: (body.fields ?? {}) as FakeDoc['fields'] });
         return send(200, { name });
       }
       if (req.method === 'POST' && path.endsWith(':runQuery')) {

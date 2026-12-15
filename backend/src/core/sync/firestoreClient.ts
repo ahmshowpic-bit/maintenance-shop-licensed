@@ -39,6 +39,7 @@ export interface FirestoreClient {
   /** The other device's changes after `after` (a document id), oldest first. */
   changes(device: string, after: string | null, limit?: number): Promise<ChangeDocument[]>;
   devices(): Promise<string[]>;
+  publishDevice(device: string, body: { name: string; at: string }): Promise<void>;
 }
 
 interface FetchLike { (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }): Promise<{ ok: boolean; status: number; text(): Promise<string> }> }
@@ -128,6 +129,9 @@ export function createFirestoreClient(target: FirestoreTarget, opts: { fetchImpl
           parents: (fromFs(f.parents) as string) || '[]',
         };
       });
+    },
+    async publishDevice(device: string, body: { name: string; at: string }): Promise<void> {
+      await call(`${base}/shops/${this.shopId()}/devices/${device}`, 'PATCH', { fields: { name: toFs(body.name), at: toFs(body.at) } });
     },
     async devices(): Promise<string[]> {
       const res = await call(`${base}/shops/${this.shopId()}/devices`, 'GET') as { documents?: Array<{ name: string }> };

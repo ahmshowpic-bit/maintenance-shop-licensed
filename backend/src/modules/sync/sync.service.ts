@@ -10,6 +10,9 @@ import type { Db } from '../../core/database/connection';
 import { NodeADb } from '../../core/database/adb-node';
 import { pendingCount } from '../../core/database/changeLog';
 import { syncOnce } from '../../core/sync/transport';
+import { loadFirestoreConfig, type FirestoreConfig } from '../../core/sync/firestoreConfig';
+import { createFirestoreClient } from '../../core/sync/firestoreClient';
+import { firestoreExchange } from '../../core/sync/firestore';
 import { pruneRecent, recentChanges, type RecentChange } from '../../core/sync/recent';
 import { detectDuplicates, openDuplicates, type DuplicatePair } from '../../core/sync/duplicates';
 import {
@@ -78,6 +81,8 @@ export class SyncService {
     db: Db; device: string; peer: string; drive: () => SyncDrivePort | null;
     /** Records a payment exactly as one he types (the ledger and the journal follow it). Null when not wired. */
     addPayment?: (repairId: number, a: { amount: number; note: string | null; paidAt: string }) => Promise<number | null> | number | null;
+    /** The Firebase config, when it was injected: the shop account comes with it for the test pair. Null keeps Drive. */
+    firebase?: () => FirestoreConfig | null;
   }) {}
 
   private adb(): NodeADb { return new NodeADb(this.o.db); }
@@ -113,7 +118,35 @@ export class SyncService {
     this.problem = { at: new Date().toISOString(), kind: 'skipped', message };
   }
 
+  /**
+   * The queue, when the build carries a Firebase config with the shop account. Until then the Drive path runs exactly as it
+   * does today: the switch is a config, not a flag in the code, so the same build can be tested both ways.
+   */
+  private async viaFirestore(): Promise<SyncRunResult | null> {
+    const cfg = this.o.firebase?.() ?? loadFirestoreConfig();
+    if (!cfg?.email || !cfg.password) return null;
+    const client = createFirestoreClient(cfg);
+    await client.signIn(cfg.email, cfg.password);
+    const db = this.adb();
+    const summary = await firestoreExchange(db, client, this.o.device);
+    await pruneRecent(db);
+    const applied = summary.applied;
+    return {
+      sent: summary.sent,
+      acknowledged: 0,                       // nothing is acked: the queue keeps the changes
+      received: summary.received,
+      updated: sum(applied?.updated),
+      questions: applied?.conflicts.length ?? 0,
+      pending: await pendingCount(db),
+      conflicts: await openConflictCount(db),
+      notices: await openNoticeCount(db),
+      skipped: (applied?.skipped ?? []).map((s) => ({ tbl: s.tbl, remoteId: s.remoteId, why: s.why })),
+    };
+  }
+
   private async exchange(): Promise<SyncRunResult> {
+    const queued = await this.viaFirestore();
+    if (queued) return queued;
     const drive = this.o.drive();
     if (!drive) throw new AppError('CONFLICT', 'الجهاز مش مربوط بحساب Google، اربطه من كارت النسخ الاحتياطي', 409);
     const db = this.adb();
