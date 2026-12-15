@@ -159,7 +159,8 @@ check('…and the note closes', (await svc.dropped()).length === 0, `${(await sv
 // the status the window shows
 const st = await svc.status();
 check('the status the card shows is the four numbers', typeof st.pending === 'number' && typeof st.conflicts === 'number' && typeof st.notices === 'number' && typeof st.dropped === 'number', JSON.stringify(st));
-check('nothing in the folder is a stray copy', [...files.values()].every((f) => /^sync\/(packet|ack)-(android|pc)\.json$/.test(f.name)) && files.size === 4, [...files.values()].map((f) => f.name).join(', '));
+// the folder is shared with the phone, and the phone turns '/' into '-': four files, dash-named, nothing else
+check('nothing in the folder is a stray copy', [...files.values()].every((f) => /^sync-(packet|ack)-(android|pc)\.json$/.test(f.name)) && files.size === 4, [...files.values()].map((f) => f.name).join(', '));
 check('reads went through the same code path (list + media download)', listings > 0 && reads > 0, `listings=${listings} reads=${reads}`);
 // every exchange rewrites the same four names in place: Drive must not collect a copy per exchange
 check('each name was created once and then REPLACED in place', creates === 4 && updates > 0, `creates=${creates} updates=${updates}`);
