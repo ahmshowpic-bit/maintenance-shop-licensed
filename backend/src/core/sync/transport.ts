@@ -38,6 +38,8 @@ export interface SyncSummary {
   deletes: number;
   applied: MergeResult | null;
   acknowledged: number;
+  /** rows whose agreed baseline moved up because the other device confirmed it applied them */
+  rebaselined: number;
   packet: SyncPacket | null;
 }
 
@@ -213,6 +215,49 @@ export async function notePeerInstance(db: ADb, peer: string, instance: string |
 }
 
 /**
+ * What the other device says back about the packet it just applied. `held` lists the rows it did NOT apply (a question,
+ * a row waiting on a reference, a row the owner already settled), named by the ids the packet carried. An ack written
+ * by a build that predates it has no `held`, and then no baseline moves: the older behaviour, never a worse one.
+ */
+export interface AckBody {
+  throughSeq?: number;
+  instance?: string;
+  at?: string;
+  held?: Array<{ tbl: string; remoteId: number }>;
+}
+
+/**
+ * The other device has these entries now. For every row it actually applied, the row as it stands here is the state the
+ * two devices agree on, so the baseline moves up to it. Without that the baseline stays one local edit behind, and the
+ * NEXT change from the other side to the same row looks like "both of us changed it" and becomes a question instead of
+ * an apply — the repair status that never arrived.
+ *
+ * A row with anything still waiting to be sent is left alone: that change has not been agreed yet, and moving the
+ * baseline over it would let the other device overwrite it without asking.
+ */
+export async function advanceBaselines(db: ADb, entries: Array<{ tbl: string; rowId: number }>, held: AckBody['held']): Promise<number> {
+  if (!Array.isArray(held)) return 0;                       // an ack from an older build: behave exactly as before
+  const heldKeys = new Set(held.map((h) => `${h.tbl}:${h.remoteId}`));
+  const done = new Set<string>();
+  let moved = 0;
+  for (const e of entries) {
+    const key = `${e.tbl}:${e.rowId}`;
+    if (done.has(key) || heldKeys.has(key)) continue;
+    done.add(key);
+    const still = await db.get<{ x: number }>(
+      'SELECT 1 AS x FROM change_log WHERE tbl = ? AND row_id = ? AND sent_at IS NULL AND superseded_at IS NULL LIMIT 1', e.tbl, e.rowId);
+    if (still) continue;
+    const row = await db.get<Row>(`SELECT * FROM ${quote(e.tbl)} WHERE id = ?`, e.rowId);
+    if (!row) continue;                                     // deleted here since: nothing to agree on
+    await db.run(`INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?)
+                  ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot, synced_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
+      e.tbl, e.rowId, snapshotOf(row));
+    moved++;
+  }
+  return moved;
+}
+
+/**
  * One exchange with the other device: take its ack, apply its packet, ack it back, then leave this device's packet for
  * it. Safe to run as often as you like; running it twice in a row sends nothing the second time.
  */
@@ -233,12 +278,12 @@ export async function syncOnce(db: ADb, opts: { device: string; peer: string; st
 
 async function syncOnceUnlocked(db: ADb, opts: { device: string; peer: string; store: PacketStore; maxBytes?: number }): Promise<SyncSummary> {
   const { device, peer, store } = opts;
-  const summary: SyncSummary = { pruned: 0, sent: 0, deletes: 0, applied: null, acknowledged: 0, packet: null };
+  const summary: SyncSummary = { pruned: 0, sent: 0, deletes: 0, applied: null, acknowledged: 0, rebaselined: 0, packet: null };
 
   // 1. the other device says it applied our entries: those can stop being pending
   const ack = await store.get(ackName(device));
   if (ack) {
-    const parsed = JSON.parse(ack) as { throughSeq?: number; instance?: string };
+    const parsed = JSON.parse(ack) as AckBody;
     const mine = (await db.get<{ instance: string | null }>('SELECT instance FROM sync_state WHERE id = 1'))?.instance;
     // an ack for a different database (before a reinstall) says nothing about this journal
     const sameJournal = !parsed.instance || !mine || parsed.instance === mine;
@@ -246,6 +291,7 @@ async function syncOnceUnlocked(db: ADb, opts: { device: string; peer: string; s
       const through = Number(parsed.throughSeq ?? 0);
       const entries = (await pendingChanges(db, 5000)).filter((e) => e.seq <= through);
       summary.acknowledged = await markSent(db, entries.map((e) => e.seq));
+      summary.rebaselined = await advanceBaselines(db, entries, parsed.held);
     }
   }
 
@@ -263,7 +309,11 @@ async function syncOnceUnlocked(db: ADb, opts: { device: string; peer: string; s
     // the other device may have come back as a different journal since we last heard from it
     await notePeerInstance(db, peer, packet.instance);
     summary.applied = await applyPacket(db, packet);
-    await store.put(ackName(peer), JSON.stringify({ throughSeq: packet.throughSeq, instance: packet.instance ?? null, at: new Date().toISOString() }));
+    // the rows we did NOT apply (a question, a row waiting on a reference, a row the owner already settled):
+    // the sender may advance its baseline for everything else, and must leave these alone
+    const held = [...(summary.applied?.conflicts ?? []).map((c) => ({ tbl: c.tbl, remoteId: c.remoteId })),
+      ...(summary.applied?.skipped ?? []).map((s) => ({ tbl: s.tbl, remoteId: s.remoteId }))];
+    await store.put(ackName(peer), JSON.stringify({ throughSeq: packet.throughSeq, instance: packet.instance ?? null, at: new Date().toISOString(), held } satisfies AckBody));
   }
 
   // 3. leave our own packet for it
