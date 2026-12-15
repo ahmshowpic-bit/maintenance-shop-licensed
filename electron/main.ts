@@ -192,9 +192,30 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
     logger: { error: (o, m) => log('ERROR', String(m ?? 'api error'), o) },
   });
 
+  /**
+   * What the journal holds right now. An empty journal and a silenced one read the same in the summary line, so the
+   * state is logged before anything is sent: rows, how many of them can still travel, the apply flag, and whether the
+   * triggers that write the journal are actually in this database.
+   */
+  const journalState = (): string => {
+    try {
+      const j = db.db.prepare(`SELECT COUNT(*) AS total,
+          COALESCE(SUM(CASE WHEN sent_at IS NULL AND superseded_at IS NULL THEN 1 ELSE 0 END), 0) AS unsent,
+          COALESCE(SUM(CASE WHEN sent_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS sent,
+          COALESCE(SUM(CASE WHEN superseded_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS superseded FROM change_log`)
+        .get() as { total: number; unsent: number; sent: number; superseded: number };
+      const st = db.db.prepare('SELECT applying FROM sync_state WHERE id = 1').get() as { applying: number } | undefined;
+      const trg = db.db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'trg_changelog_%'").get() as { n: number };
+      return `journal ${j.total} rows (${j.unsent} unsent, ${j.sent} sent, ${j.superseded} superseded), applying ${st ? st.applying : 'NO sync_state ROW'}, changelog triggers ${trg.n}`;
+    } catch (e) {
+      return `journal unreadable: ${(e as Error).message}`;
+    }
+  };
+
   return new Promise((resolve, reject) => {
     const s = api.listen(0, '127.0.0.1', () => {
       server = s; resolve({ port: (s.address() as AddressInfo).port, token });
+      log('INFO', `sync: ${journalState()}`);
       // Ahmed's rule: the exchange happens when the program opens — nothing after a save, no button, no timer.
       // A short delay so it never competes with the window's first paint and first queries.
       if (cloud.tokenForSync()) {
