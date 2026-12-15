@@ -56,16 +56,6 @@ const LEDGER_IDENTITY: Partial<Record<MergeTable, readonly string[]>> = {
 };
 
 /** The polymorphic reference columns: ref_type says which table ref_id points at. */
-/**
- * Money rows, and the row they belong to. A payment never lands before the repair it is for has settled here: while the
- * repair is under a question this device shows it as it was, and a payment applied on top of that would make the card say
- * «nothing left to pay» about a repair still sitting in الصيانة.
- */
-const MONEY_PARENT: Partial<Record<MergeTable, { tbl: string; column: string }>> = {
-  repair_payments: { tbl: 'repairs', column: 'repair_id' },
-  supplier_payments: { tbl: 'suppliers', column: 'supplier_id' },
-};
-
 export const POLYMORPHIC: Record<string, { typeColumn: string; tables: Record<string, string> }> = {
   stock_movements: { typeColumn: 'ref_type', tables: { repair: 'repairs', supplier_purchase: 'supplier_purchases' } },
   capital_transactions: { typeColumn: 'ref_type', tables: { repair: 'repairs', supplier_payment: 'supplier_payments', stock_movement: 'stock_movements', profit_transaction: 'profit_transactions' } },
@@ -179,6 +169,33 @@ async function noteSuspectDuplicate(db: ADb, tbl: string, localId: number, value
      ON CONFLICT(tbl, local_id, other_id) DO NOTHING`, tbl, other.id, localId, amount, a, b);
 }
 
+/**
+ * The row this one hangs off, when that row is waiting on his answer here. Declared foreign keys and the polymorphic
+ * ref_id pairs both count: the ledger row for a payment points at the repair through ref_type, not through a column.
+ */
+async function heldParentOf(
+  db: ADb, fks: Array<{ column: string; target: string }>,
+  poly: { typeColumn: string; tables: Record<string, string> } | undefined,
+  values: Row,
+): Promise<{ tbl: string; id: number } | null> {
+  const candidates: Array<{ tbl: string; id: number }> = [];
+  for (const fk of fks) {
+    const value = values[fk.column];
+    if (value === null || value === undefined || value === '') continue;
+    candidates.push({ tbl: fk.target, id: Number(value) });
+  }
+  if (poly) {
+    const target = poly.tables[String(values[poly.typeColumn] ?? '')];
+    const value = values.ref_id;
+    if (target && value !== null && value !== undefined && value !== '') candidates.push({ tbl: target, id: Number(value) });
+  }
+  for (const c of candidates) {
+    if (!Number.isInteger(c.id)) continue;
+    if (await parentHeld(db, c.tbl, c.id)) return c;
+  }
+  return null;
+}
+
 /** Is this row waiting on his answer right now? */
 async function parentHeld(db: ADb, tbl: string, localId: number): Promise<boolean> {
   return !!(await db.get<{ x: number }>(
@@ -274,21 +291,19 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
           continue;
         }
 
-        // The repair this money belongs to is still waiting on his answer here: the money waits with it, in the shape it
-        // arrived, and goes in the moment he answers (drainDeferred). Otherwise the card shows a repair with nothing left
-        // to pay while it is still in the workshop.
-        const money = MONEY_PARENT[tbl];
-        if (money) {
-          const parentLocal = Number(values[money.column]);
-          if (Number.isInteger(parentLocal) && await parentHeld(db, money.tbl, parentLocal)) {
-            await db.run(
-              `INSERT INTO sync_deferred (tbl, remote_id, parent_tbl, parent_local_id, row) VALUES (?, ?, ?, ?, ?)
-               ON CONFLICT(tbl, remote_id) DO UPDATE SET parent_local_id = excluded.parent_local_id, row = excluded.row`,
-              tbl, remoteId, money.tbl, parentLocal, JSON.stringify(remote));
-            result.deferred.push({ tbl, remoteId, parent: money.tbl });
-            continue;
-          }
-        }
+        // Everything that hangs off a row still waiting on his answer here waits with it: a payment, an item, a status
+        // change, the ledger row that goes with the money. Otherwise the card shows money collected on a repair still in
+        // الصيانة, or a ledger that already counts cash the repair itself has not acknowledged.
+        const heldParent = await heldParentOf(db, fks, poly, values);
+        const mustWait = async (): Promise<boolean> => {
+          if (!heldParent) return false;
+          await db.run(
+            `INSERT INTO sync_deferred (tbl, remote_id, parent_tbl, parent_local_id, row) VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT(tbl, remote_id) DO UPDATE SET parent_local_id = excluded.parent_local_id, row = excluded.row`,
+            tbl, remoteId, heldParent.tbl, heldParent.id, JSON.stringify(remote));
+          result.deferred.push({ tbl, remoteId, parent: heldParent.tbl });
+          return true;
+        };
 
         // a row that has been here before comes back under this device's uid, whatever id it carries now
         const uid = typeof remote.__uid === 'string' && remote.__uid ? remote.__uid : undefined;
@@ -377,6 +392,7 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
               values.repair_number = await allocate('repair_number', (n) => n, 'repair_number');
           }
           const keys = Object.keys(values);
+          if (await mustWait()) continue;
           const info = await db.run(`INSERT INTO ${quote(tbl)} (${keys.map(quote).join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`, ...keys.map((k) => values[k] as never));
           const localId = Number(info.lastId);
           await remember(tbl, remoteId, localId);
@@ -458,6 +474,7 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
           result.conflicts.push({ tbl, remoteId, localId: known, reason: 'changed-here' });
           continue;
         }
+        if (await mustWait()) continue;
         await db.run(`UPDATE ${quote(tbl)} SET ${keys.map((k) => `${quote(k)} = ?`).join(', ')} WHERE id = ?`, ...keys.map((k) => values[k] as never), known);
         if (agreed) {
           // The agreed value is now the row. Anything of ours still waiting to be sent about this row is the version the

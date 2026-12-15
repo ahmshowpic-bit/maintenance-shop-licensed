@@ -15,6 +15,7 @@ import { NodeADb } from '../backend/src/core/database/adb-node';
 import { buildPacket, syncOnce, memoryStore, PACKET_MAX_BYTES, type PacketStore, type SyncPacket } from '../backend/src/core/sync/transport';
 import { applyMergeBundle, bundleFrom, type MergeBundle } from '../backend/src/core/sync/merge';
 import { ensureInstance, rotateInstance } from '../backend/src/core/sync/instance';
+import { openConflicts, resolveConflict } from '../backend/src/core/sync/conflicts';
 
 let pass = 0, fail = 0;
 const rows: Array<{ mode: string; expected: string; actual: string; ok: boolean }> = [];
@@ -179,9 +180,13 @@ const seedShop = (db: Database.Database): void => {
   // the phone's clock is 3 days ahead, so the same payment typed there carries a different stamp
   B.db.prepare("INSERT INTO repair_payments (repair_id, amount, paid_at) VALUES (1,20000,'2026-12-16T10:00:00.000Z')").run();
   const r = await applyMergeBundle(a, await bundleFrom(b, 'pc'));
+  // the repair it belongs to is under a question here, so the money waits with it instead of landing on it
+  const waiting = r.deferred.some((d) => d.tbl === 'repair_payments');
+  const q = (await openConflicts(a)).find((c) => c.tbl === 'repairs' && c.localId === 1);
+  if (q) await resolveConflict(a, q.id, 'local');
   const payments = count(A.db, 'SELECT count(*) AS n FROM repair_payments');
-  check('the same payment typed on a device whose clock is 3 days off', 'it is counted TWICE (the rule matches on the exact time) — known limit of the approved rule',
-    payments === 2 && (r.deduped.repair_payments ?? 0) === 0, `payments=${payments} deduped=${JSON.stringify(r.deduped)}`);
+  check('the same payment typed on a device whose clock is 3 days off', 'it waits for the repair\'s answer, then counts TWICE (the rule matches on the exact time) — known limit of the approved rule',
+    waiting && payments === 2 && (r.deduped.repair_payments ?? 0) === 0, `waited=${waiting} payments=${payments} deduped=${JSON.stringify(r.deduped)}`);
 }
 
 // ============================================================ 10. the file on Drive is not our packet

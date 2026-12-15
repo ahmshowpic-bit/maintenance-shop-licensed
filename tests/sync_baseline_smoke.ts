@@ -99,7 +99,10 @@ const pair = (name: string) => {
   p.pc.db.prepare("UPDATE repairs SET status = 'ready' WHERE id = 1").run();
   await p.computer(); await p.phone();
   const q = await openConflicts(p.ph.adb);
-  check('C: and the next change still asks, exactly as before the fix', p.status(p.ph) === 'in_repair' && q.length === 1, `${p.status(p.ph)} / ${q.map((c) => c.reason).join(',') || 'none'}`);
+  // A stale baseline alone is no reason to ask: the PC read the phone's note and built its status change on top of it, so
+  // the phone's own edit is inside the version arriving and nothing of the phone's can be lost. B above is the guard that
+  // a real two-sided disagreement still asks.
+  check('C: a change built on our own edit is applied, not asked about', p.status(p.ph) === 'ready' && q.length === 0, `${p.status(p.ph)} / ${q.map((c) => c.reason).join(',') || 'none'}`);
 }
 
 // ---- D. a row with something still waiting to be sent is never re-baselined
