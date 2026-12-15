@@ -12,6 +12,16 @@ export interface SyncProblem { at: string; kind: 'skipped' | 'error'; message: s
 export interface SyncRecent {
   key: string; tbl: string; label: string; op: 'insert' | 'update'; at: string; direction: 'in' | 'out';
 }
+/** The same repair entered on both devices: two codes for one repair, and he decides what happens to them. */
+export interface SyncDuplicate {
+  id: number; tbl: 'repairs'; aId: number; bId: number; aLabel: string; bLabel: string; customer: string;
+  score: 'exact' | 'close'; at: string;
+}
+export interface MergeDuplicateResult {
+  survivorId: number; survivorCode: string; removedId: number; removedCode: string;
+  movedParts: number; movedPayments: number; movedHistory: number; droppedParts: number; droppedPayments: number;
+  copied: string[]; reversed: { capital: number; profit: number } | null;
+}
 export interface SyncStatus {
   pending: number; conflicts: number; notices: number; dropped: number;
   last: SyncLastRun | null;
@@ -41,6 +51,13 @@ export const syncApi = {
   conflicts: async () => (await request<SyncConflict[]>({ method: 'GET', url: '/sync/conflicts' })).data,
   notices: async () => (await request<SyncNotice[]>({ method: 'GET', url: '/sync/notices' })).data,
   dropped: async () => (await request<SyncDropped[]>({ method: 'GET', url: '/sync/dropped' })).data,
+  duplicates: async () => (await request<SyncDuplicate[]>({ method: 'GET', url: '/sync/duplicates' })).data,
+  /** «ادمجهم»: the two copies become one, and the answer says exactly what moved and what was reversed. */
+  mergeDuplicate: async (id: number) =>
+    (await request<MergeDuplicateResult>({ method: 'POST', url: `/devices/duplicates/${id}/merge` })).data,
+  /** «سيبهم»: the pair is answered and never raised again; nothing is changed. */
+  leaveDuplicate: async (id: number) =>
+    (await request<{ left: true }>({ method: 'POST', url: `/devices/duplicates/${id}/leave` })).data,
   resolve: async (id: number, choice: 'local' | 'remote' | 'dropped') =>
     (await request<{ resolved: true }>({ method: 'POST', url: '/sync/conflicts/resolve', data: { id, choice } })).data,
   resolveNotice: async (id: number, choice: 'deleted-here' | 'kept') =>

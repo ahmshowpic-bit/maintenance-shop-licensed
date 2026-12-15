@@ -11,6 +11,7 @@ import { NodeADb } from '../../core/database/adb-node';
 import { pendingCount } from '../../core/database/changeLog';
 import { syncOnce } from '../../core/sync/transport';
 import { pruneRecent, recentChanges, type RecentChange } from '../../core/sync/recent';
+import { detectDuplicates, openDuplicates, type DuplicatePair } from '../../core/sync/duplicates';
 import {
   differingFields, dismissSuspect, droppedCount, openConflictCount, openConflicts, openDropped, openNoticeCount, openNotices,
   openSuspects, resolveConflict, resolveNotice, restoreDropped, suspectCount, type ConflictField, type DroppedPayment,
@@ -134,6 +135,16 @@ export class SyncService {
   }
 
   /** What moved between the two devices lately, newest first: the answer to "is sync actually working?". */
+  /**
+   * The same repair entered on both devices. Looked for on every read, because the pair can appear at any exchange, and
+   * answered pairs are never raised again.
+   */
+  async duplicates(): Promise<DuplicatePair[]> {
+    const db = this.adb();
+    await detectDuplicates(db);
+    return openDuplicates(db);
+  }
+
   async recent(limit?: number): Promise<RecentChange[]> {
     return recentChanges(this.adb(), limit);
   }

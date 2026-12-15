@@ -32,6 +32,10 @@ export function createDevicesRouter(c: DevicesController): Router {
   r.get('/by-code/:code', validate(S.byCode), h(c.byCode));
   r.post('/', validate(S.create), h(c.create));
 
+  // two copies of the same repair, found by the exchange: he decides, the program never folds them by itself
+  r.post('/duplicates/:id/merge', validate(S.duplicate), h(c.mergeDuplicate));
+  r.post('/duplicates/:id/leave', validate(S.duplicate), h(c.leaveDuplicate));
+
   r.get('/:id', validate(S.get), h(c.get));
   r.patch('/:id', validate(S.updateInfo), h(c.updateInfo));
   r.delete('/:id', validate(S.remove), h(c.remove));

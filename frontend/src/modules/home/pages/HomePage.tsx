@@ -10,6 +10,7 @@ import { formatDate } from '@/lib/dates';
 import { formatEgp } from '@/lib/money';
 import { useIsManager } from '@/modules/auth/role';
 import { backupIsStale, daysSince } from '@/modules/settings/lib/backupForm';
+import { DuplicateBanner } from '@/modules/sync/components/DuplicateBanner';
 import { useDashboard } from '../hooks/useDashboard';
 import { monthLabel, shiftMonth } from '../lib/months';
 
@@ -97,6 +98,9 @@ export function HomePage() {
           <p className="mt-1 text-muted">ابدأ بإيداع في الدرج من <Link to="/capital" className="font-semibold text-primary underline">الدرج</Link>، وأضف أصناف <Link to="/inventory" className="font-semibold text-primary underline">المخزون</Link>، وبعدها سجّل أول عملية <Link to="/repairs" className="font-semibold text-primary underline">صيانة</Link>.</p>
         </Card>
       )}
+
+      {/* the same repair entered on both devices: he decides, nothing is folded behind his back */}
+      <DuplicateBanner />
 
       <div className={cn('grid grid-cols-2 gap-3', isManager ? 'lg:grid-cols-5' : 'lg:grid-cols-3')}>
         {isManager && <Tile to="/capital" icon={<Wallet size={14} />} title="الدرج" value={formatEgp(d.treasury.capital)} tone={d.treasury.capital < 0 ? 'text-danger' : undefined} now={!viewing.isCurrent} />}

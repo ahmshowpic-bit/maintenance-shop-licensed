@@ -10,6 +10,7 @@ import {
 } from './devices.repository';
 import { createDevicesRouter } from './devices.routes';
 import { DevicesService } from './devices.service';
+import { DuplicateRepository } from './duplicate.repository';
 
 export interface DevicesModuleDeps {
   db: Db; tx: TransactionManager; sequences: SequenceRepository;
@@ -23,6 +24,7 @@ export interface DevicesModule { service: DevicesService; router: Router }
 export function createDevicesModule(deps: DevicesModuleDeps): DevicesModule {
   const service = new DevicesService({
     tx: deps.tx,
+    duplicates: new DuplicateRepository(deps.db),
     repairs: new RepairRepository(deps.db, deps.sequences, deps.codePrefix),
     repairItems: new RepairItemRepository(deps.db),
     payments: new RepairPaymentRepository(deps.db),

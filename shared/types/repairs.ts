@@ -49,6 +49,20 @@ export interface RepairDetails {
   ledger: { capital: Piastres; profit: Piastres };
 }
 export interface RepairSummary extends RepairStats { byStatus: Record<RepairStatus, number> }
+/**
+ * «ادمجهم»: two copies of one repair (entered on both devices) become one. What only the duplicate had moves to the
+ * survivor, the same part or the same payment counts once, the surviving customer keeps the phone number, and the
+ * duplicate is removed with its money reversed and its remaining parts back in stock.
+ */
+export interface MergeDuplicateResult {
+  survivorId: number; survivorCode: string;
+  removedId: number; removedCode: string;
+  movedParts: number; movedPayments: number; movedHistory: number;
+  droppedParts: number; droppedPayments: number;
+  /** customer columns the survivor was missing and took from the duplicate's customer: «phone», «notes» */
+  copied: string[];
+  reversed: { capital: Piastres; profit: Piastres } | null;
+}
 export interface RemoveRepairResult {
   deleted: true; repairId: number; deviceCode: string;
   restoredStock: Array<{ itemId: number; itemName: string; quantity: number }>;

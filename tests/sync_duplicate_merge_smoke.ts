@@ -1,0 +1,81 @@
+// Run: npx tsx tests/sync_duplicate_merge_smoke.ts — «ادمجهم»: two copies of one repair become one, and the book keeps one of everything.
+// The pair he saw: DV-0009 made on the phone, DV-0173 made on the computer, same customer, same device, same fault, the
+// same 200 taken, the phone number typed on one copy only. Merging must move what only the duplicate has, count the
+// identical payment once, keep the phone number, and remove the duplicate with its money reversed and its parts back in
+// stock — nothing left pointing at a row that is gone, and no cash counted twice.
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { buildContainer } from '../backend/src/container';
+import { openDatabase } from '../backend/src/core/database/connection';
+import { migrate } from '../backend/src/core/database/migrator';
+import { NodeADb } from '../backend/src/core/database/adb-node';
+import { syncOnce, memoryStore } from '../backend/src/core/sync/transport';
+import { detectDuplicates, openDuplicates } from '../backend/src/core/sync/duplicates';
+
+let pass = 0, fail = 0;
+const check = (n: string, c: boolean, x = '') => { console.log(`${c ? 'PASS' : 'FAIL'} ${n}${x ? ' — ' + x : ''}`); c ? pass++ : fail++; };
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dup-merge-'));
+const caps = { sqliteVersion: '3.50', fts5: true, fts5Trigram: true };
+const dir = path.join(process.cwd(), 'backend/src/migrations');
+const open = (name: string) => { const o = openDatabase({ path: path.join(tmp, name), key: crypto.randomBytes(32) }); migrate({ db: o.db, dir, capabilities: caps }); return o; };
+
+const phDb = open('ph.db'); const pcDb = open('pc.db');
+const ph = new NodeADb(phDb.db); const pc = new NodeADb(pcDb.db);
+const store = memoryStore();
+const phone = () => syncOnce(ph, { device: 'android', peer: 'pc', store });
+const computer = () => syncOnce(pc, { device: 'pc', peer: 'android', store });
+
+// the same repair typed on both devices before they ever exchanged
+phDb.db.prepare("INSERT INTO customers (name, phone) VALUES ('جوزيف','')").run();
+phDb.db.prepare("INSERT INTO repairs (repair_number, device_code, code_number, customer_id, device_model, problem, labor_cost, total, status, received_at) VALUES (9,'DV-0009',9,1,'x689','شاشة',80000,80000,'ready','2026-10-17T09:00:00.000Z')").run();
+phDb.db.prepare("INSERT INTO repair_payments (repair_id, amount, paid_at) VALUES (1, 20000, '2026-10-17T09:30:00.000Z')").run();
+pcDb.db.prepare("INSERT INTO customers (name, phone) VALUES ('جوزيف','01226442435')").run();
+pcDb.db.prepare("INSERT INTO repairs (repair_number, device_code, code_number, customer_id, device_model, problem, labor_cost, total, status, received_at) VALUES (173,'DV-0173',173,1,'X689','شاشة ',80000,80000,'ready','2026-10-17T11:00:00.000Z')").run();
+pcDb.db.prepare("INSERT INTO repair_payments (repair_id, amount, paid_at) VALUES (1, 20000, '2026-10-17T09:30:00.000Z')").run();
+await phone(); await computer(); await phone();
+
+// the container on the phone's database: the real service, the real ledger
+const c = buildContainer({ db: phDb.db, capabilities: phDb.capabilities });
+const devices = c.services.devices;
+
+const found = await detectDuplicates(ph);
+check('the pair is found on the phone', found === 1, `${found} open`);
+const pair = (await openDuplicates(ph))[0]!;
+const codes = [pair.aLabel, pair.bLabel];
+check('both codes are the ones he sees', codes.includes('DV-0009') && codes.includes('DV-0173'), codes.join(' / '));
+
+// a part only the duplicate has, and the same payment on both copies
+const catId = Number((phDb.db.prepare('SELECT MIN(id) AS id FROM categories').get() as { id: number }).id);
+const itemId = Number(phDb.db.prepare("INSERT INTO items (name, name_norm, category_id, purchase_price, sell_price) VALUES ('شاشة x689','شاشة x689',?,40000,50000)").run(catId).lastInsertRowid);
+const survivorId = Number((phDb.db.prepare("SELECT id FROM repairs WHERE device_code = 'DV-0009'").get() as { id: number }).id);
+const loserId = Number((phDb.db.prepare("SELECT id FROM repairs WHERE device_code = 'DV-0173'").get() as { id: number }).id);
+phDb.db.prepare("INSERT INTO repair_items (repair_id, item_id, item_name, quantity, price_at_time, cost_at_time) VALUES (?, ?, 'شاشة x689', 1, 50000, 40000)").run(loserId, itemId);
+const stockBefore = Number((phDb.db.prepare('SELECT quantity FROM items WHERE id = ?').get(itemId) as { quantity: number }).quantity);
+
+const merged = devices.mergeDuplicate(pair.id);
+const r = merged.data;
+check('the copy he made first survives', r.survivorCode === 'DV-0009' && r.removedCode === 'DV-0173', `${r.survivorCode} keeps, ${r.removedCode} goes`);
+check('the phone number is on the surviving customer', r.copied.includes('phone') && (phDb.db.prepare('SELECT phone FROM customers WHERE id = (SELECT customer_id FROM repairs WHERE id = ?)').get(survivorId) as { phone: string }).phone === '01226442435', JSON.stringify(r.copied));
+check('the part only the duplicate had moved to the survivor', r.movedParts === 1 && (phDb.db.prepare('SELECT COUNT(*) AS n FROM repair_items WHERE repair_id = ?').get(survivorId) as { n: number }).n === 1, `moved ${r.movedParts}`);
+check('the identical payment was counted once, not twice', r.droppedPayments === 1 && r.movedPayments === 0, `dropped ${r.droppedPayments}, moved ${r.movedPayments}`);
+check('the survivor has one payment', (phDb.db.prepare('SELECT COUNT(*) AS n FROM repair_payments WHERE repair_id = ? AND deleted_at IS NULL').get(survivorId) as { n: number }).n === 1);
+check('the duplicate is gone from the lists', (phDb.db.prepare('SELECT deleted_at FROM repairs WHERE id = ?').get(loserId) as { deleted_at: string | null }).deleted_at !== null);
+check('its part went back to stock', Number((phDb.db.prepare('SELECT quantity FROM items WHERE id = ?').get(itemId) as { quantity: number }).quantity) === stockBefore, `stock ${stockBefore} -> ${(phDb.db.prepare('SELECT quantity FROM items WHERE id = ?').get(itemId) as { quantity: number }).quantity}`);
+
+// the money: one of everything, and the duplicate's own posting reversed to nothing
+const posted = c.services.treasury.postedForRepair(survivorId);
+const postedLoser = c.services.treasury.postedForRepair(loserId);
+check('the cash he took is in the book once, not once per copy', posted.capital + postedLoser.capital === 20000, `survivor ${posted.capital} + duplicate ${postedLoser.capital}`);
+check('and the duplicate carries nothing after the reversal', postedLoser.capital === 0 && postedLoser.profit === 0, JSON.stringify(postedLoser));
+
+check('the pair is answered as merged', (await openDuplicates(ph)).length === 0, `${(await openDuplicates(ph)).length} open`);
+const again = await detectDuplicates(ph);
+check('detecting again does not reopen it', again === 0, `${again} open`);
+let refused = '';
+try { devices.mergeDuplicate(pair.id); } catch (e) { refused = (e as { message?: string }).message ?? 'error'; }
+check('merging the same pair twice is refused', !!refused, refused || 'it went through a second time');
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

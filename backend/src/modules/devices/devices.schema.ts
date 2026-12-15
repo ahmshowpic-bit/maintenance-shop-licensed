@@ -152,6 +152,7 @@ export const S = {
   updatePayment: { params: z.strictObject({ id: paramId, paymentId: paramId }), body: updatePaymentBody },
   deletePayment: { params: z.strictObject({ id: paramId, paymentId: paramId }) },
   remove: { params: z.strictObject({ id: paramId }), query: deleteQuery },
+  duplicate: { params: z.strictObject({ id: paramId }) },
 } as const;
 
 export type CreateRepairBody = z.infer<typeof createRepairBody>;

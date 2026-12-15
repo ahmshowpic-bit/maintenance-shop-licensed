@@ -24,6 +24,7 @@ export function createSyncRouter(svc: SyncService): Router {
     }
   }));
   r.get('/recent', h(async (_req, res) => ok(res, await svc.recent())));
+  r.get('/duplicates', h(async (_req, res) => ok(res, await svc.duplicates())));
   r.get('/conflicts', h(async (_req, res) => ok(res, await svc.conflicts())));
   r.get('/notices', h(async (_req, res) => ok(res, await svc.notices())));
   r.get('/dropped', h(async (_req, res) => ok(res, await svc.dropped())));

@@ -8,6 +8,7 @@ import { Card } from '@/components/ui/card';
 import { formatDateTime } from '@/lib/dates';
 import { formatEgp } from '@/lib/money';
 import { changed, columnLabel, lastRunLine, recentLine, RECENT_DIRECTION, subject, shownValue, TABLE_LABEL } from '../lib/syncLabels';
+import { DuplicateNotice } from '@/modules/sync/components/DuplicateBanner';
 
 const key = ['sync', 'conflicts'] as const;
 
@@ -167,6 +168,8 @@ export function SyncCard() {
           </ul>
         </div>
       ) : null}
+
+      <DuplicateNotice />
 
       {(recent.data ?? []).length ? (
         <div className="mt-4">
