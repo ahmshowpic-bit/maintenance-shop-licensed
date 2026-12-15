@@ -14,8 +14,13 @@ export const CLOUD_PROPS = { app: 'fixmanager', platform: 'pc', format: 'msbak-v
 export const RETRY_MINUTES = [15, 30, 60];
 /** How often the automatic backup may compare the data. The DATA decides (not the calendar day), so work done later today is backed up. */
 export const CHECK_MINUTES = 15;
-/** Windows backups kept on Drive: the newest two. Android files are never deleted by this program. */
-export const KEEP_PC = 2;
+/**
+ * Windows backups kept on Drive: exactly one. His instruction: a daily copy that replaces the previous one, so Drive never
+ * accumulates a history he did not ask for. The upload is verified before anything is deleted, so the old copy is only
+ * removed once the new one is on Drive with the right size and a readable header.
+ * Android files are never deleted by this program.
+ */
+export const KEEP_PC = 1;
 /** The Drive card lists the newest two of each kind. */
 const SHOW_PER_LIST = 2;
 
@@ -70,12 +75,16 @@ export function pcFiles(files: CloudFile[], bad: ReadonlySet<string> = new Set()
 const timeOf = (f: CloudFile): number => { const t = Date.parse(f.createdTime); if (Number.isFinite(t)) return t; return dateFromName(f.name)?.getTime() ?? 0; };
 
 /**
- * Which files to delete after a VERIFIED upload: our Windows (platform=pc) files beyond the newest KEEP_PC. Nothing else is ever returned,
+ * Which files to delete after a VERIFIED upload: every one of our Windows (platform=pc) files except the newest KEEP_PC (one). Nothing else is ever returned,
  * so an Android file (or any file that is not ours) can never be deleted here. Newest = Drive's creation time, then the name stamp.
  */
-export function filesToDelete(files: CloudFile[], _now: Date, bad: ReadonlySet<string> = new Set()): CloudFile[] {
+export function filesToDelete(files: CloudFile[], _now: Date, bad: ReadonlySet<string> = new Set(), keepId?: string): CloudFile[] {
   const mine = pcFiles(files, bad).sort((a, b) => timeOf(b) - timeOf(a) || b.name.localeCompare(a.name));
-  return mine.slice(KEEP_PC);
+  // the copy that was just uploaded and verified is never one of the candidates, even if Drive's clock says an older file is
+  // newer: with a single copy kept, being wrong about that would delete the only good backup
+  const keep = new Set<string>(keepId ? [keepId] : []);
+  for (const f of mine) { if (keep.size >= KEEP_PC) break; keep.add(f.id); }
+  return mine.filter((f) => !keep.has(f.id));
 }
 
 export class CloudBackupService {
@@ -258,7 +267,7 @@ export class CloudBackupService {
       this.patch({ lastBackupAt: now.toISOString(), lastBytes: bytes, lastDbSha: header.dbSha256, lastDataSig: dataSig, lastCheckAt: now.toISOString(), lastSuccessDay: dayOf(now), failures: 0, nextAttemptAt: undefined, lastError: undefined, needsReauth: false });
       if (manual) this.notice({ kind: 'success', message: `تم رفع نسخة احتياطية على Google Drive (${kb(bytes)})` });
       try {
-        const doomed = filesToDelete(after, now, bad);                           // Windows files beyond the newest two; never an Android file
+        const doomed = filesToDelete(after, now, bad, up.id);                    // every Windows file except this verified one; never an Android file
         for (const f of doomed) await this.o.drive.remove(refresh, f.id);
         const gone = new Set(doomed.map((f) => f.id));
         this.count = pcFiles(after, bad).filter((f) => !gone.has(f.id)).length;

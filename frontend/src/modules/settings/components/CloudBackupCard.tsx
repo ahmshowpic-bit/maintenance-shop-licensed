@@ -122,7 +122,7 @@ export function CloudBackupCard() {
         ) : (
           <>
             <BackupList kind="windows" title="نسخ ويندوز (هذا الجهاز)" total={android.data!.windowsCount} items={android.data!.windows}
-              hint="بنحتفظ بآخر نسختين بس من نسخ ويندوز على Drive، وبنمسح الأقدم بعد ما نتأكد إن النسخة الجديدة اترفعت سليمة." empty="لا توجد نسخ ويندوز على Drive" onRestore={(b) => setRestoring({ kind: 'windows', backup: b })} />
+              hint="بنحتفظ بنسخة واحدة بس على Drive: كل يوم بتتاخد نسخة جديدة بتمسح اللي قبلها، وبعد ما نتأكد إنها اترفعت سليمة." empty="لا توجد نسخ ويندوز على Drive" onRestore={(b) => setRestoring({ kind: 'windows', backup: b })} />
             <BackupList kind="android" title="نسخ الأندرويد (من الموبايل)" total={android.data!.androidCount} items={android.data!.android}
               hint="النسخ اللي بترفعها من تطبيق الأندرويد على نفس الحساب. بنقرأها من غير ما نمسحها أو نغيّرها أبدًا." empty="لا توجد نسخ أندرويد على Drive" onRestore={(b) => setRestoring({ kind: 'android', backup: b })} />
           </>
