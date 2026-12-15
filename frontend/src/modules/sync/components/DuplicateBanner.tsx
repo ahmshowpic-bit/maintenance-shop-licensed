@@ -11,8 +11,10 @@ import { Card } from '@/components/ui/card';
  * recorded against it is split between them. Nothing is folded behind his back — the banner names both codes, and he
  * either merges them or leaves them. A pair he leaves is never raised again.
  */
-/** One pair is two rows for one repair; he reads how many operations are in front of him, not how many pairs. */
-const heading = (pairs: number): string => (pairs === 1 ? 'فيه عمليتين متشابهين' : `فيه ${pairs * 2} عمليات متشابهة`);
+/** The list has one line per pair, so the count is the number of pairs on screen — not the number of repairs behind
+ * them, which reads as four rows when he can see two. One pair is still the two operations he recognises. */
+const heading = (pairs: number): string =>
+  pairs === 1 ? 'فيه عمليتين متشابهين' : pairs === 2 ? 'فيه زوجين متشابهين' : `فيه ${pairs} أزواج متشابهة`;
 
 function MergeConfirm({ busy, onYes, onNo }: { busy: boolean; onYes: () => void; onNo: () => void }) {
   return (
