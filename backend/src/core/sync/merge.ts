@@ -80,6 +80,14 @@ export const sameContent = (x: Row, y: Row): boolean => {
   return keys.every((k) => String(x[k] ?? '') === String(y[k] ?? ''));
 };
 
+/** The agreed version of a row, by column, read back from the snapshot this device keeps for it. */
+export const agreedValues = (snapshot: string): Record<string, unknown> => {
+  try {
+    const pairs = JSON.parse(snapshot) as Array<[string, unknown]>;
+    return Object.fromEntries(pairs);
+  } catch { return {}; }
+};
+
 /** A row's content, order-independent, for "has this device changed it since the last apply?". */
 export const snapshotOf = (row: Row): string =>
   JSON.stringify(Object.keys(row).sort().filter((k) => k !== 'snapshot').map((k) => [k, row[k] ?? null]));
@@ -351,9 +359,30 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
         }
         const current = await db.get<Row>(`SELECT * FROM ${quote(tbl)} WHERE id = ?`, known);
         if (!current) { result.skipped.push({ tbl, remoteId, why: 'mapped row is gone' }); continue; }
-        if (remoteDeleted) await noteDeletedElsewhere(db, tbl, remoteId, known);
+        // A delete is a decision, not a disagreement. The other device deleting something this one still has is the
+        // notice path («الموبايل شال»), and this device having deleted something the other one still carries must not
+        // come back as a question: the delete is already on its way there as its own journal entry. Neither is a
+        // conflict, and neither may fall through to the snapshot comparison below, which would file one.
+        const localDeleted = 'deleted_at' in current && current.deleted_at !== null && current.deleted_at !== undefined;
+        if (remoteDeleted && localDeleted) { result.skipped.push({ tbl, remoteId, why: 'deleted on both devices' }); continue; }
+        if (remoteDeleted) {
+          await noteDeletedElsewhere(db, tbl, remoteId, known);
+          result.skipped.push({ tbl, remoteId, why: 'deleted on the other device' });
+          continue;
+        }
+        if (localDeleted) { result.skipped.push({ tbl, remoteId, why: 'deleted here' }); continue; }
         const stored = await db.get<{ snapshot: string }>('SELECT snapshot FROM sync_row WHERE tbl = ? AND local_id = ?', tbl, known);
         if (!agreed && stored && stored.snapshot !== snapshotOf(current)) {
+          // This row changed here since the last agreement. That is only a question if the other device changed it
+          // TOO. The other side's packet sits in the folder until it has something new to send, so the version arriving
+          // can be the one we already agreed on — the other device simply has not heard about our edit yet. Asking
+          // about that is the bug he saw: a delete or an edit on the phone came back as «اتغيروا على الجهازين» while
+          // the computer had changed nothing.
+          const agreed = agreedValues(stored.snapshot);
+          // only the columns this device would actually take: the other device's own storage numbers and its
+          // timestamps always differ and say nothing about whether it changed the row
+          const theirsMoved = Object.keys(values).some((k) => !LOCAL_ONLY.has(k) && k in agreed && String(agreed[k] ?? '') !== String(values[k] ?? ''));
+          if (!theirsMoved) { result.skipped.push({ tbl, remoteId, why: 'nothing new from the other device' }); continue; }
           await holdConflict(db, { tbl, remoteId, localId: known, reason: 'changed-here', localRow: current, remoteRow: values });
           result.conflicts.push({ tbl, remoteId, localId: known, reason: 'changed-here' });
           continue;

@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { formatDateTime } from '@/lib/dates';
 import { formatEgp } from '@/lib/money';
-import { changed, COLUMN_LABEL, lastRunLine, subject, shownValue, TABLE_LABEL } from '../lib/syncLabels';
+import { changed, columnLabel, lastRunLine, subject, shownValue, TABLE_LABEL } from '../lib/syncLabels';
 
 const key = ['sync', 'conflicts'] as const;
 
@@ -144,7 +144,7 @@ export function SyncCard() {
                 <dl className="mt-2 space-y-2">
                   {c.fields.map((f) => (
                     <div key={f.column}>
-                      <dt className="text-xs font-bold">{COLUMN_LABEL[f.column] ?? f.column}</dt>
+                      <dt className="text-xs font-bold">{columnLabel(f.column)}</dt>
                       <dd className="mt-1 text-xs leading-6">
                         <span className="text-muted">على الكومبيوتر:</span> {shownValue(f.column, f.local)}
                         <br />

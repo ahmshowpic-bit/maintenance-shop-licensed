@@ -6,8 +6,12 @@
 import type { ADb } from '../database/adb';
 import { snapshotOf, type Row } from './merge';
 
-/** Columns that say when, not what: they never make two versions of a row a conflict. */
-const NOT_CONTENT = new Set(['created_at', 'updated_at', 'updated_by', 'snapshot', 'device_code', 'repair_number']);
+/**
+ * Columns that say when, not what: they never make two versions of a row a conflict.
+ * `deleted_at` is here because whether a row is deleted is never a value to choose between — a delete is a notice, and
+ * the merge handles it before it ever reaches a question.
+ */
+const NOT_CONTENT = new Set(['created_at', 'updated_at', 'updated_by', 'snapshot', 'device_code', 'repair_number', 'deleted_at']);
 
 /** Columns this device owns: the storage number behind the sticker code is never taken from the other device. */
 const LOCAL_ONLY = new Set(['device_code', 'repair_number', 'deleted_at']);

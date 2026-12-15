@@ -1,4 +1,5 @@
 import { formatEgp } from '@/lib/money';
+import { formatDateTime } from '@/lib/dates';
 import { REPAIR_STATUS_LABEL } from '@/lib/labels';
 import type { SyncConflict, SyncLastRun, SyncProblem } from '@/api/sync';
 
@@ -25,10 +26,22 @@ export const changed = (n: number): string =>
   n === 1 ? 'فيه حاجة واحدة اتغيرت على الجهازين' : `فيه ${n === 2 ? 'حاجتين' : `${n} حاجات`} اتغيروا على الجهازين`;
 
 export const money = (v: unknown): string => (typeof v === 'number' ? formatEgp(v) : String(v ?? ''));
+
+/** Something that looks like a stored timestamp, so a raw ISO string never reaches the screen. */
+const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
+
+/** What he reads instead of a column name. An unknown column never shows its own name. */
+export const columnLabel = (column: string): string => COLUMN_LABEL[column] ?? 'قيمة';
+
+/** What he reads instead of a raw stored value: money as money, a status as its name, a date as a date. */
 export const shownValue = (column: string, value: unknown): string => {
+  if (column === 'deleted_at') return value ? 'اتشال' : 'موجود';
   if (value === null || value === undefined || value === '') return 'فاضي';
   if (column === 'status' || column === 'to_status') return REPAIR_STATUS_LABEL[value as keyof typeof REPAIR_STATUS_LABEL] ?? String(value);
   if (MONEY.has(column)) return money(value);
+  if (typeof value === 'boolean') return value ? 'آه' : 'لأ';
+  if (typeof value === 'number' && /_at$/.test(column)) return String(value);
+  if (typeof value === 'string' && ISO.test(value)) return formatDateTime(value);
   return String(value);
 };
 

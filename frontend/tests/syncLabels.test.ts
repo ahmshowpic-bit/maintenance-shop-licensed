@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changed, COLUMN_LABEL, lastRunLine, subject, shownValue } from '../src/modules/settings/lib/syncLabels';
+import { changed, COLUMN_LABEL, columnLabel, lastRunLine, subject, shownValue } from '../src/modules/settings/lib/syncLabels';
 
 const conflict = (over: object = {}) => ({ id: 1, tbl: 'customers', remoteId: 3, localId: 1, reason: 'changed-here' as const, at: '2026-12-14T09:00:00.000Z', fields: [], label: 'محمد', ...over });
 
@@ -45,6 +45,16 @@ describe('the sync card wording', () => {
       .toEqual({ tone: 'warning', text: 'آخر مرة فتحت البرنامج: المزامنة ماتعملتش: حساب Google مش مقروء.' });
     expect(lastRunLine({ last: { at: '2026-12-15T18:00:00.000Z', sent: 5, received: 0, updated: 0, questions: 0, pending: 5 }, problem: { at: '2026-12-15T18:05:00.000Z', kind: 'error', message: 'تعذّر الاتصال بـ Google Drive' } }))
       .toEqual({ tone: 'warning', text: 'آخر مرة فتحت البرنامج: تعذّر الاتصال بـ Google Drive' });
+  });
+
+  it('never puts a column name or a stored timestamp in front of him', () => {
+    expect(columnLabel('notes')).toBe('ملاحظات');
+    expect(columnLabel('some_internal_column')).toBe('قيمة');
+    expect(columnLabel('deleted_at')).not.toBe('deleted_at');
+    expect(shownValue('deleted_at', '2026-12-15T19:17:00.210Z')).toBe('اتشال');
+    expect(shownValue('deleted_at', null)).toBe('موجود');
+    expect(shownValue('received_at', '2026-12-15T19:17:00.210Z')).not.toContain('T19:17');
+    expect(shownValue('is_quick', true)).toBe('آه');
   });
 
   it('labels the columns he will read', () => {

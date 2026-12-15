@@ -80,11 +80,19 @@ check('a second apply inserts nothing', Object.values(r2.inserted).reduce((s, n)
 check('and reports the rows as unchanged', r2.unchanged >= 11 && r2.conflicts.length === 0, `unchanged=${r2.unchanged} conflicts=${r2.conflicts.length}`);
 check('the shop has one of each row, not two', (A.db.prepare('SELECT count(*) AS n FROM repairs').get() as { n: number }).n === 2 && (A.db.prepare('SELECT count(*) AS n FROM repair_items').get() as { n: number }).n === 1);
 
-// this device changes the same row afterwards: that is a conflict, and the local value wins until he chooses
+// this device changes the row, and the SAME version arrives again: the other device has not changed anything, it just
+// has not heard about our edit yet. That is not a question — asking was the bug he saw live.
 A.db.prepare("UPDATE repairs SET labor_cost = 25000, total = 115000, updated_by = 'المدير' WHERE id = ?").run(Number(aRepair.id));
-const r3 = await applyMergeBundle(a, bundle);
+const rStale = await applyMergeBundle(a, bundle);
+check('the version we already agreed on coming back asks nothing', rStale.conflicts.length === 0 && rStale.skipped.some((x) => x.why === 'nothing new from the other device'), JSON.stringify({ conflicts: rStale.conflicts, skipped: rStale.skipped }));
+check('and it does not overwrite the edit made here', (A.db.prepare('SELECT labor_cost FROM repairs WHERE id = ?').get(Number(aRepair.id)) as { labor_cost: number }).labor_cost === 25000);
+
+// now the other device really does change the same row: that IS a conflict, and the local value wins until he chooses
+const changed: MergeBundle = { from: 'computer', rows: { ...bundle.rows, repairs: (bundle.rows.repairs ?? []).map((r) => (Number(r.id) === 1 ? { ...r, labor_cost: 30000, total: 120000 } : r)) } };
+const r3 = await applyMergeBundle(a, changed);
 const conflict = r3.conflicts.find((c) => c.tbl === 'repairs');
-check('a row changed here comes back as a conflict, not an overwrite', !!conflict && conflict.reason === 'changed-here', JSON.stringify(r3.conflicts));
+check('a row changed on BOTH sides comes back as a conflict, not an overwrite', !!conflict && conflict.reason === 'changed-here', JSON.stringify(r3.conflicts));
+check('and the local value is still the one on the row', (A.db.prepare('SELECT labor_cost FROM repairs WHERE id = ?').get(Number(aRepair.id)) as { labor_cost: number }).labor_cost === 25000);
 check('the local value survives the conflict', (A.db.prepare('SELECT labor_cost FROM repairs WHERE id = ?').get(Number(aRepair.id)) as { labor_cost: number }).labor_cost === 25000);
 
 // a row whose parent never arrived cannot be applied: it is reported, not guessed
