@@ -91,3 +91,31 @@ export function journalState(db: Db): string {
     return `journal unreadable: ${(e as Error).message}`;
   }
 }
+
+/**
+ * Proves on THIS database that an UPDATE is recorded, using one of its own reference rows and a transaction that is
+ * rolled back: an insert was getting through while a status change was not, and no count of triggers can tell those two
+ * apart. Setting a column to itself still fires the AFTER UPDATE trigger, so the probe changes nothing and needs no row
+ * of its own. `recorded` is -1 when the database had no row to try.
+ */
+export function journalUpdateSelfTest(db: Db): { table: string | null; recorded: number } {
+  const count = (): number => (db.prepare('SELECT COUNT(*) AS n FROM change_log').get() as { n: number }).n;
+  // a column that exists on each table, set to itself: the statement touches the row without changing it
+  const candidates: Array<[string, string]> = [['categories', 'name'], ['device_models', 'name'], ['items', 'name'], ['customers', 'name'], ['repairs', 'status']];
+  for (const [table, column] of candidates) {
+    let has = false;
+    try { has = !!(db.prepare(`SELECT 1 AS x FROM "${table}" LIMIT 1`).get()); } catch { has = false; }
+    if (!has) continue;
+    let recorded = -1;
+    try {
+      db.transaction(() => {
+        const before = count();
+        db.prepare(`UPDATE "${table}" SET "${column}" = "${column}" WHERE id = (SELECT MIN(id) FROM "${table}")`).run();
+        recorded = count() - before;
+        throw new Error('rollback: the probe must not change anything');
+      })();
+    } catch { /* the rollback is the point */ }
+    return { table, recorded };
+  }
+  return { table: null, recorded: -1 };
+}

@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { openDatabase } from '../backend/src/core/database/connection';
 import { migrate } from '../backend/src/core/database/migrator';
-import { journalState, repairJournal } from '../backend/src/core/database/journalRepair';
+import { journalState, journalUpdateSelfTest, repairJournal } from '../backend/src/core/database/journalRepair';
 
 let pass = 0, fail = 0;
 const check = (n: string, c: boolean, x = '') => { console.log(`${c ? 'PASS' : 'FAIL'} ${n}${x ? ' — ' + x : ''}`); c ? pass++ : fail++; };
@@ -76,7 +76,20 @@ repairJournal(db, dir, caps);
 db.prepare('UPDATE sync_state SET applying = 0 WHERE id = 1').run();
 check('after the repair the line reads healthy again', /repairs 3/.test(journalState(db)) && /applying 0/.test(journalState(db)), journalState(db));
 
-// 5. a program closed in the middle of an apply leaves the window open; the repair reports it so the log says why
+// 5. the self-test the program runs on the real database at every start: it does an UPDATE, in a transaction it rolls
+//    back, and reports whether a journal row appeared — the one thing a trigger count cannot tell you
+const probeOk = journalUpdateSelfTest(db);
+check('the self-test records an update on a healthy database', probeOk.recorded === 1, JSON.stringify(probeOk));
+check('and it changes nothing', journal() === beforeThird + 1, `${journal()} rows`);
+db.exec('DROP TRIGGER trg_changelog_categories_au');
+check('the self-test notices an update that is not recorded', journalUpdateSelfTest(db).recorded === 0, JSON.stringify(journalUpdateSelfTest(db)));
+repairJournal(db, dir, caps);
+check('and reads healthy again after the repair', journalUpdateSelfTest(db).recorded === 1, JSON.stringify(journalUpdateSelfTest(db)));
+db.prepare('UPDATE sync_state SET applying = 1 WHERE id = 1').run();
+check('the self-test also catches an open apply window', journalUpdateSelfTest(db).recorded === 0, JSON.stringify(journalUpdateSelfTest(db)));
+db.prepare('UPDATE sync_state SET applying = 0 WHERE id = 1').run();
+
+// 6. a program closed in the middle of an apply leaves the window open; the repair reports it so the log says why
 db.prepare('UPDATE sync_state SET applying = 1 WHERE id = 1').run();
 const open2 = repairJournal(db, dir, caps);
 check('an apply window left open is reported', open2.windowWasOpen === true, JSON.stringify(open2));

@@ -22,7 +22,7 @@ import { openDatabase, type AppDatabase } from '../backend/src/core/database/con
 import { FileKeyringStore, KeyManager, SafeStorageKeyProvider } from '../backend/src/core/database/keyManager';
 import { applyPendingRestore } from '../backend/src/core/database/restore';
 import { ensureSchemaObjects } from '../backend/src/core/database/ensureSchema';
-import { journalState, repairJournal } from '../backend/src/core/database/journalRepair';
+import { journalState, journalUpdateSelfTest, repairJournal } from '../backend/src/core/database/journalRepair';
 import { migrate } from '../backend/src/core/database/migrator';
 import { sessionTokenGuard } from '../backend/src/core/middleware/auth';
 import { seedItems, seedRepairs } from '../backend/src/dev/seed';
@@ -141,6 +141,13 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
   });
   // a program closed in the middle of an exchange leaves the journal window open, which would silence every later change
   await resetJournalWindow(new NodeADb(db.db));
+  // A count of triggers cannot tell an INSERT that gets through from an UPDATE that does not. This does the update on
+  // this database, inside a transaction that is rolled back, and says in the log whether a journal row appeared.
+  const probe = journalUpdateSelfTest(db.db);
+  log(probe.recorded === 1 ? 'INFO' : 'WARN', 'journal self-test: an UPDATE on this database', {
+    table: probe.table ?? 'none it could probe', recorded: probe.recorded,
+    ...(probe.recorded === 1 ? {} : { meaning: 'an update on this device is NOT being recorded; the exchange cannot send it' }),
+  });
 
   const gdrive = new GoogleDrive({
     clientId: GOOGLE_CLIENT_ID, clientSecret: GOOGLE_CLIENT_SECRET,
