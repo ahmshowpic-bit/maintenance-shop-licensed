@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   exe:
@@ -45,8 +45,13 @@ jobs:
         env:
           GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
 
-      - uses: actions/upload-artifact@v4
+      - id: ver
+        shell: bash
+        run: echo "v=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - uses: softprops/action-gh-release@v2
         with:
-          name: FixManager-Setup
-          path: release/*.exe
-          retention-days: 14
+          tag_name: pc-${{ steps.ver.outputs.v }}
+          name: PC test ${{ steps.ver.outputs.v }}
+          prerelease: true
+          files: release/*.exe
