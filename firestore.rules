@@ -1,0 +1,18 @@
+rules_version = '2';
+// The shop is the signed-in account. The path's shop id IS the account's uid, so a device can only ever read or write its
+// own shop, and nothing in the app can choose a different one. No claims, no Cloud Functions, no server-side step to
+// forget: the id comes from the token Firebase signed.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // one shop per account: the path segment must equal the caller's uid, and the uid cannot be changed by a write
+    match /shops/{shopId}/{document=**} {
+      // The path segment is the whole boundary: a device can only address the shop whose uid it signed in as, and it cannot
+      // move a document into another shop because that would mean writing under a path its token does not match.
+      allow read, write: if request.auth != null && request.auth.uid == shopId;
+    }
+    // everything else is closed
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

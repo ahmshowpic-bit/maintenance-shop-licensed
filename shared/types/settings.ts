@@ -22,7 +22,7 @@ export interface CloudBackupStatus {
 }
 
 /** The newest database schema this build knows how to open. A database or a backup above it belongs to a newer program. */
-export const APP_SCHEMA_MAX = 38;
+export const APP_SCHEMA_MAX = 39;
 /** A backup made by the Android app, listed from the owner's Google Drive (hidden app folder). */
 export interface AndroidBackupInfo {
   id: string; name: string; createdAt: IsoDateTime; bytes: number;

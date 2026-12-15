@@ -1,0 +1,166 @@
+/**
+ * The exchange over the queue: publish what this device changed, apply what the other device published.
+ *
+ * Everything that decides what a row MEANS stays where it was: the merge, the questions, the deferred money, the duplicate
+ * detection. This file only moves rows in and out of Firestore in order, and remembers how far it got.
+ */
+import type { ADb } from '../database/adb';
+import { markSent, pendingChanges } from '../database/changeLog';
+import { noteDeletedElsewhere } from './merge';
+import { applyMergeBundle, POLYMORPHIC, snapshotOf, type MergeResult, type Row } from './merge';
+import type { ChangeDocument, FirestoreClient } from './firestoreClient';
+
+export interface FirestoreRunSummary {
+  sent: number;
+  received: number;
+  applied: MergeResult | null;
+  /** documents read this run */
+  read: number;
+}
+
+const quote = (s: string): string => `"${s.replace(/"/g, '""')}"`;
+
+/**
+ * The rows a change points at, one hop, so the other device can rewrite the references instead of holding the row aside as
+ * a missing reference. They travel every time: the other device needs to know that OUR id for the customer is ITS row,
+ * which is only learned by seeing the row. It costs a few small documents per change and it is the difference between a
+ * repair that lands and a repair that becomes a question about a customer nobody can find.
+ */
+async function parentsFor(db: ADb, tbl: string, row: Row): Promise<Array<{ tbl: string; row: Row; uid: string | null }>> {
+  const out: Array<{ tbl: string; row: Row; uid: string | null }> = [];
+  const seen = new Set<string>();
+  const add = async (t: string, id: number): Promise<void> => {
+    const key = `${t}:${id}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    const parent = await db.get<Row>(`SELECT * FROM ${quote(t)} WHERE id = ?`, id);
+    if (!parent) return;
+    const uid = (await db.get<{ uid: string }>('SELECT uid FROM sync_uid WHERE tbl = ? AND local_id = ?', t, id))?.uid ?? null;
+    out.push({ tbl: t, row: parent, uid });
+  };
+  for (const fk of await db.all<{ table: string; from: string }>(`PRAGMA foreign_key_list(${quote(tbl)})`)) {
+    const value = row[fk.from];
+    if (value !== null && value !== undefined) await add(fk.table, Number(value));
+  }
+  const poly = POLYMORPHIC[tbl];
+  if (poly) {
+    const target = poly.tables[String(row[poly.typeColumn] ?? '')];
+    const value = row.ref_id;
+    if (target && value !== null && value !== undefined) await add(target, Number(value));
+  }
+  return out;
+}
+
+/** The row as the other device must receive it: its own id, its uid, and whether the owner already settled it. */
+async function outgoing(db: ADb, tbl: string, rowId: number): Promise<{ row: Row | null; uid: string | null; agreed: boolean }> {
+  const row = await db.get<Row>(`SELECT * FROM ${quote(tbl)} WHERE id = ?`, rowId);
+  if (!row) return { row: null, uid: null, agreed: false };      // the row is gone: it travels as a delete notice
+  const uid = (await db.get<{ uid: string }>('SELECT uid FROM sync_uid WHERE tbl = ? AND local_id = ?', tbl, rowId))?.uid ?? null;
+  const agreed = !!(await db.get<{ x: number }>('SELECT 1 AS x FROM sync_agreed WHERE tbl = ? AND local_id = ?', tbl, rowId));
+  return { row, uid, agreed };
+}
+
+/**
+ * Publish every pending journal entry as one document, in journal order, and only then mark it sent.
+ * The document id is `<device>_<seq>`: a retry after a network failure overwrites the same document instead of adding a
+ * second copy of the same change, so a flaky connection cannot duplicate money.
+ */
+export async function publishPending(db: ADb, client: FirestoreClient, device: string): Promise<number> {
+  const entries = await pendingChanges(db, 200);
+  if (!entries.length) return 0;
+  const done: number[] = [];
+  for (const e of entries) {
+    const out = await outgoing(db, e.tbl, e.rowId);
+    const parents = out.row ? await parentsFor(db, e.tbl, out.row) : [];
+    const doc: ChangeDocument = {
+      id: `${device}_${e.seq}`, seq: e.seq, device, tbl: e.tbl, rowId: e.rowId, op: out.row ? e.op : 'delete', at: e.at,
+      row: out.row ? JSON.stringify(out.row) : null, uid: out.uid, agreed: out.agreed, parents: JSON.stringify(parents),
+    };
+    await client.publish(doc);
+    // A row that has never been agreed gets its baseline here, exactly as the file transport did when it built a packet:
+    // without it the other device's echo of our own row comes back looking like a change and turns into a question.
+    // An existing baseline is the last state both devices agreed on and is never overwritten.
+    if (out.row) {
+      await db.run('INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO NOTHING',
+        e.tbl, e.rowId, snapshotOf(out.row));
+    }
+    done.push(e.seq);
+  }
+  await markSent(db, done);
+  return done.length;
+}
+
+/** Where this device got to in the other device's queue. */
+export async function readCursor(db: ADb, peer: string): Promise<string | null> {
+  return (await db.get<{ doc: string }>('SELECT doc FROM sync_cursor WHERE peer = ?', peer))?.doc ?? null;
+}
+
+async function writeCursor(db: ADb, peer: string, doc: string): Promise<void> {
+  await db.run(`INSERT INTO sync_cursor (peer, doc, at) VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+                ON CONFLICT(peer) DO UPDATE SET doc = excluded.doc, at = excluded.at`, peer, doc);
+  await db.run(`INSERT INTO sync_remote (device, last_seen_at) VALUES (?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+                ON CONFLICT(device) DO UPDATE SET last_seen_at = excluded.last_seen_at`, peer);
+}
+
+/**
+ * Which local row this document is about, if it is one we already have. The uid is the reliable key across devices; the
+ * remote id is the fallback for a row that arrived before uids were recorded.
+ */
+async function localIdOf(db: ADb, tbl: string, uid: string | null, remoteId: number): Promise<number | null> {
+  if (uid) {
+    const byUid = await db.get<{ local_id: number }>('SELECT local_id FROM sync_uid WHERE tbl = ? AND uid = ?', tbl, uid);
+    if (byUid) return byUid.local_id;
+  }
+  const mapped = await db.get<{ local_id: number }>('SELECT local_id FROM id_map WHERE tbl = ? AND remote_id = ?', tbl, remoteId);
+  return mapped?.local_id ?? null;
+}
+
+/** Apply the other device's documents after our cursor, one at a time, through the same merge the files used. */
+export async function applyRemote(db: ADb, client: FirestoreClient, peer: string, limit = 200): Promise<{ read: number; applied: MergeResult | null }> {
+  const docs = await client.changes(peer, await readCursor(db, peer), limit);
+  if (!docs.length) return { read: 0, applied: null };
+  const total: MergeResult = { inserted: {}, updated: {}, deduped: {}, unchanged: 0, conflicts: [], skipped: [], deferred: [] };
+  for (const d of docs) {
+    if (!d.tbl) { await writeCursor(db, peer, d.id); continue; }
+    // an old version of a row we have already moved past must never come back as a question: the queue is ordered, and this
+    // row remembers how far into it we got
+    const known = await localIdOf(db, d.tbl, d.uid, d.rowId);
+    if (known !== null) {
+      const seen = await db.get<{ peer: string | null; peer_seq: number | null }>('SELECT peer, peer_seq FROM sync_row WHERE tbl = ? AND local_id = ?', d.tbl, known);
+      if (seen?.peer === peer && (seen.peer_seq ?? -1) >= d.seq) { await writeCursor(db, peer, d.id); continue; }
+    }
+    if (d.op === 'delete' || !d.row) {
+      await noteDeletedElsewhere(db, d.tbl, d.rowId, null);
+    } else {
+      const row = JSON.parse(d.row) as Row;
+      // the rows it points at go first, so its references can be translated
+      for (const p of JSON.parse(d.parents || '[]') as Array<{ tbl: string; row: Row; uid: string | null }>) {
+        if (!p?.tbl || !p.row) continue;
+        await applyMergeBundle(db, { from: peer, rows: { [p.tbl]: [{ ...p.row, __uid: p.uid, __agreed: 0 }] } } as Parameters<typeof applyMergeBundle>[1]);
+      }
+      const bundle = { from: peer, rows: { [d.tbl]: [{ ...row, __uid: d.uid, __agreed: d.agreed ? 1 : 0 }] } } as Parameters<typeof applyMergeBundle>[1];
+      const one = await applyMergeBundle(db, bundle);
+      for (const [k, v] of Object.entries(one.inserted)) total.inserted[k] = (total.inserted[k] ?? 0) + v;
+      for (const [k, v] of Object.entries(one.updated)) total.updated[k] = (total.updated[k] ?? 0) + v;
+      for (const [k, v] of Object.entries(one.deduped)) total.deduped[k] = (total.deduped[k] ?? 0) + v;
+      total.unchanged += one.unchanged;
+      total.conflicts.push(...one.conflicts);
+      total.skipped.push(...one.skipped);
+      total.deferred.push(...one.deferred);
+    }
+    const applied = await localIdOf(db, d.tbl, d.uid, d.rowId);
+    if (applied !== null) {
+      await db.run('UPDATE sync_row SET peer = ?, peer_seq = ? WHERE tbl = ? AND local_id = ?', peer, d.seq, d.tbl, applied);
+    }
+    // the cursor moves per document, so a crash halfway through re-reads only what it had not applied
+    await writeCursor(db, peer, d.id);
+  }
+  return { read: docs.length, applied: total };
+}
+
+/** One exchange: publish ours, then take theirs. Safe to run as often as he likes. */
+export async function firestoreExchange(db: ADb, client: FirestoreClient, device: string, peer: string): Promise<FirestoreRunSummary> {
+  const sent = await publishPending(db, client, device);
+  const { read, applied } = await applyRemote(db, client, peer);
+  return { sent, received: Object.values(applied?.inserted ?? {}).reduce((s, n) => s + n, 0) + Object.values(applied?.updated ?? {}).reduce((s, n) => s + n, 0), applied, read };
+}

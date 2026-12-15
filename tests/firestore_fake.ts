@@ -1,0 +1,42 @@
+/** A stand-in for the Firestore REST surface the client uses, so the queue can be proven without a project. */
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+
+export interface FakeDoc { name: string; fields: Record<string, { stringValue?: string; integerValue?: string; booleanValue?: boolean }> }
+
+export async function fakeFirestore(): Promise<{ url: string; docs: Map<string, FakeDoc>; close(): Promise<void>; failNext: { value: boolean } }> {
+  const docs = new Map<string, FakeDoc>();
+  const failNext = { value: false };
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (c: Buffer) => chunks.push(c));
+    req.on('end', () => {
+      const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown> : {};
+      const send = (status: number, payload: unknown): void => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(payload)); };
+      if (failNext.value) { failNext.value = false; return send(503, { error: { message: 'offline' } }); }
+      const url = req.url ?? '';
+      const m = /^\/v1\/projects\/[^/]+\/databases\/\(default\)\/documents\/(.+)$/.exec(url.split('?')[0]!);
+      if (!m) return send(404, { error: { message: 'not found' } });
+      const path = m[1]!;
+      if (req.method === 'PATCH' && path.includes('/changes/')) {
+        const name = `projects/p/databases/(default)/documents/${path}`;
+        docs.set(path.split('/').pop()!, { name, fields: (body.fields ?? {}) as FakeDoc['fields'] });
+        return send(200, { name });
+      }
+      if (req.method === 'POST' && path.endsWith(':runQuery')) {
+        const q = (body.structuredQuery ?? {}) as { where?: { compositeFilter?: { filters?: Array<{ fieldFilter?: { field?: { fieldPath?: string }; value?: { stringValue?: string; integerValue?: string } } }> } } };
+        const filters = q.where?.compositeFilter?.filters ?? [];
+        const wantDevice = filters.find((f) => f.fieldFilter?.field?.fieldPath === 'device')?.fieldFilter?.value?.stringValue;
+        const afterSeq = Number(filters.find((f) => f.fieldFilter?.field?.fieldPath === 'seq')?.fieldFilter?.value?.integerValue ?? 0);
+        const rows = [...docs.values()]
+          .filter((d) => d.fields.device?.stringValue === wantDevice && Number(d.fields.seq?.integerValue ?? 0) > afterSeq)
+          .sort((a, b) => Number(a.fields.seq?.integerValue ?? 0) - Number(b.fields.seq?.integerValue ?? 0));
+        return send(200, rows.map((document) => ({ document })));
+      }
+      return send(404, { error: { message: 'unsupported' } });
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const port = (server.address() as AddressInfo).port;
+  return { url: `http://127.0.0.1:${port}/v1`, docs, failNext, close: async () => { await new Promise<void>((r) => server.close(() => r())); } };
+}
