@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { formatDateTime } from '@/lib/dates';
 import { formatEgp } from '@/lib/money';
-import { changed, COLUMN_LABEL, subject, shownValue, TABLE_LABEL } from '../lib/syncLabels';
+import { changed, COLUMN_LABEL, lastRunLine, subject, shownValue, TABLE_LABEL } from '../lib/syncLabels';
 
 const key = ['sync', 'conflicts'] as const;
 
@@ -19,12 +19,14 @@ const key = ['sync', 'conflicts'] as const;
 export function SyncCard() {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: key, queryFn: syncApi.conflicts });
+  const status = useQuery({ queryKey: ['sync', 'status'] as const, queryFn: syncApi.status });
   const notices = useQuery({ queryKey: ['sync', 'notices'] as const, queryFn: syncApi.notices });
   const dropped = useQuery({ queryKey: ['sync', 'dropped'] as const, queryFn: syncApi.dropped });
   const [later, setLater] = useState<number[]>([]);
   const [busy, setBusy] = useState<number | null>(null);
 
   const open = (q.data ?? []).filter((c) => !later.includes(c.id));
+  const line = lastRunLine(status.data);
 
   const answerNotice = async (id: number, choice: 'deleted-here' | 'kept'): Promise<void> => {
     setBusy(id);
@@ -76,6 +78,8 @@ export function SyncCard() {
       <p className="mt-1 text-xs leading-6 text-muted">
         الشغل اللي بتعمله على الكومبيوتر بيروح للموبايل، واللي بيتعمل على الموبايل بيرجع للكومبيوتر، كل مرة تفتح البرنامج. لو نفس الحاجة اتغيرت على الجهازين، مش بنختار عنك: بنسألك.
       </p>
+
+      {line ? <p className={`mt-2 text-xs leading-6 ${line.tone === 'warning' ? 'text-warning' : 'text-muted'}`}>{line.text}</p> : null}
 
       {q.isError ? <p className="mt-3 text-sm text-muted">تعذّر قراءة قائمة الأسئلة.</p> : null}
 

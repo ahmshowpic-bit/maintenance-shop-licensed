@@ -203,6 +203,10 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
             .then((r) => log('INFO', `sync: sent ${r.sent}, acked ${r.acknowledged}, received ${r.received}, questions ${r.questions}, pending ${r.pending}`))
             .catch((e) => log('WARN', `sync: ${(e as Error).message}`));   // offline is not an error the owner must see
         }, 1500);
+      } else {
+        // a start that cannot exchange must say so: silence here is what would make him stop trusting the feature
+        log('WARN', 'sync: skipped — the Google link could not be read, so nothing was exchanged; relink from the backup card');
+        sync.noteSkipped('المزامنة ماتعملتش: حساب Google مش مقروء. اربط الحساب من كارت النسخ الاحتياطي.');
       }
     });
     s.on('error', reject);

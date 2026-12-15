@@ -6,7 +6,13 @@ export interface SyncRunResult {
   questions: number; pending: number; conflicts: number; notices: number; dropped: number;
   skipped: SyncSkipped[];
 }
-export interface SyncStatus { pending: number; conflicts: number; notices: number; dropped: number }
+export interface SyncLastRun { at: string; sent: number; received: number; updated: number; questions: number; pending: number }
+export interface SyncProblem { at: string; kind: 'skipped' | 'error'; message: string }
+export interface SyncStatus {
+  pending: number; conflicts: number; notices: number; dropped: number;
+  last: SyncLastRun | null;
+  problem: SyncProblem | null;
+}
 export interface SyncNotice { id: number; tbl: string; remoteId: number; localId: number | null; at: string; label: string }
 export interface SyncConflictField { column: string; local: unknown; remote: unknown }
 export interface SyncConflict {

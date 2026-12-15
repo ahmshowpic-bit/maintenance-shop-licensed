@@ -1,6 +1,6 @@
 import { formatEgp } from '@/lib/money';
 import { REPAIR_STATUS_LABEL } from '@/lib/labels';
-import type { SyncConflict } from '@/api/sync';
+import type { SyncConflict, SyncLastRun, SyncProblem } from '@/api/sync';
 
 /** The wording of the sync card: which row, which column, and how a value is shown. Kept out of the card so it can be
  * checked without a screen. Money is stored in piastres; everything else is shown as it is. */
@@ -30,6 +30,19 @@ export const shownValue = (column: string, value: unknown): string => {
   if (column === 'status' || column === 'to_status') return REPAIR_STATUS_LABEL[value as keyof typeof REPAIR_STATUS_LABEL] ?? String(value);
   if (MONEY.has(column)) return money(value);
   return String(value);
+};
+
+/**
+ * The line the card opens with: what the exchange at start actually did, in the same words the phone uses.
+ * Warning when it was skipped or failed; nothing at all before the first run of this opening.
+ */
+export const lastRunLine = (s: { last: SyncLastRun | null; problem: SyncProblem | null } | undefined): { tone: 'muted' | 'warning'; text: string } | null => {
+  const problem = s?.problem ?? null;
+  if (problem) return { tone: 'warning', text: `آخر مرة فتحت البرنامج: ${problem.message}` };
+  const last = s?.last ?? null;
+  if (!last) return null;
+  if (last.sent === 0 && last.received === 0 && last.updated === 0) return { tone: 'muted', text: 'آخر مرة فتحت البرنامج: مفيش جديد على الجهازين' };
+  return { tone: 'muted', text: `آخر مرة فتحت البرنامج: اتبعت ${last.sent} تغيير، ووصل ${last.received + last.updated}` };
 };
 
 /** Which row the question is about, in his words: «جهاز في الإصلاح: DV-0001», «عميل: محمد». */

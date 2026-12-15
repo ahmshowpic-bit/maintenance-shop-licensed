@@ -28,7 +28,17 @@ export interface SyncRunResult {
   questions: number; pending: number; conflicts: number; notices: number;
   skipped: SyncSkipped[];
 }
-export interface SyncStatus { pending: number; conflicts: number; notices: number; dropped: number }
+/** What the exchange at start actually did. Kept in memory: the program runs it once per opening, so this is that run. */
+export interface SyncLastRun { at: string; sent: number; received: number; updated: number; questions: number; pending: number }
+/** Why the last attempt did not happen or did not finish: `skipped` = it never started (no readable Google link). */
+export interface SyncProblem { at: string; kind: 'skipped' | 'error'; message: string }
+export interface SyncStatus {
+  pending: number; conflicts: number; notices: number; dropped: number;
+  /** null until an exchange finishes in this session */
+  last: SyncLastRun | null;
+  /** null when the last attempt was fine; set when it was skipped or failed, so the card says it instead of staying silent */
+  problem: SyncProblem | null;
+}
 export interface SyncConflictDto {
   id: number; tbl: string; remoteId: number; localId: number; reason: 'changed-here' | 'missing-reference'; at: string;
   fields: ConflictField[];
@@ -60,6 +70,8 @@ const labelOf = (tbl: string, row: Record<string, unknown> | null): string => {
 
 export class SyncService {
   private running: Promise<SyncRunResult> | null = null;
+  private last: SyncLastRun | null = null;
+  private problem: SyncProblem | null = null;
   constructor(private readonly o: {
     db: Db; device: string; peer: string; drive: () => SyncDrivePort | null;
     /** Records a payment exactly as one he types (the ledger and the journal follow it). Null when not wired. */
@@ -73,14 +85,30 @@ export class SyncService {
     return {
       pending: await pendingCount(db), conflicts: await openConflictCount(db), notices: await openNoticeCount(db),
       dropped: await droppedCount(db) + await suspectCount(db),
+      last: this.last, problem: this.problem,
     };
   }
 
   /** One exchange. Safe to call on every open: a second run in the same moment joins the first instead of stacking. */
   async run(): Promise<SyncRunResult> {
     if (this.running) return this.running;
-    this.running = this.exchange().finally(() => { this.running = null; });
+    this.running = this.exchange()
+      .then((r) => {
+        this.last = { at: new Date().toISOString(), sent: r.sent, received: r.received, updated: r.updated, questions: r.questions, pending: r.pending };
+        this.problem = null;                 // a good exchange clears the old warning
+        return r;
+      })
+      .catch((e: unknown) => {
+        this.problem = { at: new Date().toISOString(), kind: 'error', message: (e as Error)?.message || 'تعذّرت المزامنة مع الموبايل' };
+        throw e;
+      })
+      .finally(() => { this.running = null; });
     return this.running;
+  }
+
+  /** The start could not even begin (no readable Google link). Recorded so the card says it: a silent skip is not acceptable. */
+  noteSkipped(message: string): void {
+    this.problem = { at: new Date().toISOString(), kind: 'skipped', message };
   }
 
   private async exchange(): Promise<SyncRunResult> {

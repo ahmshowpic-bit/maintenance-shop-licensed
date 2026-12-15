@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changed, COLUMN_LABEL, subject, shownValue } from '../src/modules/settings/lib/syncLabels';
+import { changed, COLUMN_LABEL, lastRunLine, subject, shownValue } from '../src/modules/settings/lib/syncLabels';
 
 const conflict = (over: object = {}) => ({ id: 1, tbl: 'customers', remoteId: 3, localId: 1, reason: 'changed-here' as const, at: '2026-12-14T09:00:00.000Z', fields: [], label: 'محمد', ...over });
 
@@ -23,6 +23,28 @@ describe('the sync card wording', () => {
     expect(shownValue('notes', null)).toBe('فاضي');
     expect(shownValue('notes', '')).toBe('فاضي');
     expect(shownValue('status', 'in_repair')).not.toBe('in_repair');
+  });
+
+  it('says nothing about the exchange before one has run', () => {
+    expect(lastRunLine(undefined)).toBeNull();
+    expect(lastRunLine({ last: null, problem: null })).toBeNull();
+  });
+
+  it('says there was nothing new when the exchange moved nothing', () => {
+    expect(lastRunLine({ last: { at: '2026-12-15T18:00:00.000Z', sent: 0, received: 0, updated: 0, questions: 0, pending: 0 }, problem: null }))
+      .toEqual({ tone: 'muted', text: 'آخر مرة فتحت البرنامج: مفيش جديد على الجهازين' });
+  });
+
+  it('counts what moved, and counts an updated row as one that arrived', () => {
+    expect(lastRunLine({ last: { at: '2026-12-15T18:00:00.000Z', sent: 3, received: 1, updated: 2, questions: 0, pending: 0 }, problem: null }))
+      .toEqual({ tone: 'muted', text: 'آخر مرة فتحت البرنامج: اتبعت 3 تغيير، ووصل 3' });
+  });
+
+  it('says it as a warning when the start was skipped or the exchange failed', () => {
+    expect(lastRunLine({ last: null, problem: { at: '2026-12-15T18:00:00.000Z', kind: 'skipped', message: 'المزامنة ماتعملتش: حساب Google مش مقروء.' } }))
+      .toEqual({ tone: 'warning', text: 'آخر مرة فتحت البرنامج: المزامنة ماتعملتش: حساب Google مش مقروء.' });
+    expect(lastRunLine({ last: { at: '2026-12-15T18:00:00.000Z', sent: 5, received: 0, updated: 0, questions: 0, pending: 5 }, problem: { at: '2026-12-15T18:05:00.000Z', kind: 'error', message: 'تعذّر الاتصال بـ Google Drive' } }))
+      .toEqual({ tone: 'warning', text: 'آخر مرة فتحت البرنامج: تعذّر الاتصال بـ Google Drive' });
   });
 
   it('labels the columns he will read', () => {
