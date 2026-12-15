@@ -142,6 +142,14 @@ export async function noteDeletedElsewhere(db: ADb, tbl: string, remoteId: numbe
     tbl, remoteId, localId);
 }
 
+/**
+ * Would applying this version undo a delivery this device already made? A repair that was delivered here and handed to
+ * the customer does not go back to the workshop: `delivered_at` is frozen by the database, and its money is a fact.
+ */
+const keptDelivery = (current: Row, values: Row): boolean =>
+  !!current.delivered_at && (values.delivered_at === null || values.delivered_at === undefined || values.delivered_at === ''
+    || values.status !== 'delivered');
+
 /** How close two payments of the same amount must be to be worth showing him. A note, never a rule. */
 export const SUSPECT_WINDOW_MINUTES = 30;
 
@@ -475,7 +483,13 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
           continue;
         }
         if (await mustWait()) continue;
-        await db.run(`UPDATE ${quote(tbl)} SET ${keys.map((k) => `${quote(k)} = ?`).join(', ')} WHERE id = ?`, ...keys.map((k) => values[k] as never), known);
+        // A delivery is never undone. This row is delivered here and the version arriving is not: the delivery and the
+        // money that came with it stand, and the two columns that carry it are left exactly as they are. The answer that
+        // would undo it is refused where he taps it (conflicts.ts), so this is the older-build path — and an exchange
+        // must never fail over it.
+        const applied = keptDelivery(current, values) ? keys.filter((k) => k !== 'delivered_at' && k !== 'status') : keys;
+        if (applied.length === 0) { result.skipped.push({ tbl, remoteId, why: 'already delivered here' }); continue; }
+        await db.run(`UPDATE ${quote(tbl)} SET ${applied.map((k) => `${quote(k)} = ?`).join(', ')} WHERE id = ?`, ...applied.map((k) => values[k] as never), known);
         if (agreed) {
           // The agreed value is now the row. Anything of ours still waiting to be sent about this row is the version the
           // owner just overruled, so it stops travelling instead of putting the old value back on the next exchange.

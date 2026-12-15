@@ -64,6 +64,16 @@ export async function resolveConflict(db: ADb, id: number, choice: 'local' | 're
   if (c.resolved_at) throw new Error('ALREADY_RESOLVED');
   const quote = (s: string): string => `"${s.replace(/"/g, '""')}"`;
 
+  // A delivery is never undone, and it is never a silent disagreement either. His answer is refused here, where he can be
+  // told plainly, instead of being published and failing on the other device's next exchange.
+  const here = c.local_row ? (JSON.parse(c.local_row) as Row) : null;
+  const there = JSON.parse(c.remote_row) as Row;
+  if (here?.delivered_at && choice !== 'dropped' && (there.delivered_at === null || there.delivered_at === undefined || there.status !== 'delivered')) {
+    throw new Error('DELIVERY_STANDS');
+  }
+  if (choice === 'local' && there.delivered_at && !here?.delivered_at) {
+    throw new Error('DELIVERED_ELSEWHERE');
+  }
   if (choice === 'remote' && c.local_row) {
     const remote = JSON.parse(c.remote_row) as Row;
     // the storage number stays this device's: the other device's value is UNIQUE over there, not here. Its DISPLAY code
