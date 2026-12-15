@@ -73,7 +73,18 @@ const quote = (s: string): string => `"${s.replace(/"/g, '""')}"`;
 const NOT_CONTENT = new Set(['created_at', 'updated_at', 'updated_by']);
 
 /** Columns this device owns: when the row was written here, and the storage number behind the sticker code. */
-const LOCAL_ONLY = new Set(['created_at', 'updated_at', 'device_code', 'repair_number', 'deleted_at']);
+const LOCAL_ONLY = new Set(['created_at', 'updated_at', 'updated_by', 'device_code', 'repair_number', 'deleted_at']);
+
+/**
+ * The columns the card would actually show as a disagreement: what the row says, not when it was written or by whom.
+ * A question is only worth his attention when this is non-empty — two devices that both touched a row without changing
+ * anything he can see must not produce one, or he is asked to choose between two identical values.
+ */
+export const visibleDifference = (a: Row, b: Row): string[] =>
+  [...new Set([...Object.keys(a), ...Object.keys(b)])]
+    .filter((k) => k !== 'id' && !NOT_CONTENT.has(k) && !LOCAL_ONLY.has(k))
+    .sort()
+    .filter((k) => String(a[k] ?? '') !== String(b[k] ?? ''));
 
 /** Do two rows say the same thing (ignoring when they were written)? */
 export const sameContent = (x: Row, y: Row): boolean => {
@@ -327,8 +338,8 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
               await remember(tbl, remoteId, same.id);
               const local = await db.get<Row>(`SELECT * FROM ${quote(tbl)} WHERE id = ?`, same.id);
               const identical = !!local && sameContent(local, { ...values, id: same.id });
-              if (identical) {
-                await db.run('INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot', tbl, same.id, snapshotOf(local));
+              if (identical || (local && visibleDifference(local, values).length === 0)) {
+                await db.run('INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot', tbl, same.id, snapshotOf(local ?? values));
                 result.unchanged++;
               } else {
                 await holdConflict(db, { tbl, remoteId, localId: same.id, reason: 'changed-here', column: natural, localRow: local ?? null, remoteRow: values });
@@ -465,6 +476,13 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
           const mine = Object.keys(current).filter((k) => !LOCAL_ONLY.has(k) && k in agreed && String(agreed[k] ?? '') !== String(current[k] ?? ''));
           const theirsHasMine = mine.every((k) => k in values && String(values[k] ?? '') === String(current[k] ?? ''));
           if (!theirsHasMine) {
+            if (visibleDifference(current, values).length === 0) {
+              // both sides touched it, neither changed anything he can see: nothing to ask, and the baseline moves so the
+              // same nothing does not come back as a question on the next exchange
+              await db.run('INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot, synced_at = strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\')', tbl, known, snapshotOf(current));
+              result.skipped.push({ tbl, remoteId, why: 'no visible difference' });
+              continue;
+            }
             await holdConflict(db, { tbl, remoteId, localId: known, reason: 'changed-here', localRow: current, remoteRow: values });
             result.conflicts.push({ tbl, remoteId, localId: known, reason: 'changed-here' });
             continue;
@@ -478,6 +496,11 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
         const keys = Object.keys(values).filter((k) => !LOCAL_ONLY.has(k) && String(current[k] ?? '') !== String(values[k] ?? ''));
         if (!changedHere && keys.length === 0) { result.unchanged++; continue; }
         if (changedHere) {
+          if (visibleDifference(current, values).length === 0) {
+            await db.run('INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot', tbl, known, snapshotOf(current));
+            result.skipped.push({ tbl, remoteId, why: 'no visible difference' });
+            continue;
+          }
           await holdConflict(db, { tbl, remoteId, localId: known, reason: 'changed-here', localRow: current, remoteRow: values });
           result.conflicts.push({ tbl, remoteId, localId: known, reason: 'changed-here' });
           continue;
