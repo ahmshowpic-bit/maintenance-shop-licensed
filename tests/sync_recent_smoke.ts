@@ -66,6 +66,15 @@ check('the other side lists it once too, and says it came in', pcRepairLines.len
 const wholeList = await recentChanges(ph.adb);
 check('no row appears twice anywhere in the list', new Set(wholeList.map((r) => r.key)).size === wholeList.length, `${wholeList.length} lines, ${new Set(wholeList.map((r) => r.key)).size} keys`);
 
+
+// The card shows both directions at once: one row that came in and one that went out. A row is one line, so this needs
+// two rows — the same row cannot be in both lists any more.
+pc.db.prepare("UPDATE customers SET phone = '0111' WHERE id = 1").run();
+await computer(); await phone();
+const both = await recentChanges(ph.adb);
+check('a row that arrived and a row that left are both in the list', both.some((r) => r.direction === 'in') && both.some((r) => r.direction === 'out'), both.map((r) => `${r.tbl}:${r.direction}`).join(', '));
+check('and the repair is still one line', both.filter((r) => r.tbl === 'repairs').length === 1, both.filter((r) => r.tbl === 'repairs').map((r) => r.direction).join(','));
+
 // the cap
 const capped = await recentChanges(pc.adb, 1);
 check('the list is capped when asked', capped.length === 1, `${capped.length}`);
