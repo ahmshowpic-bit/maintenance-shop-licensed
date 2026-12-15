@@ -22,6 +22,7 @@ import { openDatabase, type AppDatabase } from '../backend/src/core/database/con
 import { FileKeyringStore, KeyManager, SafeStorageKeyProvider } from '../backend/src/core/database/keyManager';
 import { applyPendingRestore } from '../backend/src/core/database/restore';
 import { ensureSchemaObjects } from '../backend/src/core/database/ensureSchema';
+import { journalState, repairJournal } from '../backend/src/core/database/journalRepair';
 import { migrate } from '../backend/src/core/database/migrator';
 import { sessionTokenGuard } from '../backend/src/core/middleware/auth';
 import { seedItems, seedRepairs } from '../backend/src/dev/seed';
@@ -127,6 +128,17 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
   });
   // a database that came from outside (e.g. an Android file with tables only) may lack views / triggers / indexes: fill in what is missing, never change what exists
   ensureSchemaObjects(db.db, path.join(__dirname, 'migrations'), db.capabilities, (level, msg, data) => log(level === 'info' ? 'INFO' : level === 'warn' ? 'WARN' : 'ERROR', msg, data));
+  // The journal is what the exchange sends, and it can be silent on a database whose history this build did not write:
+  // a missing sync_state row, or triggers that are not the ones this build ships. Rebuilt every start, before anything
+  // reads or writes a row, and reported so the log proves it rather than assuming it. The state is read BEFORE the
+  // repair and the window reset, because after them a silenced journal and a healthy one look identical.
+  const journalBefore = journalState(db.db);
+  const journal = repairJournal(db.db, path.join(__dirname, 'migrations'), db.capabilities);
+  log(journal.failed.length ? 'WARN' : 'INFO', 'journal triggers reinstalled from the shipped migrations', {
+    triggers: journal.triggers, stateRowCreated: journal.stateRowCreated, windowWasOpen: journal.windowWasOpen,
+    before: journalBefore,
+    ...(journal.failed.length ? { failed: journal.failed } : {}),
+  });
   // a program closed in the middle of an exchange leaves the journal window open, which would silence every later change
   await resetJournalWindow(new NodeADb(db.db));
 
@@ -192,30 +204,10 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
     logger: { error: (o, m) => log('ERROR', String(m ?? 'api error'), o) },
   });
 
-  /**
-   * What the journal holds right now. An empty journal and a silenced one read the same in the summary line, so the
-   * state is logged before anything is sent: rows, how many of them can still travel, the apply flag, and whether the
-   * triggers that write the journal are actually in this database.
-   */
-  const journalState = (): string => {
-    try {
-      const j = db.db.prepare(`SELECT COUNT(*) AS total,
-          COALESCE(SUM(CASE WHEN sent_at IS NULL AND superseded_at IS NULL THEN 1 ELSE 0 END), 0) AS unsent,
-          COALESCE(SUM(CASE WHEN sent_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS sent,
-          COALESCE(SUM(CASE WHEN superseded_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS superseded FROM change_log`)
-        .get() as { total: number; unsent: number; sent: number; superseded: number };
-      const st = db.db.prepare('SELECT applying FROM sync_state WHERE id = 1').get() as { applying: number } | undefined;
-      const trg = db.db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'trg_changelog_%'").get() as { n: number };
-      return `journal ${j.total} rows (${j.unsent} unsent, ${j.sent} sent, ${j.superseded} superseded), applying ${st ? st.applying : 'NO sync_state ROW'}, changelog triggers ${trg.n}`;
-    } catch (e) {
-      return `journal unreadable: ${(e as Error).message}`;
-    }
-  };
-
   return new Promise((resolve, reject) => {
     const s = api.listen(0, '127.0.0.1', () => {
       server = s; resolve({ port: (s.address() as AddressInfo).port, token });
-      log('INFO', `sync: ${journalState()}`);
+      log('INFO', `sync: ${journalState(db.db)}`);
       // Ahmed's rule: the exchange happens when the program opens — nothing after a save, no button, no timer.
       // A short delay so it never competes with the window's first paint and first queries.
       if (cloud.tokenForSync()) {
