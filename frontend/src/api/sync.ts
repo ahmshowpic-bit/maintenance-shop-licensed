@@ -54,10 +54,10 @@ export const syncApi = {
   duplicates: async () => (await request<SyncDuplicate[]>({ method: 'GET', url: '/sync/duplicates' })).data,
   /** «ادمجهم»: the two copies become one, and the answer says exactly what moved and what was reversed. */
   mergeDuplicate: async (id: number) =>
-    (await request<MergeDuplicateResult>({ method: 'POST', url: `/devices/duplicates/${id}/merge` })).data,
+    (await request<MergeDuplicateResult>({ method: 'POST', url: `/repairs/duplicates/${id}/merge` })).data,
   /** «سيبهم»: the pair is answered and never raised again; nothing is changed. */
   leaveDuplicate: async (id: number) =>
-    (await request<{ left: true }>({ method: 'POST', url: `/devices/duplicates/${id}/leave` })).data,
+    (await request<{ left: true }>({ method: 'POST', url: `/repairs/duplicates/${id}/leave` })).data,
   resolve: async (id: number, choice: 'local' | 'remote' | 'dropped') =>
     (await request<{ resolved: true }>({ method: 'POST', url: '/sync/conflicts/resolve', data: { id, choice } })).data,
   resolveNotice: async (id: number, choice: 'deleted-here' | 'kept') =>

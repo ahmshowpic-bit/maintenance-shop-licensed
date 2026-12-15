@@ -6,6 +6,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
+import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { buildContainer } from '../backend/src/container';
 import { openDatabase } from '../backend/src/core/database/connection';
@@ -13,6 +14,7 @@ import { migrate } from '../backend/src/core/database/migrator';
 import { NodeADb } from '../backend/src/core/database/adb-node';
 import { syncOnce, memoryStore } from '../backend/src/core/sync/transport';
 import { detectDuplicates, openDuplicates } from '../backend/src/core/sync/duplicates';
+import { createApp } from '../backend/src/app';
 
 let pass = 0, fail = 0;
 const check = (n: string, c: boolean, x = '') => { console.log(`${c ? 'PASS' : 'FAIL'} ${n}${x ? ' — ' + x : ''}`); c ? pass++ : fail++; };
@@ -76,6 +78,25 @@ check('detecting again does not reopen it', again === 0, `${again} open`);
 let refused = '';
 try { devices.mergeDuplicate(pair.id); } catch (e) { refused = (e as { message?: string }).message ?? 'error'; }
 check('merging the same pair twice is refused', !!refused, refused || 'it went through a second time');
+
+
+// 4. the path the app actually calls. The banner posts to a route on the devices router, which is mounted at /repairs
+//    (never /devices) — a client that guesses the prefix gets «المسار غير موجود» and the merge never happens.
+phDb.db.prepare("INSERT INTO repairs (repair_number, device_code, code_number, customer_id, device_model, problem, labor_cost, total, status, received_at) VALUES (20,'DV-0020',20,1,'x689','بطارية',40000,40000,'in_repair','2026-10-18T09:00:00.000Z')").run();
+phDb.db.prepare("INSERT INTO repairs (repair_number, device_code, code_number, customer_id, device_model, problem, labor_cost, total, status, received_at) VALUES (21,'DV-0021',21,1,'x689','بطارية',40000,40000,'in_repair','2026-10-18T09:00:00.000Z')").run();
+await detectDuplicates(ph);
+const second = (await openDuplicates(ph)).find((p) => [p.aLabel, p.bLabel].includes('DV-0020'))!;
+check('a second pair is open for the route check', !!second, second ? `${second.aLabel}/${second.bLabel}` : 'none');
+const server = createApp({ routers: c.routers, logger: { error: () => undefined } }).listen(0);
+const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`;
+const mergedRes = await fetch(`${base}/repairs/duplicates/${second.id}/merge`, { method: 'POST' });
+const mergedBody = (await mergedRes.json()) as { data?: { survivorCode?: string } };
+check('the merge answers on the path the app calls', mergedRes.status === 200 && !!mergedBody.data?.survivorCode, `${mergedRes.status} ${mergedBody.data?.survivorCode ?? ''}`);
+const wrongPath = await fetch(`${base}/devices/duplicates/${second.id}/leave`, { method: 'POST' });
+check('and the path it does not serve is the 404 he saw', wrongPath.status === 404, `${wrongPath.status}`);
+const leavePair = await detectDuplicates(ph);
+check('nothing is left open after both answers', leavePair === 0, `${leavePair} open`);
+server.close();
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
