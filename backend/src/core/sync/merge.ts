@@ -16,7 +16,7 @@ import { noteRecent } from './recent';
 
 /** Parents before children: a row's references are translated through the map, so the target must be there first. */
 export const MERGE_ORDER = [
-  'categories', 'device_models', 'items', 'customers', 'suppliers',
+  'categories', 'device_models', 'items', 'item_compatible_models', 'customers', 'suppliers',
   'repairs', 'repair_items', 'repair_payments', 'repair_status_history',
   'supplier_purchases', 'supplier_payments', 'supplier_payment_allocations',
   'stock_movements', 'capital_transactions', 'profit_transactions',
