@@ -182,6 +182,33 @@ export class CloudBackupService {
     })();
   }
 
+  /**
+   * Linking ONLY the Google account: the consent, and nothing else. The four-digit code is the password the backup FILES are
+   * encrypted with, and it is asked where a backup is actually written — so a shop that only wants the queue never invents one.
+   */
+  link(): void {
+    if (this.connecting) throw new AppError('CONFLICT', 'الربط شغّال الآن، كمّل في المتصفح', 409);
+    this.connecting = true;
+    this.patch({ lastError: undefined });
+    void (async () => {
+      try {
+        const refresh = await this.o.drive.authorize();
+        await this.o.drive.list(refresh);                 // proves the Drive API is on and the scope works BEFORE we call it linked
+        this.patch({ refreshTokenEnc: this.o.seal.enc(refresh), connectedAt: this.now().toISOString(), needsReauth: false, lastError: undefined, failures: 0, nextAttemptAt: undefined });
+        this.log('INFO', 'cloud backup: account linked (no backup password yet)');
+        const idToken = this.o.drive.lastIdToken?.() ?? null;
+        if (idToken && this.o.onSignedIn) {
+          try { await this.o.onSignedIn(idToken); } catch (e) { this.log('WARN', 'cloud backup: the queue could not use the sign-in', { detail: (e as Error)?.message ?? 'unknown' }); }
+        }
+        this.connecting = false;
+      } catch (e) {
+        this.connecting = false;
+        const ce = this.fail(e, 'connect');
+        this.patch({ lastError: { code: ce.code, message: ce.message, at: this.now().toISOString() } });
+      }
+    })();
+  }
+
   async disconnect(): Promise<void> {
     const s = this.load();
     if (s.refreshTokenEnc) { try { await this.o.drive.revoke(this.token(s)); } catch { /* offline is fine */ } }

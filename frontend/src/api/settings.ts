@@ -39,6 +39,8 @@ export const settingsApi = {
   remove: async (name: string) => { await request({ method: 'DELETE', url: `/settings/backups/${name}` }); },
   download: (name: string) => downloadFile(`/settings/backups/${name}/file`, name),
   cloudStatus: async () => (await request<CloudBackupStatus>({ method: 'GET', url: '/settings/cloud-backup' })).data,
+  /** link the Google account only (the sign-in path): no backup password asked, none stored */
+  cloudLink: async () => (await request<CloudBackupStatus>({ method: 'POST', url: '/settings/cloud-backup/link', data: {} })).data,
   cloudConnect: async (password: string) => (await request<CloudBackupStatus>({ method: 'POST', url: '/settings/cloud-backup/connect', data: { password } })).data,
   cloudRun: async () => (await request<CloudBackupStatus>({ method: 'POST', url: '/settings/cloud-backup/run', data: {}, timeout: 0 })).data,
   cloudDisconnect: async () => (await request<CloudBackupStatus>({ method: 'DELETE', url: '/settings/cloud-backup/connect' })).data,
