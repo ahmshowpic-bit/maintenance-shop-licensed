@@ -15,6 +15,9 @@ const doFetch = fetch as unknown as (url: string, init: Init) => Promise<Res>;
 export const UPLOAD_CHUNK = 4 * 1024 * 1024;
 
 export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
+/** The identity half of the SAME consent: one Google screen covers who he is and the backup folder, and the id_token it
+ *  returns is what signs the queue in. No password is ever stored. */
+export const IDENTITY_SCOPE = 'openid email profile';
 export interface Endpoints { auth: string; token: string; revoke: string; api: string; upload: string }
 export const GOOGLE: Endpoints = {
   auth: 'https://accounts.google.com/o/oauth2/v2/auth', token: 'https://oauth2.googleapis.com/token', revoke: 'https://oauth2.googleapis.com/revoke',
@@ -50,6 +53,9 @@ async function googleError(res: Res): Promise<{ code: string; reason: string }> 
 export class GoogleDrive implements CloudDrive {
   private readonly ep: Endpoints;
   private access: { token: string; until: number; refresh: string } | null = null;
+  /** The id_token from the consent, if Google returned one. In memory only. */
+  private identity: string | null = null;
+  lastIdToken(): string | null { return this.identity; }
   constructor(private readonly o: GDriveOptions) { this.ep = o.endpoints ?? GOOGLE; }
   private log(m: string, e?: Record<string, string | number>): void { try { this.o.log?.(m, e); } catch { /* never throw from logging */ } }
 
@@ -68,7 +74,7 @@ export class GoogleDrive implements CloudDrive {
     if (this.o.clientSecret.endsWith('.apps.googleusercontent.com')) { this.log(`${step}: build has the CLIENT ID where the client secret belongs`); throw cloudError('secret_is_client_id'); }
   }
 
-  private async tokenRequest(params: Record<string, string>, step: string): Promise<{ access_token: string; expires_in: number; refresh_token?: string; scope?: string }> {
+  private async tokenRequest(params: Record<string, string>, step: string): Promise<{ access_token: string; expires_in: number; refresh_token?: string; scope?: string; id_token?: string }> {
     this.checkSecret(step);
     const res = await this.call(this.ep.token, {
       method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
@@ -80,7 +86,7 @@ export class GoogleDrive implements CloudDrive {
       const code = ['invalid_client', 'invalid_grant', 'redirect_uri_mismatch'].includes(g.code) ? g.code : `token_${res.status}`;
       throw cloudError(code, `HTTP ${res.status}${g.code ? ' ' + g.code : ''}`);
     }
-    return (await res.json()) as { access_token: string; expires_in: number; refresh_token?: string; scope?: string };
+    return (await res.json()) as { access_token: string; expires_in: number; refresh_token?: string; scope?: string; id_token?: string };
   }
 
   authorize(): Promise<string> {
@@ -115,6 +121,8 @@ export class GoogleDrive implements CloudDrive {
             if (!t.refresh_token) { this.log('exchange: no refresh token in the answer'); throw cloudError('no_refresh_token'); }
             if (!(t.scope ?? '').split(' ').includes(DRIVE_SCOPE)) { this.log('exchange: drive.appdata not granted'); throw cloudError('insufficient_scope'); }
             this.access = { token: t.access_token, until: Date.now() + (t.expires_in - 60) * 1000, refresh: t.refresh_token };
+            // the identity half of the consent: kept in memory for this session only, never written anywhere
+            this.identity = t.id_token ?? null;
             this.log('exchange: ok');
             html(true, 'تم ربط Google Drive');      // the success page is shown ONLY after the exchange worked
             finish(null, t.refresh_token);
@@ -127,7 +135,7 @@ export class GoogleDrive implements CloudDrive {
       srv.listen(0, '127.0.0.1', () => {
         const port = (srv.address() as AddressInfo).port;
         const q = new URLSearchParams({
-          client_id: this.o.clientId, redirect_uri: `http://127.0.0.1:${port}`, response_type: 'code', scope: DRIVE_SCOPE,
+          client_id: this.o.clientId, redirect_uri: `http://127.0.0.1:${port}`, response_type: 'code', scope: `${DRIVE_SCOPE} ${IDENTITY_SCOPE}`,
           code_challenge: challenge, code_challenge_method: 'S256', state, access_type: 'offline', prompt: 'consent',
         });
         this.log('authorize: waiting for the browser', { port });
