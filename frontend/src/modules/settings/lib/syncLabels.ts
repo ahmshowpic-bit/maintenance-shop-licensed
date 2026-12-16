@@ -46,18 +46,16 @@ export const shownValue = (column: string, value: unknown): string => {
 };
 
 /**
- * The line the card opens with: what the exchange at start actually did, in the same words the phone uses.
- * Warning when it was skipped or failed; nothing at all before the first run of this opening.
+ * The one line the card opens with, and only when something went wrong.
+ *
+ * The counts of what the exchange sent and received are gone with the Drive transport: they described a mechanism he does not
+ * use any more, and the queue's own line (the listener, with its number) is what says sync is alive. A skipped or failed
+ * exchange still speaks, because silence is exactly what cost him an afternoon.
  */
 export const lastRunLine = (s: { last: SyncLastRun | null; problem: SyncProblem | null } | undefined): { tone: 'muted' | 'warning'; text: string } | null => {
   const problem = s?.problem ?? null;
-  if (problem) return { tone: 'warning', text: `آخر مرة فتحت البرنامج: ${problem.message}` };
-  const last = s?.last ?? null;
-  if (!last) return null;
-  if (last.sent === 0 && last.received === 0 && last.updated === 0) return { tone: 'muted', text: 'آخر مرة فتحت البرنامج: مفيش جديد على الجهازين' };
-  // «اترفعت للطابور», not «اتبعت»: on the queue a change is handed over, and nothing tells this device the other side has
-  // it. The card must not say more than the device knows (L8).
-  return { tone: 'muted', text: `آخر مرة فتحت البرنامج: اترفع للطابور ${last.sent} تغيير، ووصل ${last.received + last.updated}` };
+  if (problem) return { tone: 'warning', text: `آخر مزامنة ما كملتش: ${problem.message}` };
+  return null;
 };
 
 /** Which way a change went, in the words of the device he is holding. */
