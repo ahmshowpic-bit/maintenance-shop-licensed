@@ -63,6 +63,13 @@ export const openConflictCount = async (db: ADb): Promise<number> =>
   (await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM sync_conflict WHERE resolved_at IS NULL'))?.n ?? 0;
 
 /**
+ * L12, the rule, stated once: a question is NEVER dropped — every one that is filed can be answered. The LIST shows the newest
+ * hundred, and the count the card already reads tells it how many more there are, so nothing is hidden. That is why the cap is
+ * on reading, not on filing: dropping a question at the door would be the one thing worse than a long list.
+ */
+export const CONFLICT_PAGE = 100;
+
+/**
  * His answer for one row.
  *   'local'  keep this device's version; the row is marked as agreed so it stops coming back
  *   'remote' take the other device's version (its ids are already translated); same marking afterwards

@@ -139,6 +139,11 @@ export function SyncCard() {
       {open.length ? (
         <div className="mt-4">
           <h3 className="flex items-center gap-2 text-sm font-bold"><TriangleAlert size={16} aria-hidden="true" />{changed(open.length)}</h3>
+          {(status.data?.conflicts ?? 0) > open.length ? (
+            <p className="mt-1 text-[11px] leading-6 text-muted">
+              وفيه {(status.data?.conflicts ?? 0) - open.length} كمان — بنعرض الأحدث بس، وكلهم محفوظين وتقدر تجاوبهم واحد ورا التاني.
+            </p>
+          ) : null}
           <ul className="mt-2 space-y-3">
             {open.map((c) => (c.reason === 'rejected' ? (
               // A row the database refused: he is told which row, from which device, and why — and «جرّبه تاني» applies it.

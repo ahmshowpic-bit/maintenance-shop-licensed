@@ -119,6 +119,8 @@ export class SyncService {
       .then((r) => {
         this.last = { at: new Date().toISOString(), sent: r.sent, received: r.received, updated: r.updated, questions: r.questions, pending: r.pending };
         this.problem = null;                 // a good exchange clears the old warning
+        // the duplicate scan runs with the exchange, once, instead of on every read of the list
+        void detectDuplicates(this.adb()).catch(() => undefined);
         return r;
       })
       .catch((e: unknown) => {
@@ -215,10 +217,12 @@ export class SyncService {
    * The same repair entered on both devices. Looked for on every read, because the pair can appear at any exchange, and
    * answered pairs are never raised again.
    */
+  /**
+   * L9: this used to run the whole scan on every read, and the card polls the list — a shop with twenty thousand repairs paid
+   * for a full pass every few seconds. The scan now runs once per exchange (see run()), and this only reads what it found.
+   */
   async duplicates(): Promise<DuplicatePair[]> {
-    const db = this.adb();
-    await detectDuplicates(db);
-    return openDuplicates(db);
+    return openDuplicates(this.adb());
   }
 
   async recent(limit?: number): Promise<RecentChange[]> {
