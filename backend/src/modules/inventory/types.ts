@@ -31,7 +31,12 @@ export interface StockMovement {
   id: number; itemId: number; changeQty: number; reason: StockReason; priceAtTime: Piastres | null;
   refType: 'repair' | 'supplier_purchase' | 'manual' | null; refId: number | null; note: string | null; createdAt: string;
 }
-export type NewStockMovement = Omit<StockMovement, 'id' | 'createdAt'> & { createdAt?: string };
+export type NewStockMovement = Omit<StockMovement, 'id' | 'createdAt'> & {
+  createdAt?: string;
+  /** a count: what he counted, and what the book said when he counted it (a count is absolute, never a delta) */
+  countedQty?: number | null;
+  bookQty?: number | null;
+};
 
 export interface StockStats {
   distinctItems: number; totalPieces: number; inventoryValue: Piastres;

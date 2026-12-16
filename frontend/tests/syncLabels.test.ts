@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { changed, COLUMN_LABEL, columnLabel, lastRunLine, recentLine, RECENT_DIRECTION, subject, shownValue } from '../src/modules/settings/lib/syncLabels';
+import { changed, COLUMN_LABEL, columnLabel, lastRunLine, recentLine, RECENT_DIRECTION, rejectedLine, subject, shownValue } from '../src/modules/settings/lib/syncLabels';
 
-const conflict = (over: object = {}) => ({ id: 1, tbl: 'customers', remoteId: 3, localId: 1, reason: 'changed-here' as const, at: '2026-12-14T09:00:00.000Z', fields: [], label: 'محمد', ...over });
+const conflict = (over: object = {}) => ({ id: 1, tbl: 'customers', remoteId: 3, localId: 1, reason: 'changed-here' as const, at: '2026-12-14T09:00:00.000Z', fields: [], label: 'محمد', detail: null, peer: null, ...over });
 
 describe('the sync card wording', () => {
   it('counts in his words, not «1 حاجات»', () => {
@@ -15,6 +15,12 @@ describe('the sync card wording', () => {
     expect(subject(conflict({ tbl: 'repairs', label: 'DV-0001' }))).toBe('جهاز في الإصلاح: DV-0001');
     expect(subject(conflict({ label: '' }))).toBe('عميل');
     expect(subject(conflict({ tbl: 'unknown_table', label: '' }))).toBe('بيانات');
+  });
+
+  it('says in his words why a row could not be applied', () => {
+    const refused = conflict({ reason: 'rejected', tbl: 'items', label: 'صنف الموبايل', peer: 'phone', detail: 'صنف «صنف الموبايل» جاي من الموبايل ومقدرتش يتطبق: فيه صنف تاني بنفس الكود' });
+    expect(rejectedLine(refused)).toBe('صنف «صنف الموبايل» جاي من الموبايل ومقدرتش يتطبق: فيه صنف تاني بنفس الكود');
+    expect(rejectedLine(conflict())).toBe('عميل: محمد');
   });
 
   it('shows money as money, a status as its label, and nothing as «فاضي»', () => {

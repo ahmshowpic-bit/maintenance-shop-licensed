@@ -69,14 +69,18 @@ export class InventoryService {
     });
   }
 
-  /** Stocktaking: the user types the REAL quantity; the service books the difference as an 'adjustment' movement. */
+  /**
+   * Stocktaking: the user types the REAL quantity; the service books the difference as an 'adjustment' movement.
+   * The row also carries what he counted and what the book said when he counted it (migration 044): a count is an absolute
+   * quantity and it only means anything against that book, so the other device can tell whether it still holds.
+   */
   adjust(id: number, a: { newQuantity: number; note?: string | null }): Item {
     this.tx.run(() => {
       const it = this.items.getById(id, false);
       if (!it) throw NOT_FOUND();
       const diff = a.newQuantity - it.quantity;
       if (diff === 0) throw new AppError('VALIDATION_ERROR', 'الكمية الجديدة مساوية للكمية الحالية', 422);
-      this.stock.append({ itemId: id, changeQty: diff, reason: 'adjustment', priceAtTime: it.purchasePrice, refType: null, refId: null, note: a.note ?? null });
+      this.stock.append({ itemId: id, changeQty: diff, reason: 'adjustment', priceAtTime: it.purchasePrice, refType: null, refId: null, note: a.note ?? null, countedQty: a.newQuantity, bookQty: it.quantity });
     });
     return this.getItem(id);
   }

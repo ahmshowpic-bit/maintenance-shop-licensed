@@ -16,7 +16,7 @@ import { firestoreExchange } from '../../core/sync/firestore';
 import { pruneRecent, recentChanges, type RecentChange } from '../../core/sync/recent';
 import { detectDuplicates, openDuplicates, type DuplicatePair } from '../../core/sync/duplicates';
 import {
-  differingFields, dismissSuspect, droppedCount, openConflictCount, openConflicts, openDropped, openNoticeCount, openNotices,
+  differingFields, dismissSuspect, droppedCount, markReportsSeen, openConflictCount, openConflicts, openDropped, openNoticeCount, openNotices, openReportCount, openReports,
   openSuspects, resolveConflict, resolveNotice, restoreDropped, suspectCount, type ConflictField, type DroppedPayment,
 } from '../../core/sync/conflicts';
 import { displayDeviceCode } from '../../../../shared/deviceCode';
@@ -45,7 +45,9 @@ export interface SyncStatus {
   problem: SyncProblem | null;
 }
 export interface SyncConflictDto {
-  id: number; tbl: string; remoteId: number; localId: number; reason: 'changed-here' | 'missing-reference'; at: string;
+  id: number; tbl: string; remoteId: number; localId: number; reason: 'changed-here' | 'missing-reference' | 'rejected'; at: string;
+  /** for a refused row: the sentence he reads, and which device it came from */
+  detail: string | null; peer: string | null;
   fields: ConflictField[];
   /** the row in his words: «جهاز في الإصلاح: MB-0001», «عميل: محمد» */
   label: string;
@@ -186,9 +188,24 @@ export class SyncService {
     const rows = await openConflicts(this.adb());
     return rows.map((c) => ({
       id: c.id, tbl: c.tbl, remoteId: c.remoteId, localId: c.localId, reason: c.reason, at: c.at,
-      fields: c.fields.length ? c.fields : differingFields(c.localRow, null),
-      label: labelOf(c.tbl, c.localRow as Record<string, unknown> | null),
+      detail: c.detail, peer: c.peer,
+      fields: c.fields.length || c.reason === 'rejected' ? c.fields : differingFields(c.localRow, null),
+      // a refused row has no local copy: it is named by the values that arrived
+      label: labelOf(c.tbl, (c.localRow ?? c.remoteRow) as Record<string, unknown> | null),
     }));
+  }
+
+  /** What the exchange returned rather than applied: a movement that lost, in his words. A line to read, not a question. */
+  async reports(): Promise<Array<{ id: number; tbl: string; remoteId: number; peer: string | null; detail: string; at: string }>> {
+    return await openReports(this.adb());
+  }
+
+  async reportsSeen(): Promise<{ seen: number }> {
+    return { seen: await markReportsSeen(this.adb()) };
+  }
+
+  async reportCount(): Promise<number> {
+    return await openReportCount(this.adb());
   }
 
   async notices(): Promise<SyncNoticeDto[]> {

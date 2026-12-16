@@ -27,13 +27,19 @@ export interface SyncStatus {
   last: SyncLastRun | null;
   problem: SyncProblem | null;
 }
+/** A movement that was returned: which movement, which quantity, which device, and what the balance was. */
+export interface SyncReport { id: number; tbl: string; remoteId: number; peer: string | null; detail: string; at: string }
 export interface SyncNotice { id: number; tbl: string; remoteId: number; localId: number | null; at: string; label: string }
 export interface SyncConflictField { column: string; local: unknown; remote: unknown }
 export interface SyncConflict {
-  id: number; tbl: string; remoteId: number; localId: number; reason: 'changed-here' | 'missing-reference'; at: string;
+  id: number; tbl: string; remoteId: number; localId: number; reason: 'changed-here' | 'missing-reference' | 'rejected'; at: string;
   fields: SyncConflictField[];
   /** the row in his words («DV-0001», «محمد») */
   label: string;
+  /** for a row the database refused: the sentence he reads — which row, which device, why */
+  detail: string | null;
+  /** which device it came from ('phone' | 'pc') */
+  peer: string | null;
 }
 /** A payment the exchange did not count twice: shown next to the questions, one action puts it back. */
 export interface SyncDropped {
@@ -49,6 +55,9 @@ export const syncApi = {
   status: async () => (await request<SyncStatus>({ method: 'GET', url: '/sync' })).data,
   recent: async () => (await request<SyncRecent[]>({ method: 'GET', url: '/sync/recent' })).data,
   conflicts: async () => (await request<SyncConflict[]>({ method: 'GET', url: '/sync/conflicts' })).data,
+  /** what the exchange returned rather than applied: a movement that lost, in his words */
+  reports: async () => (await request<SyncReport[]>({ method: 'GET', url: '/sync/reports' })).data,
+  reportsSeen: async () => (await request<{ seen: number }>({ method: 'POST', url: '/sync/reports/seen' })).data,
   notices: async () => (await request<SyncNotice[]>({ method: 'GET', url: '/sync/notices' })).data,
   dropped: async () => (await request<SyncDropped[]>({ method: 'GET', url: '/sync/dropped' })).data,
   duplicates: async () => (await request<SyncDuplicate[]>({ method: 'GET', url: '/sync/duplicates' })).data,

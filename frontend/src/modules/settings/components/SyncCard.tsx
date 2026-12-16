@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { formatDateTime } from '@/lib/dates';
 import { formatEgp } from '@/lib/money';
-import { changed, columnLabel, lastRunLine, recentLine, RECENT_DIRECTION, subject, shownValue, TABLE_LABEL } from '../lib/syncLabels';
+import { changed, columnLabel, lastRunLine, recentLine, RECENT_DIRECTION, rejectedLine, subject, shownValue, TABLE_LABEL } from '../lib/syncLabels';
 import { DuplicateNotice } from '@/modules/sync/components/DuplicateBanner';
 
 const key = ['sync', 'conflicts'] as const;
@@ -24,6 +24,7 @@ export function SyncCard() {
   const recent = useQuery({ queryKey: ['sync', 'recent'] as const, queryFn: syncApi.recent });
   const notices = useQuery({ queryKey: ['sync', 'notices'] as const, queryFn: syncApi.notices });
   const dropped = useQuery({ queryKey: ['sync', 'dropped'] as const, queryFn: syncApi.dropped });
+  const reports = useQuery({ queryKey: ['sync', 'reports'] as const, queryFn: syncApi.reports });
   const [later, setLater] = useState<number[]>([]);
   const [busy, setBusy] = useState<number | null>(null);
 
@@ -139,7 +140,20 @@ export function SyncCard() {
         <div className="mt-4">
           <h3 className="flex items-center gap-2 text-sm font-bold"><TriangleAlert size={16} aria-hidden="true" />{changed(open.length)}</h3>
           <ul className="mt-2 space-y-3">
-            {open.map((c) => (
+            {open.map((c) => (c.reason === 'rejected' ? (
+              // A row the database refused: he is told which row, from which device, and why — and «جرّبه تاني» applies it.
+              <li key={c.id} className="rounded-xl border border-border p-3">
+                <p className="text-sm font-bold">{subject(c)}</p>
+                <p className="mt-1 text-[11px] text-muted">{formatDateTime(c.at)}</p>
+                <p className="mt-2 text-xs leading-6">{rejectedLine(c)}</p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <Button size="sm" variant="outline" disabled={busy === c.id} onClick={() => void answer(c, 'remote')}>جرّبه تاني</Button>
+                </div>
+                <div className="mt-1">
+                  <Button size="sm" variant="ghost" disabled={busy === c.id} onClick={() => setLater((x) => [...x, c.id])}>بعدين</Button>
+                </div>
+              </li>
+            ) : (
               <li key={c.id} className="rounded-xl border border-border p-3">
                 <p className="text-sm font-bold">{subject(c)}</p>
                 <p className="mt-1 text-[11px] text-muted">{formatDateTime(c.at)}</p>
@@ -163,6 +177,20 @@ export function SyncCard() {
                 <div className="mt-1">
                   <Button size="sm" variant="ghost" disabled={busy === c.id} onClick={() => setLater((x) => [...x, c.id])}>بعدين</Button>
                 </div>
+              </li>
+            )))}
+          </ul>
+        </div>
+      ) : null}
+
+      {(reports.data ?? []).length ? (
+        <div className="mt-4">
+          <h3 className="flex items-center gap-2 text-sm font-bold"><TriangleAlert size={16} aria-hidden="true" />حاجات اترجعت</h3>
+          <ul className="mt-2 space-y-1">
+            {(reports.data ?? []).slice(0, 8).map((r) => (
+              <li key={r.id} className="text-xs leading-6">
+                <span className="block">{r.detail}</span>
+                <span className="block text-[11px] text-muted">{formatDateTime(r.at)}</span>
               </li>
             ))}
           </ul>

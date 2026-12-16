@@ -4,7 +4,8 @@
  * about twice and the decision stays as evidence.
  */
 import type { ADb } from '../database/adb';
-import { drainDeferred, snapshotOf, type Row } from './merge';
+import { drainDeferred, isRowRejection, snapshotOf, type Row } from './merge';
+import { rejectionDetail } from './syncWords';
 
 /**
  * Columns that say when, not what: they never make two versions of a row a conflict.
@@ -18,10 +19,16 @@ const LOCAL_ONLY = new Set(['device_code', 'repair_number', 'deleted_at']);
 
 export interface ConflictField { column: string; local: unknown; remote: unknown }
 export interface OpenConflict {
-  id: number; tbl: string; remoteId: number; localId: number; reason: 'changed-here' | 'missing-reference';
+  id: number; tbl: string; remoteId: number; localId: number;
+  reason: 'changed-here' | 'missing-reference' | 'rejected';
   at: string; fields: ConflictField[];
-  /** The row this device has (null when the incoming row's parent never arrived). */
+  /** The row this device has (null when the incoming row's parent never arrived, or when it was refused outright). */
   localRow: Row | null;
+  /** The row as it arrived, ids already translated: what answering «جرّبه تاني» applies. */
+  remoteRow: Row | null;
+  /** For 'rejected': which device it came from, and why it could not be applied, in his words. */
+  peer: string | null;
+  detail: string | null;
 }
 
 const content = (row: Row | null): Row => {
@@ -38,13 +45,18 @@ export function differingFields(local: Row | null, remote: Row | null): Conflict
 }
 
 export async function openConflicts(db: ADb, limit = 100): Promise<OpenConflict[]> {
-  const rows = await db.all<{ id: number; tbl: string; remote_id: number; local_id: number; reason: OpenConflict['reason']; at: string; local_row: string | null; remote_row: string }>(
-    'SELECT id, tbl, remote_id, local_id, reason, at, local_row, remote_row FROM sync_conflict WHERE resolved_at IS NULL ORDER BY id LIMIT ?', limit);
-  return rows.map((r) => ({
-    id: r.id, tbl: r.tbl, remoteId: r.remote_id, localId: r.local_id, reason: r.reason, at: r.at,
-    localRow: r.local_row ? JSON.parse(r.local_row) as Row : null,
-    fields: differingFields(r.local_row ? JSON.parse(r.local_row) as Row : null, JSON.parse(r.remote_row) as Row),
-  }));
+  const rows = await db.all<{ id: number; tbl: string; remote_id: number; local_id: number; reason: OpenConflict['reason']; at: string; local_row: string | null; remote_row: string; peer: string | null; detail: string | null }>(
+    'SELECT id, tbl, remote_id, local_id, reason, at, local_row, remote_row, peer, detail FROM sync_conflict WHERE resolved_at IS NULL ORDER BY id LIMIT ?', limit);
+  return rows.map((r) => {
+    const local = r.local_row ? JSON.parse(r.local_row) as Row : null;
+    const remote = JSON.parse(r.remote_row) as Row;
+    return {
+      id: r.id, tbl: r.tbl, remoteId: r.remote_id, localId: r.local_id, reason: r.reason, at: r.at,
+      localRow: local, remoteRow: remote, peer: r.peer, detail: r.detail,
+      // a refused row has nothing to compare column by column: the sentence says what happened
+      fields: r.reason === 'rejected' ? [] : differingFields(local, remote),
+    };
+  });
 }
 
 export const openConflictCount = async (db: ADb): Promise<number> =>
@@ -58,10 +70,21 @@ export const openConflictCount = async (db: ADb): Promise<number> =>
  * Never touches any other row, and never guesses.
  */
 export async function resolveConflict(db: ADb, id: number, choice: 'local' | 'remote' | 'dropped'): Promise<{ resolved: true; tbl: string; localId: number }> {
-  const c = await db.get<{ tbl: string; remote_id: number; local_id: number; local_row: string | null; remote_row: string; resolved_at: string | null }>(
-    'SELECT tbl, remote_id, local_id, local_row, remote_row, resolved_at FROM sync_conflict WHERE id = ?', id);
+  const c = await db.get<{ tbl: string; remote_id: number; local_id: number; local_row: string | null; remote_row: string; resolved_at: string | null; reason: string; peer: string | null }>(
+    'SELECT tbl, remote_id, local_id, local_row, remote_row, resolved_at, reason, peer FROM sync_conflict WHERE id = ?', id);
   if (!c) throw new Error('CONFLICT_NOT_FOUND');
   if (c.resolved_at) throw new Error('ALREADY_RESOLVED');
+  // A row the database refused: «جرّبه تاني» applies it now, «سيبه» closes it without pretending it landed. It is never
+  // silently dropped on the way in, and it is never lost either: the values are still here.
+  if (c.reason === 'rejected') {
+    if (choice === 'remote') {
+      const out = await applyRejectedRow(db, id);
+      if (!out.applied) throw new Error(out.detail ?? 'REJECTED_AGAIN');
+      return { resolved: true, tbl: c.tbl, localId: out.localId };
+    }
+    await db.run("UPDATE sync_conflict SET resolved_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), resolution = ? WHERE id = ?", choice, id);
+    return { resolved: true, tbl: c.tbl, localId: c.local_id };
+  }
   const quote = (s: string): string => `"${s.replace(/"/g, '""')}"`;
 
   // A delivery is never undone, and it is never a silent disagreement either. His answer is refused here, where he can be
@@ -97,6 +120,79 @@ export async function resolveConflict(db: ADb, id: number, choice: 'local' | 're
   // the money that was waiting on this row goes in now that it has settled
   if (c.local_id > 0) await drainDeferred(db, c.tbl, c.local_id);
   return { resolved: true, tbl: c.tbl, localId: c.local_id };
+}
+
+/**
+ * Apply a row the database refused, exactly as it arrived. Used when he answers «جرّبه تاني», and automatically on the next
+ * exchange: the usual cause is an order of arrival (a sale before the purchase it draws on), which fixes itself.
+ * If the database refuses it again, the sentence is refreshed and the row stays open — never a silent drop.
+ */
+export async function applyRejectedRow(db: ADb, id: number): Promise<{ applied: boolean; localId: number; detail?: string }> {
+  const c = await db.get<{ tbl: string; remote_id: number; remote_row: string; peer: string | null; resolved_at: string | null }>(
+    'SELECT tbl, remote_id, remote_row, peer, resolved_at FROM sync_conflict WHERE id = ?', id);
+  if (!c) throw new Error('CONFLICT_NOT_FOUND');
+  const quote = (s: string): string => `"${s.replace(/"/g, '""')}"`;
+  const row = JSON.parse(c.remote_row) as Row;
+  const uid = typeof row.__uid === 'string' && row.__uid ? row.__uid : null;
+  delete row.__uid;
+  delete row.__agreed;
+  const keys = Object.keys(row).filter((k) => k !== 'id');
+  try {
+    const info = await db.run(`INSERT INTO ${quote(c.tbl)} (${keys.map(quote).join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`,
+      ...keys.map((k) => row[k] as never));
+    const localId = Number(info.lastId);
+    await db.run('INSERT OR IGNORE INTO id_map (tbl, remote_id, local_id) VALUES (?, ?, ?)', c.tbl, c.remote_id, localId);
+    await db.run('INSERT INTO sync_uid (tbl, local_id, uid) SELECT ?, ?, COALESCE(?, lower(hex(randomblob(16)))) ON CONFLICT(tbl, local_id) DO UPDATE SET uid = excluded.uid',
+      c.tbl, localId, uid);
+    const stored = await db.get<Row>(`SELECT * FROM ${quote(c.tbl)} WHERE id = ?`, localId);
+    await db.run('INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot, synced_at = strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\')',
+      c.tbl, localId, snapshotOf(stored ?? row));
+    await db.run("UPDATE sync_conflict SET resolved_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), resolution = 'remote' WHERE id = ?", id);
+    if (c.peer) await db.run("UPDATE sync_remote SET last_seen_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE device = ?", c.peer).catch(() => undefined);
+    return { applied: true, localId };
+  } catch (e) {
+    if (!isRowRejection(e)) throw e;
+    const message = e instanceof Error ? e.message : String(e);
+    const detail = rejectionDetail({ tbl: c.tbl, peer: c.peer, row, message });
+    await db.run("UPDATE sync_conflict SET detail = ?, at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", detail, id);
+    return { applied: false, localId: 0, detail };
+  }
+}
+
+/**
+ * Try the refused rows again — on every exchange, before anything else is asked of him. A row that arrived before the row
+ * it depends on (a sale before its purchase) lands by itself once that row is here, and closes without a question.
+ */
+export async function retryRejected(db: ADb, peer?: string | null, limit = 20): Promise<{ applied: number; still: number }> {
+  const rows = peer
+    ? await db.all<{ id: number }>("SELECT id FROM sync_conflict WHERE resolved_at IS NULL AND reason = 'rejected' AND peer = ? ORDER BY id LIMIT ?", peer, limit)
+    : await db.all<{ id: number }>("SELECT id FROM sync_conflict WHERE resolved_at IS NULL AND reason = 'rejected' ORDER BY id LIMIT ?", limit);
+  let applied = 0;
+  for (const r of rows) {
+    const out = await applyRejectedRow(db, r.id);
+    if (out.applied) applied++;
+  }
+  return { applied, still: rows.length - applied };
+}
+
+export interface OpenReport { id: number; tbl: string; remoteId: number; peer: string | null; detail: string; at: string }
+
+/**
+ * What the exchange returned rather than applied. A stock movement that lost (the drawer was already empty on this device)
+ * is here: a line he reads, with no answer to give. Never a question, never a silent change to the quantity.
+ */
+export async function openReports(db: ADb, limit = 50): Promise<OpenReport[]> {
+  return await db.all<OpenReport>(
+    'SELECT id, tbl, remote_id AS remoteId, peer, detail, at FROM sync_report ORDER BY id DESC LIMIT ?', limit);
+}
+
+export const openReportCount = async (db: ADb): Promise<number> =>
+  (await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM sync_report WHERE seen_at IS NULL'))?.n ?? 0;
+
+/** He has seen them: the card stops counting them, the lines stay as evidence. */
+export async function markReportsSeen(db: ADb): Promise<number> {
+  const r = await db.run("UPDATE sync_report SET seen_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE seen_at IS NULL");
+  return r.changes;
 }
 
 export interface OpenNotice { id: number; tbl: string; remoteId: number; localId: number | null; at: string }

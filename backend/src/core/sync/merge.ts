@@ -12,6 +12,7 @@
  */
 import type { ADb } from '../database/adb';
 import { txFor } from '../database/adb';
+import { rejectionDetail, deviceWord, rowLabel } from './syncWords';
 import { withJournalPaused } from '../database/changeLog';
 import { noteRecent } from './recent';
 
@@ -50,7 +51,9 @@ const LEDGER_IDENTITY: Partial<Record<MergeTable, readonly string[]>> = {
   repair_payments: ['repair_id', 'amount', 'paid_at'],
   supplier_payments: ['supplier_id', 'amount', 'paid_at'],
   supplier_payment_allocations: ['payment_id', 'purchase_id', 'amount'],
-  stock_movements: ['item_id', 'change_qty', 'reason', 'ref_type', 'ref_id', 'created_at'],
+  // stock_movements is NOT here on purpose: his rule is that no operation is ever applied twice and that the identity of a
+  // movement must not depend on either clock. Two identical withdrawals on two devices are two real operations, and a
+  // re-sent movement is recognised by its own uid (sync_uid), which never changes — so it is never applied twice.
   capital_transactions: ['amount', 'kind', 'ref_type', 'ref_id', 'created_at'],
   profit_transactions: ['amount', 'kind', 'ref_type', 'ref_id', 'created_at'],
   repair_status_history: ['repair_id', 'to_status', 'changed_at'],
@@ -65,8 +68,12 @@ export const POLYMORPHIC: Record<string, { typeColumn: string; tables: Record<st
 
 export type Row = Record<string, unknown>;
 export interface MergeBundle { from: string; rows: Partial<Record<MergeTable, Row[]>> }
-export interface MergeConflict { tbl: MergeTable; remoteId: number; localId: number; reason: 'changed-here' | 'missing-reference'; column?: string }
-export interface MergeResult { inserted: Record<string, number>; updated: Record<string, number>; deduped: Record<string, number>; unchanged: number; conflicts: MergeConflict[]; skipped: Array<{ tbl: string; remoteId: number; why: string }>; deferred: Array<{ tbl: string; remoteId: number; parent: string }> }
+export interface MergeConflict { tbl: MergeTable; remoteId: number; localId: number; reason: 'changed-here' | 'missing-reference' | 'rejected'; column?: string }
+export interface MergeResult { inserted: Record<string, number>; updated: Record<string, number>; deduped: Record<string, number>; unchanged: number; conflicts: MergeConflict[]; skipped: Array<{ tbl: string; remoteId: number; why: string }>; deferred: Array<{ tbl: string; remoteId: number; parent: string }>; rejected?: Array<{ tbl: string; remoteId: number; why: string }> }
+
+/** A row the database itself refused. Not a disagreement between the devices: the row cannot exist here as it stands. */
+export const isRowRejection = (e: unknown): boolean =>
+  /unique constraint failed|check constraint failed|not null constraint failed|foreign key constraint failed/i.test(e instanceof Error ? e.message : String(e));
 
 const quote = (s: string): string => `"${s.replace(/"/g, '""')}"`;
 
@@ -119,6 +126,52 @@ async function columnsOf(db: ADb, tbl: string): Promise<Set<string>> {
  * Files a row that both devices changed, so the owner decides. One question per row: re-applying refreshes it, and a NEW
  * disagreement after he already decided reopens it (his old answer was about the old values).
  */
+/**
+ * A row the database refused is filed like a question, with the sentence he reads: which row, from which device, why.
+ * It is never dropped: the values are kept exactly as they arrived, so answering it later applies it.
+ */
+export async function holdRejected(db: ADb, a: { tbl: MergeTable; remoteId: number; peer?: string | null; row: Row; message: string }): Promise<string> {
+  const detail = rejectionDetail({ tbl: a.tbl, peer: a.peer ?? null, row: a.row, message: a.message });
+  await db.run(
+    `INSERT INTO sync_conflict (tbl, remote_id, local_id, reason, peer, detail, local_row, remote_row)
+     VALUES (?, ?, 0, 'rejected', ?, ?, NULL, ?)
+     ON CONFLICT(tbl, remote_id) DO UPDATE SET local_id = 0, reason = 'rejected', peer = excluded.peer, detail = excluded.detail,
+       local_row = NULL, remote_row = excluded.remote_row, at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), resolved_at = NULL, resolution = NULL`,
+    a.tbl, a.remoteId, a.peer ?? null, detail, JSON.stringify(a.row));
+  return detail;
+}
+
+/**
+ * A movement that lost. It is reported with the four things he asked for — which movement, which quantity, which device, what
+ * the balance was — and it changes nothing. Never a question: there is nothing for him to choose, the drawer already decided.
+ */
+export async function reportReturnedMovement(db: ADb, a: { remoteId: number; peer: string | null; row: Row; balance: number | null }): Promise<string> {
+  const qty = Number(a.row.change_qty ?? 0);
+  const item = a.row.item_id === undefined ? '' : (await db.get<{ name: string }>('SELECT name FROM items WHERE id = ?', Number(a.row.item_id)))?.name ?? '';
+  const detail = `حركة مخزون ${qty > 0 ? '+' : ''}${qty}${item ? ` على «${item}»` : ''} جاية من ${deviceWord(a.peer)}، والرصيد عندك ${a.balance ?? 0}: اترجعت، والرصيد مش هيتغير`;
+  await db.run(
+    `INSERT INTO sync_report (tbl, remote_id, peer, detail) VALUES ('stock_movements', ?, ?, ?)
+     ON CONFLICT(tbl, remote_id) DO UPDATE SET peer = excluded.peer, detail = excluded.detail, at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), seen_at = NULL`,
+    a.remoteId, a.peer, detail);
+  return detail;
+}
+
+/**
+ * A count that lost: the drawer was already different when the count arrived. Reported with the three numbers — what he
+ * counted, what the book said when he counted it, and what the book says here now — and it changes nothing.
+ */
+export async function reportLostCount(db: ADb, a: { remoteId: number; peer: string | null; row: Row; book: number }): Promise<string> {
+  const counted = Number(a.row.counted_qty ?? 0);
+  const whenCounted = Number(a.row.book_qty ?? 0);
+  const item = a.row.item_id === undefined ? '' : (await db.get<{ name: string }>('SELECT name FROM items WHERE id = ?', Number(a.row.item_id)))?.name ?? '';
+  const detail = `جرد${item ? ` «${item}»` : ''} جاي من ${deviceWord(a.peer)}: عدّيت ${counted} والرصيد كان ${whenCounted}، والرصيد عندك دلوقتي ${a.book} — الجرد مش هيتطبق، والرصيد مش هيتغير`;
+  await db.run(
+    `INSERT INTO sync_report (tbl, remote_id, peer, detail) VALUES ('stock_movements', ?, ?, ?)
+     ON CONFLICT(tbl, remote_id) DO UPDATE SET peer = excluded.peer, detail = excluded.detail, at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), seen_at = NULL`,
+    a.remoteId, a.peer, detail);
+  return detail;
+}
+
 async function holdConflict(db: ADb, a: { tbl: MergeTable; remoteId: number; localId: number; reason: MergeConflict['reason']; column?: string; localRow: Row | null; remoteRow: Row }): Promise<void> {
   await db.run(
     `INSERT INTO sync_conflict (tbl, remote_id, local_id, reason, column_name, local_row, remote_row)
@@ -175,9 +228,11 @@ async function noteSuspectDuplicate(db: ADb, tbl: string, localId: number, value
   const at = typeof values.paid_at === 'string' ? values.paid_at : '';
   if (!amount || !at) return;
   const parentCol = tbl === 'repair_payments' ? 'repair_id' : 'supplier_id';
+  // supplier_payments has no deleted_at: asking for it made this query throw, and the throw took the whole exchange with it
+  const hasDeleted = (await db.all<{ name: string }>(`PRAGMA table_info("${tbl}")`)).some((c) => c.name === 'deleted_at');
   const other = await db.get<{ id: number; paid_at: string }>(
     `SELECT id, paid_at FROM "${tbl}"
-      WHERE ${parentCol} IS ? AND amount IS ? AND id <> ? AND deleted_at IS NULL
+      WHERE ${parentCol} IS ? AND amount IS ? AND id <> ?${hasDeleted ? ' AND deleted_at IS NULL' : ''}
         AND paid_at <> ?
         AND ABS(julianday(paid_at) - julianday(?)) <= (? / 1440.0)
       ORDER BY ABS(julianday(paid_at) - julianday(?)) LIMIT 1`,
@@ -241,7 +296,7 @@ export async function drainDeferred(db: ADb, parentTbl: string, parentLocalId: n
 }
 
 export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<MergeResult> {
-  const result: MergeResult = { inserted: {}, updated: {}, deduped: {}, unchanged: 0, conflicts: [], skipped: [], deferred: [] };
+  const result: MergeResult = { inserted: {}, updated: {}, deduped: {}, unchanged: 0, conflicts: [], skipped: [], deferred: [], rejected: [] };
   const touched = new Map<string, Set<number>>();   // rows this run wrote, re-snapshotted at the end
   // A payment deduped in this apply means its cash and profit rows were written by the device that recorded it first;
   // their own created_at differs by seconds between the two devices, so they cannot match on identity. Remember what
@@ -309,6 +364,7 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
             values[key] = mapped;
           } else values[key] = value;
         }
+        try {
         // A delete never travels as a column: this device's row stays exactly as it is, and he is told instead.
         const remoteDeleted = values.deleted_at !== undefined && values.deleted_at !== null && values.deleted_at !== '';
         delete values.deleted_at;
@@ -317,6 +373,17 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
           await holdConflict(db, { tbl, remoteId, localId: 0, reason: 'missing-reference', column: missing, localRow: null, remoteRow: values });
           result.conflicts.push({ tbl, remoteId, localId: 0, reason: 'missing-reference', column: missing });
           continue;
+        }
+
+        // A count is an absolute quantity: it only means anything against the book it was taken on. If movements have arrived
+        // here since, the count LOSES — reported with the numbers, and the quantity is left exactly as it is.
+        if (tbl === 'stock_movements' && values.counted_qty !== undefined && values.counted_qty !== null) {
+          const book = values.item_id === undefined ? null : (await db.get<{ quantity: number }>('SELECT quantity FROM items WHERE id = ?', Number(values.item_id)))?.quantity ?? null;
+          if (book !== null && Number(values.book_qty) !== book) {
+            const detail = await reportLostCount(db, { remoteId, peer: bundle.from ?? null, row: values, book });
+            result.rejected!.push({ tbl, remoteId, why: detail });
+            continue;
+          }
         }
 
         // Everything that hangs off a row still waiting on his answer here waits with it: a payment, an item, a status
@@ -544,6 +611,21 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
         result.updated[tbl] = (result.updated[tbl] ?? 0) + 1;
         if (!touched.has(tbl)) touched.set(tbl, new Set());
         touched.get(tbl)!.add(known);
+        } catch (e) {
+          // One row the database itself refused must not stop the rest of the bundle, and must not be invisible either.
+          // A stock movement is the exception: by his rule the parts physically sit in one place, the device that applied
+          // the change FIRST wins, and the second movement is RETURNED — a report he reads, not a question he answers.
+          if (!isRowRejection(e)) throw e;
+          if (tbl === 'stock_movements') {
+            const itemId = values.item_id === undefined ? null : Number(values.item_id);
+            const balance = itemId === null ? null : (await db.get<{ quantity: number }>('SELECT quantity FROM items WHERE id = ?', itemId))?.quantity ?? null;
+            const detail = await reportReturnedMovement(db, { remoteId, peer: bundle.from ?? null, row: values, balance });
+            result.rejected!.push({ tbl, remoteId, why: detail });
+            continue;
+          }
+          const detail = await holdRejected(db, { tbl, remoteId, peer: bundle.from, row: values, message: e instanceof Error ? e.message : String(e) });
+          result.rejected!.push({ tbl, remoteId, why: detail });
+        }
       }
     }
     if (deferred === 0) break;   // nothing waited on a reference: one pass was enough

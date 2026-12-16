@@ -73,3 +73,6 @@ export const subject = (c: SyncConflict): string => {
   return c.label ? `${base}: ${c.label}` : base;
 };
 
+/** A row the database refused has its own sentence: which row, from which device, and why. */
+export const rejectedLine = (c: SyncConflict): string => c.detail ?? subject(c);
+

@@ -9,6 +9,7 @@ import { isSynced } from './transport';
 import { ensureInstance } from './instance';
 import { markSent, pendingChanges } from '../database/changeLog';
 import { noteDeletedElsewhere } from './merge';
+import { retryRejected } from './conflicts';
 import { applyMergeBundle, POLYMORPHIC, snapshotOf, type MergeResult, type Row } from './merge';
 import type { ChangeDocument, FirestoreClient } from './firestoreClient';
 
@@ -175,6 +176,33 @@ export async function applyRemote(db: ADb, client: FirestoreClient, peer: string
       for (const p of JSON.parse(d.parents || '[]') as Array<{ tbl: string; row: Row; uid: string | null }>) {
         if (!p?.tbl || !p.row) continue;
         await applyMergeBundle(db, { from: peer, rows: { [p.tbl]: [{ ...p.row, __uid: p.uid, __agreed: 0 }] } } as Parameters<typeof applyMergeBundle>[1]);
+        // His rule: if the item does not exist on the other device, it is FORCED onto it with the movement, not refused.
+        // The only thing that can refuse an item is its unique code, and the code is not stock — so it is dropped and the
+        // item lands, which lets the movement that carries the real quantity land too.
+        if (p.tbl === 'items' && p.row.internal_code) {
+          const landed = await localIdOf(db, 'items', p.uid, Number(p.row.id));
+          if (landed === null) {
+            await applyMergeBundle(db, { from: peer, rows: { items: [{ ...p.row, internal_code: null, __uid: p.uid, __agreed: 0 }] } } as Parameters<typeof applyMergeBundle>[1]);
+            // the question about that item is answered by the row having landed
+            await db.run(`UPDATE sync_conflict SET resolved_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), resolution = 'remote'
+                          WHERE tbl = 'items' AND remote_id = ? AND resolved_at IS NULL`, Number(p.row.id));
+            // The code is settled here, once: this device's row deliberately has no code, so the other device's version of it
+            // must not come back as a question about the item on every later exchange. (The snapshot is built the way the
+            // merge builds it for an incoming row: no id, no trigger-derived columns, no deleted_at.)
+            const forced = await localIdOf(db, 'items', p.uid, Number(p.row.id));
+            if (forced !== null) {
+              const local = await db.get<Row>('SELECT * FROM items WHERE id = ?', forced);
+              if (local) {
+                await db.run('INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot, synced_at = strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\')',
+                  'items', forced, snapshotOf(local));
+                const shaped: Row = {};
+                for (const [k, v] of Object.entries(p.row)) if (k !== 'id' && k !== 'deleted_at' && k !== 'quantity' && k !== 'usage_count') shaped[k] = v;
+                await db.run('INSERT INTO sync_agreed (tbl, local_id, rejected) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET at = strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\'), rejected = excluded.rejected',
+                  'items', forced, snapshotOf(shaped));
+              }
+            }
+          }
+        }
       }
       const bundle = { from: peer, rows: { [d.tbl]: [{ ...row, __uid: d.uid, __agreed: d.agreed ? 1 : 0 }] } } as Parameters<typeof applyMergeBundle>[1];
       const one = await applyMergeBundle(db, bundle);
@@ -191,10 +219,15 @@ export async function applyRemote(db: ADb, client: FirestoreClient, peer: string
       await db.run('UPDATE sync_row SET peer = ?, peer_instance = ?, peer_seq = ? WHERE tbl = ? AND local_id = ?',
         peer, instance, d.seq, d.tbl, applied);
     }
-    // the cursor moves per document, so a crash halfway through re-reads only what it had not applied
+    // the cursor moves per document, so a crash halfway through re-reads only what it had not applied. A row the database
+    // refused does not get here as an exception: applyMergeBundle catches it per row, files it with his words, and moves on,
+    // so one bad row never holds the rest of this device's queue hostage.
     await writeCursor(db, peer, instance, d.seq);
     }
   }
+  // Whatever was refused last time gets one more try now that this device's rows are in: the usual cause is an order of
+  // arrival (a sale before the purchase it draws on), which fixes itself without him having to answer anything.
+  await retryRejected(db, peer);
   return { read, applied: read ? total : null };
 }
 
@@ -215,6 +248,7 @@ function mergeInto(total: MergeResult | null, one: MergeResult): MergeResult {
   total.conflicts.push(...one.conflicts);
   total.skipped.push(...one.skipped);
   total.deferred.push(...one.deferred);
+  if (one.rejected?.length) total.rejected = [...(total.rejected ?? []), ...one.rejected];
   return total;
 }
 
