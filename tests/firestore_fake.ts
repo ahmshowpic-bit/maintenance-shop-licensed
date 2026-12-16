@@ -39,6 +39,14 @@ export async function fakeFirestore(): Promise<{ url: string; docs: Map<string, 
         const afterSeq = Number(filters.find((f) => f.fieldFilter?.field?.fieldPath === 'seq')?.fieldFilter?.value?.integerValue ?? 0);
         // a name-ordered query carries its cursor as a document name; the seq inside it is the position
         const cursor = (q as { startAt?: { values?: Array<{ referenceValue?: string }> } }).startAt?.values?.[0]?.referenceValue;
+        // The real service parses a cursor strictly and refuses `projects/_` outright: «Invalid project ID(_) or database
+        // ID()». Accepting it here is how a broken cursor passed every proof while nothing was ever delivered.
+        if (cursor !== undefined) {
+          const named = /^projects\/([^/]+)\/databases\/\(([^)]+)\)\/documents\/.+$/.exec(cursor);
+          if (!named || named[1] === '_' || !named[1] || !named[2]) {
+            return send(400, { error: { code: 400, message: `Invalid project ID(${named?.[1] ?? ''}) or database ID(${named?.[2] ?? ''})`, status: 'INVALID_ARGUMENT' } });
+          }
+        }
         const fromSeq = cursor ? Number(cursor.split('_').pop()) || 0 : afterSeq + 1;
         const rows = [...docs.values()]
           .filter((d) => d.fields.device?.stringValue === wantDevice)

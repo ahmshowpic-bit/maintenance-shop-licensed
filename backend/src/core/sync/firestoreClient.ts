@@ -71,9 +71,15 @@ const fromFs = (v: FsValue | undefined): string | number | boolean | null => {
 export const changeName = (device: string, instance: string, seq: number): string => `${device}_${instance}_${String(seq).padStart(12, '0')}`;
 const docName = (base: string, shopId: string, device: string, instance: string, seq: number): string =>
   `${base}/shops/${shopId}/changes/${changeName(device, instance, seq)}`;
-/** The full resource name a cursor points at (it need not exist: a cursor is a position). */
-const namePath = (shopId: string, device: string, instance: string, seq: number): string =>
-  `projects/_/databases/(default)/documents/shops/${shopId}/changes/${changeName(device, instance, seq)}`;
+/**
+ * The full resource name a cursor points at (it need not exist: a cursor is a position).
+ *
+ * It must carry the client's own project id. `projects/_` is a wildcard Firestore accepts in some mutation shapes, but a
+ * runQuery cursor is parsed strictly: the service read it as project «_» with an empty database id and refused the whole
+ * read — «Invalid project ID(_) or database ID()» — so every drain failed and nothing was ever delivered.
+ */
+const namePath = (projectId: string, shopId: string, device: string, instance: string, seq: number): string =>
+  `projects/${projectId}/databases/(default)/documents/shops/${shopId}/changes/${changeName(device, instance, seq)}`;
 
 /**
  * The queue's client. There is exactly ONE way in: a token from the Google consent (`useToken`). The email/password sign-in
@@ -126,7 +132,7 @@ export function createFirestoreClient(target: FirestoreTarget, opts: { fetchImpl
       ];
       // an older peer's documents carry no instance; reading them is the behaviour from before the journal had an identity
       if (instance !== null) filters.push({ fieldFilter: { field: { fieldPath: 'instance' }, op: 'EQUAL', value: { stringValue: instance } } });
-      const startAt = instance === null ? undefined : { values: [{ referenceValue: namePath(this.shopId(), device, instance, (after ?? 0) + 1) }] };
+      const startAt = instance === null ? undefined : { values: [{ referenceValue: namePath(target.projectId, this.shopId(), device, instance, (after ?? 0) + 1) }] };
       const query = {
         structuredQuery: {
           from: [{ collectionId: 'changes' }],
