@@ -90,6 +90,22 @@ export function assertInAsyncTransaction(db: ADb, operation: string): void {
  *  - Nested calls: SAVEPOINTs, so a service may call another service's method safely.
  *  - Any throw rolls back everything; SQLite errors are translated to AppError.
  */
+const managers = new WeakMap<object, AsyncTxManager>();
+
+/**
+ * The transaction manager for one connection. Shared, not per call: a merge that runs inside another unit of work joins it
+ * as a savepoint instead of opening a second transaction on the same connection.
+ */
+export function txFor(db: ADb): AsyncTxManager {
+  const key = db as unknown as object;
+  let manager = managers.get(key);
+  if (!manager) {
+    manager = new AsyncTxManager(db as ADb & { txDepth: number });
+    managers.set(key, manager);
+  }
+  return manager;
+}
+
 export class AsyncTxManager {
   private depth = 0;
   private chain: Promise<unknown> = Promise.resolve();

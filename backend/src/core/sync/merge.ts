@@ -11,6 +11,7 @@
  * incoming rows never bounce back as local changes.
  */
 import type { ADb } from '../database/adb';
+import { txFor } from '../database/adb';
 import { withJournalPaused } from '../database/changeLog';
 import { noteRecent } from './recent';
 
@@ -266,6 +267,14 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
     await db.run('INSERT OR REPLACE INTO sync_alias (tbl, remote_id, local_id) VALUES (?, ?, ?)', tbl, remoteId, localId);
   };
 
+  // ONE transaction around the whole bundle, with the journal paused inside it. Two things the review found:
+  //   - a save from the UI landing in the middle of a merge was written while `applying` was 1, so it never reached the
+  //     journal and the other device never heard about it; inside a transaction it either lands before or after the apply;
+  //   - a crash between a row insert and its uid/id_map write left a half-applied bundle. The uid trigger had already given
+  //     that row a random uid, so the next attempt could not recognise it. Now the bundle is all-or-nothing.
+  // The flag is reset in a finally as well: whatever happens, this device records its own changes again.
+  return txFor(db).run(async () => {
+  try {
   await withJournalPaused(db, async () => {
     // A row can point at a row that only arrives later in the same bundle (a capital row that references the profit
     // row written with it), and MERGE_ORDER cannot order every pair. So the whole order is walked again for the rows
@@ -549,5 +558,9 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
       }
     }
   });
+  } finally {
+    await db.run('UPDATE sync_state SET applying = 0 WHERE id = 1');
+  }
   return result;
+  });
 }
