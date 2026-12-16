@@ -41,6 +41,11 @@ export interface SyncLastRun { at: string; sent: number; received: number; updat
 export interface SyncProblem { at: string; kind: 'skipped' | 'error'; message: string }
 export interface SyncStatus {
   pending: number; conflicts: number; notices: number; dropped: number;
+  /** the feed that makes sync instant: state, how many documents it delivered, and the reason it is dead. Null when off. */
+  listener: { state: 'attaching' | 'live' | 'error'; delivered: number; lastAt: string | null; reason: string | null } | null;
+  /** why there is no listener: no config, no signed-in session, or the SDK refused */
+  listenerWhy: 'no-config' | 'no-session' | 'sdk' | null;
+  listenerError: string | null;
   /** null until an exchange finishes in this session */
   last: SyncLastRun | null;
   /** null when the last attempt was fine; set when it was skipped or failed, so the card says it instead of staying silent */
@@ -81,6 +86,9 @@ export class SyncService {
   private running: Promise<SyncRunResult> | null = null;
   /** The queue pushed while the program is open, so a change from the phone lands in seconds. Null on the Drive path. */
   private watch: QueueListener | null = null;
+  /** Why the feed is not running, in a word the card turns into his language. Null when it is. */
+  private watchWhy: 'no-config' | 'no-session' | 'sdk' | null = null;
+  private watchError: string | null = null;
   /** A signed-in queue client from the sign-in screen (the same Google consent). Null until he links the account. */
   private session: FirestoreClient | null = null;
   private sessionToken: string | null = null;
@@ -103,11 +111,26 @@ export class SyncService {
 
   private adb(): NodeADb { return new NodeADb(this.o.db); }
 
+  /**
+   * Why the feed is not running, worked out from the state itself and not only from a failed attempt: the card asks for it
+   * before any exchange has tried to watch, and "not started yet" is not an answer he can act on.
+   */
+  private whyNoListener(): 'no-config' | 'no-session' | 'sdk' | null {
+    if (this.watch?.running()) return null;
+    const cfg = this.o.firebase?.() ?? loadFirestoreConfig();
+    if (!cfg) return 'no-config';
+    if (!this.session) return 'no-session';
+    return this.watchWhy;
+  }
+
   async status(): Promise<SyncStatus> {
     const db = this.adb();
     return {
       pending: await pendingCount(db), conflicts: await openConflictCount(db), notices: await openNoticeCount(db),
       dropped: await droppedCount(db) + await suspectCount(db),
+      listener: this.watch?.health() ?? null,
+      listenerWhy: this.whyNoListener(),
+      listenerError: this.watchError,
       last: this.last, problem: this.problem,
     };
   }
@@ -157,8 +180,13 @@ export class SyncService {
     // A real listener, not a timer: billed only when a document changes, so an idle open program costs nothing.
     if (!this.watch?.running()) {
       const peers = (await client.devices()).filter((d) => d !== this.o.device);
-      this.watch = await listenQueue({ config: cfg, db, device: this.o.device, peers, idToken }).catch(() => null);
-      // no listener (no shop account in the config, or the SDK cannot attach): the run-on-open path carries it, silently
+      if (!idToken) this.watchWhy = 'no-session';
+      else {
+        this.watch = await listenQueue({ config: cfg, db, device: this.o.device, peers, idToken })
+          .catch((e: unknown) => { this.watchWhy = 'sdk'; this.watchError = String((e as Error)?.message ?? e).slice(0, 160); return null; });
+        if (this.watch) { this.watchWhy = null; this.watchError = null; }
+      }
+      // no listener (no signed-in session, or the SDK cannot attach): the run-on-open path carries it, and the card says why
     }
     return await this.queueResult(db, summary);
   }

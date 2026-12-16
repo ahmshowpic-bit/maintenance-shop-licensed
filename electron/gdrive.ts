@@ -56,6 +56,17 @@ export class GoogleDrive implements CloudDrive {
   /** The id_token from the consent, if Google returned one. In memory only. */
   private identity: string | null = null;
   lastIdToken(): string | null { return this.identity; }
+  /**
+   * A fresh id_token from the refresh token he already granted, with no browser and no prompt: the original consent carried
+   * `openid`, so a refresh grant returns an id_token as well as an access token. This is what lets the queue come back on
+   * its own after the program restarts. Null when Google does not return one (the grant predates the identity scopes).
+   */
+  async idTokenFromRefresh(refresh: string): Promise<string | null> {
+    const t = await this.tokenRequest({ refresh_token: refresh, grant_type: 'refresh_token' }, 'identity-refresh');
+    this.identity = t.id_token ?? null;
+    this.log('identity-refresh', { got: t.id_token ? 'id_token' : 'no_id_token' });
+    return this.identity;
+  }
   constructor(private readonly o: GDriveOptions) { this.ep = o.endpoints ?? GOOGLE; }
   private log(m: string, e?: Record<string, string | number>): void { try { this.o.log?.(m, e); } catch { /* never throw from logging */ } }
 

@@ -110,6 +110,8 @@ export class CloudBackupService {
     if (!s.refreshTokenEnc) return null;
     try { return this.token(s); } catch { return null; }
   }
+  /** The stored Google link, for the launch path that signs the queue back in with no prompt. Null when not linked. */
+  storedRefreshToken(): string | null { return this.tokenForSync(); }
   private progress: CloudStatus['progress'] = null;
   private progressAt = 0;
   private listing = false;                      // refreshing the Android list (a backup run keeps the progress for itself)

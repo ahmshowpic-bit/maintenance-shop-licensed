@@ -30,6 +30,22 @@ export function SyncCard() {
 
   const open = (q.data ?? []).filter((c) => !later.includes(c.id));
   const line = lastRunLine(status.data);
+  /**
+   * The listener, in one line with one number he can read out: how many changes arrived through the feed since the program
+   * opened. Zero with a live feed means nothing has changed yet; zero with a dead one means sync is not instant, and the line
+   * says which reason it is and what to do about it.
+   */
+  const lh = status.data?.listener;
+  const why = status.data?.listenerWhy;
+  const listenerLine = ((): { text: string; tone: 'ok' | 'warn' } | null => {
+    if (lh?.state === 'live') return { text: `المستمع شغال — وصل ${lh.delivered} تغيير من غير ما تعمل حاجة`, tone: 'ok' };
+    if (lh?.state === 'attaching') return { text: `المستمع بيوصل دلوقتي… (${lh.delivered} تغيير لحد الآن)`, tone: 'ok' };
+    if (lh?.state === 'error') return { text: `المستمع واقف: ${lh.reason ?? 'خطأ'} — التغييرات هتوصل لما تفتح البرنامج تاني`, tone: 'warn' };
+    if (why === 'no-session') return { text: 'المستمع واقف: الحساب مش مربوط على الجهاز ده. اربط حساب Google فوق عشان التغييرات توصل لوحدها.', tone: 'warn' };
+    if (why === 'no-config') return { text: 'المستمع واقف: النسخة دي مش متظبطة للمزامنة.', tone: 'warn' };
+    if (why === 'sdk') return { text: `المستمع واقف: ${status.data?.listenerError ?? 'تعذّر الاتصال'} — التغييرات هتوصل لما تفتح البرنامج تاني`, tone: 'warn' };
+    return null;
+  })();
 
   const answerNotice = async (id: number, choice: 'deleted-here' | 'kept'): Promise<void> => {
     setBusy(id);
@@ -83,6 +99,7 @@ export function SyncCard() {
       </p>
 
       {line ? <p className={`mt-2 text-xs leading-6 ${line.tone === 'warning' ? 'text-warning' : 'text-muted'}`}>{line.text}</p> : null}
+      {listenerLine ? <p className={`mt-2 text-xs leading-6 ${listenerLine.tone === 'warn' ? 'text-warning' : 'text-muted'}`}>{listenerLine.text}</p> : null}
 
       {q.isError ? <p className="mt-3 text-sm text-muted">تعذّر قراءة قائمة الأسئلة.</p> : null}
 

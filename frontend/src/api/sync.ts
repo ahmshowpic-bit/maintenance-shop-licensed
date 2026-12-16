@@ -22,10 +22,15 @@ export interface MergeDuplicateResult {
   movedParts: number; movedPayments: number; movedHistory: number; droppedParts: number; droppedPayments: number;
   copied: string[]; reversed: { capital: number; profit: number } | null;
 }
+export interface SyncListenerHealth { state: 'attaching' | 'live' | 'error'; delivered: number; lastAt: string | null; reason: string | null }
 export interface SyncStatus {
   pending: number; conflicts: number; notices: number; dropped: number;
   last: SyncLastRun | null;
   problem: SyncProblem | null;
+  /** the feed that makes sync instant; null when it is not running at all */
+  listener: SyncListenerHealth | null;
+  listenerWhy: 'no-config' | 'no-session' | 'sdk' | null;
+  listenerError: string | null;
 }
 /** A movement that was returned: which movement, which quantity, which device, and what the balance was. */
 export interface SyncReport { id: number; tbl: string; remoteId: number; peer: string | null; detail: string; at: string }

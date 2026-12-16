@@ -218,6 +218,29 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
     },
   });
   devices = c.services.devices as unknown as typeof devices;
+  /**
+   * The queue comes back by itself after a restart.
+   *
+   * He gave one consent, and it is the permission: the Google link is stored (sealed), the grant carried `openid`, so a
+   * refresh grant mints a fresh id_token with no browser and no prompt. Before this, the queue session lived only in memory
+   * and was created only when he pressed the link, so every later launch ran with the queue silently off.
+   */
+  void (async () => {
+    try {
+      const refresh = cloud.storedRefreshToken();
+      if (!refresh) { log('INFO', 'queue: no Google link on this PC, so the queue stays off'); return; }
+      const cfg = loadFirestoreConfig();
+      if (!cfg) { log('WARN', 'queue: this build has no firebase config, so the queue stays off'); return; }
+      const idToken = await gdrive.idTokenFromRefresh(refresh);
+      if (!idToken) { log('WARN', 'queue: the stored Google grant returned no identity token; linking once more fixes it'); return; }
+      const { signInQueueWithIdToken } = await import('../backend/src/core/sync/firebaseSession');
+      const session = await signInQueueWithIdToken(cfg, idToken);
+      sync.setQueueSession(session.client, idToken);
+      log('INFO', 'queue: signed in from the stored Google link, with no prompt', { uid: session.uid.slice(0, 6) });
+    } catch (e) {
+      log('WARN', 'queue: could not restore the Google session', { detail: String((e as Error)?.message ?? e).slice(0, 120) });
+    }
+  })();
   if (profile === 'demo' && (db.db.prepare('SELECT COUNT(*) n FROM items').get() as { n: number }).n === 0) {
     seedItems(c, db.db, db.capabilities);
     seedRepairs(c);
