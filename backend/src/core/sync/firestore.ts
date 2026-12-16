@@ -27,27 +27,35 @@ const quote = (s: string): string => `"${s.replace(/"/g, '""')}"`;
  * which is only learned by seeing the row. It costs a few small documents per change and it is the difference between a
  * repair that lands and a repair that becomes a question about a customer nobody can find.
  */
-async function parentsFor(db: ADb, tbl: string, row: Row): Promise<Array<{ tbl: string; row: Row; uid: string | null }>> {
+async function parentsFor(db: ADb, tbl: string, row: Row, depth = 3): Promise<Array<{ tbl: string; row: Row; uid: string | null }>> {
   const out: Array<{ tbl: string; row: Row; uid: string | null }> = [];
   const seen = new Set<string>();
-  const add = async (t: string, id: number): Promise<void> => {
+  const add = async (t: string, id: number, left: number): Promise<void> => {
     const key = `${t}:${id}`;
     if (seen.has(key)) return;
     seen.add(key);
     const parent = await db.get<Row>(`SELECT * FROM ${quote(t)} WHERE id = ?`, id);
     if (!parent) return;
     const uid = (await db.get<{ uid: string }>('SELECT uid FROM sync_uid WHERE tbl = ? AND local_id = ?', t, id))?.uid ?? null;
+    // the parent's OWN parents go first, so applying them in order resolves every reference before the child needs it:
+    // an item points at a category, and without that the item cannot be mapped and the child becomes a false question
+    if (left > 0) {
+      for (const fk of await db.all<{ table: string; from: string }>(`PRAGMA foreign_key_list(${quote(t)})`)) {
+        const value = parent[fk.from];
+        if (value !== null && value !== undefined) await add(fk.table, Number(value), left - 1);
+      }
+    }
     out.push({ tbl: t, row: parent, uid });
   };
   for (const fk of await db.all<{ table: string; from: string }>(`PRAGMA foreign_key_list(${quote(tbl)})`)) {
     const value = row[fk.from];
-    if (value !== null && value !== undefined) await add(fk.table, Number(value));
+    if (value !== null && value !== undefined) await add(fk.table, Number(value), depth - 1);
   }
   const poly = POLYMORPHIC[tbl];
   if (poly) {
     const target = poly.tables[String(row[poly.typeColumn] ?? '')];
     const value = row.ref_id;
-    if (target && value !== null && value !== undefined) await add(target, Number(value));
+    if (target && value !== null && value !== undefined) await add(target, Number(value), depth - 1);
   }
   return out;
 }
