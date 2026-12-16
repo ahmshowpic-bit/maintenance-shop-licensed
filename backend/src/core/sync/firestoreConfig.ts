@@ -33,6 +33,10 @@ export const configPaths = (env: NodeJS.ProcessEnv = process.env): string[] => {
   if (env.FM_FIREBASE_CONFIG_FILE) out.push(env.FM_FIREBASE_CONFIG_FILE);
   if (env.FM_DATA_DIR) out.push(path.join(env.FM_DATA_DIR, CONFIG_FILE));
   out.push(path.join(os.homedir(), '.fixmanager', CONFIG_FILE));
+  // a config shipped INSIDE the installed app (resources/ next to the exe): how a build carries its own Firebase project,
+  // so a test build signs in with nothing typed and nothing dropped into the user's home folder.
+  const resources = (process as unknown as { resourcesPath?: unknown }).resourcesPath;
+  if (typeof resources === 'string' && resources) out.push(path.join(resources, CONFIG_FILE));
   return out;
 };
 
