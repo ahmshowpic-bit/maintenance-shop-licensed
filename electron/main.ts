@@ -20,7 +20,7 @@ import { createApp } from '../backend/src/app';
 import { buildContainer } from '../backend/src/container';
 import { openDatabase, type AppDatabase } from '../backend/src/core/database/connection';
 import { FileKeyringStore, KeyManager, SafeStorageKeyProvider } from '../backend/src/core/database/keyManager';
-import { applyPendingRestore } from '../backend/src/core/database/restore';
+import { applyPendingRestore, hasRestoreMarker, restoreMarker } from '../backend/src/core/database/restore';
 import { ensureSchemaObjects } from '../backend/src/core/database/ensureSchema';
 import { journalState, journalUpdateSelfTest, repairJournal } from '../backend/src/core/database/journalRepair';
 import { migrate } from '../backend/src/core/database/migrator';
@@ -40,7 +40,7 @@ import { GoogleDrive } from './gdrive';
 import { DriveSyncFolder } from './syncDrive';
 import { SyncService } from '../backend/src/modules/sync/sync.service';
 import { NodeADb } from '../backend/src/core/database/adb-node';
-import { resetJournalWindow } from '../backend/src/core/sync/instance';
+import { resetJournalWindow, rotateAfterRestore } from '../backend/src/core/sync/instance';
 import { GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, googleSecretNote } from './oauth-config';
 import { CloudBackupService } from '../backend/src/modules/settings/cloudBackup.service';
 
@@ -141,6 +141,13 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
   });
   // a program closed in the middle of an exchange leaves the journal window open, which would silence every later change
   await resetJournalWindow(new NodeADb(db.db));
+  // A restore replaced this database with another machine's journal. Its sequence numbers start again and its instance id
+  // is not this device's, so the queue would keep reading from a position that no longer exists and hide the new journal.
+  if (hasRestoreMarker(dataDir)) {
+    const fresh = await rotateAfterRestore(new NodeADb(db.db));
+    fs.rmSync(restoreMarker(dataDir), { force: true });
+    log('INFO', 'restore applied: the journal got a new identity', { instance: fresh });
+  }
   // A count of triggers cannot tell an INSERT that gets through from an UPDATE that does not. This does the update on
   // this database, inside a transaction that is rolled back, and says in the log whether a journal row appeared.
   const probe = journalUpdateSelfTest(db.db);

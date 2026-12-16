@@ -28,6 +28,10 @@ const STAGED_DB = 'shop.db';
 
 export function hasPendingRestore(dataDir: string): boolean { return fs.existsSync(pendingFile(dataDir)); }
 
+/** Left behind by a restore, read after the database opens: the journal that came with it needs a new identity. */
+export const restoreMarker = (dataDir: string): string => path.join(dataDir, 'restore-applied.json');
+export const hasRestoreMarker = (dataDir: string): boolean => fs.existsSync(restoreMarker(dataDir));
+
 const damagedDb = (android: boolean): AppError => (android
   ? new AppError('VALIDATION_ERROR', 'الملف تالف. نزّل نسخة الأندرويد من جديد.', 422)
   : new AppError('VALIDATION_ERROR', 'قاعدة البيانات داخل النسخة الاحتياطية تالفة', 422));
@@ -166,6 +170,11 @@ export function applyPendingRestore(a: { dataDir: string; store: { save(record: 
     fs.renameSync(staged, dbPath); swapped = true;
     a.store.save(pending.record);                                              // last step: the new key becomes the keyring
     fs.rmSync(dir, { recursive: true, force: true });
+    // The database that just arrived carries the journal of whatever machine it came from: its sequence numbers are not
+    // the ones this device published, and its instance id is not this device's. The queue keys a position by (device,
+    // instance), so keeping the old id would hide everything the restored journal writes — exactly the L1 defect. The
+    // marker is consumed after the database opens (the SQL is not available here).
+    fs.writeFileSync(restoreMarker(a.dataDir), JSON.stringify({ at: new Date().toISOString(), source: pending.sourceName }));
     return { applied: true, preRestoreDb: preDb };
   } catch (e) {
     try {

@@ -20,6 +20,14 @@ export async function rotateInstance(db: ADb): Promise<string> {
 }
 
 /**
+ * A restore put another machine's journal in this database. Its instance id must change, or the queue would keep reading
+ * from a position that belongs to a journal this device no longer has. Done once, at the first start after the restore.
+ */
+export async function rotateAfterRestore(db: ADb): Promise<string> {
+  return rotateInstance(db);
+}
+
+/**
  * The journal stops recording while another device's rows are being written, and the flag that says so is cleared when
  * the apply ends. A program that is closed in the middle of an apply never reaches that line, and every later change on
  * this device would then be written without a journal entry — silent, invisible loss. So the window is closed at every

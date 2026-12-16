@@ -55,7 +55,9 @@ export const lastRunLine = (s: { last: SyncLastRun | null; problem: SyncProblem 
   const last = s?.last ?? null;
   if (!last) return null;
   if (last.sent === 0 && last.received === 0 && last.updated === 0) return { tone: 'muted', text: 'آخر مرة فتحت البرنامج: مفيش جديد على الجهازين' };
-  return { tone: 'muted', text: `آخر مرة فتحت البرنامج: اتبعت ${last.sent} تغيير، ووصل ${last.received + last.updated}` };
+  // «اترفعت للطابور», not «اتبعت»: on the queue a change is handed over, and nothing tells this device the other side has
+  // it. The card must not say more than the device knows (L8).
+  return { tone: 'muted', text: `آخر مرة فتحت البرنامج: اترفع للطابور ${last.sent} تغيير، ووصل ${last.received + last.updated}` };
 };
 
 /** Which way a change went, in the words of the device he is holding. */

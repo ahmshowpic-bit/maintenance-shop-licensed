@@ -43,7 +43,7 @@ describe('the sync card wording', () => {
 
   it('counts what moved, and counts an updated row as one that arrived', () => {
     expect(lastRunLine({ last: { at: '2026-12-15T18:00:00.000Z', sent: 3, received: 1, updated: 2, questions: 0, pending: 0 }, problem: null }))
-      .toEqual({ tone: 'muted', text: 'آخر مرة فتحت البرنامج: اتبعت 3 تغيير، ووصل 3' });
+      .toEqual({ tone: 'muted', text: 'آخر مرة فتحت البرنامج: اترفع للطابور 3 تغيير، ووصل 3' });
   });
 
   it('says it as a warning when the start was skipped or the exchange failed', () => {
