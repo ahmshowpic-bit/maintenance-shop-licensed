@@ -32,15 +32,19 @@ export async function fakeFirestore(): Promise<{ url: string; docs: Map<string, 
         return send(200, { name });
       }
       if (req.method === 'POST' && path.endsWith(':runQuery')) {
-        const q = (body.structuredQuery ?? {}) as { where?: { compositeFilter?: { filters?: Array<{ fieldFilter?: { field?: { fieldPath?: string }; value?: { stringValue?: string; integerValue?: string } } }> } } };
+        const q = (body.structuredQuery ?? {}) as { startAt?: { values?: Array<{ referenceValue?: string }> }; where?: { compositeFilter?: { filters?: Array<{ fieldFilter?: { field?: { fieldPath?: string }; value?: { stringValue?: string; integerValue?: string } } }> } } };
         const filters = q.where?.compositeFilter?.filters ?? [];
         const wantDevice = filters.find((f) => f.fieldFilter?.field?.fieldPath === 'device')?.fieldFilter?.value?.stringValue;
         const wantInstance = filters.find((f) => f.fieldFilter?.field?.fieldPath === 'instance')?.fieldFilter?.value?.stringValue;
         const afterSeq = Number(filters.find((f) => f.fieldFilter?.field?.fieldPath === 'seq')?.fieldFilter?.value?.integerValue ?? 0);
+        // a name-ordered query carries its cursor as a document name; the seq inside it is the position
+        const cursor = (q as { startAt?: { values?: Array<{ referenceValue?: string }> } }).startAt?.values?.[0]?.referenceValue;
+        const fromSeq = cursor ? Number(cursor.split('_').pop()) || 0 : afterSeq + 1;
         const rows = [...docs.values()]
-          .filter((d) => d.fields.device?.stringValue === wantDevice && Number(d.fields.seq?.integerValue ?? 0) > afterSeq)
+          .filter((d) => d.fields.device?.stringValue === wantDevice)
           .filter((d) => wantInstance === undefined || d.fields.instance?.stringValue === wantInstance)
-          .sort((a, b) => Number(a.fields.seq?.integerValue ?? 0) - Number(b.fields.seq?.integerValue ?? 0));
+          .filter((d) => (cursor ? Number(d.fields.seq?.integerValue ?? 0) >= fromSeq : Number(d.fields.seq?.integerValue ?? 0) > afterSeq))
+          .sort((a, b) => a.name.localeCompare(b.name));
         return send(200, rows.map((document) => ({ document })));
       }
       return send(404, { error: { message: 'unsupported' } });

@@ -12,6 +12,7 @@ import { pendingCount } from '../../core/database/changeLog';
 import { syncOnce } from '../../core/sync/transport';
 import { loadFirestoreConfig, type FirestoreConfig } from '../../core/sync/firestoreConfig';
 import { createFirestoreClient } from '../../core/sync/firestoreClient';
+import { watchQueue, type QueueWatch } from '../../core/sync/watch';
 import { firestoreExchange } from '../../core/sync/firestore';
 import { pruneRecent, recentChanges, type RecentChange } from '../../core/sync/recent';
 import { detectDuplicates, openDuplicates, type DuplicatePair } from '../../core/sync/duplicates';
@@ -77,6 +78,8 @@ const labelOf = (tbl: string, row: Record<string, unknown> | null): string => {
 
 export class SyncService {
   private running: Promise<SyncRunResult> | null = null;
+  /** The queue watched while the program is open, so a change from the phone lands in seconds. Null on the Drive path. */
+  private watch: QueueWatch | null = null;
   private last: SyncLastRun | null = null;
   private problem: SyncProblem | null = null;
   constructor(private readonly o: {
@@ -132,6 +135,18 @@ export class SyncService {
     const db = this.adb();
     const summary = await firestoreExchange(db, client, this.o.device);
     await pruneRecent(db);
+    // Now that the queue works, watch it: a change from the phone arrives while both are open, not on the next launch.
+    if (!this.watch?.running()) this.watch = watchQueue(db, client, this.o.device);
+    return await this.queueResult(db, summary);
+  }
+
+  /** Stops the watch (program closing). Nothing is lost: the cursor is where it was. */
+  stopWatch(): void {
+    this.watch?.stop();
+    this.watch = null;
+  }
+
+  private async queueResult(db: NodeADb, summary: Awaited<ReturnType<typeof firestoreExchange>>): Promise<SyncRunResult> {
     const applied = summary.applied;
     return {
       sent: summary.sent,
