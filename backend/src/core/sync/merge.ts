@@ -79,8 +79,20 @@ export interface MergeConflict { tbl: MergeTable; remoteId: number; localId: num
 export interface MergeResult { inserted: Record<string, number>; updated: Record<string, number>; deduped: Record<string, number>; unchanged: number; conflicts: MergeConflict[]; skipped: Array<{ tbl: string; remoteId: number; why: string }>; deferred: Array<{ tbl: string; remoteId: number; parent: string }>; rejected?: Array<{ tbl: string; remoteId: number; why: string }> }
 
 /** A row the database itself refused. Not a disagreement between the devices: the row cannot exist here as it stands. */
-export const isRowRejection = (e: unknown): boolean =>
-  /unique constraint failed|check constraint failed|not null constraint failed|foreign key constraint failed/i.test(e instanceof Error ? e.message : String(e));
+/**
+ * Is this the database refusing ONE row, or the whole apply failing?
+ *
+ * SQLite's own constraint texts are the first family. The second is our own triggers: they abort with a coded message such as
+ * 'PROFIT_OVERDRAW: amount exceeds profit balance', which matches none of SQLite's texts — so a single legitimate withdrawal,
+ * refused on a device whose profit balance does not cover it yet, used to rethrow and kill the entire exchange. It is one row:
+ * it is held, shown with the reason, and retried after the rows that fund it arrive (retryRejected).
+ */
+export const isRowRejection = (e: unknown): boolean => {
+  const message = e instanceof Error ? e.message : String(e);
+  if (/unique constraint failed|check constraint failed|not null constraint failed|foreign key constraint failed/i.test(message)) return true;
+  // our own coded trigger refusals: 'CODE: what happened' (PROFIT_OVERDRAW, and any future code in the same shape)
+  return /^[A-Z][A-Z_]{3,}: /.test(message.trim());
+};
 
 const quote = (s: string): string => `"${s.replace(/"/g, '""')}"`;
 
