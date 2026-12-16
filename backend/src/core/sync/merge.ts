@@ -39,7 +39,14 @@ const NATURAL_KEY: Partial<Record<MergeTable, string>> = { categories: 'name', d
  * Columns a trigger keeps up to date. They are never taken from the other device: its own movements arrive as rows and
  * the local triggers recompute the value, so copying it too would count the same stock twice.
  */
-const DERIVED: Partial<Record<MergeTable, readonly string[]>> = { items: ['quantity', 'usage_count'] };
+const DERIVED: Partial<Record<MergeTable, readonly string[]>> = {
+  items: ['quantity', 'usage_count'],
+  // supplier_purchases.paid_amount is a cached sum the allocation trigger maintains. Taking the sender's value and then
+  // letting the trigger add the same allocations again doubled it, and the CHECK (paid_amount <= total_cost) then refused
+  // the allocation rows themselves — the phone showed the right-looking number and had no allocations at all. So it is
+  // derived here exactly as items.quantity is: the local trigger owns it, from the allocation rows that really arrive.
+  supplier_purchases: ['paid_amount'],
+};
 
 /**
  * Ledger rows are events, not values: the same event entered on both devices must count once. A row whose identity
