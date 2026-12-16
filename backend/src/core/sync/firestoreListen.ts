@@ -11,7 +11,10 @@
  */
 import { initializeApp, deleteApp, type FirebaseApp } from 'firebase/app';
 import { getAuth, signInWithEmailAndPassword } from 'firebase/auth';
-import { getFirestore, collection, doc, getDoc, onSnapshot, orderBy, query, startAt, where, type Unsubscribe } from 'firebase/firestore';
+import {
+  getFirestore, collection, doc, getDoc, onSnapshot, orderBy, query, startAt, where,
+  type DocumentChange, type QuerySnapshot, type Unsubscribe,
+} from 'firebase/firestore';
 import type { ADb } from '../database/adb';
 import type { FirestoreConfig } from './firestoreConfig';
 import type { ChangeDocument } from './firestoreClient';
@@ -71,10 +74,10 @@ export async function listenQueue(a: {
         where('device', '==', peer), where('instance', '==', instance),
         orderBy('__name__'), startAt(changeName(peer, instance, cursor + 1)),
       );
-      unsubs.push(onSnapshot(q, (snap) => {
+      unsubs.push(onSnapshot(q, (snap: QuerySnapshot) => {
         const docs = snap.docChanges()
-          .filter((c) => c.type === 'added' || c.type === 'modified')
-          .map((c) => toChange(c.doc.id, c.doc.data() as Record<string, unknown>));
+          .filter((c: DocumentChange) => c.type === 'added' || c.type === 'modified')
+          .map((c: DocumentChange) => toChange(c.doc.id, c.doc.data() as Record<string, unknown>));
         if (!docs.length) return;
         // one apply at a time, in arrival order: the merge is a transaction and the cursor moves with it
         chain = chain.then(() => applyDocuments(a.db, peer, docs))
