@@ -42,6 +42,9 @@ const page = await openConflicts(db);
 check('the list is one page', page.length === CONFLICT_PAGE, `${page.length}`);
 check('and the count says how many there really are', (await openConflictCount(db)) === CONFLICT_PAGE + 5, `${await openConflictCount(db)}`);
 check('so the card can say how many more, and nothing was dropped', n('SELECT COUNT(*) AS n FROM sync_conflict WHERE resolved_at IS NULL') === CONFLICT_PAGE + 5);
+const ids = page.map((c) => c.id);
+check('the page is the NEWEST hundred, and still reads oldest-first inside it',
+  ids[0] === 6 && ids[ids.length - 1] === 105 && ids.every((v, i) => i === 0 || v === ids[i - 1] + 1), `${ids[0]}..${ids[ids.length - 1]}`);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

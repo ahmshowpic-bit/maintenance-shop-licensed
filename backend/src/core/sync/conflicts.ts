@@ -45,8 +45,9 @@ export function differingFields(local: Row | null, remote: Row | null): Conflict
 }
 
 export async function openConflicts(db: ADb, limit = 100): Promise<OpenConflict[]> {
-  const rows = await db.all<{ id: number; tbl: string; remote_id: number; local_id: number; reason: OpenConflict['reason']; at: string; local_row: string | null; remote_row: string; peer: string | null; detail: string | null }>(
-    'SELECT id, tbl, remote_id, local_id, reason, at, local_row, remote_row, peer, detail FROM sync_conflict WHERE resolved_at IS NULL ORDER BY id LIMIT ?', limit);
+  // L12: the newest page, then put back in the order it was filed, so the list still reads oldest-first inside the page.
+  const rows = (await db.all<{ id: number; tbl: string; remote_id: number; local_id: number; reason: OpenConflict['reason']; at: string; local_row: string | null; remote_row: string; peer: string | null; detail: string | null }>(
+    'SELECT id, tbl, remote_id, local_id, reason, at, local_row, remote_row, peer, detail FROM sync_conflict WHERE resolved_at IS NULL ORDER BY id DESC LIMIT ?', limit)).reverse();
   return rows.map((r) => {
     const local = r.local_row ? JSON.parse(r.local_row) as Row : null;
     const remote = JSON.parse(r.remote_row) as Row;
