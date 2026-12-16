@@ -1,5 +1,5 @@
 /** Public Desktop OAuth client id (not a secret). The client SECRET is never in the repo: build-main.mjs injects it at build time. */
-export const GOOGLE_CLIENT_ID = '475119961159-bce6osib9e3ai3djo3229f04ilii4uj6.apps.googleusercontent.com';
+export const GOOGLE_CLIENT_ID = '953089120698-carmvg5mc3t4vv99fclva7j6lcke82118.apps.googleusercontent.com';
 declare const __GOOGLE_OAUTH_CLIENT_SECRET__: string | undefined;
 export const GOOGLE_CLIENT_SECRET: string = typeof __GOOGLE_OAUTH_CLIENT_SECRET__ === 'string' ? __GOOGLE_OAUTH_CLIENT_SECRET__ : '';
 
