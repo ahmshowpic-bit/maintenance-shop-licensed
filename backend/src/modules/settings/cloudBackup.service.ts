@@ -31,6 +31,8 @@ export interface CloudBackupOptions {
   dbPath: string; key: Buffer; stateFile: string; seal: CloudSeal; drive: CloudDrive;
   /** Non-secret diagnostics only. */
   log?: (level: string, message: string, extra?: Record<string, string | number>) => void;
+  /** Called with the id_token from the SAME Google consent: the queue signs in with it, so one screen turns both on. */
+  onSignedIn?: (idToken: string) => Promise<void>;
   /** Called at most once per day when automatic backups keep failing. */
   onFailureNotice?: (message: string) => void;
   /** Called after a MANUAL backup (the button, or the first one right after linking): success or failure. */
@@ -165,6 +167,11 @@ export class CloudBackupService {
         await this.o.drive.list(refresh);      // proves the Drive API is on and the scope works BEFORE we call it connected
         this.patch({ refreshTokenEnc: this.o.seal.enc(refresh), passwordEnc: this.o.seal.enc(password), connectedAt: this.now().toISOString(), needsReauth: false, lastError: undefined, failures: 0, nextAttemptAt: undefined });
         this.log('INFO', 'cloud backup: linked');
+        // The same consent carried the identity: hand the id_token to whoever signs the queue in. Nothing is stored.
+        const idToken = this.o.drive.lastIdToken?.() ?? null;
+        if (idToken && this.o.onSignedIn) {
+          try { await this.o.onSignedIn(idToken); } catch (e) { this.log('WARN', 'cloud backup: the queue could not use the sign-in', { detail: (e as Error)?.message ?? 'unknown' }); }
+        }
         this.connecting = false;
         void this.runNow(true, true).catch(() => { /* recorded in lastError */ });
       } catch (e) {

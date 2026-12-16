@@ -11,7 +11,7 @@ import { NodeADb } from '../../core/database/adb-node';
 import { pendingCount } from '../../core/database/changeLog';
 import { syncOnce } from '../../core/sync/transport';
 import { loadFirestoreConfig, type FirestoreConfig } from '../../core/sync/firestoreConfig';
-import { createFirestoreClient } from '../../core/sync/firestoreClient';
+import { createFirestoreClient, type FirestoreClient } from '../../core/sync/firestoreClient';
 import { listenQueue, type QueueListener } from '../../core/sync/firestoreListen';
 import { pruneQueue } from '../../core/sync/prune';
 import { firestoreExchange } from '../../core/sync/firestore';
@@ -81,6 +81,16 @@ export class SyncService {
   private running: Promise<SyncRunResult> | null = null;
   /** The queue pushed while the program is open, so a change from the phone lands in seconds. Null on the Drive path. */
   private watch: QueueListener | null = null;
+  /** A signed-in queue client from the sign-in screen (the same Google consent). Null until he links the account. */
+  private session: FirestoreClient | null = null;
+  private sessionToken: string | null = null;
+
+  /** The sign-in screen hands the signed-in queue client here; from then on the exchange uses it instead of a password. */
+  setQueueSession(client: FirestoreClient | null, idToken: string | null = null): void {
+    this.session = client;
+    this.sessionToken = idToken;
+    if (!client) { void this.watch?.stop(); this.watch = null; }
+  }
   private last: SyncLastRun | null = null;
   private problem: SyncProblem | null = null;
   constructor(private readonly o: {
@@ -130,9 +140,18 @@ export class SyncService {
    */
   private async viaFirestore(): Promise<SyncRunResult | null> {
     const cfg = this.o.firebase?.() ?? loadFirestoreConfig();
-    if (!cfg?.email || !cfg.password) return null;
-    const client = createFirestoreClient(cfg);
-    await client.signIn(cfg.email, cfg.password);
+    // a signed-in session (the Google consent) wins; the config's shop account is the fallback for a build that carries it
+    const client = this.session;
+    if (!client) {
+      if (!cfg?.email || !cfg.password) return null;
+      const fresh = createFirestoreClient(cfg);
+      await fresh.signIn(cfg.email, cfg.password);
+      return await this.runQueue(fresh, cfg, null);
+    }
+    return await this.runQueue(client, cfg!, this.sessionToken);
+  }
+
+  private async runQueue(client: FirestoreClient, cfg: FirestoreConfig, idToken: string | null): Promise<SyncRunResult> {
     const db = this.adb();
     const summary = await firestoreExchange(db, client, this.o.device);
     await pruneRecent(db);
@@ -141,7 +160,7 @@ export class SyncService {
     // A real listener, not a timer: billed only when a document changes, so an idle open program costs nothing.
     if (!this.watch?.running()) {
       const peers = (await client.devices()).filter((d) => d !== this.o.device);
-      this.watch = await listenQueue({ config: cfg, db, device: this.o.device, peers }).catch(() => null);
+      this.watch = await listenQueue({ config: cfg, db, device: this.o.device, peers, idToken }).catch(() => null);
       // no listener (no shop account in the config, or the SDK cannot attach): the run-on-open path carries it, silently
     }
     return await this.queueResult(db, summary);

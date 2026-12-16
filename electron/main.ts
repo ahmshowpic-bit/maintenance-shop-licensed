@@ -37,6 +37,7 @@ import { MAX_LABEL_HTML, printLabelHtml, validLabelSize, type LabelPrinter } fro
 import { FileLicenseStorage } from './license-storage';
 import { readDeviceId } from './machine-id';
 import { GoogleDrive } from './gdrive';
+import { loadFirestoreConfig } from '../backend/src/core/sync/firestoreConfig';
 import { DriveSyncFolder } from './syncDrive';
 import { SyncService } from '../backend/src/modules/sync/sync.service';
 import { NodeADb } from '../backend/src/core/database/adb-node';
@@ -165,6 +166,16 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
   // automatic Google Drive backup. Its link (sealed with DPAPI) lives in its own file, so restoring a backup never replaces it.
   // Logs hold only step names and Google error codes: never tokens, the client secret or response bodies.
   const cloud = new CloudBackupService(db.db, {
+    // the same Google consent signs the queue in: the id_token becomes a signed-in queue client, and from then on the
+    // exchange and the listener use it instead of a password in the config
+    onSignedIn: async (idToken: string) => {
+      const cfg = loadFirestoreConfig();
+      if (!cfg) throw new Error('no firebase config in this build');
+      const { signInQueueWithIdToken } = await import('../backend/src/core/sync/firebaseSession');
+      const session = await signInQueueWithIdToken(cfg, idToken);
+      sync.setQueueSession(session.client, idToken);
+      log('INFO', 'queue: signed in with the Google consent', { uid: session.uid.slice(0, 6) });
+    },
     dbPath, key, stateFile: path.join(dataDir, 'cloud-backup.json'),
     seal: {
       available: () => safeStorage.isEncryptionAvailable(),

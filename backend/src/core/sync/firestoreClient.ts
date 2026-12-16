@@ -42,6 +42,8 @@ export interface FirestoreClient {
    *  reads every journal that device ever wrote, the shape an older peer has. */
   changes(device: string, instance: string | null, after: number | null, limit?: number): Promise<ChangeDocument[]>;
   devices(): Promise<string[]>;
+  /** Hand the client an already-obtained Firebase id token (the Google consent), instead of signing in with a password. */
+  useToken(token: string, uid: string): void;
   publishDevice(device: string, body: { name: string; at: string; instance?: string | null }): Promise<void>;
   /** What a peer last said about itself, including which journal it is on. Null when it has never announced. */
   deviceInfo(device: string): Promise<{ name: string; at: string; instance: string | null } | null>;
@@ -102,6 +104,10 @@ export function createFirestoreClient(target: FirestoreTarget, opts: { fetchImpl
       const out = await call(`${IDENTITY}?key=${encodeURIComponent(target.apiKey)}`, 'POST', { email, password, returnSecureToken: true }) as { idToken?: string; localId?: string; refreshToken?: string };
       if (!out.idToken || !out.localId) throw new Error('sign-in did not return a token');
       idToken = out.idToken; uid = out.localId; refreshToken = out.refreshToken ?? '';
+    },
+    useToken(token: string, uidValue: string): void {
+      idToken = token;
+      uid = uidValue;
     },
     shopId(): string {
       if (!uid) throw new Error('not signed in');

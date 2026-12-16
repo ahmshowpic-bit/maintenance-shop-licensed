@@ -5,6 +5,8 @@ export interface UploadProgress { sent: number; total: number }
 export interface CloudDrive {
   /** Opens the browser, waits for the owner's consent and returns the refresh token. Throws CloudError. */
   authorize(): Promise<string>;
+  /** The id_token from the same consent, when the drive can provide one: that is what signs the queue in. */
+  lastIdToken?(): string | null;
   upload(refreshToken: string, name: string, filePath: string, props: Record<string, string>, onProgress?: (p: UploadProgress) => void): Promise<void>;
   list(refreshToken: string): Promise<CloudFile[]>;
   remove(refreshToken: string, id: string): Promise<void>;

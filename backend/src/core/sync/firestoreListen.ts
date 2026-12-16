@@ -10,7 +10,7 @@
  * The plain reads and writes stay on the REST client. This file is only the feed.
  */
 import { initializeApp, deleteApp, type FirebaseApp } from 'firebase/app';
-import { getAuth, signInWithEmailAndPassword } from 'firebase/auth';
+import { getAuth, GoogleAuthProvider, signInWithCredential, signInWithEmailAndPassword, type UserCredential } from 'firebase/auth';
 import {
   getFirestore, collection, doc, getDoc, onSnapshot, orderBy, query, startAt, where,
   type DocumentChange, type QuerySnapshot, type Unsubscribe,
@@ -51,17 +51,22 @@ export async function listenQueue(a: {
   db: ADb;
   device: string;
   peers: string[];
+  /** the id_token from the Google consent (the sign-in screen). Used instead of a password when present. */
+  idToken?: string | null;
   onApplied?: (n: number) => void;
 }): Promise<QueueListener> {
   const cfg = a.config;
-  if (!cfg.email || !cfg.password) throw new Error('no shop account in the config');
+  if (!a.idToken && (!cfg.email || !cfg.password)) throw new Error('no shop account and no signed-in session');
   const app: FirebaseApp = initializeApp({ projectId: cfg.projectId, apiKey: cfg.apiKey, authDomain: cfg.authDomain, appId: cfg.appId }, `fixmanager-${Date.now()}`);
   let stopped = false;
   const unsubs: Unsubscribe[] = [];
   let chain: Promise<unknown> = Promise.resolve();
   try {
     const auth = getAuth(app);
-    const cred = await signInWithEmailAndPassword(auth, cfg.email, cfg.password);
+    // one consent already happened: the id_token from it signs the queue in, with no password anywhere
+    const cred: UserCredential = a.idToken
+      ? await signInWithCredential(auth, GoogleAuthProvider.credential(a.idToken))
+      : await signInWithEmailAndPassword(auth, cfg.email!, cfg.password!);
     const fs = getFirestore(app);
     const shop = cred.user.uid;
     for (const peer of a.peers) {
