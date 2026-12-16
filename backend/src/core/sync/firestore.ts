@@ -6,6 +6,7 @@
  */
 import type { ADb } from '../database/adb';
 import { isSynced } from './transport';
+import { ensureInstance } from './instance';
 import { markSent, pendingChanges } from '../database/changeLog';
 import { noteDeletedElsewhere } from './merge';
 import { applyMergeBundle, POLYMORPHIC, snapshotOf, type MergeResult, type Row } from './merge';
@@ -71,21 +72,25 @@ async function outgoing(db: ADb, tbl: string, rowId: number): Promise<{ row: Row
 
 /**
  * Publish every pending journal entry as one document, in journal order, and only then mark it sent.
- * The document id is `<device>_<seq>`: a retry after a network failure overwrites the same document instead of adding a
- * second copy of the same change, so a flaky connection cannot duplicate money.
+ * The document id is `<device>_<instance>_<seq>`: a retry after a network failure overwrites the same document instead of
+ * adding a second copy of the same change, so a flaky connection cannot duplicate money. The instance is what makes a
+ * sequence number mean something: a fresh install or a restore starts again at 1, and without it those entries sit below
+ * the peer's cursor forever while the card shows sync working.
  */
 export async function publishPending(db: ADb, client: FirestoreClient, device: string, budgetMs = 8000): Promise<number> {
   // Only the tables the shop shares. The journal also records local-only rows (settings, the activity log, technicians and
   // their PIN hashes); publishing them would put a technician's pin_hash in the shop's queue for no reason at all.
   const entries = (await pendingChanges(db, 200)).filter((e) => isSynced(e.tbl));
   if (!entries.length) return 0;
+  const instance = await ensureInstance(db);
   const done: number[] = [];
   const until = Date.now() + budgetMs;
   for (const e of entries) {
     const out = await outgoing(db, e.tbl, e.rowId);
     const parents = out.row ? await parentsFor(db, e.tbl, out.row) : [];
     const doc: ChangeDocument = {
-      id: `${device}_${e.seq}`, seq: e.seq, device, tbl: e.tbl, rowId: e.rowId, op: out.row ? e.op : 'delete', at: e.at,
+      id: `${device}_${instance}_${e.seq}`, instance, seq: e.seq, device, tbl: e.tbl, rowId: e.rowId,
+      op: out.row ? e.op : 'delete', at: e.at,
       row: out.row ? JSON.stringify(out.row) : null, uid: out.uid, agreed: out.agreed, parents: JSON.stringify(parents),
     };
     if (Date.now() > until && done.length) { /* out of time: the rest goes on the next run, in order */ break; }
@@ -103,14 +108,21 @@ export async function publishPending(db: ADb, client: FirestoreClient, device: s
   return done.length;
 }
 
-/** Where this device got to in the other device's queue. */
-export async function readCursor(db: ADb, peer: string): Promise<string | null> {
-  return (await db.get<{ doc: string }>('SELECT doc FROM sync_cursor WHERE peer = ?', peer))?.doc ?? null;
+/**
+ * Where this device got to in the other device's queue — one position per JOURNAL, not one per device. A restored
+ * database starts its sequence again at 1, so a single number would hide everything the new journal writes.
+ */
+export async function readCursor(db: ADb, peer: string, instance?: string): Promise<number | null> {
+  if (instance !== undefined) {
+    return (await db.get<{ seq: number }>('SELECT seq FROM sync_cursor WHERE peer = ? AND instance = ?', peer, instance))?.seq ?? null;
+  }
+  // no journal named: the position in the one read most recently, which is what "where did we get to" means to a caller
+  return (await db.get<{ seq: number }>('SELECT seq FROM sync_cursor WHERE peer = ? ORDER BY at DESC LIMIT 1', peer))?.seq ?? null;
 }
 
-async function writeCursor(db: ADb, peer: string, doc: string): Promise<void> {
-  await db.run(`INSERT INTO sync_cursor (peer, doc, at) VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
-                ON CONFLICT(peer) DO UPDATE SET doc = excluded.doc, at = excluded.at`, peer, doc);
+async function writeCursor(db: ADb, peer: string, instance: string, seq: number): Promise<void> {
+  await db.run(`INSERT INTO sync_cursor (peer, instance, seq, at) VALUES (?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+                ON CONFLICT(peer, instance) DO UPDATE SET seq = excluded.seq, at = excluded.at`, peer, instance, seq);
   await db.run(`INSERT INTO sync_remote (device, last_seen_at) VALUES (?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
                 ON CONFLICT(device) DO UPDATE SET last_seen_at = excluded.last_seen_at`, peer);
 }
@@ -130,17 +142,30 @@ async function localIdOf(db: ADb, tbl: string, uid: string | null, remoteId: num
 
 /** Apply the other device's documents after our cursor, one at a time, through the same merge the files used. */
 export async function applyRemote(db: ADb, client: FirestoreClient, peer: string, limit = 200): Promise<{ read: number; applied: MergeResult | null }> {
-  const docs = await client.changes(peer, await readCursor(db, peer), limit);
-  if (!docs.length) return { read: 0, applied: null };
+  // Which journals to read: the one the peer says it is on now, plus any it was on before that we already read from — so a
+  // reinstall does not strand the rest of the old journal. The current one is read LAST, because it describes the present.
+  const current = (await client.deviceInfo(peer))?.instance ?? '';
+  const known = await db.all<{ instance: string }>('SELECT instance FROM sync_cursor WHERE peer = ?', peer);
+  const journals: string[] = [];
+  for (const k of known) if (k.instance !== current && !journals.includes(k.instance)) journals.push(k.instance);
+  journals.push(current);
   const total: MergeResult = { inserted: {}, updated: {}, deduped: {}, unchanged: 0, conflicts: [], skipped: [], deferred: [] };
-  for (const d of docs) {
-    if (!d.tbl) { await writeCursor(db, peer, d.id); continue; }
+  let read = 0;
+  for (const journal of journals) {
+    const docs = await client.changes(peer, journal || null, await readCursor(db, peer, journal), limit);
+    read += docs.length;
+    for (const d of docs) {
+      const instance = d.instance || journal;
+      if (!d.tbl) { await writeCursor(db, peer, instance, d.seq); continue; }
     // an old version of a row we have already moved past must never come back as a question: the queue is ordered, and this
-    // row remembers how far into it we got
+    // row remembers how far into THAT JOURNAL we got — the same number from a different journal means nothing
     const known = await localIdOf(db, d.tbl, d.uid, d.rowId);
     if (known !== null) {
-      const seen = await db.get<{ peer: string | null; peer_seq: number | null }>('SELECT peer, peer_seq FROM sync_row WHERE tbl = ? AND local_id = ?', d.tbl, known);
-      if (seen?.peer === peer && (seen.peer_seq ?? -1) >= d.seq) { await writeCursor(db, peer, d.id); continue; }
+      const seen = await db.get<{ peer: string | null; peer_instance: string | null; peer_seq: number | null }>(
+        'SELECT peer, peer_instance, peer_seq FROM sync_row WHERE tbl = ? AND local_id = ?', d.tbl, known);
+      if (seen?.peer === peer && (seen.peer_instance ?? '') === instance && (seen.peer_seq ?? -1) >= d.seq) {
+        await writeCursor(db, peer, instance, d.seq); continue;
+      }
     }
     if (d.op === 'delete' || !d.row) {
       await noteDeletedElsewhere(db, d.tbl, d.rowId, null);
@@ -163,17 +188,21 @@ export async function applyRemote(db: ADb, client: FirestoreClient, peer: string
     }
     const applied = await localIdOf(db, d.tbl, d.uid, d.rowId);
     if (applied !== null) {
-      await db.run('UPDATE sync_row SET peer = ?, peer_seq = ? WHERE tbl = ? AND local_id = ?', peer, d.seq, d.tbl, applied);
+      await db.run('UPDATE sync_row SET peer = ?, peer_instance = ?, peer_seq = ? WHERE tbl = ? AND local_id = ?',
+        peer, instance, d.seq, d.tbl, applied);
     }
     // the cursor moves per document, so a crash halfway through re-reads only what it had not applied
-    await writeCursor(db, peer, d.id);
+    await writeCursor(db, peer, instance, d.seq);
+    }
   }
-  return { read: docs.length, applied: total };
+  return { read, applied: read ? total : null };
 }
 
 /** Register this device in the shop, so the other one knows there is something to read. */
 export async function announce(db: ADb, client: FirestoreClient, device: string, name: string): Promise<void> {
-  await client.publishDevice(device, { name, at: new Date().toISOString() });
+  // The journal id travels with the announcement: it is how the other device knows to read a new journal from its start
+  // instead of continuing past a sequence number that no longer means anything.
+  await client.publishDevice(device, { name, at: new Date().toISOString(), instance: await ensureInstance(db) });
 }
 
 /** Fold one run's merge result into the running total, so a drained catch-up is reported as one exchange. */

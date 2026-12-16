@@ -13,7 +13,7 @@ const shopBlock = code.slice(code.indexOf('match /shops/{shopId}'), code.indexOf
 check('read and write both require the uid to equal the path shop', /allow read, write: if request\.auth != null/.test(shopBlock) && /request\.auth\.uid == shopId/.test(shopBlock), shopBlock.trim().slice(0, 120));
 check('there is no open rule anywhere', !/allow[^;]*:\s*if\s+true/.test(code));
 check('every other path is closed', /match \/\{document=\*\*\}\s*\{\s*allow read, write: if false;/.test(code.replace(/\n/g, ' ').replace(/\s+/g, ' ')) || /allow read, write: if false;/.test(code));
-check('the queue index is declared for device + seq', JSON.parse(fs.readFileSync('firestore.indexes.json', 'utf8')).indexes.some((i: { collectionGroup: string; fields: Array<{ fieldPath: string }> }) => i.collectionGroup === 'changes' && i.fields.map((f) => f.fieldPath).join(',') === 'device,seq'));
+check('the queue index is declared for device + journal + seq', JSON.parse(fs.readFileSync('firestore.indexes.json', 'utf8')).indexes.some((i: { collectionGroup: string; fields: Array<{ fieldPath: string }> }) => i.collectionGroup === 'changes' && i.fields.map((f) => f.fieldPath).join(',') === 'device,instance,seq'));
 check('the rules and the index file are wired in firebase.json', (() => { const j = JSON.parse(fs.readFileSync('firebase.json', 'utf8')) as { firestore?: { rules?: string; indexes?: string } }; return j.firestore?.rules === 'firestore.rules' && j.firestore?.indexes === 'firestore.indexes.json'; })());
 
 console.log(`\n${pass} passed, ${fail} failed`);

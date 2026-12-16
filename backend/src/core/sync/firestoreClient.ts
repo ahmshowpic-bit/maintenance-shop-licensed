@@ -18,6 +18,8 @@ export interface FirestoreTarget {
 
 export interface ChangeDocument {
   id: string;
+  /** which journal this came from: sequence numbers restart when a database is replaced, so the pair (device, instance) is the queue */
+  instance: string;
   seq: number;
   device: string;
   tbl: string;
@@ -36,10 +38,13 @@ export interface FirestoreClient {
   /** Who we are: the shop id is the account's uid, and it comes from the token, never from the app. */
   shopId(): string;
   publish(doc: ChangeDocument): Promise<void>;
-  /** The other device's changes after `after` (a document id), oldest first. */
-  changes(device: string, after: string | null, limit?: number): Promise<ChangeDocument[]>;
+  /** The other device's changes in ONE of its journals after `after` (a sequence number), oldest first. `instance` null
+   *  reads every journal that device ever wrote, the shape an older peer has. */
+  changes(device: string, instance: string | null, after: number | null, limit?: number): Promise<ChangeDocument[]>;
   devices(): Promise<string[]>;
-  publishDevice(device: string, body: { name: string; at: string }): Promise<void>;
+  publishDevice(device: string, body: { name: string; at: string; instance?: string | null }): Promise<void>;
+  /** What a peer last said about itself, including which journal it is on. Null when it has never announced. */
+  deviceInfo(device: string): Promise<{ name: string; at: string; instance: string | null } | null>;
 }
 
 interface FetchLike { (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }): Promise<{ ok: boolean; status: number; text(): Promise<string> }> }
@@ -62,7 +67,8 @@ const fromFs = (v: FsValue | undefined): string | number | boolean | null => {
   return null;
 };
 
-const docName = (base: string, shopId: string, device: string, seq: number): string => `${base}/shops/${shopId}/changes/${device}_${String(seq).padStart(12, '0')}`;
+const docName = (base: string, shopId: string, device: string, instance: string, seq: number): string =>
+  `${base}/shops/${shopId}/changes/${device}_${instance}_${String(seq).padStart(12, '0')}`;
 
 export function createFirestoreClient(target: FirestoreTarget, opts: { fetchImpl?: FetchLike } = {}): FirestoreClient & { signIn(email: string, password: string): Promise<void>; token(): string } {
   const doFetch = (opts.fetchImpl ?? (globalThis.fetch as unknown as FetchLike));
@@ -101,19 +107,22 @@ export function createFirestoreClient(target: FirestoreTarget, opts: { fetchImpl
       const fields: Record<string, FsValue> = {
         seq: toFs(doc.seq), device: toFs(doc.device), tbl: toFs(doc.tbl), rowId: toFs(doc.rowId), op: toFs(doc.op), at: toFs(doc.at),
         row: toFs(doc.row ?? ''), uid: toFs(doc.uid ?? ''), agreed: toFs(doc.agreed), parents: toFs(doc.parents),
+        instance: toFs(doc.instance),
       };
-      await call(docName(base, this.shopId(), doc.device, doc.seq), 'PATCH', { fields });
+      await call(docName(base, this.shopId(), doc.device, doc.instance, doc.seq), 'PATCH', { fields });
     },
-    async changes(device: string, after: string | null, limit = 200): Promise<ChangeDocument[]> {
-      // a structured query, so the queue is read in order and only what is new: device == X and seq > cursor
-      const afterSeq = after ? Number(after.split('_').pop()) || 0 : 0;
+    async changes(device: string, instance: string | null, after: number | null, limit = 200): Promise<ChangeDocument[]> {
+      // a structured query, so one journal is read in order and only what is new: device == X and instance == I and seq > cursor
+      const filters: unknown[] = [
+        { fieldFilter: { field: { fieldPath: 'device' }, op: 'EQUAL', value: { stringValue: device } } },
+        { fieldFilter: { field: { fieldPath: 'seq' }, op: 'GREATER_THAN', value: { integerValue: String(after ?? 0) } } },
+      ];
+      // an older peer's documents carry no instance; reading them is the behaviour from before the journal had an identity
+      if (instance !== null) filters.push({ fieldFilter: { field: { fieldPath: 'instance' }, op: 'EQUAL', value: { stringValue: instance } } });
       const query = {
         structuredQuery: {
           from: [{ collectionId: 'changes' }],
-          where: { compositeFilter: { op: 'AND', filters: [
-            { fieldFilter: { field: { fieldPath: 'device' }, op: 'EQUAL', value: { stringValue: device } } },
-            { fieldFilter: { field: { fieldPath: 'seq' }, op: 'GREATER_THAN', value: { integerValue: String(afterSeq) } } },
-          ] } },
+          where: { compositeFilter: { op: 'AND', filters } },
           orderBy: [{ field: { fieldPath: 'seq' }, direction: 'ASCENDING' }],
           limit,
         },
@@ -122,7 +131,7 @@ export function createFirestoreClient(target: FirestoreTarget, opts: { fetchImpl
       return res.filter((r) => !!r.document).map((r) => {
         const f = r.document!.fields;
         return {
-          id: r.document!.name.split('/').pop() ?? '',
+          id: r.document!.name.split('/').pop() ?? '', instance: String(fromFs(f.instance) ?? ''),
           seq: Number(fromFs(f.seq) ?? 0), device: String(fromFs(f.device) ?? ''), tbl: String(fromFs(f.tbl) ?? ''),
           rowId: Number(fromFs(f.rowId) ?? 0), op: String(fromFs(f.op) ?? ''), at: String(fromFs(f.at) ?? ''),
           row: (fromFs(f.row) as string) || null, uid: (fromFs(f.uid) as string) || null, agreed: fromFs(f.agreed) === true,
@@ -130,8 +139,17 @@ export function createFirestoreClient(target: FirestoreTarget, opts: { fetchImpl
         };
       });
     },
-    async publishDevice(device: string, body: { name: string; at: string }): Promise<void> {
-      await call(`${base}/shops/${this.shopId()}/devices/${device}`, 'PATCH', { fields: { name: toFs(body.name), at: toFs(body.at) } });
+    async publishDevice(device: string, body: { name: string; at: string; instance?: string | null }): Promise<void> {
+      await call(`${base}/shops/${this.shopId()}/devices/${device}`, 'PATCH', {
+        fields: { name: toFs(body.name), at: toFs(body.at), instance: toFs(body.instance ?? '') },
+      });
+    },
+    async deviceInfo(device: string): Promise<{ name: string; at: string; instance: string | null } | null> {
+      try {
+        const res = await call(`${base}/shops/${this.shopId()}/devices/${device}`, 'GET') as { fields?: Record<string, FsValue> };
+        const f = res.fields ?? {};
+        return { name: String(fromFs(f.name) ?? device), at: String(fromFs(f.at) ?? ''), instance: (fromFs(f.instance) as string) || null };
+      } catch { return null; }        // never announced, or not readable yet: the caller falls back to the older shape
     },
     async devices(): Promise<string[]> {
       const res = await call(`${base}/shops/${this.shopId()}/devices`, 'GET') as { documents?: Array<{ name: string }> };

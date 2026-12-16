@@ -18,6 +18,10 @@ export async function fakeFirestore(): Promise<{ url: string; docs: Map<string, 
       const m = /^\/v1\/projects\/[^/]+\/databases\/\(default\)\/documents\/(.+)$/.exec(url.split('?')[0]!);
       if (!m) return send(404, { error: { message: 'not found' } });
       const path = m[1]!;
+      if (req.method === 'GET' && path.includes('/devices/')) {
+        const doc = docs.get(path);
+        return doc ? send(200, doc) : send(404, { error: { message: 'no such document' } });
+      }
       if (req.method === 'GET' && path.endsWith('/devices')) {
         const seen = [...docs.entries()].filter(([k]) => k.includes('/devices/')).map(([, d]) => ({ name: d.name }));
         return send(200, { documents: seen });
@@ -31,9 +35,11 @@ export async function fakeFirestore(): Promise<{ url: string; docs: Map<string, 
         const q = (body.structuredQuery ?? {}) as { where?: { compositeFilter?: { filters?: Array<{ fieldFilter?: { field?: { fieldPath?: string }; value?: { stringValue?: string; integerValue?: string } } }> } } };
         const filters = q.where?.compositeFilter?.filters ?? [];
         const wantDevice = filters.find((f) => f.fieldFilter?.field?.fieldPath === 'device')?.fieldFilter?.value?.stringValue;
+        const wantInstance = filters.find((f) => f.fieldFilter?.field?.fieldPath === 'instance')?.fieldFilter?.value?.stringValue;
         const afterSeq = Number(filters.find((f) => f.fieldFilter?.field?.fieldPath === 'seq')?.fieldFilter?.value?.integerValue ?? 0);
         const rows = [...docs.values()]
           .filter((d) => d.fields.device?.stringValue === wantDevice && Number(d.fields.seq?.integerValue ?? 0) > afterSeq)
+          .filter((d) => wantInstance === undefined || d.fields.instance?.stringValue === wantInstance)
           .sort((a, b) => Number(a.fields.seq?.integerValue ?? 0) - Number(b.fields.seq?.integerValue ?? 0));
         return send(200, rows.map((document) => ({ document })));
       }
