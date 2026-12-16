@@ -30,7 +30,7 @@ const ph = open('ph.db'); const pc = open('pc.db');
 const fake = await fakeFirestore();
 const target = { projectId: 'demo', apiKey: 'k', baseUrl: fake.url };
 const phClient = createFirestoreClient(target); const pcClient = createFirestoreClient(target);
-await phClient.signIn('s@e.test', 'pw'); await pcClient.signIn('s@e.test', 'pw');
+await phClient.useToken('owner', 'emulator-shop'); await pcClient.useToken('owner', 'emulator-shop');
 const phone = () => firestoreExchange(ph.adb, phClient, 'phone');
 const computer = () => firestoreExchange(pc.adb, pcClient, 'pc');
 const both = async () => { await phone(); await computer(); await phone(); };

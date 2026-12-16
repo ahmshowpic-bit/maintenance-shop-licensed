@@ -30,7 +30,7 @@ const fetchImpl = async (url: string, init?: { method?: string; headers?: Record
 const target = { projectId: 'demo-shop', apiKey: 'unused', baseUrl: fake.url };
 const phClient = createFirestoreClient(target, { fetchImpl });
 const pcClient = createFirestoreClient(target, { fetchImpl });
-await phClient.signIn('shop@example.com', 'pw'); await pcClient.signIn('shop@example.com', 'pw');
+await phClient.useToken('owner', 'emulator-shop'); await pcClient.useToken('owner', 'emulator-shop');
 check('both devices are the same shop, and the shop id comes from the sign-in', phClient.shopId() === pcClient.shopId() && phClient.shopId() === 'emulator-shop', phClient.shopId());
 const phone = () => firestoreExchange(ph.adb, phClient, 'phone');
 const computer = () => firestoreExchange(pc.adb, pcClient, 'pc');

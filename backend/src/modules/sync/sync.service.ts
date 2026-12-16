@@ -142,15 +142,10 @@ export class SyncService {
    */
   private async viaFirestore(): Promise<SyncRunResult | null> {
     const cfg = this.o.firebase?.() ?? loadFirestoreConfig();
-    // a signed-in session (the Google consent) wins; the config's shop account is the fallback for a build that carries it
+    // the queue runs on the Google consent's session, and on nothing else: a build carries no shop account and no password
     const client = this.session;
-    if (!client) {
-      if (!cfg?.email || !cfg.password) return null;
-      const fresh = createFirestoreClient(cfg);
-      await fresh.signIn(cfg.email, cfg.password);
-      return await this.runQueue(fresh, cfg, null);
-    }
-    return await this.runQueue(client, cfg!, this.sessionToken);
+    if (!client || !cfg) return null;
+    return await this.runQueue(client, cfg, this.sessionToken);
   }
 
   private async runQueue(client: FirestoreClient, cfg: FirestoreConfig, idToken: string | null): Promise<SyncRunResult> {

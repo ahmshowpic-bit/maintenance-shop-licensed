@@ -21,7 +21,7 @@ migrate({ db: o.db, dir: path.join(process.cwd(), 'backend/src/migrations'), cap
 const db = new NodeADb(o.db);
 const fake = await fakeFirestore();
 const client = createFirestoreClient({ projectId: 'demo', apiKey: 'k', baseUrl: fake.url });
-await client.signIn('shop@example.test', 'pw');
+await client.useToken('owner', 'emulator-shop');
 
 o.db.prepare("INSERT INTO customers (name, phone) VALUES ('محمد','01111245387')").run();
 o.db.prepare("INSERT INTO technicians (name, pin_hash) VALUES ('فني','HASHED-PIN-VALUE')").run();

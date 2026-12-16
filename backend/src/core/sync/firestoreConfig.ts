@@ -24,12 +24,6 @@ export interface FirestoreConfig {
   appId?: string;
   /** the emulator's REST base, for proofs only */
   baseUrl?: string;
-  /**
-   * The shop account, for the test pair only: a config the builder injects can carry it so the app signs in with no screen.
-   * Before any shop other than his, a sign-in form replaces this and the password never sits in a file.
-   */
-  email?: string;
-  password?: string;
 }
 
 export const CONFIG_FILE = 'firebase.config.json';
@@ -56,7 +50,7 @@ export function loadFirestoreConfig(env: NodeJS.ProcessEnv = process.env, readFi
     let parsed: Partial<FirestoreConfig>;
     try { parsed = JSON.parse(raw) as Partial<FirestoreConfig>; } catch { throw new Error(`Firebase config is not valid JSON (${from})`); }
     if (!parsed.projectId || !parsed.apiKey) throw new Error(`Firebase config is missing projectId or apiKey (${from})`);
-    return { projectId: parsed.projectId, apiKey: parsed.apiKey, authDomain: parsed.authDomain, appId: parsed.appId, baseUrl: parsed.baseUrl, email: parsed.email, password: parsed.password };
+    return { projectId: parsed.projectId, apiKey: parsed.apiKey, authDomain: parsed.authDomain, appId: parsed.appId, baseUrl: parsed.baseUrl };
   };
   if (env.FM_FIREBASE_CONFIG) return parse(env.FM_FIREBASE_CONFIG, 'FM_FIREBASE_CONFIG');
   for (const p of configPaths(env)) {

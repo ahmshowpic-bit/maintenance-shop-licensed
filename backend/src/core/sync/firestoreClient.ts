@@ -52,7 +52,6 @@ export interface FirestoreClient {
 interface FetchLike { (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }): Promise<{ ok: boolean; status: number; text(): Promise<string> }> }
 
 const FIRESTORE = 'https://firestore.googleapis.com/v1';
-const IDENTITY = 'https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword';
 
 /** Firestore's typed value encoding, only for what a change document carries. */
 type FsValue = { stringValue?: string; integerValue?: string; booleanValue?: boolean };
@@ -76,13 +75,16 @@ const docName = (base: string, shopId: string, device: string, instance: string,
 const namePath = (shopId: string, device: string, instance: string, seq: number): string =>
   `projects/_/databases/(default)/documents/shops/${shopId}/changes/${changeName(device, instance, seq)}`;
 
-export function createFirestoreClient(target: FirestoreTarget, opts: { fetchImpl?: FetchLike } = {}): FirestoreClient & { signIn(email: string, password: string): Promise<void>; token(): string } {
+/**
+ * The queue's client. There is exactly ONE way in: a token from the Google consent (`useToken`). The email/password sign-in
+ * this used to carry is gone — a build must never be able to hold, or use, a shop account's password.
+ */
+export function createFirestoreClient(target: FirestoreTarget, opts: { fetchImpl?: FetchLike } = {}): FirestoreClient & { token(): string } {
   const doFetch = (opts.fetchImpl ?? (globalThis.fetch as unknown as FetchLike));
   const emulator = !!target.baseUrl;
   const base = `${target.baseUrl ?? FIRESTORE}/projects/${target.projectId}/databases/(default)/documents`;
   let idToken = '';
   let uid = '';
-  let refreshToken = '';
 
   const headers = (): Record<string, string> => ({
     'content-type': 'application/json',
@@ -99,12 +101,6 @@ export function createFirestoreClient(target: FirestoreTarget, opts: { fetchImpl
 
   return {
     token: () => idToken,
-    async signIn(email: string, password: string): Promise<void> {
-      if (emulator) { uid = 'emulator-shop'; return; }
-      const out = await call(`${IDENTITY}?key=${encodeURIComponent(target.apiKey)}`, 'POST', { email, password, returnSecureToken: true }) as { idToken?: string; localId?: string; refreshToken?: string };
-      if (!out.idToken || !out.localId) throw new Error('sign-in did not return a token');
-      idToken = out.idToken; uid = out.localId; refreshToken = out.refreshToken ?? '';
-    },
     useToken(token: string, uidValue: string): void {
       idToken = token;
       uid = uidValue;
