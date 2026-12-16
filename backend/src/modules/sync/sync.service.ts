@@ -12,7 +12,8 @@ import { pendingCount } from '../../core/database/changeLog';
 import { syncOnce } from '../../core/sync/transport';
 import { loadFirestoreConfig, type FirestoreConfig } from '../../core/sync/firestoreConfig';
 import { createFirestoreClient } from '../../core/sync/firestoreClient';
-import { watchQueue, type QueueWatch } from '../../core/sync/watch';
+import { listenQueue, type QueueListener } from '../../core/sync/firestoreListen';
+import { pruneQueue } from '../../core/sync/prune';
 import { firestoreExchange } from '../../core/sync/firestore';
 import { pruneRecent, recentChanges, type RecentChange } from '../../core/sync/recent';
 import { detectDuplicates, openDuplicates, type DuplicatePair } from '../../core/sync/duplicates';
@@ -78,8 +79,8 @@ const labelOf = (tbl: string, row: Record<string, unknown> | null): string => {
 
 export class SyncService {
   private running: Promise<SyncRunResult> | null = null;
-  /** The queue watched while the program is open, so a change from the phone lands in seconds. Null on the Drive path. */
-  private watch: QueueWatch | null = null;
+  /** The queue pushed while the program is open, so a change from the phone lands in seconds. Null on the Drive path. */
+  private watch: QueueListener | null = null;
   private last: SyncLastRun | null = null;
   private problem: SyncProblem | null = null;
   constructor(private readonly o: {
@@ -135,14 +136,20 @@ export class SyncService {
     const db = this.adb();
     const summary = await firestoreExchange(db, client, this.o.device);
     await pruneRecent(db);
-    // Now that the queue works, watch it: a change from the phone arrives while both are open, not on the next launch.
-    if (!this.watch?.running()) this.watch = watchQueue(db, client, this.o.device);
+    // History he will never read is not free on his plan: prune on every open, so a long-lived shop stays small.
+    void pruneQueue(db).catch(() => undefined);
+    // A real listener, not a timer: billed only when a document changes, so an idle open program costs nothing.
+    if (!this.watch?.running()) {
+      const peers = (await client.devices()).filter((d) => d !== this.o.device);
+      this.watch = await listenQueue({ config: cfg, db, device: this.o.device, peers }).catch(() => null);
+      // no listener (no shop account in the config, or the SDK cannot attach): the run-on-open path carries it, silently
+    }
     return await this.queueResult(db, summary);
   }
 
-  /** Stops the watch (program closing). Nothing is lost: the cursor is where it was. */
+  /** Stops the listener (program closing). Nothing is lost: the cursor is where it was. */
   stopWatch(): void {
-    this.watch?.stop();
+    void this.watch?.stop();
     this.watch = null;
   }
 

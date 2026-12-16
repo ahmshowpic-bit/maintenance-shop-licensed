@@ -67,7 +67,7 @@ const fromFs = (v: FsValue | undefined): string | number | boolean | null => {
   return null;
 };
 
-const changeName = (device: string, instance: string, seq: number): string => `${device}_${instance}_${String(seq).padStart(12, '0')}`;
+export const changeName = (device: string, instance: string, seq: number): string => `${device}_${instance}_${String(seq).padStart(12, '0')}`;
 const docName = (base: string, shopId: string, device: string, instance: string, seq: number): string =>
   `${base}/shops/${shopId}/changes/${changeName(device, instance, seq)}`;
 /** The full resource name a cursor points at (it need not exist: a cursor is a position). */

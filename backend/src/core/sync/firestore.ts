@@ -155,9 +155,30 @@ export async function applyRemote(db: ADb, client: FirestoreClient, peer: string
   for (const journal of journals) {
     const docs = await client.changes(peer, journal || null, await readCursor(db, peer, journal), limit);
     read += docs.length;
-    for (const d of docs) {
-      const instance = d.instance || journal;
-      if (!d.tbl) { await writeCursor(db, peer, instance, d.seq); continue; }
+    const one = await applyDocuments(db, peer, docs);
+    for (const [k, v] of Object.entries(one.inserted)) total.inserted[k] = (total.inserted[k] ?? 0) + v;
+    for (const [k, v] of Object.entries(one.updated)) total.updated[k] = (total.updated[k] ?? 0) + v;
+    for (const [k, v] of Object.entries(one.deduped)) total.deduped[k] = (total.deduped[k] ?? 0) + v;
+    total.unchanged += one.unchanged;
+    total.conflicts.push(...one.conflicts);
+    total.skipped.push(...one.skipped);
+    total.deferred.push(...one.deferred);
+    if (one.rejected?.length) total.rejected = [...(total.rejected ?? []), ...one.rejected];
+  }
+  await retryRejected(db, peer);
+  return { read, applied: read ? total : null };
+}
+
+/**
+ * Apply a list of change documents, in order, through the same merge the files used. Shared by the REST drain and by the
+ * listener, so a change that arrives by either path is applied by exactly the same code — and only once, because the cursor
+ * and the per-row journal position move as each document is applied.
+ */
+export async function applyDocuments(db: ADb, peer: string, docs: ChangeDocument[]): Promise<MergeResult> {
+  const total: MergeResult = { inserted: {}, updated: {}, deduped: {}, unchanged: 0, conflicts: [], skipped: [], deferred: [], rejected: [] };
+  for (const d of docs) {
+    const instance = d.instance || '';
+    if (!d.tbl) { await writeCursor(db, peer, instance, d.seq); continue; }
     // an old version of a row we have already moved past must never come back as a question: the queue is ordered, and this
     // row remembers how far into THAT JOURNAL we got — the same number from a different journal means nothing
     const known = await localIdOf(db, d.tbl, d.uid, d.rowId);
@@ -213,6 +234,7 @@ export async function applyRemote(db: ADb, client: FirestoreClient, peer: string
       total.conflicts.push(...one.conflicts);
       total.skipped.push(...one.skipped);
       total.deferred.push(...one.deferred);
+      if (one.rejected?.length) total.rejected = [...(total.rejected ?? []), ...one.rejected];
     }
     const applied = await localIdOf(db, d.tbl, d.uid, d.rowId);
     if (applied !== null) {
@@ -223,12 +245,8 @@ export async function applyRemote(db: ADb, client: FirestoreClient, peer: string
     // refused does not get here as an exception: applyMergeBundle catches it per row, files it with his words, and moves on,
     // so one bad row never holds the rest of this device's queue hostage.
     await writeCursor(db, peer, instance, d.seq);
-    }
   }
-  // Whatever was refused last time gets one more try now that this device's rows are in: the usual cause is an order of
-  // arrival (a sale before the purchase it draws on), which fixes itself without him having to answer anything.
-  await retryRejected(db, peer);
-  return { read, applied: read ? total : null };
+  return total;
 }
 
 /** Register this device in the shop, so the other one knows there is something to read. */
