@@ -1,24 +1,31 @@
 /**
- * The queue, over Firestore's REST API.
+ * The queue, over Firestore's REST API — protocol 2.
  *
- * No SDK on purpose: this runs inside a WebView on the phone and inside Electron on the computer, and both already talk to
- * Google over plain fetch. The client knows three things — sign in, write one change document, read the changes after a
- * cursor — and nothing about the shop's data.
+ * No SDK on purpose: this runs inside a WebView on the phone and inside Electron on the computer, and both already
+ * talk to Google over plain fetch. Tenancy is the shop account's uid in the path (/shops/{uid}/…), but the data
+ * plane no longer writes as the shop account: each installation holds its own anonymous Firebase identity, the
+ * computer authorises exactly one phone identity in the control record, and the rules reject every other writer —
+ * including an old installation of the same shop. The shop token is used only to claim the shop and to recover it.
  *
- * Tenancy is the signed-in account's uid: the path is /shops/{uid}/… and the rules only allow a read or a write when the
- * request's uid equals the path's shop id. There is no claim to set, nothing for the app to choose, and a stolen shop
- * password exposes exactly one shop.
+ * A change document is created once, with a server timestamp (`acceptedAt`) stamped by Firestore itself in the
+ * same commit. That acceptance time — never either device's clock — is what decides a same-field conflict, and
+ * because it lives in the document, the REST drain and the SDK listener judge by the same value.
  */
 export interface FirestoreTarget {
   projectId: string;
   apiKey: string;
   /** the emulator's REST base, for proofs; unset means the real service */
   baseUrl?: string;
+  /** the auth emulator's base, for proofs; unset means the real identitytoolkit */
+  authBaseUrl?: string;
 }
 
 export interface ChangeDocument {
   id: string;
-  /** which journal this came from: sequence numbers restart when a database is replaced, so the pair (device, instance) is the queue */
+  protocol: number;
+  generation: number;
+  authorUid: string;
+  /** which journal this came from: sequence numbers restart when a database is replaced */
   instance: string;
   seq: number;
   device: string;
@@ -30,145 +37,252 @@ export interface ChangeDocument {
   row: string | null;
   uid: string | null;
   agreed: boolean;
-  /** the rows this one points at, so the other device can translate its references instead of holding it aside */
+  /** the rows this one points at, so the other device can translate its references */
   parents: string;
+  /** JSON {fields:{column:baseValue}, deleted:boolean} — what the author saw for the fields they changed */
+  base: string;
+  /** JSON array of the content columns this change actually changed */
+  changed: string;
+  tombstone: boolean;
+  /** Firestore's acceptance time (server timestamp in the document), ISO string; '' until known */
+  acceptedAt: string;
+}
+
+export interface FsDoc {
+  id: string;
+  fields: Record<string, string | number | boolean | null>;
+  createTime: string;
+  updateTime: string;
 }
 
 export interface FirestoreClient {
-  /** Who we are: the shop id is the account's uid, and it comes from the token, never from the app. */
+  /** The shop id: the Google account's uid, learned at link time and stored locally. Never chosen by a write. */
   shopId(): string;
-  publish(doc: ChangeDocument): Promise<void>;
-  /** The other device's changes in ONE of its journals after `after` (a sequence number), oldest first. `instance` null
-   *  reads every journal that device ever wrote, the shape an older peer has. */
-  changes(device: string, instance: string | null, after: number | null, limit?: number): Promise<ChangeDocument[]>;
-  devices(): Promise<string[]>;
-  /** Hand the client an already-obtained Firebase id token (the Google consent), instead of signing in with a password. */
+  setShopId(shopId: string): void;
+  /** Hand the client a Firebase id token and the uid it belongs to (shop account or device identity). */
   useToken(token: string, uid: string): void;
+  uid(): string;
+  token(): string;
+  /** Create the change document once. A retry finds it already accepted and returns the original acceptance time. */
+  publish(doc: ChangeDocument): Promise<{ acceptedAt: string; alreadyExisted: boolean }>;
+  /** The peer's changes in one journal after `after` (a sequence number), oldest first. */
+  changes(device: string, instance: string, after: number | null, limit?: number): Promise<ChangeDocument[]>;
+  devices(): Promise<string[]>;
   publishDevice(device: string, body: { name: string; at: string; instance?: string | null }): Promise<void>;
-  /** What a peer last said about itself, including which journal it is on. Null when it has never announced. */
   deviceInfo(device: string): Promise<{ name: string; at: string; instance: string | null } | null>;
+  /** Generic document access under shops/{shopId}/ — control, pairing, bootstrap, acks. Path is relative to the shop. */
+  getDoc(path: string): Promise<FsDoc | null>;
+  patchDoc(path: string, fields: Record<string, string | number | boolean | null>): Promise<FsDoc>;
+  deleteDoc(path: string): Promise<void>;
+  listDocs(collectionPath: string): Promise<FsDoc[]>;
+  /** Document names of one journal in a sequence range, for pruning what both devices acked past. */
+  changeNames(device: string, instance: string, fromSeq: number, toSeq: number, limit?: number): Promise<string[]>;
 }
 
 interface FetchLike { (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }): Promise<{ ok: boolean; status: number; text(): Promise<string> }> }
 
 const FIRESTORE = 'https://firestore.googleapis.com/v1';
 
-/** Firestore's typed value encoding, only for what a change document carries. */
-type FsValue = { stringValue?: string; integerValue?: string; booleanValue?: boolean };
+type FsValue = { stringValue?: string; integerValue?: string; booleanValue?: boolean; nullValue?: null; timestampValue?: string };
 const toFs = (v: unknown): FsValue => {
+  if (v === null || v === undefined) return { nullValue: null };
   if (typeof v === 'boolean') return { booleanValue: v };
   if (typeof v === 'number' && Number.isInteger(v)) return { integerValue: String(v) };
-  return { stringValue: v === null || v === undefined ? '' : String(v) };
+  return { stringValue: String(v) };
 };
 const fromFs = (v: FsValue | undefined): string | number | boolean | null => {
   if (!v) return null;
   if (v.booleanValue !== undefined) return v.booleanValue;
   if (v.integerValue !== undefined) return Number(v.integerValue);
+  if (v.timestampValue !== undefined) return v.timestampValue;
   if (v.stringValue !== undefined) return v.stringValue;
   return null;
 };
+const fieldsOf = (fields: Record<string, unknown>): Record<string, FsValue> =>
+  Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, toFs(v)]));
+const plainFields = (fields: Record<string, FsValue> | undefined): Record<string, string | number | boolean | null> =>
+  Object.fromEntries(Object.entries(fields ?? {}).map(([k, v]) => [k, fromFs(v)]));
 
 export const changeName = (device: string, instance: string, seq: number): string => `${device}_${instance}_${String(seq).padStart(12, '0')}`;
-const docName = (base: string, shopId: string, device: string, instance: string, seq: number): string =>
-  `${base}/shops/${shopId}/changes/${changeName(device, instance, seq)}`;
-/**
- * The full resource name a cursor points at (it need not exist: a cursor is a position).
- *
- * It must carry the client's own project id. `projects/_` is a wildcard Firestore accepts in some mutation shapes, but a
- * runQuery cursor is parsed strictly: the service read it as project «_» with an empty database id and refused the whole
- * read — «Invalid project ID(_) or database ID()» — so every drain failed and nothing was ever delivered.
- */
-const namePath = (projectId: string, shopId: string, device: string, instance: string, seq: number): string =>
-  `projects/${projectId}/databases/(default)/documents/shops/${shopId}/changes/${changeName(device, instance, seq)}`;
 
-/**
- * The queue's client. There is exactly ONE way in: a token from the Google consent (`useToken`). The email/password sign-in
- * this used to carry is gone — a build must never be able to hold, or use, a shop account's password.
- */
-export function createFirestoreClient(target: FirestoreTarget, opts: { fetchImpl?: FetchLike } = {}): FirestoreClient & { token(): string } {
+export class FirestoreError extends Error {
+  constructor(readonly status: number, readonly body: string, method: string) {
+    super(`firestore ${method} ${status}: ${body.slice(0, 300)}`);
+    this.name = 'FirestoreError';
+  }
+  get permissionDenied(): boolean { return this.status === 403 || /PERMISSION_DENIED/.test(this.body); }
+  get alreadyExists(): boolean { return this.status === 409 || /ALREADY_EXISTS/.test(this.body); }
+}
+
+export function createFirestoreClient(target: FirestoreTarget, opts: { fetchImpl?: FetchLike } = {}): FirestoreClient {
   const doFetch = (opts.fetchImpl ?? (globalThis.fetch as unknown as FetchLike));
   const emulator = !!target.baseUrl;
   const base = `${target.baseUrl ?? FIRESTORE}/projects/${target.projectId}/databases/(default)/documents`;
   let idToken = '';
   let uid = '';
+  let shop = '';
 
   const headers = (): Record<string, string> => ({
     'content-type': 'application/json',
-    // the emulator has no accounts: it accepts the owner token and the rules are exercised by the rules tests instead
-    authorization: `Bearer ${emulator ? 'owner' : idToken}`,
+    // the emulator accepts the owner token for harness setup; a real token always wins when one is set
+    authorization: `Bearer ${idToken || (emulator ? 'owner' : '')}`,
   });
 
   const call = async (url: string, method: string, body?: unknown): Promise<unknown> => {
     const res = await doFetch(url, { method, headers: headers(), body: body === undefined ? undefined : JSON.stringify(body) });
     const text = await res.text();
-    if (!res.ok) throw new Error(`firestore ${method} ${res.status}: ${text.slice(0, 300)}`);
+    if (!res.ok) throw new FirestoreError(res.status, text, method);
     return text ? JSON.parse(text) as unknown : {};
   };
 
-  return {
-    token: () => idToken,
+  const shopPath = (path: string): string => {
+    if (!shop) throw new Error('shop not linked');
+    return `${base}/shops/${shop}/${path}`;
+  };
+  const toDoc = (raw: { name?: string; fields?: Record<string, FsValue>; createTime?: string; updateTime?: string }): FsDoc => ({
+    id: (raw.name ?? '').split('/').pop() ?? '',
+    fields: plainFields(raw.fields),
+    createTime: raw.createTime ?? '',
+    updateTime: raw.updateTime ?? '',
+  });
+
+  const client: FirestoreClient = {
+    shopId(): string {
+      if (!shop) throw new Error('shop not linked');
+      return shop;
+    },
+    setShopId(shopId: string): void { shop = shopId; },
     useToken(token: string, uidValue: string): void {
       idToken = token;
       uid = uidValue;
+      // legacy callers signed in as the shop account itself: that uid IS the shop id
+      if (!shop && uidValue) shop = uidValue;
     },
-    shopId(): string {
-      if (!uid) throw new Error('not signed in');
-      return uid;
+    uid: () => uid,
+    token: () => idToken,
+
+    async publish(doc: ChangeDocument): Promise<{ acceptedAt: string; alreadyExisted: boolean }> {
+      const name = `projects/${target.projectId}/databases/(default)/documents/shops/${client.shopId()}/changes/${changeName(doc.device, doc.instance, doc.seq)}`;
+      const fields = fieldsOf({
+        protocol: doc.protocol, generation: doc.generation, authorUid: doc.authorUid,
+        seq: doc.seq, device: doc.device, tbl: doc.tbl, rowId: doc.rowId, op: doc.op, at: doc.at,
+        row: doc.row ?? '', uid: doc.uid ?? '', agreed: doc.agreed, parents: doc.parents,
+        instance: doc.instance, base: doc.base, changed: doc.changed, tombstone: doc.tombstone,
+      });
+      try {
+        const res = await call(`${base}:commit`, 'POST', {
+          writes: [{
+            update: { name, fields },
+            updateTransforms: [{ fieldPath: 'acceptedAt', setToServerValue: 'REQUEST_TIME' }],
+            currentDocument: { exists: false },
+          }],
+        }) as { writeResults?: Array<{ updateTime?: string }> };
+        return { acceptedAt: res.writeResults?.[0]?.updateTime ?? '', alreadyExisted: false };
+      } catch (e) {
+        if (!(e instanceof FirestoreError) || !e.alreadyExists) throw e;
+        // A retry after a cut between Firestore accepting and this device recording it: the document is already
+        // there with its original acceptance time. Verify it is the same change, then report that time.
+        const existing = await client.getDoc(`changes/${changeName(doc.device, doc.instance, doc.seq)}`);
+        if (!existing) throw e;
+        if (String(existing.fields.row ?? '') !== (doc.row ?? '') || Number(existing.fields.seq ?? 0) !== doc.seq) {
+          throw new Error(`change document ${doc.id} already exists with different content`);
+        }
+        return { acceptedAt: String(existing.fields.acceptedAt ?? existing.createTime ?? ''), alreadyExisted: true };
+      }
     },
-    async publish(doc: ChangeDocument): Promise<void> {
-      const fields: Record<string, FsValue> = {
-        seq: toFs(doc.seq), device: toFs(doc.device), tbl: toFs(doc.tbl), rowId: toFs(doc.rowId), op: toFs(doc.op), at: toFs(doc.at),
-        row: toFs(doc.row ?? ''), uid: toFs(doc.uid ?? ''), agreed: toFs(doc.agreed), parents: toFs(doc.parents),
-        instance: toFs(doc.instance),
-      };
-      await call(docName(base, this.shopId(), doc.device, doc.instance, doc.seq), 'PATCH', { fields });
-    },
-    async changes(device: string, instance: string | null, after: number | null, limit = 200): Promise<ChangeDocument[]> {
-      // Read one journal in order, from the cursor: the documents are named <device>_<instance>_<seq padded>, so ordering by
-      // the DOCUMENT NAME is the same order as seq — and a name-ordered query with equality filters needs no composite index
-      // and no console step from him. (Ordering by the `seq` field would need device+instance+seq deployed first.)
+
+    async changes(device: string, instance: string, after: number | null, limit = 200): Promise<ChangeDocument[]> {
       const filters: unknown[] = [
         { fieldFilter: { field: { fieldPath: 'device' }, op: 'EQUAL', value: { stringValue: device } } },
+        { fieldFilter: { field: { fieldPath: 'instance' }, op: 'EQUAL', value: { stringValue: instance } } },
       ];
-      // an older peer's documents carry no instance; reading them is the behaviour from before the journal had an identity
-      if (instance !== null) filters.push({ fieldFilter: { field: { fieldPath: 'instance' }, op: 'EQUAL', value: { stringValue: instance } } });
-      const startAt = instance === null ? undefined : { values: [{ referenceValue: namePath(target.projectId, this.shopId(), device, instance, (after ?? 0) + 1) }] };
+      const cursorName = `projects/${target.projectId}/databases/(default)/documents/shops/${client.shopId()}/changes/${changeName(device, instance, (after ?? 0) + 1)}`;
       const query = {
         structuredQuery: {
           from: [{ collectionId: 'changes' }],
           where: { compositeFilter: { op: 'AND', filters } },
           orderBy: [{ field: { fieldPath: '__name__' }, direction: 'ASCENDING' }],
-          ...(startAt ? { startAt } : {}),
+          startAt: { values: [{ referenceValue: cursorName }] },
           limit,
         },
       };
-      const res = await call(`${base}/shops/${this.shopId()}:runQuery`, 'POST', query) as Array<{ document?: { name: string; fields: Record<string, FsValue> } }>;
+      const res = await call(`${base}/shops/${client.shopId()}:runQuery`, 'POST', query) as Array<{ document?: { name: string; fields: Record<string, FsValue>; createTime?: string } }>;
       return res.filter((r) => !!r.document).map((r) => {
-        const f = r.document!.fields;
+        const f = plainFields(r.document!.fields);
         return {
-          id: r.document!.name.split('/').pop() ?? '', instance: String(fromFs(f.instance) ?? ''),
-          seq: Number(fromFs(f.seq) ?? 0), device: String(fromFs(f.device) ?? ''), tbl: String(fromFs(f.tbl) ?? ''),
-          rowId: Number(fromFs(f.rowId) ?? 0), op: String(fromFs(f.op) ?? ''), at: String(fromFs(f.at) ?? ''),
-          row: (fromFs(f.row) as string) || null, uid: (fromFs(f.uid) as string) || null, agreed: fromFs(f.agreed) === true,
-          parents: (fromFs(f.parents) as string) || '[]',
+          id: r.document!.name.split('/').pop() ?? '',
+          protocol: Number(f.protocol ?? 0), generation: Number(f.generation ?? 0), authorUid: String(f.authorUid ?? ''),
+          instance: String(f.instance ?? ''), seq: Number(f.seq ?? 0), device: String(f.device ?? ''),
+          tbl: String(f.tbl ?? ''), rowId: Number(f.rowId ?? 0), op: String(f.op ?? ''), at: String(f.at ?? ''),
+          row: (f.row as string) || null, uid: (f.uid as string) || null, agreed: f.agreed === true,
+          parents: (f.parents as string) || '[]', base: (f.base as string) || '', changed: (f.changed as string) || '[]',
+          tombstone: f.tombstone === true,
+          acceptedAt: String(f.acceptedAt ?? r.document!.createTime ?? ''),
         };
       });
     },
+
     async publishDevice(device: string, body: { name: string; at: string; instance?: string | null }): Promise<void> {
-      await call(`${base}/shops/${this.shopId()}/devices/${device}`, 'PATCH', {
-        fields: { name: toFs(body.name), at: toFs(body.at), instance: toFs(body.instance ?? '') },
-      });
+      await client.patchDoc(`devices/${device}`, { name: body.name, at: body.at, instance: body.instance ?? '' });
     },
     async deviceInfo(device: string): Promise<{ name: string; at: string; instance: string | null } | null> {
-      try {
-        const res = await call(`${base}/shops/${this.shopId()}/devices/${device}`, 'GET') as { fields?: Record<string, FsValue> };
-        const f = res.fields ?? {};
-        return { name: String(fromFs(f.name) ?? device), at: String(fromFs(f.at) ?? ''), instance: (fromFs(f.instance) as string) || null };
-      } catch { return null; }        // never announced, or not readable yet: the caller falls back to the older shape
+      const doc = await client.getDoc(`devices/${device}`).catch(() => null);
+      if (!doc) return null;
+      return { name: String(doc.fields.name ?? device), at: String(doc.fields.at ?? ''), instance: (doc.fields.instance as string) || null };
     },
     async devices(): Promise<string[]> {
-      const res = await call(`${base}/shops/${this.shopId()}/devices`, 'GET') as { documents?: Array<{ name: string }> };
-      return (res.documents ?? []).map((d) => d.name.split('/').pop() ?? '').filter(Boolean);
+      const docs = await client.listDocs('devices').catch(() => [] as FsDoc[]);
+      return docs.map((d) => d.id).filter(Boolean);
+    },
+
+    async getDoc(path: string): Promise<FsDoc | null> {
+      try {
+        const res = await call(shopPath(path), 'GET') as { name?: string; fields?: Record<string, FsValue>; createTime?: string; updateTime?: string };
+        return toDoc(res);
+      } catch (e) {
+        if (e instanceof FirestoreError && e.status === 404) return null;
+        throw e;
+      }
+    },
+    async patchDoc(path: string, fields: Record<string, string | number | boolean | null>): Promise<FsDoc> {
+      // updateMask naming exactly the fields sent: a partial write (the pairing ack) cannot erase the rest, and a
+      // full write still replaces every field it names. Clearing a field is sending it empty, never omitting it.
+      const mask = Object.keys(fields).map((k) => `updateMask.fieldPaths=${encodeURIComponent(k)}`).join('&');
+      const res = await call(`${shopPath(path)}?${mask}`, 'PATCH', { fields: fieldsOf(fields) }) as { name?: string; fields?: Record<string, FsValue>; createTime?: string; updateTime?: string };
+      return toDoc(res);
+    },
+    async deleteDoc(path: string): Promise<void> {
+      await call(shopPath(path), 'DELETE');
+    },
+    async changeNames(device: string, instance: string, fromSeq: number, toSeq: number, limit = 200): Promise<string[]> {
+      const name = (seq: number): string =>
+        `projects/${target.projectId}/databases/(default)/documents/shops/${client.shopId()}/changes/${changeName(device, instance, seq)}`;
+      const query = {
+        structuredQuery: {
+          from: [{ collectionId: 'changes' }],
+          where: {
+            compositeFilter: {
+              op: 'AND',
+              filters: [
+                { fieldFilter: { field: { fieldPath: 'device' }, op: 'EQUAL', value: { stringValue: device } } },
+                { fieldFilter: { field: { fieldPath: 'instance' }, op: 'EQUAL', value: { stringValue: instance } } },
+              ],
+            },
+          },
+          orderBy: [{ field: { fieldPath: '__name__' }, direction: 'ASCENDING' }],
+          startAt: { values: [{ referenceValue: name(fromSeq) }] },
+          endBefore: { values: [{ referenceValue: name(toSeq + 1) }] },
+          select: { fields: [{ fieldPath: 'seq' }] },
+          limit,
+        },
+      };
+      const res = await call(`${base}/shops/${client.shopId()}:runQuery`, 'POST', query) as Array<{ document?: { name: string } }>;
+      return res.filter((r) => !!r.document).map((r) => r.document!.name.split('/').pop() ?? '').filter(Boolean);
+    },
+    async listDocs(collectionPath: string): Promise<FsDoc[]> {
+      const res = await call(`${shopPath(collectionPath)}?pageSize=1000`, 'GET') as { documents?: Array<{ name?: string; fields?: Record<string, FsValue>; createTime?: string; updateTime?: string }> };
+      return (res.documents ?? []).map(toDoc);
     },
   };
+  return client;
 }

@@ -103,7 +103,7 @@ const seedShop = (db: Database.Database): void => {
   // and one row whose id is not a number at all: it must be refused on its own, not take the packet down with it
   (bad.rows.customers as Record<string, unknown>[]).push({ id: 'abc', name: 'عميل مش ولابد' });
   let threw = '';
-  try { await applyMergeBundle(a, { v: bad.v, device: bad.device, instance: bad.instance, at: bad.at, rows: bad.rows, deletes: bad.deletes } as MergeBundle); }
+  try { await applyMergeBundle(a, { from: bad.device, rows: bad.rows } as MergeBundle); }
   catch (e) { threw = (e as Error).message; }
   const customers = count(A.db, 'SELECT count(*) AS n FROM customers');
   const repairs = count(A.db, 'SELECT count(*) AS n FROM repairs');
@@ -135,7 +135,7 @@ const seedShop = (db: Database.Database): void => {
   let guard = 0;
   let packet: SyncPacket | null = first;
   while (packet && guard++ < 200) {
-    const r = await applyMergeBundle(a, { v: packet.v, device: packet.device, instance: packet.instance, at: packet.at, rows: packet.rows, deletes: packet.deletes } as MergeBundle);
+    const r = await applyMergeBundle(a, { from: packet.device, rows: packet.rows } as MergeBundle);
     applied += Object.values(r.inserted).reduce((s, n) => s + n, 0);
     await new Promise((res) => setImmediate(res));
     break;                                        // one packet is enough for the timing claim; the loop guard stays
@@ -157,7 +157,7 @@ const seedShop = (db: Database.Database): void => {
   B.db.prepare("UPDATE customers SET updated_at = '2026-12-17T10:00:00.000Z' WHERE id = 1").run();
   B.db.prepare("UPDATE repairs SET updated_at = '2026-12-17T10:00:00.000Z' WHERE id = 1").run();
   const packet = (await buildPacket(b, 'pc'))!;
-  const r = await applyMergeBundle(a, { v: packet.v, device: packet.device, instance: packet.instance, at: packet.at, rows: packet.rows, deletes: packet.deletes } as MergeBundle);
+  const r = await applyMergeBundle(a, { from: packet.device, rows: packet.rows } as MergeBundle);
   const applied = Object.values(r.inserted).reduce((s, n) => s + n, 0);
   // and the future-dated rows must not be pruned away before they are delivered
   A.db.prepare("UPDATE change_log SET sent_at = '2026-12-17T10:00:00.000Z' WHERE seq = (SELECT max(seq) FROM change_log)").run();
@@ -183,7 +183,7 @@ const seedShop = (db: Database.Database): void => {
   // nothing about that repair differs between the two devices, so there is no question and the money lands at once
   const asked = (await openConflicts(a)).length;
   const payments = count(A.db, 'SELECT count(*) AS n FROM repair_payments');
-  check('the same payment typed on a device whose clock is 3 days off', 'it is counted TWICE (the rule matches on the exact time) — known limit of the approved rule',
+  check('the same payment typed on a device whose clock is 3 days off', 'it is counted TWICE — movements dedupe by uid only, never by amount/time (protocol 2)',
     asked === 0 && payments === 2 && (r.deduped.repair_payments ?? 0) === 0, `questions=${asked} payments=${payments} deduped=${JSON.stringify(r.deduped)}`);
 }
 

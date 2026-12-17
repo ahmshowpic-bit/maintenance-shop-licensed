@@ -8,7 +8,8 @@ import { CloudError } from './cloudDrive';
 import { AppError } from '../../core/errors';
 
 const S = {
-  connect: { body: z.strictObject({ password: z.string({ error: 'الرمز مطلوب' }).regex(/^\d{4}$/, 'الرمز يجب أن يكون 4 أرقام') }) },
+  connect: { body: z.strictObject({ password: z.string({ error: 'الرمز مطلوب' }).regex(/^[0-9٠-٩]{4}$/, 'الرمز يجب أن يكون 4 أرقام') }) },
+  password: { body: z.strictObject({ password: z.string({ error: 'الرمز مطلوب' }).regex(/^[0-9٠-٩]{4}$/, 'الرمز يجب أن يكون 4 أرقام') }) },
   driveRestore: {
     params: z.strictObject({ id: z.string({ error: 'النسخة غير موجودة' }).min(1).max(200) }),
     body: z.strictObject({ pin: z.string({ error: 'الرقم السري مطلوب' }).min(1, 'الرقم السري مطلوب').max(16, 'الرقم السري غير صالح') }),
@@ -26,6 +27,8 @@ export function createCloudBackupRouter(svc: CloudBackupService): Router {
   r.post('/connect', validate(S.connect), h((_req, res) => { svc.connect(valid<typeof S.connect>(res).body.password); ok(res, svc.status()); }));
   /** Link the Google account only — the sign-in path. No backup password is asked for here: that belongs where a backup is written. */
   r.post('/link', h((_req, res) => { svc.link(); ok(res, svc.status()); }));
+  /** Choose the 4-digit backup code for an account linked through sign-in (no code saved yet); the first copy follows at once. */
+  r.post('/password', validate(S.password), h((_req, res) => { svc.setPassword(valid<typeof S.password>(res).body.password); ok(res, svc.status()); }));
   r.post('/run', h(async (_req, res) => {
     try { await svc.runNow(true, true); } catch (e) { if (e instanceof CloudError) throw new AppError('CONFLICT', e.message, 502); throw e; }
     ok(res, svc.status());

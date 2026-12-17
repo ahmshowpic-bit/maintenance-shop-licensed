@@ -1,7 +1,7 @@
 import { formatEgp } from '@/lib/money';
-import { formatDateTime } from '@/lib/dates';
+import { formatDateTime, formatTime } from '@/lib/dates';
 import { REPAIR_STATUS_LABEL } from '@/lib/labels';
-import type { SyncConflict, SyncLastRun, SyncProblem, SyncRecent } from '@/api/sync';
+import type { BootstrapStatus, SyncConflict, SyncLastRun, SyncProblem, SyncRecent, SyncReviewEntry } from '@/api/sync';
 
 /** The wording of the sync card: which row, which column, and how a value is shown. Kept out of the card so it can be
  * checked without a screen. Money is stored in piastres; everything else is shown as it is. */
@@ -95,3 +95,92 @@ export const subject = (c: SyncConflict): string => {
 /** A row the database refused has its own sentence: which row, from which device, and why. */
 export const rejectedLine = (c: SyncConflict): string => c.detail ?? subject(c);
 
+
+/** The linking/transfer state in one heading and one plain sentence. A machine `detail` word is never shown raw. */
+export const bootstrapLine = (b: BootstrapStatus | null | undefined): { tone: 'ok' | 'warn' | 'muted'; title: string; text: string } | null => {
+  if (!b) return null;
+  switch (b.state) {
+    case 'unpaired':
+      return { tone: 'warn', title: 'الموبايل مش مربوط', text: 'اربط حساب Google من الكارت اللي فوق، وبعدين اعرض كود ربط واكتبه على الموبايل الجديد. أول مرة، بيانات المحل كلها هتروح للموبايل لوحدها.' };
+    case 'pairing':
+      return { tone: 'muted', title: 'مستنيين الموبايل', text: 'اكتب الكود اللي ظاهر هنا على الموبايل الجديد. أول ما يوصله، بيانات المحل هتتبعت له لوحدها، والموبايل مش هيقدر يعدّل حاجة لحد ما يستلمها كلها ويتأكد منها.' };
+    case 'bootstrapping':
+      return {
+        tone: 'muted', title: 'بنبعت بيانات المحل للموبايل الجديد',
+        text: b.chunksTotal > 0
+          ? `البيانات اتجهزت في ${b.chunksTotal} ${b.chunksTotal === 1 ? 'جزء' : 'أجزاء'}، والموبايل بيستلمها دلوقتي. سيب الجهازين على النت لحد ما يخلص ويتأكد إن اللي وصله زي اللي هنا بالظبط.`
+          : 'البيانات بتتجهز وتتبعت للموبايل دلوقتي. سيب الجهازين على النت لحد ما يخلص ويتأكد إن اللي وصله زي اللي هنا بالظبط.',
+      };
+    case 'verifying':
+      return { tone: 'muted', title: 'بنتأكد من اللي وصل الموبايل', text: 'بنقارن اللي وصل الموبايل باللي هنا سجل سجل. الموبايل مش هيقدر يعدّل حاجة لحد ما التأكيد يخلص.' };
+    case 'verified':
+      if (b.detail === 'pairing-expired') return { tone: 'warn', title: 'كود الربط خلص وقته', text: 'الكود اللي كان ظاهر انتهى قبل ما الموبايل يكتبه. اعرض كود جديد لما تكون جاهز.' };
+      if (b.detail === 'pairing-attempts') return { tone: 'warn', title: 'اتقفل كود الربط', text: 'اتكتب كود غلط كذا مرة، فاتقفل الكود ده. اعرض كود جديد لما تكون جاهز.' };
+      return { tone: 'ok', title: 'المزامنة جاهزة ومتأكد منها', text: 'الكومبيوتر ده هو المرجع، والتغييرات بتتحرك بينه وبين الموبايل المربوط لوحدها.' };
+    case 'verify-failed':
+      return { tone: 'warn', title: 'النقل للموبايل ما كملش', text: 'اللي وصل الموبايل ما طلعش زي اللي هنا، فالموبايل لسه مقفول للتعديل وبيانات الكومبيوتر زي ما هي. جرّب تربط الموبايل من جديد، ولو اتكررت كلّم الدعم.' };
+    case 'fenced':
+      return { tone: 'warn', title: 'الكومبيوتر ده مش هو المربوط', text: 'المحل مربوط بكومبيوتر تاني، فالجهاز ده مش هيبعت ولا يستلم حاجة. لو ده كومبيوترك بعد فورمات أو تغيير، اكتب كود الاسترجاع اللي كتبته بره الجهاز عشان ترجع الربط هنا.' };
+    default:
+      return null;
+  }
+};
+
+/** «الكود شغال لحد ٨:٠٥ م — فاضل ٧ دقايق», or that it already ended. Null when there is no usable expiry. */
+export const pairingExpiryLine = (expiresAt: string | null | undefined, now: Date = new Date()): string | null => {
+  if (!expiresAt) return null;
+  const end = new Date(expiresAt).getTime();
+  if (Number.isNaN(end)) return null;
+  const leftMs = end - now.getTime();
+  if (leftMs <= 0) return 'الكود ده خلص وقته. اعرض كود جديد.';
+  const minutes = Math.ceil(leftMs / 60_000);
+  const left = minutes === 1 ? 'فاضل دقيقة واحدة' : minutes === 2 ? 'فاضل دقيقتين' : `فاضل ${minutes} دقايق`;
+  return `الكود شغال لحد ${formatTime(expiresAt)} — ${left}.`;
+};
+
+/** Which device a value came from, in his words. An unknown author (an internal id) is never shown. */
+const authorWord = (author: string | null | undefined): string =>
+  author === 'pc' ? 'من الكومبيوتر' : author === 'android' || author === 'phone' ? 'من الموبايل' : '';
+
+/** One side of a review entry as he reads it: a plain value, or «الاسم: محمد، التليفون: …» for several fields. */
+export const reviewValue = (column: string | null, raw: string | null): string => {
+  if (raw === null || raw === '') return 'فاضي';
+  if (raw === '(deleted)') return 'اتشال';
+  if (raw === '(delete)') return 'طلب الشيل';
+  if (raw.startsWith('{')) {
+    try {
+      const obj = JSON.parse(raw) as Record<string, unknown>;
+      const parts = Object.entries(obj).map(([k, v]) => `${columnLabel(k)}: ${shownValue(k, v)}`);
+      if (parts.length) return parts.join('، ');
+    } catch { /* not JSON after all: fall through and show it as text */ }
+  }
+  if (column) {
+    // a stored number for a money column arrives as text; show it as money, like everywhere else
+    const n = Number(raw);
+    return shownValue(column, MONEY.has(column) && raw.trim() !== '' && !Number.isNaN(n) ? n : raw);
+  }
+  return raw;
+};
+
+const REVIEW_REASON: Record<string, string> = {
+  'same-field': 'نفس الحاجة اتغيرت على الجهازين، فاللي وصل الأول هو اللي فضل',
+  'delete-vs-edit': 'اتشالت من جهاز وكانت بتتعدل على التاني، ففضلت متشالة والتعديل محفوظ هنا',
+  'edit-vs-delete': 'اتعدلت بعد ما اتشالت، ففضلت متشالة والتعديل محفوظ هنا',
+  'ledger-erase': 'حركة فلوس ما ينفعش تتمسح، ففضلت زي ما هي',
+  'ledger-rewrite': 'حركة فلوس ما ينفعش تتغير بعد ما اتسجلت، ففضلت زي ما هي',
+  'delivery-stands': 'التسليم اللي حصل فعلًا هو اللي فضل',
+};
+
+/** One review-log entry: what it is about, why, what stayed and what did not. Nothing here needs an answer. */
+export const reviewLine = (e: SyncReviewEntry): { title: string; why: string; kept: string; lost: string } => {
+  const base = TABLE_LABEL[e.tbl] ?? 'بيانات';
+  const title = e.column ? `${base} — ${columnLabel(e.column)}` : base;
+  const keptFrom = authorWord(e.keptAuthor);
+  const lostFrom = authorWord(e.lostAuthor);
+  return {
+    title,
+    why: REVIEW_REASON[e.reason] ?? 'حصل تعارض بين الجهازين، واللي فضل واللي ما اتطبقش محفوظين هنا',
+    kept: `اللي فضل${keptFrom ? ` (${keptFrom})` : ''}: ${reviewValue(e.column, e.kept)}`,
+    lost: `اللي ما اتطبقش${lostFrom ? ` (${lostFrom})` : ''}: ${reviewValue(e.column, e.lost)}`,
+  };
+};

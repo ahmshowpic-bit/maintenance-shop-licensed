@@ -17,20 +17,21 @@ const fetchImpl = async (_url: string, init?: { method?: string; headers?: Recor
 const client = createFirestoreClient({ projectId: 'demo-project', apiKey: 'k' }, { fetchImpl });
 client.useToken('token', 'shop-uid');
 
-await client.changes('phone', 'inst-7', 41);
+await client.changes('android', 'inst-7', 41);
 const cursor = ((seen.at(-1)?.body as { structuredQuery?: { startAt?: { values?: Array<{ referenceValue?: string }> } } }).structuredQuery?.startAt?.values?.[0]?.referenceValue) ?? '';
 check('the cursor names the configured project, not the wildcard', cursor.startsWith('projects/demo-project/databases/(default)/documents/'), cursor);
 check('`projects/_` is gone', !cursor.includes('projects/_'));
-check('it points at the next sequence number in this shop', cursor === `projects/demo-project/databases/(default)/documents/shops/shop-uid/changes/${changeName('phone', 'inst-7', 42)}`, cursor);
+check('it points at the next sequence number in this shop', cursor === `projects/demo-project/databases/(default)/documents/shops/shop-uid/changes/${changeName('android', 'inst-7', 42)}`, cursor);
 
-await client.changes('phone', 'inst-7', null);
+await client.changes('android', 'inst-7', null);
 const first = ((seen.at(-1)?.body as { structuredQuery?: { startAt?: { values?: Array<{ referenceValue?: string }> } } }).structuredQuery?.startAt?.values?.[0]?.referenceValue) ?? '';
-check('with no position yet the cursor is sequence 1', first.endsWith(changeName('phone', 'inst-7', 1)), first);
+check('with no position yet the cursor is sequence 1', first.endsWith(changeName('android', 'inst-7', 1)), first);
 
-const before = seen.length;
-await client.changes('phone', null, 41);
-check('an older peer with no journal identity is read with no cursor at all',
-  seen.length === before + 1 && (seen.at(-1)?.body as { structuredQuery?: { startAt?: unknown } }).structuredQuery?.startAt === undefined);
+// Protocol 2: a journal is always named by (device, instance) — the control record names the ONE authorised
+// instance, and applyRemote reads nothing when there is none. The query therefore filters on both, exactly.
+const filters = JSON.stringify((seen.at(-1)?.body as { structuredQuery?: { where?: unknown } }).structuredQuery?.where ?? {});
+check('the query filters on exactly the authorised device and journal instance',
+  filters.includes('"android"') && filters.includes('"inst-7"'), filters);
 
 const fake = await fakeFirestore();
 const refused = await fetch(`${fake.url}/projects/demo-project/databases/(default)/documents/shops/shop-uid:runQuery`, {

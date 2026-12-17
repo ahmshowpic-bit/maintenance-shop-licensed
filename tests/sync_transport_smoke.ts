@@ -1,6 +1,8 @@
 /**
- * The exchange between the two devices: what leaves, what lands, what is acknowledged, and what happens when the same
- * packet arrives twice or both devices changed the same row.
+ * LEGACY packet library (transport.ts): no production caller since Drive sync was removed — Drive is backup
+ * only and the live exchange is Firestore protocol 2 (sync_protocol2_smoke). Kept as a merge-semantics driver:
+ * what leaves, what lands, what is acknowledged, and what happens when the same packet arrives twice or both
+ * devices changed the same field (first published wins, loser review-logged, no owner question).
  * Run from backend/: npx tsx ../tests-android/transport-proof.ts
  */
 import crypto from 'node:crypto';
@@ -14,6 +16,7 @@ import { NodeADb } from '../backend/src/core/database/adb-node';
 import { pendingChanges } from '../backend/src/core/database/changeLog';
 import { buildPacket, applyPacket, syncOnce, memoryStore, type SyncPacket } from '../backend/src/core/sync/transport';
 import { openConflicts } from '../backend/src/core/sync/conflicts';
+import { openReview } from '../backend/src/core/sync/merge';
 
 let pass = 0, fail = 0;
 const check = (n: string, c: boolean, x = '') => { console.log(`${c ? 'PASS' : 'FAIL'} ${n}${x ? ' — ' + x : ''}`); c ? pass++ : fail++; };
@@ -72,16 +75,23 @@ check('the phone applies the computer edit', !!backToPhone.applied && (A.db.prep
 check('and it is still one repair, not a copy', count(A.db, 'SELECT count(*) AS n FROM repairs') === 1);
 check('the phone does not queue it back as its own change', (await pendingChanges(a)).length === 0);
 
-// ---- gate 2: both devices edit the same repair, he answers the popup ---------------------------------------------
+// ---- gate 2: both devices edit the same field from the same base -----------------------------------------------
+// Protocol 2: no popup. The computer publishes first here, so its value wins on both devices and the phone's
+// value is written to the review log on the phone.
 A.db.prepare("UPDATE repairs SET notes = 'الشاشة اتغيرت' WHERE id = 1").run();
 B.db.prepare("UPDATE repairs SET notes = 'الشاشة والبطارية' WHERE id = 1").run();
 await syncOnce(b, { device: 'computer', peer: 'phone', store });
 await syncOnce(a, { device: 'phone', peer: 'computer', store });
+await syncOnce(b, { device: 'computer', peer: 'phone', store });
 const open = await openConflicts(a);
-const q = open.find((x) => x.tbl === 'repairs');
-check('the two-sided edit is one question on the phone, waiting for him', open.length === 1 && !!q, JSON.stringify(open.map((x) => x.tbl)));
-check('the phone kept its own value until he answers', (A.db.prepare('SELECT notes FROM repairs WHERE id = 1').get() as { notes: string }).notes === 'الشاشة اتغيرت');
-check('the question offers only the column that really differs', !!q && q.fields.map((f) => f.column).join(',') === 'notes', JSON.stringify(q?.fields));
+check('the same-field edit opens no question on the phone', open.length === 0, JSON.stringify(open.map((x) => x.tbl)));
+check('the first-published value is on both devices',
+  (A.db.prepare('SELECT notes FROM repairs WHERE id = 1').get() as { notes: string }).notes === 'الشاشة والبطارية'
+  && (B.db.prepare('SELECT notes FROM repairs WHERE id = 1').get() as { notes: string }).notes === 'الشاشة والبطارية');
+const review = await openReview(a);
+check('the losing value is in the review log, naming only the column that differed',
+  review.length === 1 && review[0]!.column === 'notes' && review[0]!.kept === 'الشاشة والبطارية' && review[0]!.lost === 'الشاشة اتغيرت',
+  JSON.stringify(review.map((e) => [e.column, e.kept, e.lost])));
 
 // ---- a real delete is named, never repeated here -----------------------------------------------------------------
 A.db.prepare("INSERT INTO customers (name) VALUES ('عميل تجربة')").run();
@@ -91,8 +101,10 @@ check('the extra customer reached the computer', count(B.db, 'SELECT count(*) AS
 A.db.prepare("DELETE FROM customers WHERE name = 'عميل تجربة'").run();
 await syncOnce(a, { device: 'phone', peer: 'computer', store });
 const afterDelete = await syncOnce(b, { device: 'computer', peer: 'phone', store });
-check('the computer reports the delete instead of acting on it', !!afterDelete.applied && afterDelete.applied.skipped.some((s) => s.why === 'deleted on the other device'), JSON.stringify(afterDelete.applied?.skipped));
-check('the customer is still on the computer for him to decide', count(B.db, 'SELECT count(*) AS n FROM customers') === 2);
+check('the computer is told of the delete', !!afterDelete.applied && afterDelete.applied.skipped.some((s) => s.why.startsWith('deleted on the other device')), JSON.stringify(afterDelete.applied?.skipped));
+check('and the tombstone is applied there, not left for him to decide',
+  count(B.db, 'SELECT count(*) AS n FROM customers WHERE deleted_at IS NULL') === 1
+  && count(B.db, 'SELECT count(*) AS n FROM customers') === 2);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

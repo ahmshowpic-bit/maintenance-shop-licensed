@@ -12,7 +12,8 @@ import { openDatabase } from '../backend/src/core/database/connection';
 import { migrate } from '../backend/src/core/database/migrator';
 import { NodeADb } from '../backend/src/core/database/adb-node';
 import { syncOnce, memoryStore, type PacketStore } from '../backend/src/core/sync/transport';
-import { openConflicts, resolveConflict } from '../backend/src/core/sync/conflicts';
+import { openConflicts } from '../backend/src/core/sync/conflicts';
+import { openReview } from '../backend/src/core/sync/merge';
 import { snapshotOf, type Row } from '../backend/src/core/sync/merge';
 
 let pass = 0, fail = 0;
@@ -64,7 +65,7 @@ const pair = (name: string) => {
   check('A: the PC keeps its own status', p.status(p.pc) === 'ready');
 }
 
-// ---- B. a genuine two-sided change still asks (the rule this fix must not weaken)
+// ---- B. two-sided DIFFERENT-field edits both apply (protocol 2; this used to ask a whole-row question)
 {
   const p = pair('b');
   p.newRepair(p.ph);
@@ -72,14 +73,30 @@ const pair = (name: string) => {
   p.ph.db.prepare("UPDATE repairs SET notes = 'من الموبايل' WHERE id = 1").run();
   p.pc.db.prepare("UPDATE repairs SET status = 'ready' WHERE id = 1").run();
   await p.phone(); await p.computer(); await p.phone(); await p.computer();
-  const onPhone = await openConflicts(p.ph.adb);
-  const onPc = await openConflicts(p.pc.adb);
-  check('B: the phone asks instead of choosing', onPhone.length === 1 && onPhone[0]!.reason === 'changed-here', onPhone.map((c) => `${c.reason} ${c.fields.map((f) => f.column).join(',')}`).join(' | ') || 'none');
-  check('B: the PC asks too', onPc.length === 1, onPc.map((c) => c.reason).join(',') || 'none');
-  check('B: nothing was applied behind his back on the phone', p.status(p.ph) === 'in_repair', p.status(p.ph));
-  const c = onPhone[0]!;
-  await resolveConflict(p.ph.adb, c.id, 'remote');
-  check('B: his answer on the phone puts the PC value in', p.status(p.ph) === 'ready', p.status(p.ph));
+  const notes = (side: Side) => (side.db.prepare('SELECT notes FROM repairs WHERE id = 1').get() as { notes: string | null }).notes;
+  check('B: the PC status applied on the phone', p.status(p.ph) === 'ready', p.status(p.ph));
+  check('B: the phone note applied on the PC', notes(p.pc) === 'من الموبايل', String(notes(p.pc)));
+  check('B: and neither side lost its own edit', notes(p.ph) === 'من الموبايل' && p.status(p.pc) === 'ready');
+  check('B: no question and no review entry for different fields',
+    (await openConflicts(p.ph.adb)).length === 0 && (await openConflicts(p.pc.adb)).length === 0
+    && (await openReview(p.ph.adb)).length === 0 && (await openReview(p.pc.adb)).length === 0);
+}
+
+// ---- B2. same field from the same base: first published wins here, the loser is review-logged, no question
+{
+  const p = pair('b2');
+  p.newRepair(p.ph);
+  await p.converge();
+  p.ph.db.prepare("UPDATE repairs SET notes = 'ملاحظة الموبايل' WHERE id = 1").run();
+  p.pc.db.prepare("UPDATE repairs SET notes = 'ملاحظة الكومبيوتر' WHERE id = 1").run();
+  await p.phone(); await p.computer(); await p.phone(); await p.computer();
+  const notes = (side: Side) => (side.db.prepare('SELECT notes FROM repairs WHERE id = 1').get() as { notes: string | null }).notes;
+  check('B2: both devices converge on the first-published value', notes(p.ph) === 'ملاحظة الموبايل' && notes(p.pc) === 'ملاحظة الموبايل',
+    `phone=${notes(p.ph)} pc=${notes(p.pc)}`);
+  check('B2: no owner question on either side', (await openConflicts(p.ph.adb)).length === 0 && (await openConflicts(p.pc.adb)).length === 0);
+  const review = [...await openReview(p.ph.adb), ...await openReview(p.pc.adb)];
+  check('B2: the losing value is kept in a review log', review.some((e) => e.column === 'notes' && e.lost === 'ملاحظة الكومبيوتر'),
+    JSON.stringify(review.map((e) => [e.column, e.kept, e.lost])));
 }
 
 // ---- C. an ack from a build without `held` behaves exactly as today

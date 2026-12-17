@@ -1,74 +1,88 @@
-// Run: npx tsx tests/sync_instance_smoke.ts — the queue knows WHICH journal it is reading.
-// Journal sequence numbers restart whenever the database is replaced: a fresh install, or a restore. The queue named its
-// documents by <device>_<seq> and the cursor was one number per peer, so everything a new journal wrote below the peer's
-// cursor was never read — while the card showed sync working. Migration 026 gave every database an instance id; the queue
-// carries it, and the cursor is per (peer, instance). Proven: an install that restarts its sequence and a restore both
-// arrive complete on the peer.
-import crypto from 'node:crypto';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { openDatabase } from '../backend/src/core/database/connection';
-import { migrate } from '../backend/src/core/database/migrator';
-import { NodeADb } from '../backend/src/core/database/adb-node';
-import { createFirestoreClient } from '../backend/src/core/sync/firestoreClient';
-import { firestoreExchange } from '../backend/src/core/sync/firestore';
+// Run: npx tsx tests/sync_instance_smoke.ts — journal identity and fencing (protocol 2).
+// Sequence numbers restart whenever a database is replaced. Protocol 2 answers that with identity, not just a
+// per-instance cursor: the control record names ONE phone identity + instance and ONE computer identity +
+// instance. A fresh phone installation is read-only and publishes nothing until it pairs with a code; the old
+// installation's journal is fenced/ignored; a rotated computer instance starts a new epoch and the phone must
+// pair again rather than read a journal whose numbers no longer mean what its cursor thinks.
+import { makeWorld, claim, pairAndBootstrap, count, checker, SHOP } from './protocol_harness';
+import { firestoreExchange, publishPending } from '../backend/src/core/sync/firestore';
+import { linkShop, localBootstrap, startPairing, submitPairingRequest } from '../backend/src/core/sync/protocol';
 import { rotateInstance } from '../backend/src/core/sync/instance';
-import { fakeFirestore } from './firestore_fake';
 
-let pass = 0, fail = 0;
-const check = (n: string, c: boolean, x = '') => { console.log(`${c ? 'PASS' : 'FAIL'} ${n}${x ? ' — ' + x : ''}`); c ? pass++ : fail++; };
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'inst-'));
-const caps = { sqliteVersion: '3.50', fts5: true, fts5Trigram: true };
-const dir = path.join(process.cwd(), 'backend/src/migrations');
-const open = (n: string) => { const o = openDatabase({ path: path.join(tmp, n), key: crypto.randomBytes(32) }); migrate({ db: o.db, dir, capabilities: caps }); return { db: o.db, adb: new NodeADb(o.db) }; };
-const ph = open('ph.db'); const pc = open('pc.db');
-const fake = await fakeFirestore();
-const target = { projectId: 'demo', apiKey: 'k', baseUrl: fake.url };
-const phClient = createFirestoreClient(target); const pcClient = createFirestoreClient(target);
-await phClient.useToken('owner', 'emulator-shop'); await pcClient.useToken('owner', 'emulator-shop');
-const phone = () => firestoreExchange(ph.adb, phClient, 'phone');
-const computer = () => firestoreExchange(pc.adb, pcClient, 'pc');
-const categories = (d: typeof ph.db) => (d.prepare('SELECT name FROM categories ORDER BY name').all() as Array<{ name: string }>).map((r) => r.name);
+const { check, done } = checker();
+const { fake, pc, phone, freshPhone } = await makeWorld();
+await claim(pc);
+await pc.db.run("INSERT INTO categories (name) VALUES ('اكسسوار')");
+await pairAndBootstrap(pc, phone);
+check('the paired phone holds the computer category',
+  (await count(phone.db, "SELECT COUNT(*) AS n FROM categories WHERE name = 'اكسسوار'")) === 1);
+await phone.db.run("INSERT INTO categories (name) VALUES ('بطاريات')");
+await firestoreExchange(phone.db, phone.ctx);
+await firestoreExchange(pc.db, pc.ctx);
+check('and what the phone wrote reaches the computer',
+  (await count(pc.db, "SELECT COUNT(*) AS n FROM categories WHERE name = 'بطاريات'")) === 1);
 
-// 1. the baseline both devices start from: each side has written its own journal, so each has a cursor on the other
-ph.db.prepare("INSERT INTO categories (name) VALUES ('بطاريات')").run();
-pc.db.prepare("INSERT INTO categories (name) VALUES ('اكسسوار')").run();
-await phone(); await computer(); await phone();
-check('a row entered on the phone reaches the computer', categories(pc.db).includes('بطاريات'), JSON.stringify(categories(pc.db)));
-check('and it is still there after the computer answers', categories(ph.db).includes('بطاريات'), JSON.stringify(categories(ph.db)));
-check('and what the computer wrote reaches the phone', categories(ph.db).includes('اكسسوار'), JSON.stringify(categories(ph.db)));
+// a fresh install: new identity, sequence back at 1 — it publishes nothing and the computer ignores it
+const phGate = freshPhone('phone-uid-gate');
+await linkShop(phGate.db, SHOP);
+await phGate.db.run("INSERT INTO categories (name) VALUES ('شواحن')");
+const gated = await publishPending(phGate.db, phGate.ctx, 1);
+const exchange = await firestoreExchange(phGate.db, phGate.ctx);
+const ph2 = freshPhone('phone-uid-fresh');
+await linkShop(ph2.db, SHOP);
+await firestoreExchange(pc.db, pc.ctx);
+check('a fresh install publishes nothing before pairing (send gate)', gated === 0 && exchange.sent === 0,
+  `gated=${gated} sent=${exchange.sent} state=${exchange.state}`);
+check("and its rows do not reach the computer", (await count(pc.db, "SELECT COUNT(*) AS n FROM categories WHERE name = 'شواحن'")) === 0);
 
-// 2. a fresh install on the phone: a brand-new journal, the same device name, its sequence back at 1
-const ph2 = open('ph2.db');
-const phone2 = () => firestoreExchange(ph2.adb, phClient, 'phone');
-ph2.db.prepare("INSERT INTO categories (name) VALUES ('شواحن')").run();
-await phone2(); await computer();
-check('what a fresh install writes arrives, though its sequence starts below the computer\'s old cursor',
-  categories(pc.db).includes('شواحن'), JSON.stringify(categories(pc.db)));
-await phone(); // the old journal still speaks for itself, and its own row is not lost
-check('the old journal still reads its own queue', categories(ph.db).includes('بطاريات'), JSON.stringify(categories(ph.db)));
+// pairing the fresh install fences the old phone: its journal is ignored from then on
+const { code } = await startPairing(pc.db, pc.client);
+await submitPairingRequest(ph2.db, ph2.client, ph2.uid, code);
+await firestoreExchange(pc.db, pc.ctx);
+await firestoreExchange(ph2.db, ph2.ctx);
+await firestoreExchange(pc.db, pc.ctx);
+check('the fresh install pairs and verifies', (await localBootstrap(ph2.db)).state === 'verified');
+check('it received the shop through the bootstrap',
+  (await count(ph2.db, "SELECT COUNT(*) AS n FROM categories WHERE name = 'بطاريات'")) === 1);
+await phone.db.run("INSERT INTO categories (name) VALUES ('من التثبيت القديم')");
+const oldExchange = await firestoreExchange(phone.db, phone.ctx);
+await firestoreExchange(pc.db, pc.ctx);
+check('the old installation is fenced and its journal ignored',
+  oldExchange.state === 'fenced'
+  && (await count(pc.db, "SELECT COUNT(*) AS n FROM categories WHERE name = 'من التثبيت القديم'")) === 0,
+  `state=${oldExchange.state}`);
 
-// 3. a restore on the computer: the same rows, a new journal, its sequence back at 1
-pc.db.prepare("INSERT INTO categories (name) VALUES ('قبل الاستعادة')").run();
-await computer(); await phone();
-check('what the computer wrote before the restore reaches the phone', categories(ph.db).includes('قبل الاستعادة'), JSON.stringify(categories(ph.db)));
-const before = await pc.adb.get<{ seq: number }>('SELECT MAX(seq) AS seq FROM change_log');
-await rotateInstance(pc.adb);
-pc.db.prepare('DELETE FROM change_log').run();
-pc.db.prepare("DELETE FROM sqlite_sequence WHERE name = 'change_log'").run();
-pc.db.prepare("UPDATE categories SET name = 'بعد الاستعادة' WHERE name = 'قبل الاستعادة'").run();
-const after = await pc.adb.get<{ seq: number }>('SELECT MAX(seq) AS seq FROM change_log');
-check('the restore really did restart the computer\'s sequence', (after?.seq ?? 0) === 1 && (before?.seq ?? 0) >= 1, `${before?.seq} → ${after?.seq}`);
-await computer(); await phone(); await phone2();
-check('and what it wrote after the restore arrives on the phone, though the row was already applied from the old journal',
-  categories(ph.db).includes('بعد الاستعادة'), JSON.stringify(categories(ph.db)));
-check('the fresh install reads it too', categories(ph2.db).includes('بعد الاستعادة'), JSON.stringify(categories(ph2.db)));
-
-// 4. nothing bounces back as a duplicate while all that re-reading happens
-await phone(); await computer();
-check('the computer holds each category once', categories(pc.db).length === new Set(categories(pc.db)).size, JSON.stringify(categories(pc.db)));
+// a rotated computer journal (restore): new epoch, phone fenced until it pairs again — never a silent misread
+await rotateInstance(pc.db);
+await pc.db.run("INSERT INTO categories (name) VALUES ('بعد الاستعادة')");
+await firestoreExchange(pc.db, pc.ctx);
+const ph2Exchange = await firestoreExchange(ph2.db, ph2.ctx);
+check('a rotated computer instance fences the phone instead of misreading its cursor',
+  ph2Exchange.state === 'fenced', `state=${ph2Exchange.state}`);
+// Re-bootstrap into a phone that already holds shop data is refused (phone-has-data): pairing is for an empty
+// phone, and the computer snapshot must never silently overwrite a phone's own copy. A fresh phone pairs instead.
+const pairing = await startPairing(pc.db, pc.client);
+await submitPairingRequest(ph2.db, ph2.client, ph2.uid, pairing.code);
+await firestoreExchange(pc.db, pc.ctx);
+await firestoreExchange(ph2.db, ph2.ctx);
+check('re-bootstrap into a non-empty phone is refused, not overwritten',
+  (await localBootstrap(ph2.db)).state === 'verify-failed'
+  && (await localBootstrap(ph2.db)).detail === 'phone-has-data',
+  `state=${(await localBootstrap(ph2.db)).state} detail=${(await localBootstrap(ph2.db)).detail}`);
+const ph3 = freshPhone('phone-uid-after-restore');
+await linkShop(ph3.db, SHOP);
+const pairing3 = await startPairing(pc.db, pc.client);
+await submitPairingRequest(ph3.db, ph3.client, ph3.uid, pairing3.code);
+await firestoreExchange(pc.db, pc.ctx);
+await firestoreExchange(ph3.db, ph3.ctx);
+await firestoreExchange(pc.db, pc.ctx);
+check('a fresh phone pairs after the restore and brings the new row',
+  (await localBootstrap(ph3.db)).state === 'verified'
+  && (await count(ph3.db, "SELECT COUNT(*) AS n FROM categories WHERE name = 'بعد الاستعادة'")) === 1,
+  `state=${(await localBootstrap(ph3.db)).state}`);
+check('nothing duplicated through all of it',
+  (await count(ph3.db, 'SELECT COUNT(*) AS n FROM categories')) ===
+  (await count(ph3.db, 'SELECT COUNT(DISTINCT name) AS n FROM categories')));
 
 await fake.close();
-console.log(`\n${pass} passed, ${fail} failed`);
-process.exit(fail ? 1 : 0);
+done();

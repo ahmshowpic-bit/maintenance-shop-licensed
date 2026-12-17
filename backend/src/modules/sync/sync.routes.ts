@@ -10,6 +10,7 @@ const S = {
   conflict: { body: z.strictObject({ id: z.number().int().positive(), choice: z.enum(['local', 'remote', 'dropped']) }) },
   notice: { body: z.strictObject({ id: z.number().int().positive(), choice: z.enum(['deleted-here', 'kept']) }) },
   dropped: { body: z.strictObject({ id: z.number().int().positive() }) },
+  recover: { body: z.strictObject({ code: z.string().min(8).max(64) }) },
 } as const;
 
 /** Mounted at /api/sync. The exchange with the phone: what is waiting, the run, and his answers. */
@@ -23,9 +24,8 @@ export function createSyncRouter(svc: SyncService): Router {
   }));
   r.post('/run', h(async (_req, res) => {
     try { ok(res, await svc.run()); } catch (e) {
-      // a Drive failure is shown with its own reason, never the generic 500 text
       if (e instanceof AppError) throw e;
-      throw new AppError('CONFLICT', (e as Error).message || 'تعذّر الاتصال بـ Google Drive', 502);
+      throw new AppError('CONFLICT', (e as Error).message || 'تعذّرت المزامنة', 502);
     }
   }));
   r.get('/recent', h(async (_req, res) => ok(res, await svc.recent())));
@@ -42,5 +42,12 @@ export function createSyncRouter(svc: SyncService): Router {
   r.post('/dropped/restore', validate(S.dropped), h(async (_req, res) => ok(res, await svc.restoreDropped(valid<typeof S.dropped>(res).body.id))));
   r.post('/conflicts/resolve', validate(S.conflict), h(async (_req, res) => ok(res, await svc.resolveConflict(valid<typeof S.conflict>(res).body.id, valid<typeof S.conflict>(res).body.choice))));
   r.post('/notices/resolve', validate(S.notice), h(async (_req, res) => ok(res, await svc.resolveNotice(valid<typeof S.notice>(res).body.id, valid<typeof S.notice>(res).body.choice))));
+  // pairing a new phone: show the code here, type it on the phone; the old phone is fenced at once
+  r.post('/pairing/code', h(async (_req, res) => ok(res, await svc.startPairing())));
+  // recovery after a format, with the offline code; the new code is shown once in the status
+  r.post('/recovery', validate(S.recover), h(async (_req, res) => ok(res, await svc.recover(valid<typeof S.recover>(res).body.code))));
+  r.post('/recovery/saved', h(async (_req, res) => ok(res, await svc.confirmRecoverySaved())));
+  r.get('/review', h(async (_req, res) => ok(res, await svc.review())));
+  r.post('/review/seen', h(async (_req, res) => ok(res, await svc.reviewSeen())));
   return r;
 }

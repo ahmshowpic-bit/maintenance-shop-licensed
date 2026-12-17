@@ -2,6 +2,9 @@ import type { BackupInfo, CloudBackupStatus, SettingsData, ShopInfoBody } from '
 import type { ActivityRow, LockInfo, LoginPeople, LoginResult, ShiftSummary, TechnicianInfo } from '@shared/types/staff';
 import { downloadFile, request, setActorToken, uploadRaw } from './client';
 
+/** Cloud-backup status as the server sends it: the shared shape plus whether the 4-digit backup code is saved yet. */
+export type CloudBackupStatusFull = CloudBackupStatus & { hasBackupPassword?: boolean };
+
 export const settingsApi = {
   get: async () => (await request<SettingsData>({ method: 'GET', url: '/settings' })).data,
   update: async (b: ShopInfoBody) => (await request<SettingsData>({ method: 'PUT', url: '/settings', data: b })).data,
@@ -38,11 +41,13 @@ export const settingsApi = {
   restore: async (name: string, password: string) => (await request<{ staged: true; name: string }>({ method: 'POST', url: `/settings/backups/${name}/restore`, data: { password, confirm: true }, timeout: 0 })).data,
   remove: async (name: string) => { await request({ method: 'DELETE', url: `/settings/backups/${name}` }); },
   download: (name: string) => downloadFile(`/settings/backups/${name}/file`, name),
-  cloudStatus: async () => (await request<CloudBackupStatus>({ method: 'GET', url: '/settings/cloud-backup' })).data,
+  cloudStatus: async () => (await request<CloudBackupStatusFull>({ method: 'GET', url: '/settings/cloud-backup' })).data,
   /** link the Google account only (the sign-in path): no backup password asked, none stored */
-  cloudLink: async () => (await request<CloudBackupStatus>({ method: 'POST', url: '/settings/cloud-backup/link', data: {} })).data,
-  cloudConnect: async (password: string) => (await request<CloudBackupStatus>({ method: 'POST', url: '/settings/cloud-backup/connect', data: { password } })).data,
-  cloudRun: async () => (await request<CloudBackupStatus>({ method: 'POST', url: '/settings/cloud-backup/run', data: {}, timeout: 0 })).data,
-  cloudDisconnect: async () => (await request<CloudBackupStatus>({ method: 'DELETE', url: '/settings/cloud-backup/connect' })).data,
+  cloudLink: async () => (await request<CloudBackupStatusFull>({ method: 'POST', url: '/settings/cloud-backup/link', data: {} })).data,
+  cloudConnect: async (password: string) => (await request<CloudBackupStatusFull>({ method: 'POST', url: '/settings/cloud-backup/connect', data: { password } })).data,
+  /** choose the 4-digit backup code for an account linked through sign-in; the first copy is uploaded right away */
+  cloudSetPassword: async (password: string) => (await request<CloudBackupStatusFull>({ method: 'POST', url: '/settings/cloud-backup/password', data: { password } })).data,
+  cloudRun: async () => (await request<CloudBackupStatusFull>({ method: 'POST', url: '/settings/cloud-backup/run', data: {}, timeout: 0 })).data,
+  cloudDisconnect: async () => (await request<CloudBackupStatusFull>({ method: 'DELETE', url: '/settings/cloud-backup/connect' })).data,
   importFile: (file: File) => uploadRaw<BackupInfo>('/settings/backups/import', file),
 };

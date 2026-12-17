@@ -1,8 +1,7 @@
 // Run: npx tsx tests/sync_undeliver_smoke.ts — a delivery is never undone, and an exchange never fails over it.
-// His DV-0167 card offers two choices side by side. «خد قيمة الكومبيوتر» is the safe one; «احتفظ بقيمة الموبايل» used to be
-// accepted on the phone and then break the computer's exchange, because the computer cannot clear delivered_at. Now the
-// answer that would undo a delivery is refused where he taps it, with a message, and the computer keeps its delivery and
-// its money if an older phone ever sends one anyway.
+// Protocol 2 has no whole-row choice to refuse: the phone note and the computer delivery are different fields,
+// both apply, and the money lands once. If an older phone ever sends an undelivery anyway, the computer keeps
+// its delivery and its money, and the attempt is written to the review log.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -11,8 +10,8 @@ import { openDatabase } from '../backend/src/core/database/connection';
 import { migrate } from '../backend/src/core/database/migrator';
 import { NodeADb } from '../backend/src/core/database/adb-node';
 import { syncOnce, memoryStore } from '../backend/src/core/sync/transport';
-import { openConflicts, resolveConflict } from '../backend/src/core/sync/conflicts';
-import { applyMergeBundle, bundleFrom } from '../backend/src/core/sync/merge';
+import { openConflicts } from '../backend/src/core/sync/conflicts';
+import { applyMergeBundle, openReview } from '../backend/src/core/sync/merge';
 
 let pass = 0, fail = 0;
 const check = (n: string, c: boolean, x = '') => { console.log(`${c ? 'PASS' : 'FAIL'} ${n}${x ? ' — ' + x : ''}`); c ? pass++ : fail++; };
@@ -40,41 +39,37 @@ pc.db.prepare("UPDATE repairs SET status = 'delivered' WHERE id = 1").run();
 pc.db.prepare("INSERT INTO repair_payments (repair_id, amount, paid_at) VALUES (1, 75000, '2026-12-16T20:00:00.000Z')").run();
 await computer();
 await phone();
-const q = (await openConflicts(ph.adb)).find((c) => c.tbl === 'repairs' && c.localId === 1);
-check('the question is on the phone naming that repair', !!q, q ? `#${q.id} ${q.reason}` : 'none');
-
-// his own version would undo a delivery the computer already made: refused, and the question stays where it is
-let refused = '';
-try { if (q) await resolveConflict(ph.adb, q.id, 'local'); } catch (e) { refused = String((e as Error).message); }
-check('keeping the phone version is refused, because the computer already delivered it', refused === 'DELIVERED_ELSEWHERE', refused || 'no error');
-check('and the question is still open, not swallowed', (await openConflicts(ph.adb)).some((c) => c.id === q?.id));
-check('the phone is untouched by the refused answer', shape(ph.db).status === 'in_repair' && shape(ph.db).pays === 0, JSON.stringify(shape(ph.db)));
-
-// the safe answer still works, and the money that was waiting comes with it
-if (q) await resolveConflict(ph.adb, q.id, 'remote');
-check('taking the computer version shows it delivered with the money once', shape(ph.db).status === 'delivered' && shape(ph.db).pays === 1 && shape(ph.db).remaining === 0, JSON.stringify(shape(ph.db)));
+check('no question is raised: note and delivery are different fields', (await openConflicts(ph.adb)).length === 0);
+check('the phone shows it delivered with the money once', shape(ph.db).status === 'delivered' && shape(ph.db).pays === 1 && shape(ph.db).remaining === 0, JSON.stringify(shape(ph.db)));
+check('and its own note survives', (ph.db.prepare('SELECT notes FROM repairs WHERE id = 1').get() as { notes: string }).notes === 'اتصل قبل الظهر');
 
 // and if an older phone sends the undelivery anyway, the computer keeps its delivery instead of failing
 const phoneSideId = (pc.db.prepare("SELECT remote_id FROM id_map WHERE tbl = 'repairs' ORDER BY remote_id LIMIT 1").get() as { remote_id: number }).remote_id;
 const mine = pc.db.prepare('SELECT * FROM repairs WHERE id = 1').get() as Record<string, unknown>;
+// an explicit undelivery change: its author had seen the delivery (that is its base) and changed both fields back
 const undeliver = {
   from: 'old-phone',
-  rows: { repairs: [{ ...mine, id: phoneSideId, status: 'in_repair', delivered_at: null, __agreed: 1, __uid: null }] },
+  rows: { repairs: [{ ...mine, id: phoneSideId, status: 'in_repair', delivered_at: null, __uid: null,
+    __base: { fields: { status: 'delivered', delivered_at: mine.delivered_at }, deleted: false },
+    __changed: ['status', 'delivered_at'], __author: 'android', __seq: 99,
+    __acceptedAt: '2026-12-17T12:00:00.000Z' }] },
 };
 let threw = '';
 let res: Awaited<ReturnType<typeof applyMergeBundle>> | null = null;
 try { res = await applyMergeBundle(pc.adb, undeliver as never); } catch (e) { threw = String((e as Error).message); }
 check('an undelivery from an older phone does not fail the exchange', threw === '', threw);
 check('the computer is still delivered with its money', shape(pc.db).status === 'delivered' && shape(pc.db).pays === 1, JSON.stringify(shape(pc.db)));
-check('and the delivery is reported as held, not applied', !!res?.skipped.some((s) => s.why === 'already delivered here'), JSON.stringify({ skipped: res?.skipped ?? [], updated: res?.updated ?? {} }));
+check('and the undelivery attempt is review-logged, not applied',
+  (res?.reviewed ?? 0) >= 1 && (await openReview(pc.adb)).some((e) => e.reason === 'delivery-stands'),
+  JSON.stringify({ reviewed: res?.reviewed ?? 0, updated: res?.updated ?? {} }));
 
-// the other direction: answering on the device that holds the delivery cannot clear it either
+// settle the phone note on the computer first, then a later computer note is a sequential edit
+await computer(); await phone();
 pc.db.prepare("UPDATE repairs SET notes = 'ملاحظة على الكومبيوتر' WHERE id = 1").run();
 await computer(); await phone();
-const pq = (await openConflicts(pc.adb)).find((c) => c.tbl === 'repairs' && c.localId === 1);
-let refusedThere = '';
-try { if (pq) await resolveConflict(pc.adb, pq.id, 'remote'); } catch (e) { refusedThere = String((e as Error).message); }
-check('on the computer, taking the phone version cannot undo its own delivery', refusedThere === 'DELIVERY_STANDS' || !pq, refusedThere || 'no question');
+check('a later computer note applies on the phone with no question',
+  (ph.db.prepare('SELECT notes FROM repairs WHERE id = 1').get() as { notes: string }).notes === 'ملاحظة على الكومبيوتر'
+  && (await openConflicts(ph.adb)).length === 0);
 check('and the computer is still delivered with its money', shape(pc.db).status === 'delivered' && shape(pc.db).pays === 1, JSON.stringify(shape(pc.db)));
 
 console.log(`\n${pass} passed, ${fail} failed`);

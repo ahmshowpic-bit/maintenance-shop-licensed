@@ -240,40 +240,6 @@ export class GoogleDrive implements CloudDrive {
     if (!res.ok) throw await this.driveFailure(res, 'upload');
   }
 
-  /**
-   * The sync folder: ONE file per name, replaced in place, so both devices always find the same file instead of a growing
-   * pile of copies. Backups never overwrite; these do. Content is the packet JSON as it was written.
-   */
-  async readText(refresh: string, name: string): Promise<string | null> {
-    const found = (await this.list(refresh)).find((f) => f.name === name);
-    if (!found) return null;
-    const tok = await this.accessToken(refresh);
-    const res = await this.call(`${this.ep.api}/files/${encodeURIComponent(found.id)}?alt=media`, { method: 'GET', headers: { authorization: `Bearer ${tok}` } }, 'sync-read');
-    if (!res.ok) throw await this.driveFailure(res, 'sync-read');
-    return Buffer.from(await res.arrayBuffer()).toString('utf8');
-  }
-
-  async writeText(refresh: string, name: string, body: string, props: Record<string, string>): Promise<void> {
-    const tok = await this.accessToken(refresh);
-    const bytes = Buffer.from(body, 'utf8');
-    const found = (await this.list(refresh)).find((f) => f.name === name);
-    if (found) {
-      const res = await this.call(`${this.ep.upload}/files/${encodeURIComponent(found.id)}?uploadType=media&fields=id`, {
-        method: 'PATCH', headers: { authorization: `Bearer ${tok}`, 'content-type': 'application/json; charset=UTF-8' }, body: bytes,
-      }, 'sync-write');
-      if (!res.ok) throw await this.driveFailure(res, 'sync-write');
-      return;
-    }
-    const boundary = `fm${crypto.randomBytes(12).toString('hex')}`;
-    const meta = JSON.stringify({ name, parents: ['appDataFolder'], appProperties: props });
-    const payload = Buffer.concat([
-      Buffer.from(`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n`),
-      bytes, Buffer.from(`\r\n--${boundary}--`),
-    ]);
-    const res = await this.call(`${this.ep.upload}/files?uploadType=multipart&fields=id`, { method: 'POST', headers: { authorization: `Bearer ${tok}`, 'content-type': `multipart/related; boundary=${boundary}` }, body: payload }, 'sync-write');
-    if (!res.ok) throw await this.driveFailure(res, 'sync-write');
-  }
-
   async list(refresh: string): Promise<CloudFile[]> {
     const out: CloudFile[] = []; let pageToken = '';
     do {

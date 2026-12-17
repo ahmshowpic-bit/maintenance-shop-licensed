@@ -38,7 +38,6 @@ import { FileLicenseStorage } from './license-storage';
 import { readDeviceId } from './machine-id';
 import { GoogleDrive } from './gdrive';
 import { loadFirestoreConfig } from '../backend/src/core/sync/firestoreConfig';
-import { DriveSyncFolder } from './syncDrive';
 import { SyncService } from '../backend/src/modules/sync/sync.service';
 import { NodeADb } from '../backend/src/core/database/adb-node';
 import { resetJournalWindow, rotateAfterRestore } from '../backend/src/core/sync/instance';
@@ -205,12 +204,11 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
   // also try right after the PC wakes, unlocks, or the window comes to the front (tick() itself decides if a backup is due today)
   try { powerMonitor.on('resume', () => { void cloud.tick(); }); powerMonitor.on('unlock-screen', () => { void cloud.tick(); }); } catch { /* ignore */ }
   app.on('browser-window-focus', () => { void cloud.tick(); });
-  // the exchange with the phone rides the same Google link: same hidden folder, one file per name
+  // Drive is backup only; the exchange with the phone is Firestore, fenced per device identity
   // a dropped payment he says was real is recorded through the same path a typed payment takes, so the ledger follows it
   let devices: { addPayment(id: number, a: { amount: number; note?: string | null; paidAt?: string }): unknown } | null = null;
   const sync = new SyncService({
     db: db.db, device: 'pc', peer: 'android',
-    drive: () => (cloud.tokenForSync() ? new DriveSyncFolder({ drive: gdrive, token: () => cloud.tokenForSync(), log: (m) => log('INFO', m) }) : null),
     addPayment: (repairId, a) => {
       if (!devices) return null;
       devices.addPayment(repairId, { amount: a.amount, note: a.note, paidAt: a.paidAt });

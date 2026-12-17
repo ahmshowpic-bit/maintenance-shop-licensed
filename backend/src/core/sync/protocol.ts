@@ -1,0 +1,689 @@
+/**
+ * Protocol 2: who may write, how a new phone is paired, and how it receives the whole shop.
+ *
+ * The model, in plain terms:
+ *  - The shop account (Google) names the shop. It can claim the shop once and recover it with the recovery code.
+ *    It cannot write shop data.
+ *  - Each installation has its own anonymous Firebase identity. The control record (shops/{shop}/control/state)
+ *    names the ONE computer identity and the ONE phone identity allowed to write, with their journal instances
+ *    and a generation that increments whenever authorisation changes. The Firestore rules enforce exactly that:
+ *    an old installation, however it presents itself, is rejected by the rules, not by politeness.
+ *  - Pairing needs a proof only the owner holds at that moment: a short-lived code shown on the computer and
+ *    typed on the phone. The computer verifies it (hash, expiry, single use, attempt limit) and only then writes
+ *    the phone's identity into the control record. Steady-state sync has no pairing steps.
+ *  - First transfer: the computer stages a coherent snapshot at a journal cutoff (post-cutoff edits cannot leak
+ *    in), publishes it in chunks with a manifest (per-table counts + canonical digests) written last, and the
+ *    phone — read-only until then — applies chunk by chunk (interrupt/resume without duplication), verifies
+ *    records, values, references and derived sums record by record, acks, and only then lifts the lock and takes
+ *    post-cutoff changes. The phone's seed rows never publish and never overwrite the computer's data.
+ *  - Recovery: a formatted computer signs in as the shop, presents the offline recovery code, and the rules
+ *    themselves verify it against the stored hash while rotating authority to the new identity and fencing the
+ *    old computer and phone. The presented code is burnt in the same write (the hash rotates), so the copy that
+ *    lands in the document is worthless to anyone who reads it later.
+ *
+ * No Cloud Functions anywhere: identities + rules only, sized for the Spark plan (chunked snapshot, pruned queue).
+ */
+import type { ADb } from '../database/adb';
+import { txFor } from '../database/adb';
+import { withJournalPaused } from '../database/changeLog';
+import {
+  MERGE_ORDER, canonicalRow, digestCanonical, digestDatabase, foreignKeys, referenceFailures,
+  type MergeTable, type Row, type TableDigest,
+} from './canonical';
+import { applyMergeBundle, snapshotOf } from './merge';
+import { attachRefUids } from './refUids';
+import { ensureInstance } from './instance';
+import { sha256Hex } from './sha256';
+import type { FirestoreClient } from './firestoreClient';
+
+export type DeviceRole = 'pc' | 'android';
+export type PhoneState = 'none' | 'pairing' | 'bootstrapping' | 'verified';
+export type BootstrapState = 'unpaired' | 'pairing' | 'bootstrapping' | 'verifying' | 'verified' | 'verify-failed' | 'fenced';
+
+export interface ControlState {
+  protocol: number;
+  generation: number;
+  pcUid: string;
+  pcInstance: string;
+  phoneUid: string;
+  phoneInstance: string;
+  phoneState: PhoneState;
+  pairingCodeHash: string;
+  pairingExpiresAt: string;
+  recoveryHash: string;
+  updatedAt: string;
+}
+
+export interface BootstrapStatus {
+  state: BootstrapState;
+  generation: number;
+  detail: string | null;
+  chunksDone: number;
+  chunksTotal: number;
+  /** computer only: the pairing code currently on screen, while it is valid */
+  pairingCode: string | null;
+  pairingExpiresAt: string | null;
+  /** shown once after claim/recovery, until the owner confirms he wrote it down */
+  recoveryCodeOnce: string | null;
+}
+
+const quote = (s: string): string => `"${s.replace(/"/g, '""')}"`;
+const nowIso = (): string => new Date().toISOString();
+
+const setting = async (db: ADb, key: string): Promise<string | null> =>
+  (await db.get<{ value: string }>('SELECT value FROM settings WHERE key = ?', key))?.value ?? null;
+const putSetting = async (db: ADb, key: string, value: string): Promise<void> => {
+  await db.run(`INSERT INTO settings (key, value) VALUES (?, ?)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`, key, value);
+};
+const dropSetting = async (db: ADb, key: string): Promise<void> => { await db.run('DELETE FROM settings WHERE key = ?', key); };
+
+export async function linkedShopId(db: ADb): Promise<string | null> {
+  return await setting(db, 'sync_shop_id');
+}
+export async function linkShop(db: ADb, shopId: string): Promise<void> {
+  await putSetting(db, 'sync_shop_id', shopId);
+  await db.run('UPDATE sync_bootstrap SET shop_id = ?, at = ? WHERE id = 1', shopId, nowIso());
+}
+
+interface LocalRow {
+  state: BootstrapState; generation: number; shop_id: string | null; device_uid: string | null;
+  peer_uid: string | null; peer_instance: string | null; cutoff_seq: number | null;
+  manifest_digest: string | null; detail: string | null;
+}
+export async function localBootstrap(db: ADb): Promise<LocalRow> {
+  const row = await db.get<LocalRow>('SELECT state, generation, shop_id, device_uid, peer_uid, peer_instance, cutoff_seq, manifest_digest, detail FROM sync_bootstrap WHERE id = 1');
+  return row ?? { state: 'unpaired', generation: 0, shop_id: null, device_uid: null, peer_uid: null, peer_instance: null, cutoff_seq: null, manifest_digest: null, detail: null };
+}
+async function setLocal(db: ADb, patch: Partial<LocalRow>): Promise<void> {
+  const cols = Object.keys(patch);
+  if (!cols.length) return;
+  await db.run(`UPDATE sync_bootstrap SET ${cols.map((c) => `${c} = ?`).join(', ')}, at = ? WHERE id = 1`,
+    ...cols.map((c) => (patch as Record<string, unknown>)[c] as never), nowIso());
+}
+
+export async function bootstrapStatus(db: ADb, role: DeviceRole): Promise<BootstrapStatus> {
+  const local = await localBootstrap(db);
+  const chunksDone = local.generation
+    ? (await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM sync_bootstrap_chunk WHERE generation = ?', local.generation))?.n ?? 0
+    : 0;
+  const chunksTotal = Number(await setting(db, 'sync_bootstrap_chunks_total') ?? 0) || 0;
+  const pairingCode = role === 'pc' ? await setting(db, 'sync_pairing_code') : null;
+  const pairingExpiresAt = role === 'pc' ? await setting(db, 'sync_pairing_expires') : null;
+  const valid = pairingCode && pairingExpiresAt && pairingExpiresAt > nowIso();
+  return {
+    state: local.state, generation: local.generation, detail: local.detail,
+    chunksDone, chunksTotal,
+    pairingCode: valid ? pairingCode : null,
+    pairingExpiresAt: valid ? pairingExpiresAt : null,
+    recoveryCodeOnce: await setting(db, 'sync_recovery_once'),
+  };
+}
+
+/** The owner wrote the recovery code down: stop showing it. */
+export async function confirmRecoverySaved(db: ADb): Promise<void> {
+  await dropSetting(db, 'sync_recovery_once');
+}
+
+function randomCode(groups: number, groupLen: number): string {
+  const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';   // no look-alikes: it is copied by hand, offline
+  const bytes = new Uint8Array(groups * groupLen);
+  globalThis.crypto.getRandomValues(bytes);
+  const chars = [...bytes].map((b) => alphabet[b % alphabet.length]);
+  return Array.from({ length: groups }, (_, i) => chars.slice(i * groupLen, (i + 1) * groupLen).join('')).join('-');
+}
+const normaliseRecovery = (code: string): string => code.toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+export async function readControl(client: FirestoreClient): Promise<ControlState | null> {
+  const doc = await client.getDoc('control/state');
+  if (!doc) return null;
+  const f = doc.fields;
+  return {
+    protocol: Number(f.protocol ?? 0), generation: Number(f.generation ?? 0),
+    pcUid: String(f.pcUid ?? ''), pcInstance: String(f.pcInstance ?? ''),
+    phoneUid: String(f.phoneUid ?? ''), phoneInstance: String(f.phoneInstance ?? ''),
+    phoneState: (String(f.phoneState ?? 'none') as PhoneState),
+    pairingCodeHash: String(f.pairingCodeHash ?? ''), pairingExpiresAt: String(f.pairingExpiresAt ?? ''),
+    recoveryHash: String(f.recoveryHash ?? ''), updatedAt: String(f.updatedAt ?? ''),
+  };
+}
+
+async function writeControl(client: FirestoreClient, control: ControlState, recoveryProof = ''): Promise<void> {
+  await client.patchDoc('control/state', {
+    protocol: control.protocol, generation: control.generation,
+    pcUid: control.pcUid, pcInstance: control.pcInstance,
+    phoneUid: control.phoneUid, phoneInstance: control.phoneInstance, phoneState: control.phoneState,
+    pairingCodeHash: control.pairingCodeHash, pairingExpiresAt: control.pairingExpiresAt,
+    recoveryHash: control.recoveryHash, recoveryProof, updatedAt: nowIso(),
+  });
+}
+
+/**
+ * The computer claims the shop (first link), or recognises itself in an existing control record. `shopClient`
+ * speaks as the Google account; `deviceUid` is this installation's identity. If another computer identity holds
+ * the shop, this device is fenced until the owner recovers with the offline code.
+ */
+export async function claimShop(
+  db: ADb, shopClient: FirestoreClient, deviceUid: string,
+): Promise<{ state: BootstrapState; generation: number; recoveryCodeOnce: string | null }> {
+  const instance = await ensureInstance(db);
+  const existing = await readControl(shopClient);
+  if (!existing) {
+    const recoveryCode = randomCode(4, 4);
+    const control: ControlState = {
+      protocol: 2, generation: 1, pcUid: deviceUid, pcInstance: instance,
+      phoneUid: '', phoneInstance: '', phoneState: 'none',
+      pairingCodeHash: '', pairingExpiresAt: '',
+      recoveryHash: sha256Hex(normaliseRecovery(recoveryCode)), updatedAt: nowIso(),
+    };
+    await writeControl(shopClient, control);
+    await putSetting(db, 'sync_recovery_once', recoveryCode);
+    await setLocal(db, { state: 'verified', generation: 1, device_uid: deviceUid, peer_uid: null, peer_instance: null, detail: null });
+    return { state: 'verified', generation: 1, recoveryCodeOnce: recoveryCode };
+  }
+  if (existing.pcUid === deviceUid) {
+    // our own shop. A rotated journal instance (after a restore) is handled in the exchange, where the computer
+    // identity itself writes the new epoch into the control record.
+    await setLocal(db, {
+      state: 'verified', generation: existing.generation, device_uid: deviceUid,
+      peer_uid: existing.phoneUid || null, peer_instance: existing.phoneInstance || null, detail: null,
+    });
+    return { state: 'verified', generation: existing.generation, recoveryCodeOnce: await setting(db, 'sync_recovery_once') };
+  }
+  await setLocal(db, { state: 'fenced', generation: existing.generation, device_uid: deviceUid, detail: 'another-computer' });
+  return { state: 'fenced', generation: existing.generation, recoveryCodeOnce: null };
+}
+
+/**
+ * Recovery after a format/reinstall: the shop account plus the offline code rotates authority to this computer.
+ * The rules verify the code against the stored hash and require the hash to rotate in the same write, so the
+ * presented code is burnt. The old computer and the old phone are fenced; the phone pairs again afterwards.
+ */
+export async function recoverShop(
+  db: ADb, shopClient: FirestoreClient, deviceUid: string, code: string,
+): Promise<{ generation: number; recoveryCodeOnce: string }> {
+  const instance = await ensureInstance(db);
+  const existing = await readControl(shopClient);
+  if (!existing) throw new Error('NO_CONTROL_RECORD');
+  const recoveryCode = randomCode(4, 4);
+  const control: ControlState = {
+    protocol: 2, generation: existing.generation + 1, pcUid: deviceUid, pcInstance: instance,
+    phoneUid: '', phoneInstance: '', phoneState: 'none',
+    pairingCodeHash: '', pairingExpiresAt: '',
+    recoveryHash: sha256Hex(normaliseRecovery(recoveryCode)), updatedAt: nowIso(),
+  };
+  await writeControl(shopClient, control, normaliseRecovery(code));
+  await putSetting(db, 'sync_recovery_once', recoveryCode);
+  await setLocal(db, {
+    state: 'verified', generation: control.generation, device_uid: deviceUid,
+    peer_uid: null, peer_instance: null, detail: null,
+  });
+  return { generation: control.generation, recoveryCodeOnce: recoveryCode };
+}
+
+export const PAIRING_CODE_TTL_MS = 10 * 60_000;
+export const PAIRING_MAX_ATTEMPTS = 5;
+
+/**
+ * The computer opens a pairing window: a fresh code on screen, the old phone fenced immediately. Re-pairing is
+ * therefore also how a lost phone is cut off — the moment the code is shown, the old identity stops writing.
+ */
+export async function startPairing(db: ADb, pcClient: FirestoreClient): Promise<{ code: string; expiresAt: string }> {
+  const control = await readControl(pcClient);
+  if (!control) throw new Error('NO_CONTROL_RECORD');
+  const bytes = new Uint8Array(4);
+  globalThis.crypto.getRandomValues(bytes);
+  const code = String((bytes[0]! * 65536 + bytes[1]! * 256 + bytes[2]!) % 1_000_000).padStart(6, '0');
+  const expiresAt = new Date(Date.now() + PAIRING_CODE_TTL_MS).toISOString();
+  await writeControl(pcClient, {
+    ...control, phoneUid: '', phoneInstance: '', phoneState: 'pairing',
+    pairingCodeHash: sha256Hex(code), pairingExpiresAt: expiresAt,
+  });
+  await putSetting(db, 'sync_pairing_code', code);
+  await putSetting(db, 'sync_pairing_expires', expiresAt);
+  await putSetting(db, 'sync_pairing_attempts', '0');
+  await setLocal(db, { state: 'pairing', peer_uid: null, peer_instance: null, detail: null });
+  return { code, expiresAt };
+}
+
+/** The phone presents the code from the computer's screen. Approval is the computer's write, never the phone's. */
+export async function submitPairingRequest(
+  db: ADb, phoneClient: FirestoreClient, phoneUid: string, code: string,
+): Promise<void> {
+  const instance = await ensureInstance(db);
+  await phoneClient.patchDoc(`pairingRequests/${phoneUid}`, {
+    code: code.trim(), instance, device: 'android', at: nowIso(), state: 'pending', approvedGeneration: 0,
+  });
+  await setLocal(db, { state: 'pairing', device_uid: phoneUid, detail: null });
+}
+
+/** Has the computer approved this phone yet? Polls the phone's own request document. */
+export async function pollPairingApproval(db: ADb, phoneClient: FirestoreClient, phoneUid: string): Promise<boolean> {
+  const doc = await phoneClient.getDoc(`pairingRequests/${phoneUid}`);
+  const generation = Number(doc?.fields.approvedGeneration ?? 0);
+  if (doc?.fields.state === 'approved' && generation > 0) {
+    await setLocal(db, { state: 'bootstrapping', generation, detail: null });
+    return true;
+  }
+  if (doc?.fields.state === 'rejected') {
+    await setLocal(db, { state: 'pairing', detail: 'pairing-rejected' });
+  }
+  return false;
+}
+
+/**
+ * The computer's side of pairing, run inside its normal exchange tick: look for a pending request, verify the
+ * code (hash, expiry, single use, attempt limit), authorise exactly that phone identity, then stage and publish
+ * the snapshot. Returns what happened so the card can say it.
+ */
+export async function approvePairingIfAny(
+  db: ADb, pcClient: FirestoreClient,
+): Promise<'none' | 'approved' | 'rejected' | 'expired'> {
+  const control = await readControl(pcClient);
+  if (!control || control.phoneState !== 'pairing' || !control.pairingCodeHash) return 'none';
+  if (control.pairingExpiresAt <= nowIso()) {
+    await writeControl(pcClient, { ...control, pairingCodeHash: '', pairingExpiresAt: '', phoneState: 'none' });
+    await dropSetting(db, 'sync_pairing_code');
+    await setLocal(db, { state: 'verified', detail: 'pairing-expired' });
+    return 'expired';
+  }
+  const requests = await pcClient.listDocs('pairingRequests').catch(() => []);
+  const pending = requests.filter((r) => r.fields.state === 'pending');
+  if (!pending.length) return 'none';
+  let attempts = Number(await setting(db, 'sync_pairing_attempts') ?? 0) || 0;
+  for (const request of pending) {
+    const code = String(request.fields.code ?? '');
+    if (sha256Hex(code) !== control.pairingCodeHash) {
+      attempts += 1;
+      await putSetting(db, 'sync_pairing_attempts', String(attempts));
+      await pcClient.patchDoc(`pairingRequests/${request.id}`, { state: 'rejected' }).catch(() => undefined);
+      if (attempts >= PAIRING_MAX_ATTEMPTS) {
+        // the window closes: guessing stops here, the owner shows a fresh code when he is ready
+        await writeControl(pcClient, { ...control, pairingCodeHash: '', pairingExpiresAt: '', phoneState: 'none' });
+        await dropSetting(db, 'sync_pairing_code');
+        await setLocal(db, { state: 'verified', detail: 'pairing-attempts' });
+      }
+      continue;
+    }
+    const generation = control.generation + 1;
+    const phoneUid = request.id;
+    const phoneInstance = String(request.fields.instance ?? '');
+    await writeControl(pcClient, {
+      ...control, generation, phoneUid, phoneInstance, phoneState: 'bootstrapping',
+      pairingCodeHash: '', pairingExpiresAt: '',
+    });
+    await dropSetting(db, 'sync_pairing_code');
+    await pcClient.patchDoc(`pairingRequests/${phoneUid}`, { state: 'approved', approvedGeneration: generation });
+    await setLocal(db, { state: 'bootstrapping', generation, peer_uid: phoneUid, peer_instance: phoneInstance, detail: null });
+    await publishBootstrap(db, pcClient, generation, phoneInstance);
+    return 'approved';
+  }
+  return 'rejected';
+}
+
+const CHUNK_MAX_BYTES = 600_000;
+
+export interface BootstrapManifest {
+  generation: number;
+  cutoffSeq: number;
+  pcInstance: string;
+  phoneInstance: string;
+  ready: boolean;
+  createdAt: string;
+  chunks: Array<{ id: string; digest: string; rows: number }>;
+  tables: Record<string, TableDigest>;
+}
+
+/**
+ * Stage the snapshot at a journal cutoff, then publish chunks and finally the manifest. Staging is the coherence
+ * guarantee: rows are copied exactly as they stand at the cutoff into local staging, so an edit made while chunks
+ * upload travels later as an ordinary post-cutoff change and cannot leak into the snapshot. The computer's shop
+ * rows are only read, never written.
+ */
+export async function publishBootstrap(
+  db: ADb, pcClient: FirestoreClient, generation: number, phoneInstance: string,
+): Promise<BootstrapManifest> {
+  const pcInstance = await ensureInstance(db);
+  const cutoffSeq = await txFor(db).run(async () => {
+    const cutoff = (await db.get<{ seq: number | null }>('SELECT MAX(seq) AS seq FROM change_log'))?.seq ?? 0;
+    await db.run('DELETE FROM sync_bootstrap_stage WHERE generation = ?', generation);
+    for (const tbl of MERGE_ORDER) {
+      const rows = await db.all<Row>(
+        `SELECT t.*, (SELECT u.uid FROM sync_uid u WHERE u.tbl = ? AND u.local_id = t.id) AS __uid FROM ${quote(tbl)} t ORDER BY t.id`,
+        tbl);
+      for (const row of rows) {
+        if (!row.__uid) throw new Error(`row without uid in ${tbl}#${String(row.id)}`);
+        await attachRefUids(db, tbl, row);
+        await db.run('INSERT INTO sync_bootstrap_stage (generation, tbl, uid, row) VALUES (?, ?, ?, ?)',
+          generation, tbl, String(row.__uid), JSON.stringify(row));
+        // The staged row is the agreed baseline at the cutoff: the next edit on either device is judged against
+        // exactly this state, including rows the computer received long ago and never journaled.
+        await db.run(
+          `INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?)
+           ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot, synced_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
+          tbl, Number(row.id), snapshotOf(row, tbl));
+      }
+    }
+    await setLocal(db, { cutoff_seq: cutoff });
+    return cutoff;
+  });
+
+  // manifest digests over the STAGED rows, in the same canonical form the phone recomputes after applying
+  const tables: Record<string, TableDigest> = {};
+  const staged: Array<{ tbl: MergeTable; row: Row }> = [];
+  for (const tbl of MERGE_ORDER) {
+    const fks = await foreignKeys(db, tbl);
+    const fkColumns = new Set(fks.map((f) => f.column));
+    const canonical: Row[] = [];
+    const derived: Row[] = [];
+    const rows = await db.all<{ row: string }>(
+      'SELECT row FROM sync_bootstrap_stage WHERE generation = ? AND tbl = ? ORDER BY uid', generation, tbl);
+    for (const { row: json } of rows) {
+      const row = JSON.parse(json) as Row;
+      staged.push({ tbl, row });
+      const refs = (row.__refs ?? {}) as Record<string, string>;
+      canonical.push(canonicalRow(tbl, String(row.__uid), row, (column) => refs[column] ?? null, fkColumns));
+      const dcols = tbl === 'items' ? ['quantity', 'usage_count'] : tbl === 'supplier_purchases' ? ['paid_amount'] : [];
+      if (dcols.length) {
+        const d: Row = { uid: String(row.__uid) };
+        for (const c of dcols) d[c] = row[c] ?? null;
+        derived.push(d);
+      }
+    }
+    tables[tbl] = { count: canonical.length, digest: digestCanonical(canonical), derivedDigest: digestCanonical(derived) };
+  }
+
+  // pack chunks in merge order (parents before children), each well under Firestore's 1 MiB document limit
+  const chunks: Array<{ id: string; body: string; digest: string; rows: number }> = [];
+  let current: Array<{ tbl: string; row: Row }> = [];
+  let currentBytes = 2;
+  const flush = (): void => {
+    if (!current.length) return;
+    const body = JSON.stringify(current);
+    chunks.push({ id: `c${String(chunks.length).padStart(4, '0')}`, body, digest: sha256Hex(body), rows: current.length });
+    current = [];
+    currentBytes = 2;
+  };
+  for (const entry of staged) {
+    const size = JSON.stringify(entry).length + 1;
+    if (current.length && currentBytes + size > CHUNK_MAX_BYTES) flush();
+    current.push(entry);
+    currentBytes += size;
+  }
+  flush();
+  if (!chunks.length) chunks.push({ id: 'c0000', body: '[]', digest: sha256Hex('[]'), rows: 0 });
+
+  for (const chunk of chunks) {
+    await pcClient.patchDoc(`bootstrap/${generation}/chunks/${chunk.id}`, {
+      generation, index: Number(chunk.id.slice(1)), body: chunk.body, digest: chunk.digest, rows: chunk.rows,
+    });
+  }
+  const manifest: BootstrapManifest = {
+    generation, cutoffSeq, pcInstance, phoneInstance, ready: true, createdAt: nowIso(),
+    chunks: chunks.map(({ id, digest, rows }) => ({ id, digest, rows })), tables,
+  };
+  // the manifest goes last, ready: a phone that sees it can rely on every chunk already being there
+  await pcClient.patchDoc(`bootstrap/${generation}`, {
+    generation, cutoffSeq, pcInstance, phoneInstance, ready: true, createdAt: manifest.createdAt,
+    chunks: JSON.stringify(manifest.chunks), tables: JSON.stringify(tables),
+  });
+  await putSetting(db, 'sync_bootstrap_chunks_total', String(chunks.length));
+  await setLocal(db, { manifest_digest: sha256Hex(JSON.stringify(tables)) });
+  return manifest;
+}
+
+export async function readManifest(client: FirestoreClient, generation: number): Promise<BootstrapManifest | null> {
+  const doc = await client.getDoc(`bootstrap/${generation}`);
+  if (!doc || doc.fields.ready !== true) return null;
+  return {
+    generation, cutoffSeq: Number(doc.fields.cutoffSeq ?? 0),
+    pcInstance: String(doc.fields.pcInstance ?? ''), phoneInstance: String(doc.fields.phoneInstance ?? ''),
+    ready: true, createdAt: String(doc.fields.createdAt ?? ''),
+    chunks: JSON.parse(String(doc.fields.chunks ?? '[]')) as BootstrapManifest['chunks'],
+    tables: JSON.parse(String(doc.fields.tables ?? '{}')) as Record<string, TableDigest>,
+  };
+}
+
+/** A fresh install holds only seed categories and an empty shop profile. Anything else is the owner's data. */
+export async function isSeedOnly(db: ADb): Promise<boolean> {
+  for (const tbl of MERGE_ORDER) {
+    if (tbl === 'categories' || tbl === 'shop_profile') continue;
+    const n = (await db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM ${quote(tbl)}`))?.n ?? 0;
+    if (n > 0) return false;
+  }
+  const custom = (await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM categories WHERE is_system = 0'))?.n ?? 0;
+  if (custom > 0) return false;
+  const profile = await db.get<{ name: string; phone: string; address: string }>('SELECT name, phone, address FROM shop_profile WHERE id = 1');
+  return !profile || (profile.name === '' && profile.phone === '' && profile.address === '');
+}
+
+async function wipeSyncedTables(db: ADb): Promise<void> {
+  await withJournalPaused(db, async () => {
+    for (const tbl of [...MERGE_ORDER].reverse()) await db.run(`DELETE FROM ${quote(tbl)}`);
+    await db.run('DELETE FROM id_map');
+    await db.run('DELETE FROM sync_alias');
+    await db.run('DELETE FROM sync_row');
+    await db.run('DELETE FROM sync_field_state');
+    await db.run('DELETE FROM sync_waiting');
+    await db.run('DELETE FROM sync_deferred');
+    await db.run(`DELETE FROM sync_uid WHERE tbl IN (${MERGE_ORDER.map(() => '?').join(',')})`, ...MERGE_ORDER);
+    // seed journal entries must never publish: the phone's first word is its ack, not its seed data
+    await db.run("UPDATE change_log SET superseded_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE sent_at IS NULL AND superseded_at IS NULL");
+  });
+}
+
+export interface BootstrapProgress { state: BootstrapState; detail: string | null; chunksDone: number; chunksTotal: number }
+
+/**
+ * The phone's side: download and apply the snapshot chunk by chunk, then verify record by record. Safe to call
+ * repeatedly and to interrupt at any point: applied chunks are recorded in the same transaction as their rows, so
+ * a resume never duplicates. The lock lifts only on verified digests, references and derived sums.
+ */
+export async function downloadBootstrap(
+  db: ADb, phoneClient: FirestoreClient, phoneUid: string,
+  opts: { maxChunks?: number; replaceConfirmed?: boolean } = {},
+): Promise<BootstrapProgress> {
+  const local = await localBootstrap(db);
+  const generation = local.generation;
+  const manifest = generation ? await readManifest(phoneClient, generation) : null;
+  if (!manifest) {
+    return { state: 'bootstrapping', detail: 'waiting-manifest', chunksDone: 0, chunksTotal: 0 };
+  }
+  await putSetting(db, 'sync_bootstrap_chunks_total', String(manifest.chunks.length));
+  const applied = new Set((await db.all<{ chunk_id: string }>(
+    'SELECT chunk_id FROM sync_bootstrap_chunk WHERE generation = ?', generation)).map((r) => r.chunk_id));
+
+  if (applied.size === 0) {
+    if (!(await isSeedOnly(db)) && !opts.replaceConfirmed) {
+      // The computer is the reference and this phone holds data of its own: replacing it silently would lose
+      // work. Stay read-only and say so; the owner backs up or resets, then pairs again.
+      await setLocal(db, { state: 'verify-failed', detail: 'phone-has-data' });
+      return { state: 'verify-failed', detail: 'phone-has-data', chunksDone: 0, chunksTotal: manifest.chunks.length };
+    }
+    await txFor(db).run(async () => { await wipeSyncedTables(db); });
+  }
+
+  let doneThisRun = 0;
+  for (const chunk of manifest.chunks) {
+    if (applied.has(chunk.id)) continue;
+    if (opts.maxChunks !== undefined && doneThisRun >= opts.maxChunks) {
+      await setLocal(db, { state: 'bootstrapping', detail: null });
+      return { state: 'bootstrapping', detail: 'interrupted', chunksDone: applied.size, chunksTotal: manifest.chunks.length };
+    }
+    const doc = await phoneClient.getDoc(`bootstrap/${generation}/chunks/${chunk.id}`);
+    if (!doc) {
+      await setLocal(db, { state: 'bootstrapping', detail: 'waiting-chunk' });
+      return { state: 'bootstrapping', detail: 'waiting-chunk', chunksDone: applied.size, chunksTotal: manifest.chunks.length };
+    }
+    const body = String(doc.fields.body ?? '');
+    if (sha256Hex(body) !== chunk.digest) {
+      await setLocal(db, { state: 'verify-failed', detail: `chunk-digest:${chunk.id}` });
+      return { state: 'verify-failed', detail: `chunk-digest:${chunk.id}`, chunksDone: applied.size, chunksTotal: manifest.chunks.length };
+    }
+    const entries = JSON.parse(body) as Array<{ tbl: MergeTable; row: Row }>;
+    const rows: Partial<Record<MergeTable, Row[]>> = {};
+    for (const entry of entries) {
+      (rows[entry.tbl] ??= []).push({
+        ...entry.row, __author: 'pc', __seq: manifest.cutoffSeq, __acceptedAt: manifest.createdAt,
+      });
+    }
+    await txFor(db).run(async () => {
+      await applyMergeBundle(db, { from: 'pc', rows });
+      await db.run('INSERT OR IGNORE INTO sync_bootstrap_chunk (generation, chunk_id) VALUES (?, ?)', generation, chunk.id);
+    });
+    applied.add(chunk.id);
+    doneThisRun += 1;
+  }
+
+  await setLocal(db, { state: 'verifying', detail: null });
+  const mine = await digestDatabase(db);
+  for (const tbl of MERGE_ORDER) {
+    const want = manifest.tables[tbl];
+    const got = mine[tbl]!;
+    if (!want || want.count !== got.count || want.digest !== got.digest || want.derivedDigest !== got.derivedDigest) {
+      const detail = `digest:${tbl}`;
+      await setLocal(db, { state: 'verify-failed', detail });
+      return { state: 'verify-failed', detail, chunksDone: applied.size, chunksTotal: manifest.chunks.length };
+    }
+  }
+  const refs = await referenceFailures(db);
+  const waiting = (await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM sync_waiting'))?.n ?? 0;
+  const deferred = (await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM sync_deferred'))?.n ?? 0;
+  const rejected = (await db.get<{ n: number }>(
+    "SELECT COUNT(*) AS n FROM sync_conflict WHERE resolved_at IS NULL AND reason = 'rejected'"))?.n ?? 0;
+  if (refs.length || waiting || deferred || rejected) {
+    const detail = refs.length ? `references:${refs[0]}` : `held:waiting=${waiting},deferred=${deferred},rejected=${rejected}`;
+    await setLocal(db, { state: 'verify-failed', detail });
+    return { state: 'verify-failed', detail, chunksDone: applied.size, chunksTotal: manifest.chunks.length };
+  }
+
+  // Verified. The ack is what lets the rules accept this phone's writes; the cursor starts at the cutoff, so
+  // exactly the post-cutoff changes arrive next, each once in effect.
+  const digest = sha256Hex(MERGE_ORDER.map((t) => `${t}:${mine[t]!.count}:${mine[t]!.digest}`).join('\n'));
+  await phoneClient.patchDoc(`bootstrap/${generation}/meta/ack`, {
+    generation, phoneUid, phoneInstance: await ensureInstance(db), digest, at: nowIso(),
+  });
+  await txFor(db).run(async () => {
+    await db.run(`INSERT INTO sync_cursor (peer, instance, seq, at) VALUES ('pc', ?, ?, ?)
+                  ON CONFLICT(peer, instance) DO UPDATE SET seq = excluded.seq, at = excluded.at`,
+      manifest.pcInstance, manifest.cutoffSeq, nowIso());
+    await db.run("UPDATE change_log SET superseded_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE sent_at IS NULL AND superseded_at IS NULL");
+    await setLocal(db, {
+      state: 'verified', peer_instance: manifest.pcInstance, cutoff_seq: manifest.cutoffSeq,
+      manifest_digest: sha256Hex(JSON.stringify(manifest.tables)), detail: null,
+    });
+  });
+  return { state: 'verified', detail: null, chunksDone: applied.size, chunksTotal: manifest.chunks.length };
+}
+
+/**
+ * The computer sees the phone's ack: mark the phone verified in the control record and prune the snapshot chunks
+ * (the manifest and ack stay as evidence). The phone may already write — the rules accept its ack — so this is
+ * bookkeeping and economy, not a gate the phone waits on.
+ */
+export async function checkBootstrapAck(db: ADb, pcClient: FirestoreClient): Promise<boolean> {
+  const control = await readControl(pcClient);
+  if (!control || control.phoneState !== 'bootstrapping') return false;
+  const ack = await pcClient.getDoc(`bootstrap/${control.generation}/meta/ack`).catch(() => null);
+  if (!ack || Number(ack.fields.generation ?? 0) !== control.generation
+    || String(ack.fields.phoneUid ?? '') !== control.phoneUid) return false;
+  await writeControl(pcClient, { ...control, phoneState: 'verified' });
+  await setLocal(db, { state: 'verified', detail: null });
+  const chunks = await pcClient.listDocs(`bootstrap/${control.generation}/chunks`).catch(() => []);
+  for (const chunk of chunks) await pcClient.deleteDoc(`bootstrap/${control.generation}/chunks/${chunk.id}`).catch(() => undefined);
+  await db.run('DELETE FROM sync_bootstrap_stage WHERE generation = ?', control.generation);
+  return true;
+}
+
+/**
+ * Acknowledgements: after applying the peer's documents, a device says how far it got and which rows landed.
+ * The sender advances each row's agreed baseline from what actually travelled — so the next edit's base is the
+ * state both devices hold, and a price correction is judged against the agreed price, not a stale one.
+ */
+export interface AckRow { tbl: string; uid: string; seq: number }
+
+export async function writeAck(
+  client: FirestoreClient, role: DeviceRole, generation: number, peerInstance: string,
+  throughSeq: number, rows: AckRow[],
+): Promise<void> {
+  await client.patchDoc(`acks/${role}`, {
+    device: role, generation, peerInstance, throughSeq,
+    rows: JSON.stringify(rows.slice(-1000)), at: nowIso(),
+  });
+}
+
+export async function readAck(client: FirestoreClient, peer: DeviceRole): Promise<{ throughSeq: number; rows: AckRow[]; generation: number } | null> {
+  const doc = await client.getDoc(`acks/${peer}`).catch(() => null);
+  if (!doc) return null;
+  let rows: AckRow[] = [];
+  try { rows = JSON.parse(String(doc.fields.rows ?? '[]')) as AckRow[]; } catch { rows = []; }
+  return { throughSeq: Number(doc.fields.throughSeq ?? 0), rows, generation: Number(doc.fields.generation ?? 0) };
+}
+
+/** Advance agreed baselines for rows the peer confirmed. Idempotent; safe to run on every exchange. */
+export async function advanceBaselinesFromAck(db: ADb, client: FirestoreClient, role: DeviceRole): Promise<number> {
+  const peer: DeviceRole = role === 'pc' ? 'android' : 'pc';
+  const ack = await readAck(client, peer);
+  if (!ack || !ack.rows.length) return 0;
+  const seenKey = `sync_ack_seen:${peer}`;
+  const seen = Number(await setting(db, seenKey) ?? 0) || 0;
+  let advanced = 0;
+  await txFor(db).run(async () => {
+    for (const row of ack.rows) {
+      if (row.seq <= seen) continue;
+      const entry = await db.get<{ row_json: string | null; tbl: string; row_id: number }>(
+        'SELECT row_json, tbl, row_id FROM change_log WHERE seq = ?', row.seq);
+      if (!entry?.row_json || entry.tbl !== row.tbl) continue;
+      const published = JSON.parse(entry.row_json) as Row;
+      const current = await db.get<Row>(`SELECT * FROM ${quote(row.tbl)} WHERE id = ?`, entry.row_id);
+      if (!current) continue;
+      // If nothing newer was typed here, the agreed state is the row as it stands; otherwise it is exactly what
+      // travelled, and the newer edit will publish against that base.
+      const agreed = snapshotOf(current, row.tbl) === snapshotOf({ ...published, id: entry.row_id }, row.tbl)
+        ? current : { ...published, id: entry.row_id };
+      await db.run(
+        `INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?)
+         ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot, synced_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
+        row.tbl, entry.row_id, snapshotOf(agreed, row.tbl));
+      advanced += 1;
+    }
+    if (ack.throughSeq > seen) await putSetting(db, seenKey, String(ack.throughSeq));
+  });
+  return advanced;
+}
+
+/**
+ * Spark-plan economy: change documents both devices have acked past are deleted, keeping a tail for safety.
+ * Only the computer prunes (the rules allow it), a bounded number per run, and never anything unacked.
+ */
+export async function pruneQueue(db: ADb, pcClient: FirestoreClient, control: ControlState): Promise<number> {
+  if (control.phoneState !== 'verified') return 0;
+  const myAck = await readAck(pcClient, 'pc');          // how far the computer got in the phone's journal
+  const phoneAck = await readAck(pcClient, 'android');  // how far the phone got in the computer's journal
+  let deleted = 0;
+  const pruneJournal = async (device: DeviceRole, instance: string, ackedThrough: number): Promise<void> => {
+    const upto = ackedThrough - 50;
+    if (upto <= 0 || !instance) return;
+    const names = await pcClient.changeNames(device, instance, 0, upto, 200).catch(() => [] as string[]);
+    for (const name of names) {
+      await pcClient.deleteDoc(`changes/${name}`).then(() => { deleted += 1; }).catch(() => undefined);
+    }
+  };
+  await pruneJournal('pc', control.pcInstance, phoneAck?.throughSeq ?? 0);
+  await pruneJournal('android', control.phoneInstance, myAck?.throughSeq ?? 0);
+  void db;
+  return deleted;
+}
+
+/** The computer's journal rotated (restore): new generation, phone fenced until it pairs again. */
+export async function writeControlEpoch(
+  db: ADb, pcClient: FirestoreClient, control: ControlState, pcInstance: string,
+): Promise<ControlState> {
+  const next: ControlState = {
+    ...control, generation: control.generation + 1, pcInstance,
+    phoneUid: '', phoneInstance: '', phoneState: 'none', pairingCodeHash: '', pairingExpiresAt: '',
+  };
+  await writeControl(pcClient, next);
+  await setLocal(db, { state: 'verified', generation: next.generation, peer_uid: null, peer_instance: null, detail: 'instance-rotated' });
+  return next;
+}

@@ -24,6 +24,8 @@ export interface FirestoreConfig {
   appId?: string;
   /** the emulator's REST base, for proofs only */
   baseUrl?: string;
+  /** the auth emulator's base, for proofs only */
+  authBaseUrl?: string;
 }
 
 export const CONFIG_FILE = 'firebase.config.json';
@@ -56,7 +58,7 @@ export function loadFirestoreConfig(env: NodeJS.ProcessEnv = nodeEnv(), readFile
     let parsed: Partial<FirestoreConfig>;
     try { parsed = JSON.parse(raw) as Partial<FirestoreConfig>; } catch { throw new Error(`Firebase config is not valid JSON (${from})`); }
     if (!parsed.projectId || !parsed.apiKey) throw new Error(`Firebase config is missing projectId or apiKey (${from})`);
-    return { projectId: parsed.projectId, apiKey: parsed.apiKey, authDomain: parsed.authDomain, appId: parsed.appId, baseUrl: parsed.baseUrl };
+    return { projectId: parsed.projectId, apiKey: parsed.apiKey, authDomain: parsed.authDomain, appId: parsed.appId, baseUrl: parsed.baseUrl, authBaseUrl: (parsed as { authBaseUrl?: string }).authBaseUrl };
   };
   if (env.FM_FIREBASE_CONFIG) return parse(env.FM_FIREBASE_CONFIG, 'FM_FIREBASE_CONFIG');
   for (const p of configPaths(env)) {

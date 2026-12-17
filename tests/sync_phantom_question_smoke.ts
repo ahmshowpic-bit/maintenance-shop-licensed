@@ -42,15 +42,14 @@ check('the customer is still one row with the same details on both', ph.db.prepa
 await phone(); await computer(); await phone();
 check('further exchanges keep it quiet', (await openConflicts(ph.adb)).length === 0 && (await openConflicts(pc.adb)).length === 0);
 
-// a REAL difference still asks, and the card has the columns to show
+// a REAL difference in different fields: both apply, nothing is asked (protocol 2)
 ph.db.prepare("UPDATE customers SET phone = '01000000009' WHERE id = 1").run();
 pc.db.prepare("UPDATE customers SET notes = 'يفضل الاتصال بعد الظهر' WHERE id = 1").run();
-await phone(); await computer();
-const asked = (await openConflicts(pc.adb)).find((c) => c.tbl === 'customers');
-check('a real disagreement on a customer still asks', !!asked, JSON.stringify((await openConflicts(pc.adb)).map((c) => c.tbl)));
-check('and it names the columns that differ, with both values', !!asked && asked.fields.some((f) => f.column === 'phone' && f.remote === '01000000009')
-  && asked.fields.some((f) => f.column === 'notes' && f.local === 'يفضل الاتصال بعد الظهر')
-  && asked.fields.every((f) => f.column !== 'updated_by' && f.column !== 'updated_at'), JSON.stringify(asked?.fields ?? []));
+await phone(); await computer(); await phone(); await computer();
+const cust = (side: typeof ph) => side.db.prepare('SELECT phone, notes FROM customers WHERE id = 1').get() as { phone: string; notes: string | null };
+check('different-field edits on a customer both apply', cust(pc).phone === '01000000009' && cust(pc).notes === 'يفضل الاتصال بعد الظهر'
+  && cust(ph).phone === '01000000009' && cust(ph).notes === 'يفضل الاتصال بعد الظهر', JSON.stringify({ ph: cust(ph), pc: cust(pc) }));
+check('and no question is raised for them', (await openConflicts(ph.adb)).length === 0 && (await openConflicts(pc.adb)).length === 0);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

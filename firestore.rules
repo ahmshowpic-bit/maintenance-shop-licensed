@@ -1,15 +1,157 @@
 rules_version = '2';
-// The shop is the signed-in account. The path's shop id IS the account's uid, so a device can only ever read or write its
-// own shop, and nothing in the app can choose a different one. No claims, no Cloud Functions, no server-side step to
-// forget: the id comes from the token Firebase signed.
+// Protocol 2 fencing. The shop account (path segment = its uid) names the shop and can claim or recover it,
+// but it cannot write shop data. Each installation holds its own anonymous Firebase identity; the control
+// record names the ONE computer identity and the ONE phone identity allowed to write, with their journal
+// instances and a generation that increments whenever authorisation changes. Every other writer — including an
+// old installation of the same shop, however it presents itself — is rejected here, by the rules.
+// No Cloud Functions: identities + rules only (Spark plan).
 service cloud.firestore {
   match /databases/{database}/documents {
-    // one shop per account: the path segment must equal the caller's uid, and the uid cannot be changed by a write
-    match /shops/{shopId}/{document=**} {
-      // The path segment is the whole boundary: a device can only address the shop whose uid it signed in as, and it cannot
-      // move a document into another shop because that would mean writing under a path its token does not match.
-      allow read, write: if request.auth != null && request.auth.uid == shopId;
+
+    function signedIn() { return request.auth != null; }
+    function controlPath(shopId) {
+      return /databases/$(database)/documents/shops/$(shopId)/control/state;
     }
+    function hasControl(shopId) { return exists(controlPath(shopId)); }
+    function control(shopId) { return get(controlPath(shopId)).data; }
+
+    match /shops/{shopId} {
+
+      function isPc() {
+        return signedIn() && hasControl(shopId) && request.auth.uid == control(shopId).pcUid;
+      }
+      function isPhone() {
+        return signedIn() && hasControl(shopId)
+          && control(shopId).phoneUid != ''
+          && request.auth.uid == control(shopId).phoneUid;
+      }
+      function canRead() {
+        return signedIn() && (request.auth.uid == shopId || isPc() || isPhone());
+      }
+      // The phone may write only after it verified the first transfer: either the computer marked it verified,
+      // or its bootstrap ack for the current generation is present (so the lock lifts on verification even if
+      // the computer is offline at that moment).
+      function phoneWriteOk() {
+        let c = control(shopId);
+        let ackPath = /databases/$(database)/documents/shops/$(shopId)/bootstrap/$(string(c.generation))/meta/ack;
+        return isPhone() && (
+          c.phoneState == 'verified'
+          || (c.phoneState == 'bootstrapping'
+              && exists(ackPath)
+              && get(ackPath).data.generation == c.generation
+              && get(ackPath).data.phoneUid == request.auth.uid)
+        );
+      }
+
+      // The control record: writable only by the computer identity (pairing, phone authorisation), created once
+      // by the shop account (claim), and recoverable by the shop account presenting the offline recovery code.
+      // Recovery is verified here: the presented code must hash to the stored hash, and the hash must rotate in
+      // the same write — so the code that lands in the document is already burnt. (toHexString() is UPPERCASE
+      // hex — proven on the Emulator 17 Dec 2026 — so the stored hash is upper-cased for the comparison and
+      // may be stored in either case.)
+      match /control/state {
+        allow get: if signedIn() && (
+          request.auth.uid == shopId
+          || request.auth.uid == resource.data.pcUid
+          || request.auth.uid == resource.data.phoneUid
+        );
+        allow create: if signedIn()
+          && request.auth.uid == shopId
+          && request.resource.data.protocol == 2
+          && request.resource.data.generation == 1
+          && request.resource.data.pcUid is string
+          && request.resource.data.pcUid.size() > 0
+          && request.resource.data.phoneUid == ''
+          && request.resource.data.phoneState == 'none';
+        allow update: if signedIn() && request.resource.data.protocol == 2 && (
+          // the computer manages pairing and the phone; it cannot change its own identity or the recovery hash
+          (request.auth.uid == resource.data.pcUid
+            && request.resource.data.pcUid == resource.data.pcUid
+            && request.resource.data.recoveryHash == resource.data.recoveryHash)
+          ||
+          // recovery: shop account + code proof, authority rotates, old computer and phone are fenced
+          (request.auth.uid == shopId
+            && hashing.sha256(request.resource.data.recoveryProof.toUtf8()).toHexString() == resource.data.recoveryHash.upper()
+            && request.resource.data.recoveryHash != resource.data.recoveryHash
+            && request.resource.data.generation == resource.data.generation + 1
+            && request.resource.data.phoneUid == ''
+            && request.resource.data.phoneState == 'none')
+        );
+        allow delete: if false;
+      }
+
+      // Pairing requests: a phone presents the code from the computer's screen in its own document. Only the
+      // computer reads them, verifies the code, and authorises — a phone can never approve itself.
+      match /pairingRequests/{uid} {
+        allow get: if signedIn() && (request.auth.uid == uid || request.auth.uid == shopId || isPc());
+        allow list: if isPc();
+        allow create, update: if signedIn() && (
+          (request.auth.uid == uid && request.resource.data.state == 'pending')
+          || isPc()
+        );
+        allow delete: if isPc();
+      }
+
+      // Change documents: created once by the authorised identity for the current generation, stamped with
+      // Firestore's own acceptance time, immutable afterwards. The computer prunes what both sides acked past.
+      match /changes/{docId} {
+        allow get, list: if canRead();
+        allow create: if signedIn() && hasControl(shopId)
+          && request.resource.data.protocol == 2
+          && request.resource.data.generation == control(shopId).generation
+          && request.resource.data.authorUid == request.auth.uid
+          && request.resource.data.acceptedAt == request.time
+          && (
+            (isPc()
+              && request.resource.data.device == 'pc'
+              && request.resource.data.instance == control(shopId).pcInstance)
+            || (phoneWriteOk()
+              && request.resource.data.device == 'android'
+              && request.resource.data.instance == control(shopId).phoneInstance)
+          );
+        allow update: if false;
+        allow delete: if isPc();
+      }
+
+      match /devices/{device} {
+        allow get, list: if canRead();
+        allow create, update: if signedIn() && hasControl(shopId) && (
+          (device == 'pc' && isPc() && request.resource.data.instance == control(shopId).pcInstance)
+          || (device == 'android' && isPhone() && request.resource.data.instance == control(shopId).phoneInstance)
+        );
+        allow delete: if isPc();
+      }
+
+      match /acks/{device} {
+        allow get, list: if canRead();
+        allow create, update: if signedIn() && hasControl(shopId)
+          && request.resource.data.generation == control(shopId).generation
+          && ((device == 'pc' && isPc()) || (device == 'android' && phoneWriteOk()));
+        allow delete: if isPc();
+      }
+
+      // The first-transfer snapshot: manifest at bootstrap/{generation}, chunks beneath it, the phone's ack.
+      match /bootstrap/{generation} {
+        allow get: if canRead();
+        allow create, update: if isPc()
+          && request.resource.data.generation == control(shopId).generation;
+        allow delete: if isPc();
+
+        match /chunks/{chunkId} {
+          allow get, list: if canRead();
+          allow create, update: if isPc();
+          allow delete: if isPc();
+        }
+        match /meta/ack {
+          allow get: if canRead();
+          allow create, update: if isPhone()
+            && request.resource.data.generation == control(shopId).generation
+            && request.resource.data.phoneUid == request.auth.uid;
+          allow delete: if isPc();
+        }
+      }
+    }
+
     // everything else is closed
     match /{document=**} {
       allow read, write: if false;

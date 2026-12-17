@@ -1,13 +1,14 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CloudDownload, History, TriangleAlert } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
-import { syncApi, type SyncConflict } from '@/api/sync';
+import { syncApi, type SyncConflict, type SyncStatus } from '@/api/sync';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
 import { formatDateTime } from '@/lib/dates';
 import { formatEgp } from '@/lib/money';
-import { changed, columnLabel, lastRunLine, recentLine, RECENT_DIRECTION, rejectedLine, subject, shownValue, TABLE_LABEL } from '../lib/syncLabels';
+import { bootstrapLine, changed, columnLabel, lastRunLine, pairingExpiryLine, recentLine, RECENT_DIRECTION, rejectedLine, reviewLine, subject, shownValue, TABLE_LABEL } from '../lib/syncLabels';
 import { DuplicateNotice } from '@/modules/sync/components/DuplicateBanner';
 
 const key = ['sync', 'conflicts'] as const;
@@ -28,6 +29,83 @@ export function SyncCard() {
   const reports = useQuery({ queryKey: ['sync', 'reports'] as const, queryFn: syncApi.reports });
   const [later, setLater] = useState<number[]>([]);
   const [busy, setBusy] = useState<number | null>(null);
+  // linking a phone / recovering this computer / the review log: each action waits for the answer before it says anything
+  const [linkBusy, setLinkBusy] = useState<'pairing' | 'recovery' | 'saved' | 'review' | null>(null);
+  const [pairingConfirm, setPairingConfirm] = useState(false);
+  const [recoveryInput, setRecoveryInput] = useState('');
+  const bootstrap = status.data?.bootstrap ?? null;
+  const boot = bootstrapLine(bootstrap);
+  const reviewCount = status.data?.review;
+  const review = useQuery({
+    queryKey: ['sync', 'review'] as const, queryFn: syncApi.review,
+    enabled: status.data != null && (reviewCount === undefined || reviewCount > 0),
+  });
+  // the pairing code counts down on screen; the status poll alone would leave a stale «فاضل» between answers
+  const [now, setNow] = useState(() => new Date());
+  const pairingCode = bootstrap?.pairingCode ?? null;
+  useEffect(() => {
+    if (!pairingCode) return;
+    const t = setInterval(() => setNow(new Date()), 5_000);
+    return () => clearInterval(t);
+  }, [pairingCode]);
+  const expiryLine = pairingCode ? pairingExpiryLine(bootstrap?.pairingExpiresAt, now) : null;
+  const codeExpired = Boolean(pairingCode && bootstrap?.pairingExpiresAt && new Date(bootstrap.pairingExpiresAt).getTime() <= now.getTime());
+  const canPair = bootstrap != null && ['unpaired', 'pairing', 'verified', 'verify-failed'].includes(bootstrap.state);
+
+  const startPairing = async (): Promise<void> => {
+    setLinkBusy('pairing');
+    try {
+      const r = await syncApi.startPairing();
+      setPairingConfirm(false);
+      setNow(new Date());
+      // the code the server just gave us, on screen at once; the next status poll replaces it with the server's own word
+      qc.setQueryData<SyncStatus>(['sync', 'status'], (prev) => (prev?.bootstrap
+        ? { ...prev, bootstrap: { ...prev.bootstrap, state: 'pairing', detail: null, pairingCode: r.code, pairingExpiresAt: r.expiresAt } }
+        : prev));
+      toast.success('الكود ظهر — اكتبه على الموبايل الجديد');
+      await qc.invalidateQueries({ queryKey: ['sync', 'status'] });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'تعذّر عرض كود الربط');
+    } finally { setLinkBusy(null); }
+  };
+
+  const confirmSaved = async (): Promise<void> => {
+    setLinkBusy('saved');
+    try {
+      await syncApi.confirmRecoverySaved();
+      toast.success('تمام، الكود مش هيظهر تاني');
+      await qc.invalidateQueries({ queryKey: ['sync', 'status'] });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'تعذّر تسجيل إنك حفظت الكود');
+    } finally { setLinkBusy(null); }
+  };
+
+  const recover = async (): Promise<void> => {
+    const code = recoveryInput.trim();
+    if (code.length < 8) { toast.error('اكتب كود الاسترجاع كامل زي ما كتبته'); return; }
+    setLinkBusy('recovery');
+    try {
+      await syncApi.recover(code);
+      setRecoveryInput('');
+      // the new one-time code arrives with the status; fetch it before saying anything, so it is on screen when he reads this
+      await qc.invalidateQueries({ queryKey: ['sync', 'status'] });
+      toast.success('رجع الربط للكومبيوتر ده. اكتب كود الاسترجاع الجديد اللي ظهر، واربط الموبايل من جديد.');
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'تعذّر الاسترجاع بالكود ده');
+    } finally { setLinkBusy(null); }
+  };
+
+  const markReviewSeen = async (): Promise<void> => {
+    setLinkBusy('review');
+    try {
+      const r = await syncApi.reviewSeen();
+      toast.success(r.seen > 0 ? 'تمام، اتعلّم عليهم إنك شفتهم' : 'مفيش حاجة جديدة تتشاف');
+      await qc.invalidateQueries({ queryKey: ['sync', 'review'] });
+      await qc.invalidateQueries({ queryKey: ['sync', 'status'] });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'تعذّر تعليم السجل');
+    } finally { setLinkBusy(null); }
+  };
 
   const open = (q.data ?? []).filter((c) => !later.includes(c.id));
   const line = lastRunLine(status.data);
@@ -100,8 +178,83 @@ export function SyncCard() {
     <Card className="p-4">
       <h2 className="flex items-center gap-2 text-lg font-bold"><CloudDownload size={18} aria-hidden="true" />المزامنة مع الموبايل</h2>
       <p className="mt-1 text-xs leading-6 text-muted">
-        الشغل اللي بتعمله على الكومبيوتر بيروح للموبايل، واللي بيتعمل على الموبايل بيرجع للكومبيوتر — وهي مفتوحة على الجهازين، بيوصل لوحده من غير ما تعمل حاجة. لو نفس الحاجة اتغيرت على الجهازين، مش بنختار عنك: بنسألك.
+        الشغل اللي بتعمله على الكومبيوتر بيروح للموبايل، واللي بيتعمل على الموبايل بيرجع للكومبيوتر — وهي مفتوحة على الجهازين، بيوصل لوحده من غير ما تعمل حاجة. لو نفس الحاجة اتغيرت على الجهازين، اللي يوصل الأول هو اللي يفضل، والتاني بيتحفظ في السجل تحت عشان تشوفه.
       </p>
+
+      {/* Where linking stands, and the one action that belongs to it: a pairing code, or recovery when this
+          computer is not the authorised one. The one-time recovery code sits above everything until he confirms
+          he wrote it down — it is the only way back after a format. */}
+      {boot && bootstrap ? (
+        <div className={`mt-3 rounded-xl border p-3 ${boot.tone === 'warn' ? 'border-warning/50' : 'border-border'}`}>
+          <p className={`text-sm font-bold ${boot.tone === 'warn' ? 'text-warning' : ''}`}>{boot.title}</p>
+          <p className="mt-1 text-xs leading-6 text-muted">{boot.text}</p>
+          {bootstrap.state === 'bootstrapping' && bootstrap.chunksDone > 0 && bootstrap.chunksTotal > 0 ? (
+            <div className="mt-2 h-2 overflow-hidden rounded-full bg-background" role="progressbar" aria-valuemin={0} aria-valuemax={bootstrap.chunksTotal} aria-valuenow={Math.min(bootstrap.chunksDone, bootstrap.chunksTotal)}>
+              <div className="h-full bg-primary" style={{ width: `${Math.min(100, Math.round((bootstrap.chunksDone / bootstrap.chunksTotal) * 100))}%` }} />
+            </div>
+          ) : null}
+
+          {pairingCode && !codeExpired ? (
+            <div className="mt-3 text-center">
+              <p className="text-xs text-muted">اكتب الكود ده على الموبايل الجديد:</p>
+              <p dir="ltr" className="mt-1 text-4xl font-bold tracking-[0.35em]">{pairingCode}</p>
+              {expiryLine ? <p className="mt-1 text-xs text-muted">{expiryLine}</p> : null}
+            </div>
+          ) : null}
+          {pairingCode && codeExpired && expiryLine ? <p className="mt-2 text-xs leading-6 text-warning">{expiryLine}</p> : null}
+
+          {canPair ? (
+            pairingConfirm ? (
+              <div className="mt-3">
+                <p className="text-xs leading-6 text-warning">أول ما الكود يظهر، أي موبايل مربوط قبل كده هيتقطع ومش هيقدر يبعت ولا يستلم. اعرض الكود بس لو الموبايل الجديد في إيدك.</p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <Button size="sm" disabled={linkBusy === 'pairing'} onClick={() => void startPairing()}>{linkBusy === 'pairing' ? 'بنعرض الكود…' : 'أيوه، اعرض كود ربط موبايل جديد'}</Button>
+                  <Button size="sm" variant="ghost" disabled={linkBusy === 'pairing'} onClick={() => setPairingConfirm(false)}>لأ، سيبه</Button>
+                </div>
+              </div>
+            ) : (
+              <div className="mt-3">
+                <Button size="sm" variant="outline" disabled={linkBusy === 'pairing'} onClick={() => setPairingConfirm(true)}>
+                  {pairingCode && !codeExpired ? 'عرض كود جديد بدل ده' : 'ربط موبايل جديد'}
+                </Button>
+              </div>
+            )
+          ) : null}
+
+          {bootstrap.state === 'fenced' ? (
+            <div className="mt-3">
+              <label htmlFor="sync-recovery-code" className="text-xs font-bold">كود الاسترجاع اللي كتبته بره الجهاز</label>
+              <div className="mt-1 flex flex-wrap gap-2">
+                <Input
+                  id="sync-recovery-code" dir="ltr" autoComplete="off" className="max-w-64 text-center tracking-widest"
+                  placeholder="XXXX-XXXX-XXXX-XXXX" value={recoveryInput} maxLength={64}
+                  onChange={(e) => setRecoveryInput(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') void recover(); }}
+                />
+                <Button size="sm" disabled={linkBusy === 'recovery' || recoveryInput.trim().length < 8} onClick={() => void recover()}>
+                  {linkBusy === 'recovery' ? 'بنسترجع…' : 'استرجع الربط هنا'}
+                </Button>
+              </div>
+              <p className="mt-1 text-[11px] leading-6 text-muted">بعد الاسترجاع، الكومبيوتر والموبايل القدام هيتقطعوا، وهتربط الموبايل من جديد بكود ربط. بيانات المحل اللي هنا مش هتتغير.</p>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {bootstrap?.recoveryCodeOnce ? (
+        <div className="mt-3 rounded-xl border border-warning/50 p-3">
+          <p className="text-sm font-bold text-warning">اكتب كود الاسترجاع ده بره الكومبيوتر</p>
+          <p dir="ltr" className="mt-2 text-center text-2xl font-bold tracking-[0.2em]">{bootstrap.recoveryCodeOnce}</p>
+          <p className="mt-2 text-xs leading-6 text-muted">
+            ده اللي هيرجع لك الربط لو الكومبيوتر اتفرمت أو اتغير. اكتبه على ورقة واحفظها في مكان أمين — مش هيظهر تاني بعد ما تأكد إنك كتبته، ومحدش يقدر يجيبه لك لو ضاع.
+          </p>
+          <div className="mt-3">
+            <Button size="sm" disabled={linkBusy === 'saved'} onClick={() => void confirmSaved()}>
+              {linkBusy === 'saved' ? 'بنأكد…' : 'كتبته وحفظته'}
+            </Button>
+          </div>
+        </div>
+      ) : null}
 
       {line ? <p className={`mt-2 text-xs leading-6 ${line.tone === 'warning' ? 'text-warning' : 'text-muted'}`}>{line.text}</p> : null}
 
@@ -265,6 +418,34 @@ export function SyncCard() {
           </ul>
         </div>
       ) : null}
+
+      {(review.data ?? []).length ? (
+        <div className="mt-4">
+          <h3 className="flex items-center gap-2 text-sm font-bold"><History size={16} aria-hidden="true" />سجل اللي ما اتطبقش{(reviewCount ?? 0) > 0 ? ` (${reviewCount})` : ''}</h3>
+          <p className="mt-1 text-xs leading-6 text-muted">لما نفس الحاجة تتغير على الجهازين، اللي وصل الأول هو اللي بيفضل، والتاني بيتحفظ هنا عشان تشوفه. مفيش حاجة محتاجة رد منك.</p>
+          <ul className="mt-2 space-y-3">
+            {(review.data ?? []).slice(0, 20).map((e) => {
+              const r = reviewLine(e);
+              return (
+                <li key={e.id} className="rounded-xl border border-border p-3">
+                  <p className="text-sm font-bold">{r.title}</p>
+                  <p className="mt-1 text-[11px] text-muted">{formatDateTime(e.at)}</p>
+                  <p className="mt-1 text-xs leading-6 text-muted">{r.why}</p>
+                  <p className="mt-1 text-xs leading-6">{r.kept}</p>
+                  <p className="text-xs leading-6">{r.lost}</p>
+                </li>
+              );
+            })}
+          </ul>
+          {(review.data ?? []).length > 20 ? <p className="mt-2 text-[11px] text-muted">وبنعرض أحدث 20 بس من اللي لسه ما شفتهمش.</p> : null}
+          <div className="mt-3">
+            <Button size="sm" variant="outline" disabled={linkBusy === 'review'} onClick={() => void markReviewSeen()}>
+              {linkBusy === 'review' ? 'بنعلّم…' : 'شفتهم، علّم عليهم'}
+            </Button>
+          </div>
+        </div>
+      ) : null}
+      {review.isError && (reviewCount ?? 0) > 0 ? <p className="mt-3 text-sm text-muted">فيه {(reviewCount ?? 0)} في سجل اللي ما اتطبقش، بس تعذّر قراءتهم دلوقتي.</p> : null}
 
       <DuplicateNotice />
 

@@ -1,7 +1,8 @@
 /**
- * Rows both devices changed: filed, never decided for the owner. Two gates are asserted here:
+ * Rows both devices changed (protocol 2): no owner question. Two gates are asserted here:
  *   1. applying the same bundle twice duplicates no stock or cash movement;
- *   2. a two-sided edit waits for his answer and the live row is untouched until then.
+ *   2. a same-field edit from the same base is settled by Firestore acceptance order — first accepted wins,
+ *      the loser is written to the review log — while different-field edits both apply.
  * Run from backend/: npx tsx ../tests-android/conflict-proof.ts
  */
 import crypto from 'node:crypto';
@@ -12,8 +13,8 @@ import Database from 'better-sqlite3-multiple-ciphers';
 import { openDatabase } from '../backend/src/core/database/connection';
 import { migrate } from '../backend/src/core/database/migrator';
 import { NodeADb } from '../backend/src/core/database/adb-node';
-import { applyMergeBundle, MERGE_ORDER, type MergeBundle } from '../backend/src/core/sync/merge';
-import { openConflicts, openConflictCount, resolveConflict } from '../backend/src/core/sync/conflicts';
+import { applyMergeBundle, MERGE_ORDER, openReview, type MergeBundle } from '../backend/src/core/sync/merge';
+import { openConflictCount } from '../backend/src/core/sync/conflicts';
 
 let pass = 0, fail = 0;
 const check = (n: string, c: boolean, x = '') => { console.log(`${c ? 'PASS' : 'FAIL'} ${n}${x ? ' — ' + x : ''}`); c ? pass++ : fail++; };
@@ -53,44 +54,48 @@ check('gate 1: applying the same bundle twice duplicates no stock movement', mov
 check('gate 1: and no cash movement', cash() === cashAfterFirst);
 check('gate 1: and inserts nothing anywhere', Object.values(second.inserted).reduce((s, n) => s + n, 0) === 0);
 
-// gate 2: he edits the same repair here, the other device edits it there
+// gate 2: he edits the same fields here, the other device edits them there, from the same base.
+// The incoming edit was accepted by Firestore; the local one was not yet. First accepted wins, loser logged.
 A.db.prepare("UPDATE repairs SET labor_cost = 25000, total = 115000, updated_by = 'المدير' WHERE id = ?").run(localRepair.id);
 B.db.prepare("UPDATE repairs SET labor_cost = 30000, total = 120000 WHERE repair_number = 1").run();
-const third = await applyMergeBundle(a, dump(B.db));
-const questions = await openConflicts(a);
-const c = questions.find((x) => x.tbl === 'repairs');
-check('gate 2: a two-sided edit becomes ONE open question', third.conflicts.length === 1 && questions.length === 1 && !!c, JSON.stringify(third.conflicts));
-check('gate 2: the live row is untouched until he answers', (A.db.prepare('SELECT labor_cost FROM repairs WHERE id = ?').get(localRepair.id) as { labor_cost: number }).labor_cost === 25000);
-check('the question shows only the columns that differ, with both values',
-  c!.fields.map((f) => f.column).sort().join(',') === 'labor_cost,total' && c!.fields.every((f) => f.local !== f.remote), JSON.stringify(c!.fields));
-check('timestamps are not offered as a difference', !c!.fields.some((f) => /_at$/.test(f.column)));
+const accepted = (rows: MergeBundle['rows'], base: Record<string, unknown>, seq: number): MergeBundle => ({
+  from: 'pc',
+  rows: { ...rows, repairs: (rows.repairs ?? []).map((r) => ({ ...r,
+    __base: { fields: base, deleted: false }, __changed: Object.keys(base),
+    __acceptedAt: '2026-12-17T10:00:00.000Z', __author: 'pc', __seq: seq })) },
+});
+const third = await applyMergeBundle(a, accepted(dump(B.db).rows, { labor_cost: 20000, total: 110000 }, 10));
+check('gate 2: a same-field two-sided edit opens no question', third.conflicts.length === 0 && (await openConflictCount(a)) === 0, JSON.stringify(third.conflicts));
+check('gate 2: the first-accepted value lands on the live row',
+  (A.db.prepare('SELECT labor_cost FROM repairs WHERE id = ?').get(localRepair.id) as { labor_cost: number }).labor_cost === 30000);
+const review1 = await openReview(a);
+check('gate 2: the losing values are in the review log with both sides named',
+  review1.filter((e) => e.tbl === 'repairs').map((e) => e.column).sort().join(',') === 'labor_cost,total'
+  && review1.every((e) => e.kept !== e.lost && !/_at$/.test(e.column ?? '')),
+  JSON.stringify(review1.map((e) => [e.column, e.kept, e.lost])));
 
-// re-applying while it is open must not create a second question or change anything
-await applyMergeBundle(a, dump(B.db));
-check('re-applying keeps exactly one open question for that row', (await openConflictCount(a)) === 1);
-check('and still leaves the live row alone', (A.db.prepare('SELECT labor_cost FROM repairs WHERE id = ?').get(localRepair.id) as { labor_cost: number }).labor_cost === 25000);
+// re-applying the same accepted edit changes nothing and logs nothing new
+await applyMergeBundle(a, accepted(dump(B.db).rows, { labor_cost: 20000, total: 110000 }, 10));
+check('re-applying keeps the row and adds no second review entry',
+  (A.db.prepare('SELECT labor_cost FROM repairs WHERE id = ?').get(localRepair.id) as { labor_cost: number }).labor_cost === 30000
+  && (await openReview(a)).length === review1.length);
 
-// he keeps his own value
-const kept = await resolveConflict(a, c!.id, 'local');
-check('resolving «احتفظ بقيمة الموبايل» closes the question', kept.resolved && (await openConflictCount(a)) === 0);
-check('and the value he kept is the one on the row', (A.db.prepare('SELECT labor_cost FROM repairs WHERE id = ?').get(localRepair.id) as { labor_cost: number }).labor_cost === 25000);
-let again = '';
-try { await resolveConflict(a, c!.id, 'local'); } catch (e) { again = String((e as Error).message); }
-check('the same question cannot be answered twice', again === 'ALREADY_RESOLVED', again);
-const afterKeep = await applyMergeBundle(a, dump(B.db));
-check('after his decision the row stops coming back', afterKeep.conflicts.length === 0 && (await openConflictCount(a)) === 0);
-
-// and the other side of the same situation: he takes the other device's value
+// a sequential edit — made after seeing the accepted value, so that value is its base — applies normally
 B.db.prepare("UPDATE repairs SET labor_cost = 40000, total = 130000 WHERE repair_number = 1").run();
-A.db.prepare("UPDATE repairs SET labor_cost = 27000, total = 117000, updated_by = 'المدير' WHERE id = ?").run(localRepair.id);
-await applyMergeBundle(a, dump(B.db));
-const c2 = (await openConflicts(a)).find((x) => x.tbl === 'repairs')!;
-check('a second two-sided edit asks again', !!c2);
-await resolveConflict(a, c2.id, 'remote');
-check('resolving «احتفظ بقيمة الكمبيوتر» applies the other device value', (A.db.prepare('SELECT labor_cost FROM repairs WHERE id = ?').get(localRepair.id) as { labor_cost: number }).labor_cost === 40000);
+await applyMergeBundle(a, accepted(dump(B.db).rows, { labor_cost: 30000, total: 120000 }, 11));
+check('a sequential edit applies with no question and no review entry',
+  (A.db.prepare('SELECT labor_cost FROM repairs WHERE id = ?').get(localRepair.id) as { labor_cost: number }).labor_cost === 40000
+  && (await openReview(a)).length === review1.length && (await openConflictCount(a)) === 0);
+
+// different fields on the two devices: both apply, neither is lost
+A.db.prepare("UPDATE repairs SET notes = 'من هنا' WHERE id = ?").run(localRepair.id);
+B.db.prepare("UPDATE repairs SET status = 'ready' WHERE repair_number = 1").run();
+await applyMergeBundle(a, accepted(dump(B.db).rows, { status: 'in_repair' }, 12));
+const bothFields = A.db.prepare('SELECT notes, status, customer_id FROM repairs WHERE id = ?').get(localRepair.id) as { notes: string; status: string; customer_id: number };
+check('different-field edits both apply', bothFields.notes === 'من هنا' && bothFields.status === 'ready', JSON.stringify(bothFields));
 const localCustomer = A.db.prepare("SELECT id FROM customers WHERE name = 'محمد'").get() as { id: number };
 const lineRepairId = (A.db.prepare('SELECT repair_id FROM repair_items').get() as { repair_id: number }).repair_id;
-check('its references still point at the LOCAL rows', (A.db.prepare('SELECT customer_id FROM repairs WHERE id = ?').get(localRepair.id) as { customer_id: number }).customer_id === localCustomer.id && lineRepairId === localRepair.id, `customer=${localCustomer.id} line.repair_id=${lineRepairId} repair=${localRepair.id}`);
+check('its references still point at the LOCAL rows', bothFields.customer_id === localCustomer.id && lineRepairId === localRepair.id, `customer=${localCustomer.id} line.repair_id=${lineRepairId} repair=${localRepair.id}`);
 check('and the next apply is quiet', (await applyMergeBundle(a, dump(B.db))).conflicts.length === 0);
 check('no stock or cash movement was duplicated by any of it', movements() === movesAfterFirst && cash() === cashAfterFirst, `moves=${movements()} cash=${cash()}`);
 

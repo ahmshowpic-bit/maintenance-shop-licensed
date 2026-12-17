@@ -12,7 +12,7 @@ import { migrate } from '../backend/src/core/database/migrator';
 import { CloudBackupService, filesToDelete } from '../backend/src/modules/settings/cloudBackup.service';
 import { extractBackup } from '../backend/src/modules/settings/backupFormat';
 import type { CloudFile } from '../backend/src/modules/settings/cloudDrive';
-import { GoogleDrive, DRIVE_SCOPE } from '../electron/gdrive';
+import { GoogleDrive, DRIVE_SCOPE, IDENTITY_SCOPE } from '../electron/gdrive';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 let n = 0; const t = (s: string) => { n++; console.log(`  ✓ ${s}`); };
@@ -55,8 +55,9 @@ const google = http.createServer((req, res) => {
       assert.deepEqual(meta.parents, ['appDataFolder']);
       const start = body.indexOf('application/octet-stream\r\n\r\n') + 'application/octet-stream\r\n\r\n'.length;
       const data = body.subarray(start, body.lastIndexOf('\r\n--'));
-      files.set(`id${files.size + 1}-${meta.name}`, { name: meta.name, props: meta.appProperties, data, created: new Date().toISOString() });
-      return json(200, { id: 'x' });
+      const id = `id${files.size + 1}-${meta.name}`;
+      files.set(id, { name: meta.name, props: meta.appProperties, data, created: new Date().toISOString() });
+      return json(200, { id });
     }
     if (url.pathname.startsWith('/session/') && req.method === 'PUT') {
       return handleSession(req, res, url, body);
@@ -64,6 +65,13 @@ const google = http.createServer((req, res) => {
     if (url.pathname === '/drive/files' && req.method === 'GET') {
       assert.equal(url.searchParams.get('spaces'), 'appDataFolder');
       return json(200, { files: [...files].map(([id, f]) => ({ id, name: f.name, createdTime: f.created, size: String(f.data.length), appProperties: f.props })) });
+    }
+    if (url.pathname.startsWith('/drive/files/') && req.method === 'GET') {
+      const f = files.get(decodeURIComponent(url.pathname.slice('/drive/files/'.length)));
+      if (!f) return json(404, { error: { status: 'NOT_FOUND' } });
+      const range = /^bytes=(\d+)-(\d+)$/.exec(String(req.headers.range ?? ''));
+      const data = range ? f.data.subarray(Number(range[1]), Number(range[2]) + 1) : f.data;
+      return res.writeHead(range ? 206 : 200, { 'content-type': 'application/octet-stream', 'content-length': String(data.length) }).end(data);
     }
     if (url.pathname.startsWith('/drive/files/') && req.method === 'DELETE') { files.delete(decodeURIComponent(url.pathname.slice('/drive/files/'.length))); return json(204, {}); }
     json(404, {});
@@ -88,14 +96,15 @@ function handleSession(req: http.IncomingMessage, res: http.ServerResponse, url:
   s.parts.push(body);
   if (end + 1 < total) { res.writeHead(308, { range: `bytes=0-${end}` }).end(); return; }
   assert.equal(end + 1, total);
-  files.set(`id${files.size + 1}-${s.name}`, { name: s.name, props: s.appProperties, data: Buffer.concat(s.parts), created: new Date().toISOString() });
+  const fileId = `id${files.size + 1}-${s.name}`;
+  files.set(fileId, { name: s.name, props: s.appProperties, data: Buffer.concat(s.parts), created: new Date().toISOString() });
   sessions.delete(id);
-  json(200, { id: 'x' });
+  json(200, { id: fileId });
 }
 
 /** The "browser": opens the consent URL, then redirects to the loopback like Google does. */
 const browser = (mode: 'approve' | 'deny' | 'badstate') => async (url: string) => {
-  const u = new URL(url); assert.equal(u.searchParams.get('code_challenge_method'), 'S256'); assert.equal(u.searchParams.get('scope'), DRIVE_SCOPE);
+  const u = new URL(url); assert.equal(u.searchParams.get('code_challenge_method'), 'S256'); assert.equal(u.searchParams.get('scope'), `${DRIVE_SCOPE} ${IDENTITY_SCOPE}`);
   const back = new URL(u.searchParams.get('redirect_uri')!);
   if (mode === 'deny') back.searchParams.set('error', 'access_denied'); else { back.searchParams.set('code', 'CODE1'); back.searchParams.set('state', mode === 'badstate' ? 'nope' : u.searchParams.get('state')!); }
   setTimeout(() => { void fetch(back.toString()).then(async (r) => { lastPage = await r.text(); }); }, 20);
@@ -145,13 +154,34 @@ app.db.prepare(`INSERT INTO categories (name, is_screen, is_system) VALUES ('x',
 clock = new Date(2026, 10, 3, 3, 0, 0); tokenMode = 'ok'; driveMode = 'disabled'; await svc.tick(); assert.equal(files.size, 1); assert.equal(notices.length, 1); assert.match(svc.status().lastError!.message, /api_disabled/); t('failure recorded with reason, one notice');
 clock = new Date(2026, 10, 3, 3, 10, 0); await svc.tick(); assert.equal(notices.length, 1); const callsBefore = reqLog.length; await svc.tick(); assert.equal(reqLog.length, callsBefore); t('no retry before 15 minutes');
 clock = new Date(2026, 10, 3, 3, 16, 0); await svc.tick(); assert.equal(notices.length, 1); t('retry after 15m fails again, still one notice that day');
-driveMode = 'ok'; clock = new Date(2026, 10, 3, 3, 47, 0); await svc.tick(); assert.equal(files.size, 2); assert.equal(svc.status().lastError, null); t('retry after 30m succeeds, error cleared');
+driveMode = 'ok'; clock = new Date(2026, 10, 3, 3, 47, 0); await svc.tick(); assert.equal(files.size, 1); assert.equal(svc.status().lastError, null); t('retry after 30m succeeds, error cleared, retention keeps only the newest copy');
+// daily gate: that success closed the day — more data the same day does not upload again automatically
+const uploads = () => reqLog.filter((r) => r.startsWith('POST /upload/files')).length;
+app.db.prepare(`INSERT INTO categories (name, is_screen, is_system) VALUES ('gate', 0, 0)`).run();
+const uploadsBefore = uploads();
+clock = new Date(2026, 10, 3, 18, 0, 0); await svc.tick(); assert.equal(uploads(), uploadsBefore); t('daily gate: one successful automatic upload per local day, however much data changes');
+// manual backup is never blocked by the gate, and its success also closes the day
+await svc.runNow(true, true); assert.equal(uploads(), uploadsBefore + 1); assert.equal(files.size, 1); t('manual backup runs any time, retention still keeps one');
+clock = new Date(2026, 10, 3, 20, 0, 0); await svc.tick(); assert.equal(uploads(), uploadsBefore + 1); t('manual success closes the day for the automatic copy');
+// next day with a change: catch-up on the first tick, whatever the hour
+app.db.prepare(`INSERT INTO categories (name, is_screen, is_system) VALUES ('next-day', 0, 0)`).run();
+clock = new Date(2026, 10, 5, 9, 30, 0); await svc.tick(); assert.equal(uploads(), uploadsBefore + 2); t('catch-up: a missed day uploads on the next launch tick');
 // revoked
-tokenMode = 'invalid_grant'; (svc as unknown as { access: unknown }).access = null; clock = new Date(2026, 10, 4, 3, 0, 0);
+tokenMode = 'invalid_grant'; (svc as unknown as { access: unknown }).access = null; clock = new Date(2026, 10, 6, 3, 0, 0);
 app.db.prepare(`INSERT INTO categories (name, is_screen, is_system) VALUES ('y', 0, 0)`).run();
 const drv = (svc as unknown as { o: { drive: { access: unknown } } }).o.drive; drv.access = null;
 await svc.tick(); assert.equal(svc.status().state, 'needs_reauth'); t('revoked authorization -> needs_reauth (not disconnected)'); tokenMode = 'ok';
 await svc.disconnect(); assert.equal(svc.status().state, 'disconnected'); assert.ok(reqLog.includes('POST /revoke')); t('disconnect revokes and clears the link');
+// setPassword: only linked + no code yet + 4 digits (Arabic digits normalised); uploads the first copy; second set refused
+assert.throws(() => svc.setPassword('1234')); t('setPassword before linking is refused');
+svc.link(); await waitState(() => svc.status().state === 'connected');
+assert.equal(svc.status().hasBackupPassword, false); t('linked through sign-in: connected, no backup code yet');
+assert.throws(() => svc.setPassword('12')); assert.throws(() => svc.setPassword('abcd')); t('setPassword refuses anything but 4 digits');
+const uploadsBeforePw = reqLog.filter((r) => r.startsWith('POST /upload/files')).length;
+svc.setPassword('١٢٣٤'); assert.equal(svc.status().hasBackupPassword, true);
+await waitState(() => reqLog.filter((r) => r.startsWith('POST /upload/files')).length === uploadsBeforePw + 1);
+t('setPassword (Arabic digits) saves the code and uploads the first copy');
+assert.throws(() => svc.setPassword('9999')); t('a second setPassword is refused: the code never silently changes');
 assert.ok(!slogs.join('\n').includes(REFRESH) && !slogs.join('\n').includes(SECRET)); t('service log holds no tokens');
 
 // retention
@@ -160,5 +190,5 @@ const now = new Date(2026, 10, 30, 12, 0, 0); const all: CloudFile[] = [];
 for (let d = 0; d < 60; d++) for (const h of [1, 9]) all.push(mk(new Date(2026, 10, 30 - d, h)));
 const other = mk(new Date(2026, 0, 1), 'android'); all.push(other);
 const del = new Set(filesToDelete(all, now).map((f) => f.id)); const kept = all.filter((f) => !del.has(f.id) && f.appProperties.platform === 'pc');
-assert.ok(!del.has(other.id)); assert.ok(kept.length <= 40); assert.equal(kept.length, 7 + 4); assert.ok(kept.slice(0, 1).every((f) => f.name.includes('T09'))); t(`retention keeps ${kept.length}: 7 daily + 4 weekly, never touches other platforms`);
+assert.ok(!del.has(other.id)); assert.equal(kept.length, 1); assert.ok(kept[0]!.name.includes('T09')); t(`retention keeps ${kept.length}: only the newest verified copy, never touches other platforms`);
 google.close(); app.close(); console.log(`\nALL OK (${n})`); process.exit(0);

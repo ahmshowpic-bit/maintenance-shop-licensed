@@ -11,7 +11,7 @@ import Database from 'better-sqlite3-multiple-ciphers';
 import { openDatabase } from '../backend/src/core/database/connection';
 import { migrate } from '../backend/src/core/database/migrator';
 import { NodeADb } from '../backend/src/core/database/adb-node';
-import { applyMergeBundle, MERGE_ORDER, snapshotOf, type MergeBundle } from '../backend/src/core/sync/merge';
+import { applyMergeBundle, MERGE_ORDER, openReview, snapshotOf, type MergeBundle } from '../backend/src/core/sync/merge';
 
 let pass = 0, fail = 0;
 const check = (n: string, c: boolean, x = '') => { console.log(`${c ? 'PASS' : 'FAIL'} ${n}${x ? ' — ' + x : ''}`); c ? pass++ : fail++; };
@@ -84,16 +84,25 @@ check('the shop has one of each row, not two', (A.db.prepare('SELECT count(*) AS
 // has not heard about our edit yet. That is not a question — asking was the bug he saw live.
 A.db.prepare("UPDATE repairs SET labor_cost = 25000, total = 115000, updated_by = 'المدير' WHERE id = ?").run(Number(aRepair.id));
 const rStale = await applyMergeBundle(a, bundle);
-check('the version we already agreed on coming back asks nothing', rStale.conflicts.length === 0 && rStale.skipped.some((x) => x.why === 'nothing new from the other device'), JSON.stringify({ conflicts: rStale.conflicts, skipped: rStale.skipped }));
+// Protocol 2: the agreed version carries no changed field against the base, so it is simply unchanged —
+// no question, no review entry, and the local edit is not overwritten. (It used to be reported in `skipped`.)
+check('the version we already agreed on coming back asks nothing', rStale.conflicts.length === 0 && (rStale.reviewed ?? 0) === 0 && rStale.unchanged >= 1, JSON.stringify({ conflicts: rStale.conflicts, reviewed: rStale.reviewed, unchanged: rStale.unchanged }));
 check('and it does not overwrite the edit made here', (A.db.prepare('SELECT labor_cost FROM repairs WHERE id = ?').get(Number(aRepair.id)) as { labor_cost: number }).labor_cost === 25000);
 
-// now the other device really does change the same row: that IS a conflict, and the local value wins until he chooses
-const changed: MergeBundle = { from: 'computer', rows: { ...bundle.rows, repairs: (bundle.rows.repairs ?? []).map((r) => (Number(r.id) === 1 ? { ...r, labor_cost: 30000, total: 120000 } : r)) } };
+// Now the other device really does change the same fields from the same base. Protocol 2: no owner question.
+// The edit Firestore accepted first wins on both devices; here the incoming edit carries an acceptance time and
+// the local edit was never accepted, so the incoming value lands and the local value goes to the review log.
+const changed: MergeBundle = { from: 'computer', rows: { ...bundle.rows, repairs: (bundle.rows.repairs ?? []).map((r) => (Number(r.id) === 1
+  ? { ...r, labor_cost: 30000, total: 120000, __base: { fields: { labor_cost: 20000, total: 110000 }, deleted: false },
+      __changed: ['labor_cost', 'total'], __acceptedAt: '2026-12-17T10:00:00.000Z', __author: 'pc', __seq: 9 } : r)) } };
 const r3 = await applyMergeBundle(a, changed);
-const conflict = r3.conflicts.find((c) => c.tbl === 'repairs');
-check('a row changed on BOTH sides comes back as a conflict, not an overwrite', !!conflict && conflict.reason === 'changed-here', JSON.stringify(r3.conflicts));
-check('and the local value is still the one on the row', (A.db.prepare('SELECT labor_cost FROM repairs WHERE id = ?').get(Number(aRepair.id)) as { labor_cost: number }).labor_cost === 25000);
-check('the local value survives the conflict', (A.db.prepare('SELECT labor_cost FROM repairs WHERE id = ?').get(Number(aRepair.id)) as { labor_cost: number }).labor_cost === 25000);
+check('a same-field edit from the same base asks no question', r3.conflicts.length === 0, JSON.stringify(r3.conflicts));
+check('the first-accepted value is the one on the row', (A.db.prepare('SELECT labor_cost FROM repairs WHERE id = ?').get(Number(aRepair.id)) as { labor_cost: number }).labor_cost === 30000);
+const review = await openReview(a);
+check('and the losing local value is in the review log, not lost',
+  review.some((e) => e.tbl === 'repairs' && e.column === 'labor_cost' && e.kept === '30000' && e.lost === '25000')
+  && review.some((e) => e.tbl === 'repairs' && e.column === 'total' && e.lost === '115000'),
+  JSON.stringify(review.map((e) => [e.column, e.kept, e.lost])));
 
 // a row whose parent never arrived cannot be applied: it is reported, not guessed
 const orphan: MergeBundle = { from: 'computer', rows: { repairs: [{ ...bundle.rows.repairs![0], id: 999, customer_id: 424242, repair_number: 55, device_code: 'PC-0055' }] } };

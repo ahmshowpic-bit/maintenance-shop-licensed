@@ -20,6 +20,7 @@ import type { FirestoreConfig } from './firestoreConfig';
 import type { ChangeDocument } from './firestoreClient';
 import { changeName } from './firestoreClient';
 import { applyDocuments, readCursor } from './firestore';
+import { localBootstrap } from './protocol';
 import { failureDetail, failureText } from './failureText';
 
 export interface QueueListener {
@@ -53,11 +54,15 @@ const asNumber = (v: unknown): number => (typeof v === 'number' ? v : Number(v ?
 
 /** One document from the feed, in the shape the merge already understands. */
 function toChange(id: string, data: Record<string, unknown>): ChangeDocument {
+  const accepted = data.acceptedAt as { toDate?: () => Date } | string | undefined;
   return {
-    id, instance: asString(data.instance), seq: asNumber(data.seq), device: asString(data.device), tbl: asString(data.tbl),
+    id, protocol: asNumber(data.protocol), generation: asNumber(data.generation), authorUid: asString(data.authorUid),
+    instance: asString(data.instance), seq: asNumber(data.seq), device: asString(data.device), tbl: asString(data.tbl),
     rowId: asNumber(data.rowId), op: asString(data.op), at: asString(data.at),
     row: asString(data.row) || null, uid: asString(data.uid) || null, agreed: data.agreed === true,
-    parents: asString(data.parents) || '[]',
+    parents: asString(data.parents) || '[]', base: asString(data.base), changed: asString(data.changed) || '[]',
+    tombstone: data.tombstone === true,
+    acceptedAt: typeof accepted === 'string' ? accepted : accepted?.toDate ? accepted.toDate().toISOString() : '',
   };
 }
 
@@ -100,12 +105,19 @@ export async function listenQueue(a: {
       unsubs.push(onSnapshot(q, (snap: QuerySnapshot) => {
         // the first snapshot, even an empty one, is the proof the query attached: from here the feed is live
         health.state = 'live'; health.reason = null;
-        const docs = snap.docChanges()
+        const all = snap.docChanges()
           .filter((c: DocumentChange) => c.type === 'added' || c.type === 'modified')
           .map((c: DocumentChange) => toChange(c.doc.id, c.doc.data() as Record<string, unknown>));
-        if (!docs.length) return;
+        if (!all.length) return;
+        // only the authorised generation is applied; anything else in the collection is fenced history.
         // one apply at a time, in arrival order: the merge is a transaction and the cursor moves with it
-        chain = chain.then(() => applyDocuments(a.db, peer, docs))
+        chain = chain.then(async () => {
+          const local = await localBootstrap(a.db).catch(() => null);
+          const docs = local
+            ? all.filter((d) => d.protocol === 2 && d.generation === local.generation && (!local.peer_uid || d.authorUid === local.peer_uid))
+            : [];
+          return applyDocuments(a.db, peer as 'pc' | 'android', docs).then((o) => o.result);
+        })
           .then((r) => {
             const n = Object.values(r.inserted).reduce((s, x) => s + x, 0) + Object.values(r.updated).reduce((s, x) => s + x, 0);
             if (n) { health.delivered += n; health.lastAt = new Date().toISOString(); if (a.onApplied) a.onApplied(n); }

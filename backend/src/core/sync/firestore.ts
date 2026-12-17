@@ -1,40 +1,61 @@
 /**
- * The exchange over the queue: publish what this device changed, apply what the other device published.
+ * The exchange over the queue — protocol 2.
  *
- * Everything that decides what a row MEANS stays where it was: the merge, the questions, the deferred money, the duplicate
- * detection. This file only moves rows in and out of Firestore in order, and remembers how far it got.
+ * Publish: each journal entry becomes one change document carrying the row, the base values its author saw and
+ * the fields that actually changed. Firestore stamps the acceptance time in the same commit; a retry after a cut
+ * finds the document already accepted and reuses that time, so nothing is ever published twice.
+ *
+ * Apply: only the authorised peer journal is read (the control record names it; old journals are fenced by the
+ * rules on the write side and ignored here on the read side). Each document applies in one transaction together
+ * with its applied-marker and the cursor, so a cut between save and ack re-delivers a document that is recognised
+ * and never applied twice. Acknowledgements tell the sender which rows landed, so agreed baselines advance.
+ *
+ * The state machine around it (pairing, bootstrap, read-only phone) lives in protocol.ts; this file drives it
+ * from the same tick the apps already run.
  */
 import type { ADb } from '../database/adb';
+import { txFor } from '../database/adb';
 import { isSynced } from './transport';
 import { ensureInstance } from './instance';
 import { attachRefUids } from './refUids';
 import { markSent, pendingChanges } from '../database/changeLog';
-import { applyRemoteDelete } from './merge';
-import { retryRejected } from './conflicts';
-import { applyMergeBundle, holdRejected, isConnectionFailure, MERGE_ORDER, POLYMORPHIC, snapshotOf, type MergeResult, type MergeTable, type Row } from './merge';
+import {
+  applyMergeBundle, applyRemoteDelete, holdRejected, isConnectionFailure, setFieldState, snapshotOf,
+  type MergeResult, type MergeTable, type Row,
+} from './merge';
+import {
+  MERGE_ORDER, POLYMORPHIC, columnsOf, foreignKeys, isContentColumn, sameValue,
+} from './canonical';
 import type { ChangeDocument, FirestoreClient } from './firestoreClient';
+import { changeName } from './firestoreClient';
+import { retryRejected } from './conflicts';
+import {
+  advanceBaselinesFromAck, approvePairingIfAny, checkBootstrapAck, downloadBootstrap, localBootstrap,
+  pollPairingApproval, pruneQueue, publishBootstrap, readControl, readManifest, writeAck,
+  type AckRow, type BootstrapState, type ControlState, type DeviceRole,
+} from './protocol';
 
-/** One journal entry that could not go this run: it stays queued and the run names it. */
 export interface PublishFailure { tbl: string; rowId: number; why: string }
 
 export interface FirestoreRunSummary {
   sent: number;
   received: number;
   applied: MergeResult | null;
-  /** documents read this run */
   read: number;
-  /** entries that could not go: still queued, and named so the run can say so */
   failed: PublishFailure[];
+  state: BootstrapState;
+  detail: string | null;
+}
+
+export interface ExchangeContext {
+  role: DeviceRole;
+  /** client speaking as this device's identity, addressed at the linked shop */
+  client: FirestoreClient;
+  deviceUid: string;
 }
 
 const quote = (s: string): string => `"${s.replace(/"/g, '""')}"`;
 
-/**
- * The rows a change points at, one hop, so the other device can rewrite the references instead of holding the row aside as
- * a missing reference. They travel every time: the other device needs to know that OUR id for the customer is ITS row,
- * which is only learned by seeing the row. It costs a few small documents per change and it is the difference between a
- * repair that lands and a repair that becomes a question about a customer nobody can find.
- */
 async function parentsFor(db: ADb, tbl: string, row: Row, depth = 3): Promise<Array<{ tbl: string; row: Row; uid: string | null }>> {
   const out: Array<{ tbl: string; row: Row; uid: string | null }> = [];
   const seen = new Set<string>();
@@ -45,19 +66,18 @@ async function parentsFor(db: ADb, tbl: string, row: Row, depth = 3): Promise<Ar
     const parent = await db.get<Row>(`SELECT * FROM ${quote(t)} WHERE id = ?`, id);
     if (!parent) return;
     const uid = (await db.get<{ uid: string }>('SELECT uid FROM sync_uid WHERE tbl = ? AND local_id = ?', t, id))?.uid ?? null;
-    // the parent's OWN parents go first, so applying them in order resolves every reference before the child needs it:
-    // an item points at a category, and without that the item cannot be mapped and the child becomes a false question
     if (left > 0) {
-      for (const fk of await db.all<{ table: string; from: string }>(`PRAGMA foreign_key_list(${quote(t)})`)) {
-        const value = parent[fk.from];
-        if (value !== null && value !== undefined) await add(fk.table, Number(value), left - 1);
+      for (const fk of await foreignKeys(db, t)) {
+        const value = parent[fk.column];
+        if (value !== null && value !== undefined) await add(fk.target, Number(value), left - 1);
       }
     }
+    await attachRefUids(db, t, parent);
     out.push({ tbl: t, row: parent, uid });
   };
-  for (const fk of await db.all<{ table: string; from: string }>(`PRAGMA foreign_key_list(${quote(tbl)})`)) {
-    const value = row[fk.from];
-    if (value !== null && value !== undefined) await add(fk.table, Number(value), depth - 1);
+  for (const fk of await foreignKeys(db, tbl)) {
+    const value = row[fk.column];
+    if (value !== null && value !== undefined) await add(fk.target, Number(value), depth - 1);
   }
   const poly = POLYMORPHIC[tbl];
   if (poly) {
@@ -68,63 +88,93 @@ async function parentsFor(db: ADb, tbl: string, row: Row, depth = 3): Promise<Ar
   return out;
 }
 
-/** The row as the other device must receive it: its own id, its uid, and whether the owner already settled it. */
-async function outgoing(db: ADb, tbl: string, rowId: number): Promise<{ row: Row | null; uid: string | null; agreed: boolean }> {
-  const row = await db.get<Row>(`SELECT * FROM ${quote(tbl)} WHERE id = ?`, rowId);
-  if (!row) return { row: null, uid: null, agreed: false };      // the row is gone: it travels as a delete notice
-  const uid = (await db.get<{ uid: string }>('SELECT uid FROM sync_uid WHERE tbl = ? AND local_id = ?', tbl, rowId))?.uid ?? null;
-  const agreed = !!(await db.get<{ x: number }>('SELECT 1 AS x FROM sync_agreed WHERE tbl = ? AND local_id = ?', tbl, rowId));
-  return { row, uid, agreed };
+/**
+ * The base a change is judged against: the agreed baseline values, with references as uids. Changed fields are
+ * the content columns that differ from that baseline — derived columns never count, so a quantity movement is
+ * not a manual edit of the item.
+ */
+async function baseAndChanged(
+  db: ADb, tbl: MergeTable, rowId: number, row: Row | null,
+): Promise<{ base: { fields: Record<string, unknown>; deleted: boolean }; changed: string[] }> {
+  const stored = await db.get<{ snapshot: string }>('SELECT snapshot FROM sync_row WHERE tbl = ? AND local_id = ?', tbl, rowId);
+  let baseline: Record<string, unknown> = {};
+  if (stored) {
+    try { baseline = Object.fromEntries(JSON.parse(stored.snapshot) as Array<[string, unknown]>); } catch { baseline = {}; }
+  }
+  const fks = await foreignKeys(db, tbl);
+  const fields: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(baseline)) {
+    if (!isContentColumn(tbl, k)) continue;
+    const fk = fks.find((f) => f.column === k);
+    const poly = POLYMORPHIC[tbl];
+    if ((fk || (poly && k === 'ref_id')) && typeof v === 'number') {
+      const target = fk?.target ?? poly!.tables[String(baseline[poly!.typeColumn] ?? '')];
+      const uid = target
+        ? (await db.get<{ uid: string }>('SELECT uid FROM sync_uid WHERE tbl = ? AND local_id = ?', target, v))?.uid
+        : undefined;
+      fields[k] = uid ?? v;
+    } else fields[k] = v;
+  }
+  const deleted = !!(baseline.deleted_at);
+  if (!row) return { base: { fields, deleted }, changed: ['deleted_at'] };
+  const cols = await columnsOf(db, tbl);
+  const changed = [...cols].filter((k) => isContentColumn(tbl, k)
+    && (!(k in baseline) || !sameValue(row[k], baseline[k])));
+  if (!!row.deleted_at !== deleted) changed.push('deleted_at');
+  return { base: { fields, deleted }, changed };
 }
 
-/**
- * Publish every pending journal entry as one document, in journal order, and only then mark it sent.
- * The document id is `<device>_<instance>_<seq>`: a retry after a network failure overwrites the same document instead of
- * adding a second copy of the same change, so a flaky connection cannot duplicate money. The instance is what makes a
- * sequence number mean something: a fresh install or a restore starts again at 1, and without it those entries sit below
- * the peer's cursor forever while the card shows sync working.
- */
-export async function publishPending(db: ADb, client: FirestoreClient, device: string, budgetMs = 8000, failed: PublishFailure[] = []): Promise<number> {
-  // Only the tables the shop shares. The journal also records local-only rows (settings, the activity log, technicians and
-  // their PIN hashes); publishing them would put a technician's pin_hash in the shop's queue for no reason at all.
+export async function publishPending(
+  db: ADb, ctx: ExchangeContext, generation: number, budgetMs = 8000, failed: PublishFailure[] = [],
+): Promise<number> {
+  const local = await localBootstrap(db);
+  // The send gate: a phone that has not verified its first transfer publishes nothing — not its seed, not edits
+  // it should not have been able to make. The rules enforce the same gate; this keeps the journal honest.
+  if (ctx.role === 'android' && local.state !== 'verified') return 0;
+  if (ctx.role === 'pc' && local.state === 'fenced') return 0;
   const entries = (await pendingChanges(db, 200)).filter((e) => isSynced(e.tbl));
   if (!entries.length) return 0;
   const instance = await ensureInstance(db);
   const done: number[] = [];
   const until = Date.now() + budgetMs;
   for (const e of entries) {
-    let out: { row: Row | null; uid: string | null; agreed: boolean };
     let doc: ChangeDocument;
+    let row: Row | null;
     try {
-      out = await outgoing(db, e.tbl, e.rowId);
-      if (out.row) out.row = await attachRefUids(db, e.tbl, out.row);
-      const parents = out.row ? await parentsFor(db, e.tbl, out.row) : [];
+      row = await db.get<Row>(`SELECT * FROM ${quote(e.tbl)} WHERE id = ?`, e.rowId) ?? null;
+      const uid = (await db.get<{ uid: string }>('SELECT uid FROM sync_uid WHERE tbl = ? AND local_id = ?', e.tbl, e.rowId))?.uid ?? null;
+      const { base, changed } = await baseAndChanged(db, e.tbl as MergeTable, e.rowId, row);
+      if (row) await attachRefUids(db, e.tbl, row);
+      const parents = row ? await parentsFor(db, e.tbl, row) : [];
       doc = {
-        id: `${device}_${instance}_${e.seq}`, instance, seq: e.seq, device, tbl: e.tbl, rowId: e.rowId,
-        op: out.row ? e.op : 'delete', at: e.at,
-        row: out.row ? JSON.stringify(out.row) : null, uid: out.uid, agreed: out.agreed, parents: JSON.stringify(parents),
+        id: changeName(ctx.role, instance, e.seq), protocol: 2, generation, authorUid: ctx.deviceUid,
+        instance, seq: e.seq, device: ctx.role, tbl: e.tbl, rowId: e.rowId,
+        op: row ? e.op : 'delete', at: e.at,
+        row: row ? JSON.stringify(row) : null, uid, agreed: false, parents: JSON.stringify(parents),
+        base: JSON.stringify(base), changed: JSON.stringify(changed),
+        tombstone: !row || !!row.deleted_at, acceptedAt: '',
       };
+      await db.run('UPDATE change_log SET doc_id = ?, row_json = ?, base_json = ? WHERE seq = ?',
+        doc.id, doc.row, doc.base, e.seq);
     } catch (err) {
-      // Reading one row out of this device failed. The entry stays queued (it is not marked sent) and the rest of the
-      // batch still goes; the run reports it by name instead of dying as «خطأ داخلي في قاعدة البيانات».
       failed.push({ tbl: e.tbl, rowId: e.rowId, why: err instanceof Error ? err.message : String(err) });
-      continue;
+      break; // never publish past a hole: the peer cursor would jump it and the retry would land behind it
     }
-    if (Date.now() > until && done.length) { /* out of time: the rest goes on the next run, in order */ break; }
+    if (Date.now() > until && done.length) break;
     try {
-      await client.publish(doc);
+      const { acceptedAt } = await ctx.client.publish(doc);
+      await db.run('UPDATE change_log SET accepted_at = ? WHERE seq = ?', acceptedAt, e.seq);
+      const changedCols = JSON.parse(doc.changed) as string[];
+      if (row && changedCols.length) {
+        await setFieldState(db, e.tbl, e.rowId, changedCols, ctx.role, e.seq, acceptedAt || null);
+      }
+      if (row) {
+        await db.run('INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO NOTHING',
+          e.tbl, e.rowId, snapshotOf(row, e.tbl));
+      }
     } catch (err) {
-      // One document the queue refused (too large, a value Firestore will not take). Same rule: report it, keep it
-      // waiting, and let the rest of the batch through.
       failed.push({ tbl: e.tbl, rowId: e.rowId, why: err instanceof Error ? err.message : String(err) });
-      continue;
-    }
-    // A row that has never been agreed gets its baseline here, exactly as the file transport did when it built a packet:
-    // without it the other device's echo of our own row comes back looking like a change and turns into a question.
-    // An existing baseline is the last state both devices agreed on and is never overwritten.
-    if (out.row) {
-      await db.run('INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO NOTHING',
-        e.tbl, e.rowId, snapshotOf(out.row));
+      break; // head-of-line: later seqs wait, so no edit is ever stranded behind the peer cursor
     }
     done.push(e.seq);
   }
@@ -132,15 +182,10 @@ export async function publishPending(db: ADb, client: FirestoreClient, device: s
   return done.length;
 }
 
-/**
- * Where this device got to in the other device's queue — one position per JOURNAL, not one per device. A restored
- * database starts its sequence again at 1, so a single number would hide everything the new journal writes.
- */
 export async function readCursor(db: ADb, peer: string, instance?: string): Promise<number | null> {
   if (instance !== undefined) {
     return (await db.get<{ seq: number }>('SELECT seq FROM sync_cursor WHERE peer = ? AND instance = ?', peer, instance))?.seq ?? null;
   }
-  // no journal named: the position in the one read most recently, which is what "where did we get to" means to a caller
   return (await db.get<{ seq: number }>('SELECT seq FROM sync_cursor WHERE peer = ? ORDER BY at DESC LIMIT 1', peer))?.seq ?? null;
 }
 
@@ -151,10 +196,6 @@ async function writeCursor(db: ADb, peer: string, instance: string, seq: number)
                 ON CONFLICT(device) DO UPDATE SET last_seen_at = excluded.last_seen_at`, peer);
 }
 
-/**
- * Which local row this document is about, if it is one we already have. The uid is the reliable key across devices; the
- * remote id is the fallback for a row that arrived before uids were recorded.
- */
 async function localIdOf(db: ADb, tbl: string, uid: string | null, remoteId: number): Promise<number | null> {
   if (uid) {
     const byUid = await db.get<{ local_id: number }>('SELECT local_id FROM sync_uid WHERE tbl = ? AND uid = ?', tbl, uid);
@@ -164,139 +205,7 @@ async function localIdOf(db: ADb, tbl: string, uid: string | null, remoteId: num
   return mapped?.local_id ?? null;
 }
 
-/** Apply the other device's documents after our cursor, one at a time, through the same merge the files used. */
-export async function applyRemote(db: ADb, client: FirestoreClient, peer: string, limit = 200): Promise<{ read: number; applied: MergeResult | null }> {
-  // Which journals to read: the one the peer says it is on now, plus any it was on before that we already read from — so a
-  // reinstall does not strand the rest of the old journal. The current one is read LAST, because it describes the present.
-  const current = (await client.deviceInfo(peer))?.instance ?? '';
-  const known = await db.all<{ instance: string }>('SELECT instance FROM sync_cursor WHERE peer = ?', peer);
-  const journals: string[] = [];
-  for (const k of known) if (k.instance !== current && !journals.includes(k.instance)) journals.push(k.instance);
-  journals.push(current);
-  const total: MergeResult = { inserted: {}, updated: {}, deduped: {}, unchanged: 0, conflicts: [], skipped: [], deferred: [] };
-  let read = 0;
-  for (const journal of journals) {
-    const docs = await client.changes(peer, journal || null, await readCursor(db, peer, journal), limit);
-    read += docs.length;
-    const one = await applyDocuments(db, peer, docs);
-    for (const [k, v] of Object.entries(one.inserted)) total.inserted[k] = (total.inserted[k] ?? 0) + v;
-    for (const [k, v] of Object.entries(one.updated)) total.updated[k] = (total.updated[k] ?? 0) + v;
-    for (const [k, v] of Object.entries(one.deduped)) total.deduped[k] = (total.deduped[k] ?? 0) + v;
-    total.unchanged += one.unchanged;
-    total.conflicts.push(...one.conflicts);
-    total.skipped.push(...one.skipped);
-    total.deferred.push(...one.deferred);
-    if (one.rejected?.length) total.rejected = [...(total.rejected ?? []), ...one.rejected];
-  }
-  await retryRejected(db, peer);
-  return { read, applied: read ? total : null };
-}
-
-/**
- * Apply a list of change documents, in order, through the same merge the files used. Shared by the REST drain and by the
- * listener, so a change that arrives by either path is applied by exactly the same code — and only once, because the cursor
- * and the per-row journal position move as each document is applied.
- */
-export async function applyDocuments(db: ADb, peer: string, docs: ChangeDocument[]): Promise<MergeResult> {
-  const total: MergeResult = { inserted: {}, updated: {}, deduped: {}, unchanged: 0, conflicts: [], skipped: [], deferred: [], rejected: [] };
-  for (const d of docs) {
-    const instance = d.instance || '';
-    if (!d.tbl) { await writeCursor(db, peer, instance, d.seq); continue; }
-    // an old version of a row we have already moved past must never come back as a question: the queue is ordered, and this
-    // row remembers how far into THAT JOURNAL we got — the same number from a different journal means nothing
-    const known = await localIdOf(db, d.tbl, d.uid, d.rowId);
-    if (known !== null) {
-      const seen = await db.get<{ peer: string | null; peer_instance: string | null; peer_seq: number | null }>(
-        'SELECT peer, peer_instance, peer_seq FROM sync_row WHERE tbl = ? AND local_id = ?', d.tbl, known);
-      if (seen?.peer === peer && (seen.peer_instance ?? '') === instance && (seen.peer_seq ?? -1) >= d.seq) {
-        await writeCursor(db, peer, instance, d.seq); continue;
-      }
-    }
-    try {
-    if (d.op === 'delete' || !d.row) {
-      // The row is gone on the other device. A row this one never had, or never touched, is deleted here too without a
-      // question; only a row he changed here is reported, because that is work of his the deletion would undo.
-      await applyRemoteDelete(db, d.tbl as MergeTable, d.rowId, known);
-    } else {
-      const row = JSON.parse(d.row) as Row;
-      // the rows it points at go first, so its references can be translated
-      for (const p of JSON.parse(d.parents || '[]') as Array<{ tbl: string; row: Row; uid: string | null }>) {
-        if (!p?.tbl || !p.row) continue;
-        await applyMergeBundle(db, { from: peer, rows: { [p.tbl]: [{ ...p.row, __uid: p.uid, __agreed: 0 }] } } as Parameters<typeof applyMergeBundle>[1]);
-        // His rule: if the item does not exist on the other device, it is FORCED onto it with the movement, not refused.
-        // The only thing that can refuse an item is its unique code, and the code is not stock — so it is dropped and the
-        // item lands, which lets the movement that carries the real quantity land too.
-        if (p.tbl === 'items' && p.row.internal_code) {
-          const landed = await localIdOf(db, 'items', p.uid, Number(p.row.id));
-          if (landed === null) {
-            await applyMergeBundle(db, { from: peer, rows: { items: [{ ...p.row, internal_code: null, __uid: p.uid, __agreed: 0 }] } } as Parameters<typeof applyMergeBundle>[1]);
-            // the question about that item is answered by the row having landed
-            await db.run(`UPDATE sync_conflict SET resolved_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), resolution = 'remote'
-                          WHERE tbl = 'items' AND remote_id = ? AND resolved_at IS NULL`, Number(p.row.id));
-            // The code is settled here, once: this device's row deliberately has no code, so the other device's version of it
-            // must not come back as a question about the item on every later exchange. (The snapshot is built the way the
-            // merge builds it for an incoming row: no id, no trigger-derived columns, no deleted_at.)
-            const forced = await localIdOf(db, 'items', p.uid, Number(p.row.id));
-            if (forced !== null) {
-              const local = await db.get<Row>('SELECT * FROM items WHERE id = ?', forced);
-              if (local) {
-                await db.run('INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot, synced_at = strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\')',
-                  'items', forced, snapshotOf(local));
-                const shaped: Row = {};
-                for (const [k, v] of Object.entries(p.row)) if (k !== 'id' && k !== 'deleted_at' && k !== 'quantity' && k !== 'usage_count') shaped[k] = v;
-                await db.run('INSERT INTO sync_agreed (tbl, local_id, rejected) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET at = strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\'), rejected = excluded.rejected',
-                  'items', forced, snapshotOf(shaped));
-              }
-            }
-          }
-        }
-      }
-      const bundle = { from: peer, rows: { [d.tbl]: [{ ...row, __uid: d.uid, __agreed: d.agreed ? 1 : 0 }] } } as Parameters<typeof applyMergeBundle>[1];
-      const one = await applyMergeBundle(db, bundle);
-      for (const [k, v] of Object.entries(one.inserted)) total.inserted[k] = (total.inserted[k] ?? 0) + v;
-      for (const [k, v] of Object.entries(one.updated)) total.updated[k] = (total.updated[k] ?? 0) + v;
-      for (const [k, v] of Object.entries(one.deduped)) total.deduped[k] = (total.deduped[k] ?? 0) + v;
-      total.unchanged += one.unchanged;
-      total.conflicts.push(...one.conflicts);
-      total.skipped.push(...one.skipped);
-      total.deferred.push(...one.deferred);
-      if (one.rejected?.length) total.rejected = [...(total.rejected ?? []), ...one.rejected];
-    }
-    } catch (e) {
-      // ONE document. The bundle files a refused row itself; this is for everything around it — reading the row, the rows it
-      // points at, the bookkeeping. Anything that is not the connection failing is about this document, so it is filed with
-      // his words, the cursor moves past it, and the listener keeps running. Before this the listener stopped on every tick
-      // («المستمع واقف: خطأ داخلي في قاعدة البيانات») while the documents around the bad one still applied.
-      if (isConnectionFailure(e)) throw e;
-      const raw = e instanceof Error ? e.message : String(e);
-      const row = d.row ? (JSON.parse(d.row) as Row) : {};
-      const detail = await holdRejected(db, { tbl: d.tbl as MergeTable, remoteId: d.rowId, peer, row, message: raw })
-        .catch(() => `${d.tbl}#${d.rowId}: ${raw}`);
-      total.rejected = [...(total.rejected ?? []), { tbl: d.tbl, remoteId: d.rowId, why: detail }];
-    }
-    const applied = await localIdOf(db, d.tbl, d.uid, d.rowId);
-    if (applied !== null) {
-      await db.run('UPDATE sync_row SET peer = ?, peer_instance = ?, peer_seq = ? WHERE tbl = ? AND local_id = ?',
-        peer, instance, d.seq, d.tbl, applied);
-    }
-    // the cursor moves per document, so a crash halfway through re-reads only what it had not applied. A row the database
-    // refused does not get here as an exception: applyMergeBundle catches it per row, files it with his words, and moves on,
-    // so one bad row never holds the rest of this device's queue hostage.
-    await writeCursor(db, peer, instance, d.seq);
-  }
-  return total;
-}
-
-/** Register this device in the shop, so the other one knows there is something to read. */
-export async function announce(db: ADb, client: FirestoreClient, device: string, name: string): Promise<void> {
-  // The journal id travels with the announcement: it is how the other device knows to read a new journal from its start
-  // instead of continuing past a sequence number that no longer means anything.
-  await client.publishDevice(device, { name, at: new Date().toISOString(), instance: await ensureInstance(db) });
-}
-
-/** Fold one run's merge result into the running total, so a drained catch-up is reported as one exchange. */
-function mergeInto(total: MergeResult | null, one: MergeResult): MergeResult {
-  if (!total) return one;
+function mergeInto(total: MergeResult, one: MergeResult): void {
   for (const [k, v] of Object.entries(one.inserted)) total.inserted[k] = (total.inserted[k] ?? 0) + v;
   for (const [k, v] of Object.entries(one.updated)) total.updated[k] = (total.updated[k] ?? 0) + v;
   for (const [k, v] of Object.entries(one.deduped)) total.deduped[k] = (total.deduped[k] ?? 0) + v;
@@ -304,86 +213,255 @@ function mergeInto(total: MergeResult | null, one: MergeResult): MergeResult {
   total.conflicts.push(...one.conflicts);
   total.skipped.push(...one.skipped);
   total.deferred.push(...one.deferred);
+  total.reviewed = (total.reviewed ?? 0) + (one.reviewed ?? 0);
   if (one.rejected?.length) total.rejected = [...(total.rejected ?? []), ...one.rejected];
-  return total;
+  if (one.waiting?.length) total.waiting = [...(total.waiting ?? []), ...one.waiting];
 }
 
 /**
- * One exchange: publish ours, then take everything the shop's other devices published. Safe to run as often as he likes.
- * The peers are discovered, not configured: the shop is the account, and every device signed in as that shop is a peer.
+ * Apply change documents in order. Each document, its applied-marker and the cursor commit in ONE transaction:
+ * a cut after save and before ack re-delivers the document, the marker recognises it, and nothing applies twice.
+ * Returns the rows that landed, for the acknowledgement.
  */
-/**
- * Local-only marker: this device has already queued the rows it held before the queue existed. Never synced.
- *
- * v2: the seed runs once more, on every device, after the build that made a reference travel with the uid of the row it
- * points at. Rows a device published before that build carried ids the other side could not translate, so they were held
- * as «مفيش مرجع» — fifteen money rows on his computer, and half a ledger on his phone — and the sender had already marked
- * them delivered, so nothing would ever send them again. One more seed re-publishes every row this device created (rows
- * that came FROM the other device are still skipped) with its uid, the other side resolves them, and those questions close
- * by themselves. Nothing to press, nothing to answer.
- */
-const SEED_MARK = 'queue_seed_v2';
-
-/**
- * A device that already holds a shop's data must seed the queue for a device that has none.
- *
- * The journal only records changes made after it existed, and `publishPending` sends only entries that are still waiting —
- * so rows created before the queue (or delivered long ago over the old Drive transport, which marks them sent) would never
- * travel. That is exactly why a freshly installed phone stayed empty while the computer held three customers and their
- * devices: nothing was ever queued for them.
- *
- * The first time a device uses the queue, every row of every shared table is queued once as an update, in MERGE_ORDER, so
- * parents go before the rows that point at them. A row that is already waiting is not queued twice. The fact is recorded in
- * `settings` (local only, never shipped), so it happens once per device and never again.
- */
-export async function seedQueueOnce(db: ADb, device: string): Promise<number> {
-  const mark = `${SEED_MARK}:${device}`;
-  if (await db.get<{ value: string }>('SELECT value FROM settings WHERE key = ?', mark)) return 0;
-  let queued = 0;
-  for (const tbl of MERGE_ORDER) {
-    // Never a row that CAME from the other device: a row this device received is already known there, and queueing it here
-    // sent his computer's own data straight back at it («دي أصلاً بيانات الكومبيوتر، ليه يبعتها تاني»). A row that arrived has
-    // a row in id_map (the remote id it was mapped from); a row he created on this device has none, and that is exactly the
-    // row the seed exists for.
-    const r = await db.run(
-      `INSERT INTO change_log (tbl, row_id, op, actor)
-       SELECT ?, id, 'update', 'seed' FROM ${quote(tbl)}
-        WHERE id NOT IN (SELECT row_id FROM change_log WHERE tbl = ? AND sent_at IS NULL AND superseded_at IS NULL)
-          AND id NOT IN (SELECT local_id FROM id_map WHERE tbl = ?)`,
-      tbl, tbl, tbl);
-    queued += r.changes;
+export async function applyDocuments(
+  db: ADb, peer: DeviceRole, docs: ChangeDocument[],
+): Promise<{ result: MergeResult; ackRows: AckRow[]; throughSeq: number }> {
+  const total: MergeResult = { inserted: {}, updated: {}, deduped: {}, unchanged: 0, conflicts: [], skipped: [], deferred: [], rejected: [], reviewed: 0 };
+  const ackRows: AckRow[] = [];
+  let throughSeq = 0;
+  for (const d of docs) {
+    const instance = d.instance || '';
+    throughSeq = Math.max(throughSeq, d.seq);
+    const already = await db.get<{ x: number }>('SELECT 1 AS x FROM sync_applied_change WHERE change_id = ?', d.id);
+    if (already) {
+      await writeCursor(db, peer, instance, d.seq);
+      continue;
+    }
+    let landed = false;
+    const reviewedBefore = total.reviewed ?? 0;
+    try {
+      await txFor(db).run(async () => {
+        if (d.op === 'delete' || !d.row) {
+          const known = await localIdOf(db, d.tbl, d.uid, d.rowId);
+          await applyRemoteDelete(db, d.tbl as MergeTable, d.rowId, known, {
+            __base: d.base ? JSON.parse(d.base) as { fields: Record<string, unknown>; deleted: boolean } : null,
+            __author: peer, __seq: d.seq, __acceptedAt: d.acceptedAt || null, __changeId: d.id,
+          });
+          landed = true;
+        } else {
+          const row = JSON.parse(d.row) as Row;
+          for (const p of JSON.parse(d.parents || '[]') as Array<{ tbl: string; row: Row; uid: string | null }>) {
+            if (!p?.tbl || !p.row) continue;
+            // A parent row is context so references resolve; it is not itself a change and must never overwrite
+            // fields (its own edit travels as its own document). __changed: [] says exactly that.
+            const one = await applyMergeBundle(db, {
+              from: peer,
+              rows: { [p.tbl]: [{ ...p.row, __uid: p.uid, __author: peer, __seq: d.seq, __acceptedAt: d.acceptedAt || null, __changed: [] }] },
+            } as Parameters<typeof applyMergeBundle>[1]);
+            mergeInto(total, one);
+            if (p.tbl === 'items' && p.row.internal_code) {
+              const landedItem = await localIdOf(db, 'items', p.uid, Number(p.row.id));
+              if (landedItem === null) {
+                const forced = await applyMergeBundle(db, {
+                  from: peer,
+                  rows: { items: [{ ...p.row, internal_code: null, __uid: p.uid, __author: peer, __seq: d.seq, __acceptedAt: d.acceptedAt || null, __changed: [] }] },
+                } as Parameters<typeof applyMergeBundle>[1]);
+                mergeInto(total, forced);
+                await db.run(`UPDATE sync_conflict SET resolved_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), resolution = 'remote'
+                              WHERE tbl = 'items' AND remote_id = ? AND resolved_at IS NULL`, Number(p.row.id));
+              }
+            }
+          }
+          const bundle = {
+            from: peer,
+            rows: {
+              [d.tbl]: [{
+                ...row, __uid: d.uid, __author: peer, __seq: d.seq, __acceptedAt: d.acceptedAt || null,
+                __base: d.base ? JSON.parse(d.base) : null,
+                __changed: d.changed ? JSON.parse(d.changed) as string[] : undefined,
+                __changeId: d.id,
+              }],
+            },
+          } as Parameters<typeof applyMergeBundle>[1];
+          const one = await applyMergeBundle(db, bundle);
+          mergeInto(total, one);
+          landed = !(one.waiting?.length) && !(one.rejected?.length) && !(one.deferred?.length);
+        }
+        await db.run('INSERT OR IGNORE INTO sync_applied_change (change_id, peer, instance, seq) VALUES (?, ?, ?, ?)',
+          d.id, peer, instance, d.seq);
+        const applied = await localIdOf(db, d.tbl, d.uid, d.rowId);
+        if (applied !== null) {
+          await db.run('UPDATE sync_row SET peer = ?, peer_instance = ?, peer_seq = ? WHERE tbl = ? AND local_id = ?',
+            peer, instance, d.seq, d.tbl, applied);
+        }
+        await writeCursor(db, peer, instance, d.seq);
+      });
+    } catch (e) {
+      if (isConnectionFailure(e)) throw e;
+      const raw = e instanceof Error ? e.message : String(e);
+      const row = d.row ? (JSON.parse(d.row) as Row) : {};
+      const detail = await holdRejected(db, { tbl: d.tbl as MergeTable, remoteId: d.rowId, peer, row, message: raw })
+        .catch(() => `${d.tbl}#${d.rowId}: ${raw}`);
+      total.rejected = [...(total.rejected ?? []), { tbl: d.tbl, remoteId: d.rowId, why: detail }];
+      await txFor(db).run(async () => {
+        await db.run('INSERT OR IGNORE INTO sync_applied_change (change_id, peer, instance, seq) VALUES (?, ?, ?, ?)',
+          d.id, peer, instance, d.seq);
+        await writeCursor(db, peer, instance, d.seq);
+      });
+    }
+    // A value that lost a conflict was processed, but it did not become the agreed state: acking it would move
+    // the sender's baseline onto the losing value and turn the next sequential edit into a false conflict.
+    if (landed && (total.reviewed ?? 0) === reviewedBefore && d.uid) ackRows.push({ tbl: d.tbl, uid: d.uid, seq: d.seq });
   }
-  await db.run(`INSERT INTO settings (key, value) VALUES (?, ?)
-                ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
-    mark, new Date().toISOString());
-  return queued;
+  return { result: total, ackRows, throughSeq };
 }
 
-export async function firestoreExchange(db: ADb, client: FirestoreClient, device: string, peers?: string[]): Promise<FirestoreRunSummary> {
-  await announce(db, client, device, device);
-  // the first exchange on a device also queues what it already held, so an empty device can be filled
-  await seedQueueOnce(db, device);
-  // A device that was off for days must catch up in ONE open, so both directions drain in a loop with a time budget
-  // instead of stopping at a single page. Order is preserved because each pass continues from the cursor.
-  let sent = 0;
+/** Read and apply the authorised peer journal after our cursor. Old journals are never read. */
+export async function applyRemote(
+  db: ADb, ctx: ExchangeContext, peer: DeviceRole, peerInstance: string, generation: number, peerUid: string, limit = 200,
+): Promise<{ read: number; applied: MergeResult | null; ackRows: AckRow[]; throughSeq: number }> {
+  if (!peerInstance) return { read: 0, applied: null, ackRows: [], throughSeq: 0 };
+  const cursor = await readCursor(db, peer, peerInstance);
+  const docs = (await ctx.client.changes(peer, peerInstance, cursor, limit))
+    .filter((d) => d.protocol === 2 && d.generation === generation && (!peerUid || d.authorUid === peerUid));
+  const { result, ackRows, throughSeq } = await applyDocuments(db, peer, docs);
+  await retryRejected(db, peer);
+  return { read: docs.length, applied: docs.length ? result : null, ackRows, throughSeq: Math.max(throughSeq, cursor ?? 0) };
+}
+
+export async function announce(db: ADb, client: FirestoreClient, device: string, name: string): Promise<void> {
+  await client.publishDevice(device, { name, at: new Date().toISOString(), instance: await ensureInstance(db) });
+}
+
+/**
+ * One exchange tick. Drives pairing/bootstrap when they are in flight; otherwise publishes ours, applies the
+ * authorised peer's, acks, advances baselines and prunes. Safe to run as often as the apps like.
+ */
+export async function firestoreExchange(db: ADb, ctx: ExchangeContext): Promise<FirestoreRunSummary> {
   const failed: PublishFailure[] = [];
+  const local = await localBootstrap(db);
+  const summary = (partial: Partial<FirestoreRunSummary>): FirestoreRunSummary => ({
+    sent: 0, received: 0, applied: null, read: 0, failed,
+    state: local.state, detail: local.detail, ...partial,
+  });
+
+  if (ctx.role === 'android') {
+    if (local.state === 'unpaired' || local.state === 'fenced') return summary({});
+    if (local.state === 'pairing') {
+      const approved = await pollPairingApproval(db, ctx.client, ctx.deviceUid);
+      if (!approved) return summary({ state: 'pairing' });
+    }
+    const afterPairing = await localBootstrap(db);
+    if (afterPairing.state === 'bootstrapping' || afterPairing.state === 'verifying' || afterPairing.state === 'verify-failed') {
+      const progress = await downloadBootstrap(db, ctx.client, ctx.deviceUid);
+      if (progress.state !== 'verified') return summary({ state: progress.state, detail: progress.detail });
+    }
+  }
+
+  let control: ControlState | null = null;
+  try {
+    control = await readControl(ctx.client);
+  } catch (e) {
+    // The rules refuse even reading the control record: this installation is not the authorised one.
+    if (e instanceof Error && /403|PERMISSION_DENIED/.test(e.message)) {
+      await db.run("UPDATE sync_bootstrap SET state = 'fenced', detail = 'not-authorised' WHERE id = 1");
+      return summary({ state: 'fenced', detail: 'not-authorised' });
+    }
+    throw e;
+  }
+  if (!control) return summary({ state: 'unpaired', detail: 'no-control' });
+
+  const mine = ctx.role === 'pc' ? control.pcUid : control.phoneUid;
+  if (mine !== ctx.deviceUid) {
+    await db.run("UPDATE sync_bootstrap SET state = 'fenced', detail = 'not-authorised', generation = ? WHERE id = 1", control.generation);
+    return summary({ state: 'fenced', detail: 'not-authorised' });
+  }
+  await db.run('UPDATE sync_bootstrap SET generation = ? WHERE id = 1', control.generation);
+
+  // A rotated journal instance (restore/reinstall on the same identity) is a new epoch: sequence numbers restart,
+  // so the generation increments and the phone pairs again instead of reading a journal that no longer means
+  // what its cursor thinks. The computer writes this itself; a rotated phone is simply fenced until re-pairing.
+  const myInstance = await ensureInstance(db);
+  if (ctx.role === 'pc' && control.pcInstance !== myInstance) {
+    const { writeControlEpoch } = await import('./protocol');
+    control = await writeControlEpoch(db, ctx.client, control, myInstance);
+  }
+  if (ctx.role === 'android' && control.phoneInstance !== myInstance) {
+    await db.run("UPDATE sync_bootstrap SET state = 'fenced', detail = 'instance-rotated' WHERE id = 1");
+    return summary({ state: 'fenced', detail: 'instance-rotated' });
+  }
+
+  if (ctx.role === 'pc') {
+    if (control.phoneState === 'pairing') {
+      const outcome = await approvePairingIfAny(db, ctx.client);
+      if (outcome === 'approved') {
+        const fresh = await readControl(ctx.client);
+        if (fresh) control = fresh;
+      }
+    }
+    if (control.phoneState === 'bootstrapping') {
+      const manifest = await readManifest(ctx.client, control.generation);
+      if (!manifest) await publishBootstrap(db, ctx.client, control.generation, control.phoneInstance);
+      else await checkBootstrapAck(db, ctx.client);
+      const fresh = await readControl(ctx.client);
+      if (fresh) control = fresh;
+    }
+  }
+
+  const peer: DeviceRole = ctx.role === 'pc' ? 'android' : 'pc';
+  const peerInstance = ctx.role === 'pc' ? control.phoneInstance : control.pcInstance;
+  const peerUid = ctx.role === 'pc' ? control.phoneUid : control.pcUid;
+  const peerReady = ctx.role === 'android' || control.phoneState === 'verified';
+
+  await announce(db, ctx.client, ctx.role, ctx.role).catch(() => undefined);
+  await advanceBaselinesFromAck(db, ctx.client, ctx.role).catch(() => 0);
+
+  let sent = 0;
   const budget = Date.now() + 15_000;
   for (;;) {
-    const n = await publishPending(db, client, device, 6000, failed);
+    const n = await publishPending(db, ctx, control.generation, 6000, failed);
     sent += n;
     if (n === 0 || Date.now() > budget) break;
   }
-  const list = peers ?? (await client.devices()).filter((d) => d !== device);
+
   let read = 0;
   let applied: MergeResult | null = null;
-  for (const peer of list) {
+  if (peerReady && peerInstance) {
+    const ackRows: AckRow[] = [];
+    let throughSeq = (await readCursor(db, peer, peerInstance)) ?? 0;
     for (;;) {
-      const one = await applyRemote(db, client, peer);
-      if (one.read === 0 || Date.now() > budget) break;
+      const one = await applyRemote(db, ctx, peer, peerInstance, control.generation, peerUid);
       read += one.read;
-      if (one.applied) applied = mergeInto(applied, one.applied);
+      ackRows.push(...one.ackRows);
+      throughSeq = Math.max(throughSeq, one.throughSeq);
+      if (one.applied) {
+        if (!applied) applied = one.applied;
+        else mergeInto(applied, one.applied);
+      }
+      if (one.read === 0 || Date.now() > budget) break;
+    }
+    if (read > 0 || ackRows.length) {
+      await writeAck(ctx.client, ctx.role, control.generation, peerInstance, throughSeq, ackRows).catch(() => undefined);
     }
   }
+
+  if (ctx.role === 'pc') await pruneQueue(db, ctx.client, control).catch(() => 0);
+
+  const after = await localBootstrap(db);
   const sum = (m: Record<string, number> | undefined): number => Object.values(m ?? {}).reduce((s, n) => s + n, 0);
-  return { sent, received: sum(applied?.inserted) + sum(applied?.updated), applied, read, failed };
+  return {
+    sent, received: sum(applied?.inserted) + sum(applied?.updated), applied, read, failed,
+    state: after.state, detail: after.detail,
+  };
 }
+
+/**
+ * The old one-time queue seed is gone: filling an empty phone is the bootstrap's job, with a manifest and
+ * verification, and seeding rows the computer received from elsewhere was exactly the gap that left phones empty.
+ * Kept as a no-op so older callers fail safe instead of publishing seed data.
+ */
+export async function seedQueueOnce(_db: ADb, _device: string): Promise<number> {
+  return 0;
+}
+
+export { MERGE_ORDER };

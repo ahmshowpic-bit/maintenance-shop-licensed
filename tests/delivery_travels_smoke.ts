@@ -12,7 +12,7 @@ import { openDatabase } from '../backend/src/core/database/connection';
 import { migrate } from '../backend/src/core/database/migrator';
 import { NodeADb } from '../backend/src/core/database/adb-node';
 import { syncOnce, memoryStore } from '../backend/src/core/sync/transport';
-import { openConflicts, resolveConflict } from '../backend/src/core/sync/conflicts';
+import { openConflicts } from '../backend/src/core/sync/conflicts';
 
 let pass = 0, fail = 0;
 const check = (n: string, c: boolean, x = '') => { console.log(`${c ? 'PASS' : 'FAIL'} ${n}${x ? ' — ' + x : ''}`); c ? pass++ : fail++; };
@@ -81,16 +81,16 @@ pcDevices.changeStatus(pcId3, 'delivered', null);
 await computer();
 const took3 = await phone();
 const held = shape(phDb.db, phId3);
-check('when the phone has its own edit, the delivery is held as a question instead of applied', held.status === 'in_repair' && (took3.applied?.conflicts.length ?? 0) === 1,
+// Protocol 2: the phone note and the computer delivery are different fields — both apply, the money lands
+// immediately, and no question is asked. (This used to hold the delivery and the payment behind a question.)
+check('when the phone has its own edit, the delivery still applies', held.status === 'delivered' && (took3.applied?.conflicts.length ?? 0) === 0,
   `phone=${held.status} questions=${took3.applied?.conflicts.length ?? 0}`);
-check('the money waits with the question instead of landing on a held repair', held.pays === 0 && held.remaining === 25000, JSON.stringify(held));
-check('so the phone cannot say «nothing left to pay» about a repair still in الصيانة', (held.remaining ?? 0) > 0, String(held.remaining));
-const q = (await openConflicts(ph)).find((x) => x.tbl === 'repairs' && x.localId === phId3);
-check('the question is on the card, naming that repair', !!q, q ? `#${q.id} ${q.reason}` : 'none');
-if (q) await resolveConflict(ph, q.id, 'remote');
+check('the money lands immediately with it', held.pays === 1 && held.remaining === 0, JSON.stringify(held));
+check('the phone note survives', (phDb.db.prepare('SELECT notes FROM repairs WHERE id = ?').get(phId3) as { notes: string }).notes === 'اتصل قبل الظهر');
+check('no question is on the card', (await openConflicts(ph)).length === 0);
+await phone(); await computer(); await phone();
 const fixed = shape(phDb.db, phId3);
-check('answering «خد قيمة الكومبيوتر» makes the phone show it delivered', fixed.status === 'delivered', `phone=${fixed.status}`);
-check('and the money that was waiting goes in with the answer', fixed.pays === 1 && fixed.remaining === 0, JSON.stringify(fixed));
+check('further exchanges keep it delivered', fixed.status === 'delivered', `phone=${fixed.status}`);
 check('with the money still there once and nothing left to pay', fixed.pays === 1 && fixed.remaining === 0, JSON.stringify(fixed));
 
 console.log(`\n${pass} passed, ${fail} failed`);

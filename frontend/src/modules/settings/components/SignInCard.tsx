@@ -21,6 +21,8 @@ export function SignInCard() {
   const [busy, setBusy] = useState(false);
 
   const linked = cloud.data?.state === 'connected';
+  // Linked, but the 4-digit backup code was never chosen: Drive backup cannot start until he picks it on the backup card.
+  const needsCode = linked && cloud.data?.hasBackupPassword === false;
   const queueOn = !status.data?.problem && (status.data?.last?.received ?? 0) >= 0 && linked;
 
   const connect = async (): Promise<void> => {
@@ -30,6 +32,7 @@ export function SignInCard() {
       await settingsApi.cloudLink();
       toast.success('تم الربط. كمّل الموافقة في المتصفح.');
       await qc.invalidateQueries({ queryKey: ['settings', 'cloud'] });
+      await qc.invalidateQueries({ queryKey: ['settings', 'cloud-backup'] });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'تعذّر الربط بحساب Google');
     } finally { setBusy(false); }
@@ -43,7 +46,7 @@ export function SignInCard() {
         لو ما ربطتش، البرنامج شغال عادي على الجهاز ده لوحده، ومفيش حاجة بتضيع.
       </p>
       {linked ? (
-        <p className="mt-3 text-xs leading-6">الحساب مربوط. {queueOn ? 'المزامنة شغالة.' : 'المزامنة هتبدأ أول ما تحتاج تنقل حاجة.'}</p>
+        <p className="mt-3 text-xs leading-6">الحساب مربوط. {queueOn ? 'المزامنة شغالة.' : 'المزامنة هتبدأ أول ما تحتاج تنقل حاجة.'}{needsCode ? ' ولسه محتاج تختار رمز النسخة (4 أرقام) من كارت النسخ الاحتياطي عشان النسخة على Drive تبدأ.' : ''}</p>
       ) : (
         <div className="mt-3">
           <Button size="sm" disabled={busy} onClick={() => void connect()}>{busy ? 'جارٍ الربط…' : 'اربط بحساب Google'}</Button>

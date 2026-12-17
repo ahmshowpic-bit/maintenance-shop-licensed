@@ -23,8 +23,35 @@ export interface MergeDuplicateResult {
   copied: string[]; reversed: { capital: number; profit: number } | null;
 }
 export interface SyncListenerHealth { state: 'attaching' | 'live' | 'error'; delivered: number; lastAt: string | null; reason: string | null }
+/** Where linking this computer and a phone stands. `fenced` = this computer is not the authorised one any more. */
+export type BootstrapState = 'unpaired' | 'pairing' | 'bootstrapping' | 'verifying' | 'verified' | 'verify-failed' | 'fenced';
+export interface BootstrapStatus {
+  state: BootstrapState;
+  generation: number;
+  /** a short machine word for why (e.g. 'pairing-expired'); the card turns it into his language, never shows it raw */
+  detail: string | null;
+  chunksDone: number;
+  chunksTotal: number;
+  /** the pairing code currently on screen, while it is still valid */
+  pairingCode: string | null;
+  pairingExpiresAt: string | null;
+  /** shown once after first link/recovery, until he confirms he wrote it down */
+  recoveryCodeOnce: string | null;
+}
+/** A value that lost when both devices changed the same thing: kept in the clear, never silently dropped. */
+export interface SyncReviewEntry {
+  id: number; at: string; tbl: string; uid: string | null; localId: number | null; column: string | null;
+  reason: string;
+  /** the value that stayed / the value that did not, as text (a JSON object when several fields are involved) */
+  kept: string | null; lost: string | null;
+  keptAuthor: string | null; lostAuthor: string | null;
+}
 export interface SyncStatus {
   pending: number; conflicts: number; notices: number; dropped: number;
+  /** pairing/transfer state; optional so an older backend answer still renders */
+  bootstrap?: BootstrapStatus | null;
+  /** how many review-log entries he has not seen yet */
+  review?: number;
   /** rows held here because the row they point at has not arrived: they apply by themselves, nothing to answer */
   waiting?: number;
   last: SyncLastRun | null;
@@ -93,4 +120,16 @@ export const syncApi = {
     (await request<{ dismissed: true }>({ method: 'POST', url: '/sync/dropped/dismiss', data: { id } })).data,
   restoreDropped: async (id: number) =>
     (await request<{ createdId: number }>({ method: 'POST', url: '/sync/dropped/restore', data: { id } })).data,
+  /** Show a pairing code for a new phone. The old phone is cut off the moment the code appears. */
+  startPairing: async () =>
+    (await request<{ code: string; expiresAt: string }>({ method: 'POST', url: '/sync/pairing/code' })).data,
+  /** Recovery after a format, with the offline code he wrote down. A new code then appears once in the status. */
+  recover: async (code: string) =>
+    (await request<{ generation: number }>({ method: 'POST', url: '/sync/recovery', data: { code } })).data,
+  /** He wrote the one-time recovery code down: stop showing it. */
+  confirmRecoverySaved: async () =>
+    (await request<{ ok: true }>({ method: 'POST', url: '/sync/recovery/saved' })).data,
+  /** The clear log: values that lost, with both sides. A line to read, never a blocking question. */
+  review: async () => (await request<SyncReviewEntry[]>({ method: 'GET', url: '/sync/review' })).data,
+  reviewSeen: async () => (await request<{ seen: number }>({ method: 'POST', url: '/sync/review/seen' })).data,
 };

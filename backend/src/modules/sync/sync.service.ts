@@ -9,9 +9,14 @@ import { AppError } from '../../core/errors';
 import type { Db } from '../../core/database/connection';
 import { NodeADb } from '../../core/database/adb-node';
 import { pendingCount } from '../../core/database/changeLog';
-import { syncOnce } from '../../core/sync/transport';
 import { loadFirestoreConfig, type FirestoreConfig } from '../../core/sync/firestoreConfig';
-import { createFirestoreClient, type FirestoreClient } from '../../core/sync/firestoreClient';
+import { type FirestoreClient } from '../../core/sync/firestoreClient';
+import { deviceIdentity, withDeviceClient } from '../../core/sync/deviceAuth';
+import {
+  bootstrapStatus, claimShop, confirmRecoverySaved, linkShop, localBootstrap, recoverShop, startPairing,
+  type BootstrapStatus,
+} from '../../core/sync/protocol';
+import { markReviewSeen, openReview, reviewCount, type ReviewEntry } from '../../core/sync/merge';
 import { listenQueue, type QueueListener } from '../../core/sync/firestoreListen';
 import { failureDetail, failureText } from '../../core/sync/failureText';
 import { tableCounts, type ComparePayload } from '../../core/sync/compare';
@@ -24,11 +29,7 @@ import {
   openSuspects, resolveConflict, resolveNotice, restoreDropped, suspectCount, type ConflictField, type DroppedPayment, waitingCount } from '../../core/sync/conflicts';
 import { displayDeviceCode } from '../../../../shared/deviceCode';
 
-/** The folder the two devices exchange packets through: the app's hidden Drive folder, or a stand-in in a proof. */
-export interface SyncDrivePort {
-  get(name: string): Promise<string | null>;
-  put(name: string, body: string): Promise<void>;
-}
+/** Google Drive is backup only. Sync is Firestore or nothing: there is no Drive packet fallback any more. */
 
 export interface SyncSkipped { tbl: string; remoteId: number; why: string }
 export interface SyncRunResult {
@@ -48,6 +49,10 @@ export interface SyncProblem {
 }
 export interface SyncStatus {
   pending: number; conflicts: number; notices: number; dropped: number;
+  /** pairing/bootstrap state, progress, the code on screen and the one-time recovery code */
+  bootstrap: BootstrapStatus;
+  /** values that lost a same-field conflict or a delete-vs-edit, kept in the clear review log */
+  review: number;
   /** rows held here because the row they point at has not arrived: they apply by themselves, nothing to answer */
   waiting?: number;
   /** the feed that makes sync instant: state, how many documents it delivered, and the reason it is dead. Null when off. */
@@ -98,20 +103,34 @@ export class SyncService {
   /** Why the feed is not running, in a word the card turns into his language. Null when it is. */
   private watchWhy: 'no-config' | 'no-session' | 'sdk' | null = null;
   private watchError: string | null = null;
-  /** A signed-in queue client from the sign-in screen (the same Google consent). Null until he links the account. */
+  /** The shop-account client from the sign-in screen (the same Google consent). It names the shop and can claim or
+   *  recover it; the data plane speaks as this installation's own device identity. Null until he links. */
   private session: FirestoreClient | null = null;
   private sessionToken: string | null = null;
+  private claimed = false;
 
-  /** The sign-in screen hands the signed-in queue client here; from then on the exchange uses it instead of a password. */
   setQueueSession(client: FirestoreClient | null, idToken: string | null = null): void {
     this.session = client;
     this.sessionToken = idToken;
+    this.claimed = false;
     if (!client) { void this.watch?.stop(); this.watch = null; }
+  }
+
+  /** Link the shop and claim it for this computer identity (or recognise ourselves / report fenced). */
+  private async ensureClaimed(cfg: FirestoreConfig): Promise<void> {
+    if (this.claimed || !this.session) return;
+    const db = this.adb();
+    const shopId = this.session.shopId();
+    await linkShop(db, shopId);
+    const identity = await deviceIdentity(db, cfg);
+    this.session.setShopId(shopId);
+    await claimShop(db, this.session, identity.uid);
+    this.claimed = true;
   }
   private last: SyncLastRun | null = null;
   private problem: SyncProblem | null = null;
   constructor(private readonly o: {
-    db: Db; device: string; peer: string; drive: () => SyncDrivePort | null;
+    db: Db; device: string; peer: string;
     /** Records a payment exactly as one he types (the ledger and the journal follow it). Null when not wired. */
     addPayment?: (repairId: number, a: { amount: number; note: string | null; paidAt: string }) => Promise<number | null> | number | null;
     /** The Firebase config, when it was injected: the shop account comes with it for the test pair. Null keeps Drive. */
@@ -139,6 +158,8 @@ export class SyncService {
   async status(): Promise<SyncStatus> {
     const db = this.adb();
     return {
+      bootstrap: await bootstrapStatus(db, 'pc'),
+      review: await reviewCount(db),
       pending: await pendingCount(db), conflicts: await openConflictCount(db), notices: await openNoticeCount(db),
       waiting: await waitingCount(db),
       dropped: await droppedCount(db) + await suspectCount(db),
@@ -205,38 +226,28 @@ export class SyncService {
    */
   private async viaFirestore(): Promise<SyncRunResult | null> {
     const cfg = this.o.firebase?.() ?? loadFirestoreConfig();
-    // the queue runs on the Google consent's session, and on nothing else: a build carries no shop account and no password
-    const client = this.session;
-    if (!client || !cfg) return null;
-    return await this.runQueue(client, cfg, this.sessionToken);
-  }
-
-  private async runQueue(client: FirestoreClient, cfg: FirestoreConfig, idToken: string | null): Promise<SyncRunResult> {
+    if (!this.session || !cfg) return null;
+    await this.ensureClaimed(cfg);
     const db = this.adb();
-    const summary = await firestoreExchange(db, client, this.o.device);
+    const shopId = this.session.shopId();
+    const summary = await withDeviceClient(db, cfg, shopId, (client, identity) =>
+      firestoreExchange(db, { role: 'pc', client, deviceUid: identity.uid }));
     await pruneRecent(db);
-    // History he will never read is not free on his plan: prune on every open, so a long-lived shop stays small.
     void pruneQueue(db).catch(() => undefined);
-    // A feed that died is rebuilt instead of staying dead: the card said «المستمع واقف» and only a restart brought it back.
-    // Backed off, so a network that stays down does not spin an attach attempt every five seconds.
     if (this.watch && this.watch.health().state === 'error') {
       this.watchError = this.watch.health().reason;
       await this.stopWatch();
-      // The first rebuild is immediate: a feed that died with the connection comes back with it. A feed that keeps dying
-      // waits 30s between attempts, so a network that stays down does not spin an attach every five seconds.
       this.listenerNextAt = this.listenerRebuilds === 0 ? 0 : Date.now() + 30_000;
       this.listenerRebuilds += 1;
     }
-    // A real listener, not a timer: billed only when a document changes, so an idle open program costs nothing.
     if (!this.watch?.running() && Date.now() >= this.listenerNextAt) {
-      const peers = (await client.devices()).filter((d) => d !== this.o.device);
-      if (!idToken) this.watchWhy = 'no-session';
-      else {
-        this.watch = await (this.o.listen ?? listenQueue)({ config: cfg, db, device: this.o.device, peers, idToken })
+      const local = await localBootstrap(db);
+      if (!this.sessionToken) this.watchWhy = 'no-session';
+      else if (local.state === 'verified' && local.peer_instance) {
+        this.watch = await (this.o.listen ?? listenQueue)({ config: cfg, db, device: this.o.device, peers: ['android'], idToken: this.sessionToken })
           .catch((e: unknown) => { this.watchWhy = 'sdk'; this.watchError = failureText(e); return null; });
         if (this.watch) { this.watchWhy = null; this.watchError = null; this.listenerRebuilds = 0; }
       }
-      // no listener (no signed-in session, or the SDK cannot attach): the run-on-open path carries it, and the card says why
     }
     return await this.queueResult(db, summary);
   }
@@ -265,24 +276,42 @@ export class SyncService {
   private async exchange(): Promise<SyncRunResult> {
     const queued = await this.viaFirestore();
     if (queued) return queued;
-    const drive = this.o.drive();
-    if (!drive) throw new AppError('CONFLICT', 'الجهاز مش مربوط بحساب Google، اربطه من كارت النسخ الاحتياطي', 409);
+    // Drive is backup only: without the Google link there is no exchange, and the card says so plainly.
+    throw new AppError('CONFLICT', 'الجهاز مش مربوط بحساب Google، اربطه من كارت النسخ الاحتياطي', 409);
+  }
+
+  /** Show a pairing code for a new phone. The old phone is fenced the moment the code appears. */
+  async startPairing(): Promise<{ code: string; expiresAt: string }> {
+    const cfg = this.o.firebase?.() ?? loadFirestoreConfig();
+    if (!this.session || !cfg) throw new AppError('CONFLICT', 'اربط حساب Google الأول', 409);
+    await this.ensureClaimed(cfg);
     const db = this.adb();
-    const store = { put: (n: string, b: string) => drive.put(n, b), get: (n: string) => drive.get(n) };
-    const summary = await syncOnce(db, { device: this.o.device, peer: this.o.peer, store });
-    await pruneRecent(db);
-    const applied = summary.applied;
-    return {
-      sent: summary.sent,
-      acknowledged: summary.acknowledged,
-      received: sum(applied?.inserted) + sum(applied?.updated),
-      updated: sum(applied?.updated),
-      questions: applied?.conflicts.length ?? 0,
-      pending: await pendingCount(db),
-      conflicts: await openConflictCount(db),
-      notices: await openNoticeCount(db),
-      skipped: (applied?.skipped ?? []).map((s) => ({ tbl: s.tbl, remoteId: s.remoteId, why: s.why })),
-    };
+    return await withDeviceClient(db, cfg, this.session.shopId(), (client) => startPairing(db, client));
+  }
+
+  /** Recovery after a format: shop account + the offline code rotates authority to this computer. */
+  async recover(code: string): Promise<{ generation: number }> {
+    const cfg = this.o.firebase?.() ?? loadFirestoreConfig();
+    if (!this.session || !cfg) throw new AppError('CONFLICT', 'اربط حساب Google الأول', 409);
+    const db = this.adb();
+    await linkShop(db, this.session.shopId());
+    const identity = await deviceIdentity(db, cfg);
+    const out = await recoverShop(db, this.session, identity.uid, code);
+    this.claimed = true;
+    return { generation: out.generation };
+  }
+
+  async confirmRecoverySaved(): Promise<{ ok: true }> {
+    await confirmRecoverySaved(this.adb());
+    return { ok: true };
+  }
+
+  /** The clear log: values that lost, with both sides. A line to read, never a blocking question. */
+  async review(): Promise<ReviewEntry[]> {
+    return await openReview(this.adb());
+  }
+  async reviewSeen(): Promise<{ seen: number }> {
+    return { seen: await markReviewSeen(this.adb()) };
   }
 
   /**

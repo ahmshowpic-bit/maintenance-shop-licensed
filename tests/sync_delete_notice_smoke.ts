@@ -76,14 +76,33 @@ const alive = (db: any, tbl: string, id = 1) => (db.prepare(`SELECT deleted_at F
   check('a row deleted on both devices raises no notice and no question', (await openNotices(s.ph.adb)).length === 0 && (await openConflicts(s.ph.adb)).length === 0 && (await openNotices(s.pc.adb)).length === 0 && (await openConflicts(s.pc.adb)).length === 0);
 }
 
-// ---- 4. a real two-sided edit still asks (this fix must not swallow edits)
+// ---- 4. different-field edits on both sides both apply (protocol 2; no whole-row question)
 {
   const s = await setup();
   s.ph.db.prepare("UPDATE repairs SET notes = 'من الموبايل' WHERE id = 1").run();
   s.pc.db.prepare("UPDATE repairs SET status = 'ready' WHERE id = 1").run();
   await s.both();
-  const conflicts = await openConflicts(s.ph.adb);
-  check('an edit on both sides is still a question', conflicts.length === 1 && conflicts[0]!.fields.some((f) => f.column === 'notes' || f.column === 'status'), conflicts.map((c) => c.fields.map((f) => f.column).join('/')).join(' | ') || 'none');
+  const row = (side: typeof s.ph) => side.db.prepare('SELECT notes, status FROM repairs WHERE id = 1').get() as { notes: string | null; status: string };
+  check('an edit on both sides, different fields, both apply and ask nothing',
+    row(s.ph).notes === 'من الموبايل' && row(s.ph).status === 'ready'
+    && row(s.pc).notes === 'من الموبايل' && row(s.pc).status === 'ready'
+    && (await openConflicts(s.ph.adb)).length === 0 && (await openConflicts(s.pc.adb)).length === 0,
+    JSON.stringify({ ph: row(s.ph), pc: row(s.pc) }));
+}
+
+// ---- 5. delete vs concurrent edit: the tombstone wins, the edit is review-logged, no resurrection
+{
+  const s = await setup();
+  const { openReview } = await import('../backend/src/core/sync/merge');
+  s.pc.db.prepare("UPDATE repairs SET notes = 'تعديل قبل الحذف' WHERE id = 1").run();
+  del(s.ph.db, 'repairs', 1);
+  await s.phone(); await s.computer(); await s.phone(); await s.computer();
+  check('delete vs edit: the row stays deleted on both devices', !alive(s.ph.db, 'repairs') && !alive(s.pc.db, 'repairs'));
+  check('delete vs edit: no question is raised', (await openConflicts(s.ph.adb)).length === 0 && (await openConflicts(s.pc.adb)).length === 0);
+  const review = [...await openReview(s.ph.adb), ...await openReview(s.pc.adb)];
+  check('delete vs edit: the concurrent edit is kept in a review log',
+    review.some((e) => e.reason.includes('delete') && String(e.lost).includes('تعديل قبل الحذف')),
+    JSON.stringify(review.map((e) => [e.reason, e.lost])));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

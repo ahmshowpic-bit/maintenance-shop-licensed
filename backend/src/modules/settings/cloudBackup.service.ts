@@ -12,7 +12,19 @@ import { CloudError, cloudError, cloudText, type CloudDrive, type CloudFile, typ
 export const CLOUD_NAME = /^pc-backup-(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-(\d{2})\.msbak$/;
 export const CLOUD_PROPS = { app: 'fixmanager', platform: 'pc', format: 'msbak-v1' } as const;
 export const RETRY_MINUTES = [15, 30, 60];
-/** How often the automatic backup may compare the data. The DATA decides (not the calendar day), so work done later today is backed up. */
+/**
+ * How often the automatic backup may compare the data while today's copy is still due. The comparison is cheap and
+ * read-only; the UPLOAD is what the daily gate limits (see tick()).
+ *
+ * The daily rule, exactly: at most ONE successful automatic upload per local calendar day, and only when the shop's
+ * data changed since the last uploaded copy. A manual backup («انسخ الآن», the first copy right after linking, or the
+ * first copy right after choosing the backup code) can be made at any time and is never blocked by the gate; a
+ * successful manual copy also satisfies that day, so the automatic one does not repeat it later the same day. If the
+ * program was closed when a day's copy became due, the next launch catches up (the first tick runs seconds after
+ * start). A failed automatic attempt does NOT close the day: it retries after 15 / 30 / 60 minutes until one copy
+ * succeeds, and that single success closes the day — retries can never turn into several successful uploads a day.
+ * Drive is a backup only here: nothing in this service reads or writes sync packets.
+ */
 export const CHECK_MINUTES = 15;
 /**
  * Windows backups kept on Drive: exactly one. His instruction: a daily copy that replaces the previous one, so Drive never
@@ -61,6 +73,8 @@ interface State {
 }
 export type CloudStatus = {
   state: 'disconnected' | 'connecting' | 'connected' | 'needs_reauth'; busy: boolean;
+  /** True when the 4-digit backup code is saved. A linked account without it (the sign-in path) cannot back up yet: the card asks for the code instead of showing a dead «انسخ الآن» button. The code itself never leaves the server. */
+  hasBackupPassword: boolean;
   lastBackupAt: string | null; lastBytes: number | null; count: number | null; androidCount: number | null; lastError: { code: string; message: string } | null;
   /** Live progress of the running backup (null when nothing is running). */
   progress: { phase: 'packing' | 'uploading' | 'downloading' | 'verifying' | 'listing' | 'checking' | 'cleanup'; percent: number; sent: number; total: number } | null;
@@ -78,6 +92,8 @@ const pad = (n: number): string => String(n).padStart(2, '0');
 const kb = (bytes: number): string => `${Math.max(1, Math.round(bytes / 1024))} ك.ب`;
 export const localStamp = (d: Date): string => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}`;
 const dayOf = (d: Date): string => localStamp(d).slice(0, 10);
+/** The backup code is exactly 4 digits. Arabic digits (٠١٢٣) are accepted and stored in their plain form, so the code that encrypts a copy is the same one a restore accepts. */
+const normalizeCode = (code: string): string => code.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660));
 const dateFromName = (n: string): Date | null => { const m = CLOUD_NAME.exec(n); return m ? new Date(+m[1]!, +m[2]! - 1, +m[3]!, +m[4]!, +m[5]!, +m[6]!) : null; };
 
 /** Our Windows files on Drive (app=fixmanager, platform=pc, our name), without the ones that failed the upload check. */
@@ -114,7 +130,11 @@ export class CloudBackupService {
   }
   private patch(p: Partial<State>): State { const s = { ...this.load(), ...p }; this.save(s); return s; }
   private token(s: State): string { return this.o.seal.dec(s.refreshTokenEnc as string); }
-  /** The same Drive link, for the sync folder that shares it. Null when Google is not linked on this PC. */
+  /**
+   * Legacy name, kept only because electron/main.ts still calls it as a plain «is Google linked on this PC?» check
+   * before starting the Firestore exchange. It hands the stored link to nobody for Drive purposes: Drive sync packets
+   * are gone, and this service never reads or writes them. Null when Google is not linked on this PC.
+   */
   tokenForSync(): string | null {
     const s = this.load();
     if (!s.refreshTokenEnc) return null;
@@ -147,6 +167,7 @@ export class CloudBackupService {
     const linked = !!s.refreshTokenEnc;
     return {
       state: this.connecting ? 'connecting' : !linked ? 'disconnected' : s.needsReauth ? 'needs_reauth' : 'connected', busy: this.running,
+      hasBackupPassword: !!s.passwordEnc,
       lastBackupAt: s.lastBackupAt ?? null, lastBytes: s.lastBytes ?? null, count: this.count, androidCount: this.androidCount, lastError: s.lastError ? { code: s.lastError.code, message: s.lastError.message } : null,
       progress: this.running || this.listing ? this.progress : null,
     };
@@ -167,8 +188,9 @@ export class CloudBackupService {
   }
 
   /** Starts linking (returns at once; the owner finishes in the browser; the card polls status()). The 4-digit code protects the files on Drive. */
-  connect(password: string): void {
+  connect(rawPassword: string): void {
     if (this.connecting) throw new AppError('CONFLICT', 'الربط شغّال الآن، كمّل في المتصفح', 409);
+    const password = normalizeCode(rawPassword);
     if (!/^\d{4}$/.test(password)) throw new AppError('VALIDATION_ERROR', 'الرمز يجب أن يكون 4 أرقام', 422);
     if (!this.o.seal.available()) throw new AppError('VALIDATION_ERROR', cloudText('seal_unavailable'), 422);
     this.connecting = true;
@@ -197,6 +219,8 @@ export class CloudBackupService {
   /**
    * Linking ONLY the Google account: the consent, and nothing else. The four-digit code is the password the backup FILES are
    * encrypted with, and it is asked where a backup is actually written — so a shop that only wants the queue never invents one.
+   * Until the code is chosen (setPassword below, from the backup card) no backup can run, and the card says so plainly
+   * instead of showing «متصل» with a button that only fails.
    */
   link(): void {
     if (this.connecting) throw new AppError('CONFLICT', 'الربط شغّال الآن، كمّل في المتصفح', 409);
@@ -219,6 +243,26 @@ export class CloudBackupService {
         this.patch({ lastError: { code: ce.code, message: ce.message, at: this.now().toISOString() } });
       }
     })();
+  }
+
+  /**
+   * Choosing the 4-digit backup code for an account that is ALREADY linked (the sign-in path stored no code). This is the
+   * missing step that used to leave the card showing «متصل» while every backup failed: the code is saved sealed, exactly
+   * like connect() saves it, and the first copy is uploaded right away, like the first copy after linking. It only ever
+   * SETS a missing code: when one is already saved it refuses, so a stray press can never silently change the code the
+   * copy on Drive is protected with (changing it belongs with a deliberate re-link, not here).
+   */
+  setPassword(rawPassword: string): void {
+    const password = normalizeCode(rawPassword);
+    if (!/^\d{4}$/.test(password)) throw new AppError('VALIDATION_ERROR', 'الرمز يجب أن يكون 4 أرقام', 422);
+    if (this.connecting) throw new AppError('CONFLICT', 'الربط شغّال الآن، كمّل في المتصفح', 409);
+    const s = this.load();
+    if (!s.refreshTokenEnc) throw new AppError('CONFLICT', 'اربط حساب Google الأول، وبعدين اختار رمز النسخة', 409);
+    if (s.passwordEnc) throw new AppError('CONFLICT', 'رمز النسخة مضبوط بالفعل', 409);
+    if (!this.o.seal.available()) throw new AppError('VALIDATION_ERROR', cloudText('seal_unavailable'), 422);
+    this.patch({ passwordEnc: this.o.seal.enc(password), lastError: undefined, failures: 0, nextAttemptAt: undefined });
+    this.log('INFO', 'cloud backup: backup code set for the already-linked account');
+    void this.runNow(true, true).catch(() => { /* recorded in lastError */ });
   }
 
   async disconnect(): Promise<void> {
@@ -264,7 +308,8 @@ export class CloudBackupService {
   /** One backup now. `force` skips the "only if the data changed" check (the owner pressed the button). `manual` = the owner asked for it now. */
   async runNow(force: boolean, manual = false): Promise<void> {
     const s0 = this.load();
-    if (!s0.refreshTokenEnc || !s0.passwordEnc) throw new AppError('CONFLICT', 'حساب Google غير مربوط', 409);
+    if (!s0.refreshTokenEnc) throw new AppError('CONFLICT', 'حساب Google غير مربوط', 409);
+    if (!s0.passwordEnc) throw new AppError('CONFLICT', 'الحساب مربوط، بس لسه ما اخترتش رمز النسخة (4 أرقام). اختاره من كارت النسخ الاحتياطي وبعدين انسخ.', 409);
     if (this.running) return;
     this.running = true;
     this.progress = { phase: 'packing', percent: 0, sent: 0, total: 0 };
@@ -279,9 +324,9 @@ export class CloudBackupService {
       // integrity check and the WAL checkpoint, so a check that finds nothing new costs one read-only pass and nothing else.
       const dataSig = this.dataSignature();
       if (!force && dataSig === s0.lastDataSig) {
-        // nothing changed: nothing to upload. The DAY is not closed here: lastSuccessDay stays as it was, so a real change later
-        // today is compared again on the next check. (A «no change» skip used to end the day, and that is why a shop that worked
-        // afterwards was not backed up until the next day.)
+        // nothing changed: nothing to upload, and the copy already on Drive is current. The DAY is not closed here:
+        // lastSuccessDay stays as it was, so if real work happens later today, that day's one automatic copy still
+        // goes up on a later check. Only a successful upload closes the day.
         this.patch({ lastCheckAt: now.toISOString(), failures: 0, nextAttemptAt: undefined, lastError: undefined });
         return;
       }
@@ -339,20 +384,44 @@ export class CloudBackupService {
     } finally { this.running = false; this.progress = null; fs.rmSync(dir, { recursive: true, force: true }); }
   }
 
-  /** Called every minute: one automatic backup per day, retrying 15 / 30 / 60 minutes after a failure. */
+  /** The local calendar day of the last successful upload, or null when none ever succeeded. Older state files may only carry lastBackupAt. */
+  private lastSuccessDay(s: State): string | null {
+    if (s.lastSuccessDay) return s.lastSuccessDay;
+    const t = s.lastBackupAt ? Date.parse(s.lastBackupAt) : NaN;
+    return Number.isFinite(t) ? dayOf(new Date(t)) : null;
+  }
+
+  /**
+   * Called every minute (and seconds after launch, on resume and on window focus): the ONE automatic backup of the day.
+   * Due when no copy has succeeded yet today — so a day missed while the program was closed is caught up at the next
+   * launch, whatever the hour — and the data changed since the last uploaded copy (runNow compares). A failure keeps
+   * the day open and retries after 15 / 30 / 60 minutes; the first success, automatic or manual, closes the day.
+   */
   async tick(): Promise<void> {
     const s = this.load();
     // Runs on its own timer from the moment the program starts: it does not depend on the screen, the manager/technician mode or Settings.
-    // Each skip is logged (reason only) so app.log shows why no automatic backup ran.
     const skip = (why: string): void => { this.log('INFO', `cloud backup: auto skipped (${why})`); };
     if (!s.refreshTokenEnc) return;                       // not linked: nothing to do, nothing to log every minute
-    if (!s.passwordEnc) { skip('no saved code, link again'); this.patch({ lastError: { code: 'no_password', message: 'الرمز المحفوظ مفقود. افصل الحساب واربطه من جديد.', at: this.now().toISOString() } }); return; }
+    if (!s.passwordEnc) {
+      // Linked through sign-in, code not chosen yet: no backup can run until he picks it on the backup card. Recorded
+      // once, not rewritten (or re-logged) every minute.
+      if (s.lastError?.code !== 'no_password') {
+        skip('no backup code chosen yet');
+        this.patch({ lastError: { code: 'no_password', message: 'الحساب مربوط، بس لسه ما اخترتش رمز النسخة (4 أرقام). اختاره من كارت النسخ الاحتياطي عشان النسخ على Drive يبدأ.', at: this.now().toISOString() } });
+      }
+      return;
+    }
     if (s.needsReauth) return skip('needs reauth');
     if (this.running || this.connecting) return;
     const now = this.now();
-    // no daily gate any more: the DATA decides. The comparison is repeated every CHECK_MINUTES, so work done later today is
-    // backed up, and a check that found nothing new does not block the next one. A pending retry keeps its own 15/30/60 minute
-    // time, so the retry time is checked first. A failure does not stamp lastCheckAt, or the retry would wait for a whole interval.
+    // The daily gate: a copy already succeeded today (automatic, manual, or the first one after linking / choosing the
+    // code), so no second automatic upload today however much the data changes. `>=` also covers a clock set backwards:
+    // manual backup still works, the automatic one waits for the calendar to pass that day again. This is the normal
+    // state for most of the day, so it returns quietly instead of logging every minute.
+    const doneDay = this.lastSuccessDay(s);
+    if (doneDay !== null && doneDay >= dayOf(now)) return;
+    // Still due. A pending retry keeps its own 15/30/60 minute time, checked before the comparison interval; a failure
+    // does not stamp lastCheckAt, or the retry would wait for a whole interval on top of its own wait.
     if (s.nextAttemptAt && now.getTime() < Date.parse(s.nextAttemptAt)) return skip('waiting for retry time');
     if (s.lastCheckAt && now.getTime() - Date.parse(s.lastCheckAt) < CHECK_MINUTES * 60_000) return;
     this.log('INFO', 'cloud backup: auto check starting');

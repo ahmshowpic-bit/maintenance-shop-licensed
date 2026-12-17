@@ -13,6 +13,7 @@ import { migrate } from '../backend/src/core/database/migrator';
 import { NodeADb } from '../backend/src/core/database/adb-node';
 import { syncOnce } from '../backend/src/core/sync/transport';
 import { openConflicts, openNotices } from '../backend/src/core/sync/conflicts';
+import { openReview } from '../backend/src/core/sync/merge';
 import { displayDeviceCode } from '../shared/deviceCode';
 import { DriveFolder } from './harness/drive-folder';
 
@@ -80,21 +81,20 @@ const phoneStatus = (phone.db.prepare('SELECT status FROM repairs WHERE code_num
 check('4 the computer status change APPLIES on the phone', phoneStatus === 'ready', phoneStatus);
 check('4 and asks nothing', (await questions(phone)).length === 0, (await questions(phone)).map((c) => `${c.tbl}:${c.reason}`).join(' | ') || 'none');
 
-// ============================================================ 5. the same field on both sides: that must ask
+// ============================================================ 5. the same field on both sides: first published wins, loser logged
 phone.db.prepare("UPDATE repairs SET notes = 'ملاحظة الموبايل' WHERE code_number = 173").run();
 pc.db.prepare("UPDATE repairs SET notes = 'ملاحظة الكومبيوتر' WHERE code_number = 173").run();
 await round();
 const qPhone = await questions(phone);
 const qPc = await questions(pc);
-const fields = qPhone.flatMap((c) => c.fields.map((f) => f.column));
-const INTERNAL = new Set(['deleted_at', 'created_at', 'updated_at', 'updated_by', 'device_code', 'repair_number', 'code_number', 'code_prefix', 'snapshot']);
-check('5 the same field changed on both sides DOES ask', qPhone.length === 1 && fields.includes('notes'), `phone questions=${qPhone.length} fields=[${fields.join(', ')}] pc questions=${qPc.length}`);
-check('5 no internal column is ever offered as a choice', fields.every((f) => !INTERNAL.has(f)), `[${fields.join(', ')}]`);
-const rawIso = qPhone.flatMap((c) => c.fields).filter((f) => typeof f.local === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(f.local) && !/_at$/.test(f.column));
-check('5 no raw timestamp is offered as a value', rawIso.length === 0, rawIso.map((f) => `${f.column}=${String(f.local)}`).join(', ') || 'none');
-// the real question, saved so the screen proof renders exactly this and not a hand-written fixture
-fs.mkdirSync(path.join(process.cwd(), 'shots'), { recursive: true });
-fs.writeFileSync(path.join(process.cwd(), 'shots', 'sync-session-conflicts.json'), JSON.stringify({ success: true, data: qPhone }, null, 1));
+const noteOf = (side: typeof phone) => (side.db.prepare('SELECT notes FROM repairs WHERE code_number = 173').get() as { notes: string }).notes;
+check('5 the same field changed on both sides asks nothing', qPhone.length === 0 && qPc.length === 0,
+  `phone questions=${qPhone.length} pc questions=${qPc.length}`);
+check('5 both devices converge on the first-published value', noteOf(phone) === 'ملاحظة الموبايل' && noteOf(pc) === 'ملاحظة الموبايل',
+  `phone=${noteOf(phone)} pc=${noteOf(pc)}`);
+const review = [...await openReview(phone.adb), ...await openReview(pc.adb)];
+check('5 the losing value is kept in a review log', review.some((e) => e.column === 'notes' && e.lost === 'ملاحظة الكومبيوتر'),
+  JSON.stringify(review.map((e) => [e.column, e.kept, e.lost])));
 
 // ============================================================ 6. two more exchanges with nothing new: both sides stay quiet
 const before = { phone: count(phone.db, 'SELECT COUNT(*) n FROM repairs'), pc: count(pc.db, 'SELECT COUNT(*) n FROM repairs') };
@@ -105,7 +105,7 @@ for (let i = 0; i < 2; i++) {
 }
 check('6 nothing new travels on the next two exchanges', quiet.every((q) => q.includes('sent 0')), quiet.join(' · '));
 check('6 nothing changed underneath', count(phone.db, 'SELECT COUNT(*) n FROM repairs') === before.phone && count(pc.db, 'SELECT COUNT(*) n FROM repairs') === before.pc, `phone=${count(phone.db, 'SELECT COUNT(*) n FROM repairs')} pc=${count(pc.db, 'SELECT COUNT(*) n FROM repairs')}`);
-check('6 and the one open question is still exactly one, not duplicated', (await questions(phone)).length === 1 && (await questions(pc)).length === 1, `phone=${(await questions(phone)).length} pc=${(await questions(pc)).length}`);
+check('6 and still no question has appeared', (await questions(phone)).length === 0 && (await questions(pc)).length === 0, `phone=${(await questions(phone)).length} pc=${(await questions(pc)).length}`);
 check('6 the folder holds only the four sync files', folder.size === 4, `${folder.size} files`);
 
 console.log(`\n${pass} passed, ${fail} failed`);

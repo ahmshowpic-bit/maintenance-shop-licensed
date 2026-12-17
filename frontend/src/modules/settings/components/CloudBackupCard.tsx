@@ -23,14 +23,19 @@ export function CloudBackupCard() {
   const fetchingList = useRef(false);                                          // the status is polled faster while the Android list refreshes
   const q = useQuery({ queryKey: KEY, queryFn: settingsApi.cloudStatus, refetchInterval: (query) => (query.state.data?.state === 'connecting' ? 2000 : query.state.data?.busy || fetchingList.current ? (fetchingList.current ? 400 : 1000) : 30_000) });
   const [code, setCode] = useState('');
-  const refresh = () => { void qc.invalidateQueries({ queryKey: KEY }); };
+  const refresh = () => { void qc.invalidateQueries({ queryKey: KEY }); void qc.invalidateQueries({ queryKey: ['settings', 'cloud'] }); };
   const connect = useSettingsWrite((c: string) => settingsApi.cloudConnect(c), () => { toast.info('كمّل الموافقة في المتصفح'); refresh(); });
+  const setPassword = useSettingsWrite((c: string) => settingsApi.cloudSetPassword(c), () => { toast.success('تم حفظ رمز النسخة، وبدأ رفع أول نسخة على Google Drive'); setCode(''); refresh(); });
   const run = useSettingsWrite(() => settingsApi.cloudRun(), () => { toast.success('تم رفع نسخة على Google Drive'); refresh(); });
   const off = useSettingsWrite(() => settingsApi.cloudDisconnect(), () => { toast.success('تم فصل الحساب'); refresh(); });
 
   const s = q.data;
   const state = s?.state ?? 'disconnected';
   const linked = state === 'connected' || state === 'needs_reauth';
+  // Linked through «اربط حساب Google» but the 4-digit backup code was never chosen: no backup can run yet, so the card
+  // asks for the code here instead of showing «متصل» with an «انسخ الآن» button that only fails.
+  const needsCode = state === 'connected' && s?.hasBackupPassword === false;
+  const cleanCode = (v: string) => v.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660)).replace(/\D/g, '').slice(0, 4);
   // the phone's backups live in the same hidden folder: listed only while the account is linked
   const android = useQuery({ queryKey: LISTS_KEY, queryFn: driveBackupsApi.list, enabled: linked, staleTime: 60_000 });
   fetchingList.current = android.isFetching;
@@ -49,7 +54,8 @@ export function CloudBackupCard() {
   // a failure that happens in the browser step arrives through the status: show its real reason once
   const shown = useRef<string | null>(null);
   const err = q.data?.lastError?.message ?? null;
-  useEffect(() => { if (err && err !== shown.current) toast.error(err, { duration: 12_000 }); shown.current = err; }, [err]);
+  // «لسه ما اخترتش الرمز» is explained by the form below, not by an error toast every time Settings opens
+  useEffect(() => { if (err && err !== shown.current && !needsCode) toast.error(err, { duration: 12_000 }); shown.current = err; }, [err, needsCode]);
 
   const shownPct = useRef(0);                                                  // highest percent drawn in the current operation
   const fwd = forwardOnly(shownPct.current, cloudProgressView(s?.progress?.phase === 'listing' ? null : s?.progress, !!s?.busy || run.isPending));
@@ -65,13 +71,13 @@ export function CloudBackupCard() {
     <Card className="space-y-2.5 p-4">
       <h2 className="text-lg font-bold">نسخ احتياطي تلقائي على Google Drive</h2>
       {q.isError ? <p role="alert" className="text-sm text-danger">{q.error.message}</p> : null}
-      <p className="text-sm">الحالة: {state === 'connected' ? '✅ متصل' : state === 'connecting' ? '⏳ جارٍ الربط… كمّل في المتصفح' : state === 'needs_reauth' ? '⚠️ لازم تعيد الربط' : 'غير متصل'}</p>
+      <p className="text-sm">الحالة: {needsCode ? '✅ الحساب مربوط — لسه محتاج رمز النسخة' : state === 'connected' ? '✅ متصل' : state === 'connecting' ? '⏳ جارٍ الربط… كمّل في المتصفح' : state === 'needs_reauth' ? '⚠️ لازم تعيد الربط' : 'غير متصل'}</p>
       {linked && (
         <p className="text-sm text-muted">
           {s?.lastBackupAt ? `آخر نسخة: ${formatDateTime(s.lastBackupAt)}${s.lastBytes ? ` • ${formatBytes(s.lastBytes)}` : ''}${s.count || s.androidCount ? ` • ${(s.count ?? 0).toLocaleString('ar-EG')} ويندوز / ${(s.androidCount ?? 0).toLocaleString('ar-EG')} أندرويد` : ''}` : 'لم يتم رفع نسخة بعد'}
         </p>
       )}
-      {s?.lastError ? <p role="alert" dir="auto" className="rounded-lg bg-warning-soft px-3 py-1.5 text-sm text-warning">⚠️ {s.lastError.message}</p> : null}
+      {s?.lastError && !needsCode ? <p role="alert" dir="auto" className="rounded-lg bg-warning-soft px-3 py-1.5 text-sm text-warning">⚠️ {s.lastError.message}</p> : null}
       {prog ? (
         <div role="progressbar" aria-label={prog.label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={prog.percent ?? undefined} className="space-y-1">
           <div className="h-2 w-full overflow-hidden rounded-full bg-border">
@@ -80,7 +86,17 @@ export function CloudBackupCard() {
           <p className="text-xs text-muted">{prog.label}</p>
         </div>
       ) : null}
-      {state === 'connected' && (
+      {needsCode ? (
+        <div className="space-y-2 rounded-lg border border-dashed border-border p-3">
+          <p className="text-sm leading-6">الحساب مربوط، بس النسخ على Drive مش هيبدأ غير لما تختار رمز النسخة (4 أرقام). الرمز ده بيحمي النسخة اللي على Drive، وهتحتاجه لو جيت تسترجعها. اختاره مرة واحدة، وأول نسخة هتترفع على طول.</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <input type="password" inputMode="numeric" maxLength={4} value={code} onChange={(e) => setCode(cleanCode(e.target.value))} placeholder="رمز 4 أرقام" aria-label="رمز النسخة (4 أرقام)"
+              className="h-9 w-32 rounded-lg border border-border bg-background px-2 text-center" />
+            <Button size="sm" disabled={code.length !== 4 || setPassword.isPending || s?.busy} onClick={() => setPassword.mutate(code)}>{setPassword.isPending ? 'جارٍ الحفظ…' : 'حفظ الرمز وبدء النسخ'}</Button>
+            <Button size="sm" variant="outline" disabled={off.isPending} onClick={() => off.mutate(undefined as never)}>فصل الحساب</Button>
+          </div>
+        </div>
+      ) : state === 'connected' && (
         <div className="flex gap-2">
           <Button size="sm" disabled={run.isPending || s?.busy} onClick={() => run.mutate(undefined as never)}>{run.isPending || s?.busy ? 'جارٍ النسخ…' : 'انسخ الآن'}</Button>
           <Button size="sm" variant="outline" disabled={off.isPending} onClick={() => off.mutate(undefined as never)}>فصل الحساب</Button>
@@ -88,13 +104,13 @@ export function CloudBackupCard() {
       )}
       {(state === 'disconnected' || state === 'needs_reauth') && (
         <div className="flex flex-wrap items-center gap-2">
-          <input type="password" inputMode="numeric" maxLength={4} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} placeholder="رمز 4 أرقام" aria-label="رمز النسخة (4 أرقام)"
+          <input type="password" inputMode="numeric" maxLength={4} value={code} onChange={(e) => setCode(cleanCode(e.target.value))} placeholder="رمز 4 أرقام" aria-label="رمز النسخة (4 أرقام)"
             className="h-9 w-32 rounded-lg border border-border bg-background px-2 text-center" />
           <Button size="sm" disabled={code.length !== 4 || connect.isPending} onClick={() => connect.mutate(code)}>ربط حساب Google</Button>
           {state === 'needs_reauth' && <Button size="sm" variant="outline" disabled={off.isPending} onClick={() => off.mutate(undefined as never)}>فصل الحساب</Button>}
         </div>
       )}
-      <p className="text-xs text-muted">بيطلب رمز النسخة (4 أرقام) عند الربط. الملفات مخفية في مساحة التطبيق على حسابك ومحمية بنفس الرمز.</p>
+      <p className="text-xs text-muted">النسخ التلقائي مرة واحدة في اليوم لو البيانات اتغيرت، ولو البرنامج كان مقفول بيتنسخ أول ما يفتح. وتقدر تنسخ يدوي في أي وقت بـ«انسخ الآن». الملفات مخفية في مساحة التطبيق على حسابك ومحمية برمز النسخة (4 أرقام).</p>
 
       <div className="space-y-2 border-t border-border pt-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">

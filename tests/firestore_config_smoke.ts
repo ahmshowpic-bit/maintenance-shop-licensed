@@ -31,7 +31,12 @@ check('a config that is not JSON fails loudly', junk.includes('not valid JSON'),
 // and the config is not in the tracked files: no api key, no app id, no firebase host, and — when the real config is
 // injected for this run — not the real project id either
 const git = (...args: string[]): string => execFileSync('git', args, { encoding: 'utf8' }).trim();
-const branches = (): string[] => git('for-each-ref', '--format=%(refname:short)', 'refs/heads').split('\n').filter((b) => ['sync-only', 'sync', 'onboarding', 'firebase-sync'].includes(b));
+const branches = (): string[] => {
+  try {
+    return git('for-each-ref', '--format=%(refname:short)', 'refs/heads').split('\n')
+      .filter((b) => ['sync-only', 'sync', 'onboarding', 'firebase-sync'].includes(b));
+  } catch { return []; }   // a copied tree without .git: the working-tree scan below covers it
+};
 const real = loadFirestoreConfig();
 const patterns = ['AIza[0-9A-Za-z_-]{10,}', 'firebasestorage\\.app', '[0-9]{12}:web:', '\\.firebaseapp\\.com'];
 if (real?.projectId) patterns.push(real.projectId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
@@ -44,7 +49,20 @@ for (const p of patterns) {
     } catch { /* no match in that branch */ }
   }
 }
-check(`no api key, app id or firebase host in any branch${real?.projectId ? ' (the real project id checked too)' : ' (no real config in this run: shapes only)'}`, hits.length === 0, hits.join(' | ') || 'none');
+// no git (or no matching branch): scan the working tree itself, excluding dependencies and lockfiles
+if (!branches().length) {
+  const walk = (d: string): string[] => fs.readdirSync(d, { withFileTypes: true })
+    .flatMap((e) => e.name === 'node_modules' || e.name === '.git' ? []
+      : e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)])
+    .filter((f) => /\.(ts|tsx|js|mjs|json|md|html|sql)$/.test(f) && !f.endsWith('package-lock.json'));
+  const regexes = patterns.map((p) => new RegExp(p));
+  for (const f of walk(process.cwd())) {
+    if (f.endsWith('tests/firestore_config_smoke.ts')) continue;   // the patterns themselves live here
+    const text = fs.readFileSync(f, 'utf8');
+    if (regexes.some((r) => r.test(text))) hits.push(path.relative(process.cwd(), f));
+  }
+}
+check(`no api key, app id or firebase host in the tracked files${real?.projectId ? ' (the real project id checked too)' : ' (no real config in this run: shapes only)'}`, hits.length === 0, hits.join(' | ') || 'none');
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

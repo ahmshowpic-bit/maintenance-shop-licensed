@@ -12,7 +12,7 @@
  * exactly as it was, and a build that does not read `__refs` behaves as before.
  */
 import type { ADb } from '../database/adb';
-import { foreignKeys, POLYMORPHIC, type Row } from './merge';
+import { foreignKeys, POLYMORPHIC, type Row } from './canonical';
 
 export async function attachRefUids(db: ADb, tbl: string, row: Row): Promise<Row> {
   const refs: Record<string, string> = {};

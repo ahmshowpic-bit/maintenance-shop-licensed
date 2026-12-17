@@ -122,36 +122,29 @@ check('and it is one row, not two', num(pc.db, "SELECT COUNT(*) AS n FROM profit
 await both();
 check('another exchange does not count it again', num(pc.db, "SELECT COUNT(*) AS n FROM profit_transactions WHERE amount = 9000") === 1 && (await waitingCount(pc.adb)) === 0);
 
-// 6. a device that upgrades while the other side is still holding its rows. The old build published these rows and the
-//    computer never got them; the sender marked them delivered, so nothing would ever send them again. The one-time
-//    re-seed publishes them once more, with their uids, and the question closes without anyone answering it.
+// 6. the old queue seed is gone: seedQueueOnce is a no-op, and filling a device is the bootstrap snapshot's job
+// (proven in sync_protocol2_smoke). Rows an old build marked delivered are NOT re-published by a seed, and an
+// old journal cannot resurrect them — re-pairing/bootstrap is the only path, by design.
 ph.db.prepare('UPDATE sync_state SET applying = 1').run();
 ph.db.prepare("INSERT INTO customers (name) VALUES ('عميل الترقية')").run();
 const phCust3 = num(ph.db, "SELECT id AS n FROM customers WHERE name = 'عميل الترقية'");
 ph.db.prepare("INSERT INTO repairs (repair_number, device_code, code_number, customer_id, labor_cost, total, status) VALUES (91,'DV-0778',91,?,12000,12000,'in_repair')").run(phCust3);
 ph.db.prepare('UPDATE sync_state SET applying = 0').run();
 const phR4 = (ph.db.prepare("SELECT id FROM repairs WHERE repair_number = 91").get() as { id: number }).id;
-// as the OLD build left them: published, and marked delivered on this device, with the computer never having applied them
 ph.db.prepare("INSERT INTO change_log (tbl, row_id, op, sent_at) VALUES ('customers', ?, 'insert', '2026-12-17T14:00:00.000Z')").run(phCust3);
 ph.db.prepare("INSERT INTO change_log (tbl, row_id, op, sent_at) VALUES ('repairs', ?, 'insert', '2026-12-17T14:00:00.000Z')").run(phR4);
 ph.db.prepare("INSERT INTO profit_transactions (amount, kind, note, ref_type, ref_id) VALUES (11000,'repair_collection','دفعة الترقية',?,?)").run('repair', phR4);
 ph.db.prepare("UPDATE change_log SET sent_at = '2026-12-17T14:00:00.000Z' WHERE tbl = 'profit_transactions' AND row_id = (SELECT MAX(id) FROM profit_transactions)").run();
-// and the question the old build filed on the computer for it
 const { seedQueueOnce } = await import('../backend/src/core/sync/firestore');
-pc.db.prepare("INSERT INTO sync_conflict (tbl, remote_id, local_id, reason, column_name, local_row, remote_row) VALUES ('profit_transactions', ?, 0, 'missing-reference', 'ref_id', NULL, ?)")
-  .run(num(ph.db, 'SELECT MAX(id) AS n FROM profit_transactions'), JSON.stringify({ amount: 11000, kind: 'repair_collection', note: 'دفعة الترقية', ref_type: 'repair', ref_id: phR4 }));
 const beforeSeed = num(pc.db, 'SELECT COALESCE(SUM(amount),0) AS n FROM profit_transactions');
-check('the computer is holding the question and does not have the money', (await openConflictCount(pc.adb)) === 1 && num(pc.db, 'SELECT COALESCE(SUM(amount),0) AS n FROM profit_transactions') === beforeSeed);
-// the device already seeded once, under the old marker
 ph.db.prepare("INSERT INTO settings (key, value) VALUES (?, ?)").run('queue_seed_v1:android', new Date().toISOString());
-const queued = await seedQueueOnce(ph.adb, 'android');
-check('the upgrade seeds once more even though this device seeded before', queued > 0, `queued=${queued}`);
-check('and a second call seeds nothing', (await seedQueueOnce(ph.adb, 'android')) === 0);
+check('the old seed queues nothing, even with delivered-marked rows present', (await seedQueueOnce(ph.adb, 'android')) === 0);
+check('and a second call still seeds nothing', (await seedQueueOnce(ph.adb, 'android')) === 0);
 await both(); await both();
-check('the question on the computer closed by itself', (await openConflictCount(pc.adb)) === 0);
-check('nothing is waiting anywhere', (await waitingCount(pc.adb)) === 0 && (await waitingCount(ph.adb)) === 0);
-check('and the money the phone shows is now on the computer too', num(pc.db, 'SELECT COALESCE(SUM(amount),0) AS n FROM profit_transactions') === num(ph.db, 'SELECT COALESCE(SUM(amount),0) AS n FROM profit_transactions'), `phone=${num(ph.db, 'SELECT COALESCE(SUM(amount),0) AS n FROM profit_transactions')} computer=${num(pc.db, 'SELECT COALESCE(SUM(amount),0) AS n FROM profit_transactions')}`);
-check('the row landed once, not twice', num(pc.db, "SELECT COUNT(*) AS n FROM profit_transactions WHERE amount = 11000") === 1);
+check('no seed resurrects the old rows onto the computer', num(pc.db, 'SELECT COALESCE(SUM(amount),0) AS n FROM profit_transactions') === beforeSeed
+  && num(pc.db, "SELECT COUNT(*) AS n FROM profit_transactions WHERE amount = 11000") === 0,
+  `computer profit total ${num(pc.db, 'SELECT COALESCE(SUM(amount),0) AS n FROM profit_transactions')}`);
+check('nothing is waiting anywhere from the attempt', (await waitingCount(pc.adb)) === 0 && (await waitingCount(ph.adb)) === 0);
 
 // 3. the coverage is general, not a ledger special case
 const { foreignKeys, POLYMORPHIC } = await import('../backend/src/core/sync/merge');

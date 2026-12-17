@@ -20,7 +20,8 @@ import { openDatabase } from '../backend/src/core/database/connection';
 import { migrate } from '../backend/src/core/database/migrator';
 import { NodeADb } from '../backend/src/core/database/adb-node';
 import { syncOnce, buildPacket, PacketTooLargeError, PACKET_MAX_BYTES } from '../backend/src/core/sync/transport';
-import { dismissSuspect, openConflicts, openDropped, openNotices, openSuspects, resolveConflict, resolveNotice, restoreDropped } from '../backend/src/core/sync/conflicts';
+import { dismissSuspect, openConflicts, openDropped, openNotices, openSuspects } from '../backend/src/core/sync/conflicts';
+import { openReview } from '../backend/src/core/sync/merge';
 import { rotateInstance, ensureInstance } from '../backend/src/core/sync/instance';
 import { DriveFolder } from './harness/drive-folder';
 
@@ -67,23 +68,21 @@ scenario('…and the computer catches up when it opens', 'the repair lands on th
   count(pc.db, 'SELECT count(*) AS n FROM repairs') === 2,
   `pc=${count(pc.db, 'SELECT count(*) AS n FROM repairs')}`);
 
-// ---- 2. he edits the same customer on both devices
+// ---- 2. he edits the same customer field on both devices: first published wins, loser review-logged
 phone.db.prepare("UPDATE customers SET notes = 'من الموبايل' WHERE id = 1").run();
 pc.db.prepare("UPDATE customers SET notes = 'من الكومبيوتر' WHERE id = 1").run();
 await both();
-const q = (await openConflicts(phone.adb)).find((c) => c.tbl === 'customers');
-scenario('the same customer edited on both devices', 'one question, the phone keeps its value until he answers',
-  !!q && (phone.db.prepare('SELECT notes FROM customers WHERE id = 1').get() as { notes: string }).notes === 'من الموبايل',
-  `question=${!!q} notes=${(phone.db.prepare('SELECT notes FROM customers WHERE id = 1').get() as { notes: string }).notes}`);
-await resolveConflict(phone.adb, q!.id, 'local');
-await both();
-scenario('…after «احتفظ بقيمة الموبايل»', 'both devices end on the phone value, and the question does not come back',
+const custNotes = (side: Instance) => (side.db.prepare('SELECT notes FROM customers WHERE id = 1').get() as { notes: string }).notes;
+scenario('the same customer edited on both devices', 'no question; both converge on the first-published value',
   (await openConflicts(phone.adb)).length === 0 && (await openConflicts(pc.adb)).length === 0
-  && (phone.db.prepare('SELECT notes FROM customers WHERE id = 1').get() as { notes: string }).notes === 'من الموبايل'
-  && (pc.db.prepare('SELECT notes FROM customers WHERE id = 1').get() as { notes: string }).notes === 'من الموبايل',
-  `open phone=${(await openConflicts(phone.adb)).length} pc=${(await openConflicts(pc.adb)).length} notes phone=${(phone.db.prepare('SELECT notes FROM customers WHERE id = 1').get() as { notes: string }).notes} pc=${(pc.db.prepare('SELECT notes FROM customers WHERE id = 1').get() as { notes: string }).notes}`);
+  && custNotes(phone) === 'من الموبايل' && custNotes(pc) === 'من الموبايل',
+  `notes phone=${custNotes(phone)} pc=${custNotes(pc)}`);
+const review2 = [...await openReview(phone.adb), ...await openReview(pc.adb)];
+scenario('…and the losing value is kept in a review log', 'one entry naming the column and both values',
+  review2.some((e) => e.tbl === 'customers' && e.column === 'notes' && e.lost === 'من الكومبيوتر'),
+  JSON.stringify(review2.map((e) => [e.column, e.kept, e.lost])));
 
-// ---- 3. a payment typed on both devices
+// ---- 3. a payment typed on both devices at the identical time: two movements, both land (uid-only dedupe)
 const at = '2026-12-13T10:00:00.000Z';
 const pay = (db: Database.Database, created: string) => {
   db.prepare('INSERT INTO repair_payments (repair_id, amount, paid_at) VALUES (1,20000,?)').run(at);
@@ -92,34 +91,19 @@ const pay = (db: Database.Database, created: string) => {
 pay(phone.db, '2026-12-13T10:00:02.000Z');
 pay(pc.db, '2026-12-13T10:00:47.000Z');
 await both();
-scenario('the same 200 EGP payment typed on both devices', 'one payment and one cash row on each side, 200 in the book',
-  count(phone.db, 'SELECT count(*) AS n FROM repair_payments') === 1 && count(pc.db, 'SELECT count(*) AS n FROM repair_payments') === 1
-  && count(phone.db, "SELECT COALESCE(SUM(amount),0) AS n FROM capital_transactions WHERE kind='repair_collection'") === 20000
-  && count(pc.db, "SELECT COALESCE(SUM(amount),0) AS n FROM capital_transactions WHERE kind='repair_collection'") === 20000,
-  `payments phone=${count(phone.db, 'SELECT count(*) AS n FROM repair_payments')} pc=${count(pc.db, 'SELECT count(*) AS n FROM repair_payments')} cash phone=${count(phone.db, "SELECT COALESCE(SUM(amount),0) AS n FROM capital_transactions WHERE kind='repair_collection'")}`);
-
-// …the copy that was not counted is kept and shown, never silently dropped
-const dropped = await openDropped(phone.adb);
-scenario('…and the copy that was not counted is kept, not thrown away', 'one note telling him a payment was dropped, with its amount',
-  dropped.length === 1 && Number(dropped[0]!.row.amount) === 20000 && dropped[0]!.localId > 0,
-  `notes=${dropped.length} amount=${dropped[0] ? String(dropped[0].row.amount) : '-'}`);
-
-// «دي كانت دفعة تانية»: it comes back as its own payment, through the same path a typed payment takes
-const restored = await restoreDropped(phone.adb, dropped[0]!.id, async (a) => {
-  const at2 = new Date().toISOString();
-  const id = Number(phone.db.prepare('INSERT INTO repair_payments (repair_id, amount, paid_at) VALUES (?,?,?)').run(a.repairId, a.amount, at2).lastInsertRowid);
-  phone.db.prepare("INSERT INTO capital_transactions (amount, kind, ref_type, ref_id, created_at) VALUES (?,'repair_collection','repair',?,?)").run(a.amount, a.repairId, at2);
-  return id;
-});
-scenario('…and «دي كانت دفعة تانية» records it again as its own payment', 'two payments on the phone and the note closes',
-  count(phone.db, 'SELECT count(*) AS n FROM repair_payments') === 2 && (await openDropped(phone.adb)).length === 0,
-  `payments=${count(phone.db, 'SELECT count(*) AS n FROM repair_payments')} restoredId=${restored.createdId}`);
-await both();
-scenario('…and the other device gets exactly the second payment, not a third', 'two payments and 400 in the book on both sides',
+scenario('the same 200 EGP payment typed on both devices', 'two payments and two cash rows on each side, 400 in the book',
   count(phone.db, 'SELECT count(*) AS n FROM repair_payments') === 2 && count(pc.db, 'SELECT count(*) AS n FROM repair_payments') === 2
   && count(phone.db, "SELECT COALESCE(SUM(amount),0) AS n FROM capital_transactions WHERE kind='repair_collection'") === 40000
   && count(pc.db, "SELECT COALESCE(SUM(amount),0) AS n FROM capital_transactions WHERE kind='repair_collection'") === 40000,
-  `payments phone=${count(phone.db, 'SELECT count(*) AS n FROM repair_payments')} pc=${count(pc.db, 'SELECT count(*) AS n FROM repair_payments')} cash phone=${count(phone.db, "SELECT COALESCE(SUM(amount),0) AS n FROM capital_transactions WHERE kind='repair_collection'")} pc=${count(pc.db, "SELECT COALESCE(SUM(amount),0) AS n FROM capital_transactions WHERE kind='repair_collection'")}`);
+  `payments phone=${count(phone.db, 'SELECT count(*) AS n FROM repair_payments')} pc=${count(pc.db, 'SELECT count(*) AS n FROM repair_payments')} cash phone=${count(phone.db, "SELECT COALESCE(SUM(amount),0) AS n FROM capital_transactions WHERE kind='repair_collection'")}`);
+scenario('…and nothing was dropped or folded', 'no dropped-payment note; both movements are real rows',
+  (await openDropped(phone.adb)).length === 0 && (await openDropped(pc.adb)).length === 0,
+  `dropped phone=${(await openDropped(phone.adb)).length} pc=${(await openDropped(pc.adb)).length}`);
+await both();
+scenario('…and re-exchanging counts nothing a third time', 'still two payments and 400 in the book on both sides',
+  count(phone.db, 'SELECT count(*) AS n FROM repair_payments') === 2 && count(pc.db, 'SELECT count(*) AS n FROM repair_payments') === 2
+  && count(phone.db, "SELECT COALESCE(SUM(amount),0) AS n FROM capital_transactions WHERE kind='repair_collection'") === 40000,
+  `payments phone=${count(phone.db, 'SELECT count(*) AS n FROM repair_payments')} pc=${count(pc.db, 'SELECT count(*) AS n FROM repair_payments')}`);
 
 // ---- 3b. the same note typed by hand on both devices, four minutes apart: a NOTE, never a change
 const payAt = (db: Database.Database, stamp: string, amount = 20000) => {
@@ -131,9 +115,9 @@ const c0 = count(phone.db, "SELECT COALESCE(SUM(amount),0) AS n FROM capital_tra
 payAt(phone.db, '2026-12-13T11:00:00.000Z');
 payAt(pc.db, '2026-12-13T11:04:00.000Z');
 await both();
-const suspects = await openSuspects(phone.adb);
-scenario('the same note typed on both devices four minutes apart', 'both are counted (his rule is exact) and ONE note says they might be one',
-  suspects.length === 1 && suspects[0]!.amount === 20000 && suspects[0]!.aAt === '2026-12-13T11:00:00.000Z' && suspects[0]!.bAt === '2026-12-13T11:04:00.000Z',
+const suspects = (await openSuspects(phone.adb)).filter((x) => x.aAt === '2026-12-13T11:00:00.000Z');
+scenario('the same note typed on both devices four minutes apart', 'both are counted and ONE note says they might be one',
+  suspects.length === 1 && suspects[0]!.amount === 20000 && suspects[0]!.bAt === '2026-12-13T11:04:00.000Z',
   `notes=${suspects.length} ${suspects[0] ? `${suspects[0].aAt} / ${suspects[0].bAt}` : '-'}`);
 scenario('…and the books are untouched by the note', 'both payments counted on each side (+2 and +400), nothing voided or merged',
   count(phone.db, 'SELECT count(*) AS n FROM repair_payments') === p0 + 2 && count(pc.db, 'SELECT count(*) AS n FROM repair_payments') === p0 + 2
@@ -143,15 +127,17 @@ scenario('…and the books are untouched by the note', 'both payments counted on
 const p1 = count(phone.db, 'SELECT count(*) AS n FROM repair_payments');
 payAt(pc.db, '2026-12-13T15:30:00.000Z');
 await both();
-scenario('a second 200 EGP payment the same day, hours later', 'no new note: it is outside the 30 minute window, and it counts',
-  (await openSuspects(phone.adb)).length === 1 && count(phone.db, 'SELECT count(*) AS n FROM repair_payments') === p1 + 1,
-  `notes=${(await openSuspects(phone.adb)).length} payments=${count(phone.db, 'SELECT count(*) AS n FROM repair_payments')} (was ${p1})`);
+scenario('a second 200 EGP payment the same day, hours later', 'no new note for it: outside the 30 minute window, and it counts',
+  (await openSuspects(phone.adb)).filter((x) => x.aAt === '2026-12-13T11:00:00.000Z').length === 1
+  && !(await openSuspects(phone.adb)).some((x) => x.bAt === '2026-12-13T15:30:00.000Z')
+  && count(phone.db, 'SELECT count(*) AS n FROM repair_payments') === p1 + 1,
+  `payments=${count(phone.db, 'SELECT count(*) AS n FROM repair_payments')} (was ${p1})`);
 // «دي دفعتين»: the note closes and nothing else moves
 const before = count(phone.db, "SELECT COALESCE(SUM(amount),0) AS n FROM capital_transactions WHERE kind='repair_collection'");
 const p2 = count(phone.db, 'SELECT count(*) AS n FROM repair_payments');
 await dismissSuspect(phone.adb, suspects[0]!.id);
-scenario('…and «دي دفعتين» only closes the note', 'no note left, the payments and the book exactly as they were',
-  (await openSuspects(phone.adb)).length === 0 && count(phone.db, 'SELECT count(*) AS n FROM repair_payments') === p2
+scenario('…and «دي دفعتين» only closes the note', 'that note is gone, the payments and the book exactly as they were',
+  !(await openSuspects(phone.adb)).some((x) => x.aAt === '2026-12-13T11:00:00.000Z') && count(phone.db, 'SELECT count(*) AS n FROM repair_payments') === p2
   && count(phone.db, "SELECT COALESCE(SUM(amount),0) AS n FROM capital_transactions WHERE kind='repair_collection'") === before,
   `notes=0 payments=${count(phone.db, 'SELECT count(*) AS n FROM repair_payments')} cash ${before}->${count(phone.db, "SELECT COALESCE(SUM(amount),0) AS n FROM capital_transactions WHERE kind='repair_collection'")}`);
 

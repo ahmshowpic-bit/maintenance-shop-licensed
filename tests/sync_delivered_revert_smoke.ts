@@ -1,8 +1,8 @@
 // Run: npx tsx tests/sync_delivered_revert_smoke.ts — can a repair that was delivered come back into the workshop?
 // His report: he delivered DV-0167 to the customer, the money was collected, and the repair appeared under الصيانة with
-// no المتبقي line. What is proven here: the delivery is never reverted. The device that has its OWN unsent change to that
-// same repair asks a question instead of choosing, and one answer settles it. What the question costs is measured too:
-// taking the other device's version drops the note typed here, because the choice is whole-row rather than per-column.
+// no المتبقي line. What is proven here: the delivery is never reverted. Protocol 2 settles per field, so the
+// computer's own unsent note and the phone's delivery BOTH survive — the whole-row choice that used to drop
+// the note is gone.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -11,7 +11,7 @@ import { openDatabase } from '../backend/src/core/database/connection';
 import { migrate } from '../backend/src/core/database/migrator';
 import { NodeADb } from '../backend/src/core/database/adb-node';
 import { syncOnce, memoryStore } from '../backend/src/core/sync/transport';
-import { openConflicts, resolveConflict } from '../backend/src/core/sync/conflicts';
+import { openConflicts } from '../backend/src/core/sync/conflicts';
 
 let pass = 0, fail = 0;
 const check = (n: string, c: boolean, x = '') => { console.log(`${c ? 'PASS' : 'FAIL'} ${n}${x ? ' — ' + x : ''}`); c ? pass++ : fail++; };
@@ -44,15 +44,13 @@ ph.db.prepare("INSERT INTO repair_payments (repair_id, amount, paid_at) VALUES (
 const phSent = await phone();
 check('the phone publishes the delivery', phSent.sent > 0 && status(ph) === 'delivered', `sent=${phSent.sent} phone=${status(ph)}`);
 
-// the computer takes the delivery: it has its own unsent note on that same repair, so it asks instead of choosing
+// the computer takes the delivery: it has its own unsent note on that same repair — different fields, both apply
 await computer();
-const held = (await openConflicts(pc.adb)).find((c) => c.tbl === 'repairs' && c.localId === 1);
-check('the computer asks instead of dropping either change', !!held, held ? `#${held.id} ${held.reason}` : `pc=${status(pc)}`);
-if (held) await resolveConflict(pc.adb, held.id, 'remote');
-check('his answer makes the computer show the delivery', status(pc) === 'delivered', `pc=${status(pc)}`);
+check('the computer drops neither change and asks nothing', (await openConflicts(pc.adb)).length === 0, `pc=${status(pc)}`);
+check('the computer shows the delivery', status(pc) === 'delivered', `pc=${status(pc)}`);
 check('with the money once and nothing left to pay', (pc.db.prepare('SELECT COUNT(*) AS n FROM repair_payments WHERE repair_id = 1 AND deleted_at IS NULL').get() as { n: number }).n === 1
   && (pc.db.prepare('SELECT remaining FROM v_repair_financials WHERE repair_id = 1').get() as { remaining: number }).remaining === 0);
-check('and the answer costs the note the computer had typed on its own', (pc.db.prepare('SELECT notes FROM repairs WHERE id = 1').get() as { notes: string | null }).notes === null);
+check('and the note the computer typed on its own survives', (pc.db.prepare('SELECT notes FROM repairs WHERE id = 1').get() as { notes: string | null }).notes === 'اتصل قبل الظهر');
 
 // the phone now reads the confirmation and, in the same run, the computer's older packet
 const after = await phone();
