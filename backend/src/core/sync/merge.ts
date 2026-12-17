@@ -215,7 +215,12 @@ export async function reportLostCount(db: ADb, a: { remoteId: number; peer: stri
   return detail;
 }
 
-async function holdConflict(db: ADb, a: { tbl: MergeTable; remoteId: number; localId: number; reason: MergeConflict['reason']; column?: string; localRow: Row | null; remoteRow: Row }): Promise<void> {
+async function holdConflict(db: ADb, a: { tbl: MergeTable; remoteId: number; localId: number; reason: MergeConflict['reason']; column?: string; localRow: Row | null; remoteRow: Row }): Promise<boolean> {
+  // The rule, enforced at the one place a question is created: if the two sides say the same thing he would see, this is not a
+  // question. A ledger row that arrived a second time used to be filed as «حركة أرباح» with «مفيش فرق ظاهر» under it — a
+  // hundred of them after one upgrade — because the path that recognised the row had already decided it was a disagreement.
+  // Nothing is created here when there is nothing to ask, and the caller counts it as unchanged.
+  if (a.reason !== 'rejected' && a.localRow && visibleDifference(a.localRow, a.remoteRow).length === 0) return false;
   await db.run(
     `INSERT INTO sync_conflict (tbl, remote_id, local_id, reason, column_name, local_row, remote_row)
      VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -224,6 +229,7 @@ async function holdConflict(db: ADb, a: { tbl: MergeTable; remoteId: number; loc
        resolved_at = NULL, resolution = NULL`,
     a.tbl, a.remoteId, a.localId, a.reason, a.column ?? null,
     a.localRow ? JSON.stringify(a.localRow) : null, JSON.stringify(a.remoteRow));
+  return true;
 }
 
 /**
@@ -521,8 +527,9 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
                 await db.run('INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot', tbl, same.id, snapshotOf(local ?? values));
                 result.unchanged++;
               } else {
-                await holdConflict(db, { tbl, remoteId, localId: same.id, reason: 'changed-here', column: natural, localRow: local ?? null, remoteRow: values });
-                result.conflicts.push({ tbl, remoteId, localId: same.id, reason: 'changed-here', column: natural });
+                const asked = await holdConflict(db, { tbl, remoteId, localId: same.id, reason: 'changed-here', column: natural, localRow: local ?? null, remoteRow: values });
+                if (asked) result.conflicts.push({ tbl, remoteId, localId: same.id, reason: 'changed-here', column: natural });
+                else result.unchanged++;
               }
               continue;
             }
