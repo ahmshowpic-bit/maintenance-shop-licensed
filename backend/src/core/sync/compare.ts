@@ -39,7 +39,7 @@ export interface DeviceCompare {
   month: string;
   money: CompareMoney;
   tables: CompareTable[];
-  queue: { pending: number; conflicts: number; notices: number; dropped: number; rejected: number };
+  queue: { pending: number; conflicts: number; notices: number; dropped: number; rejected: number; waiting?: number };
 }
 
 /** Every table the exchange carries, with how many rows this device holds and how many of them are tombstones. */

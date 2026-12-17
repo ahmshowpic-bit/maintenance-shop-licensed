@@ -25,6 +25,8 @@ export interface MergeDuplicateResult {
 export interface SyncListenerHealth { state: 'attaching' | 'live' | 'error'; delivered: number; lastAt: string | null; reason: string | null }
 export interface SyncStatus {
   pending: number; conflicts: number; notices: number; dropped: number;
+  /** rows held here because the row they point at has not arrived: they apply by themselves, nothing to answer */
+  waiting?: number;
   last: SyncLastRun | null;
   problem: SyncProblem | null;
   /** the feed that makes sync instant; null when it is not running at all */
@@ -62,7 +64,7 @@ export interface SyncCompare {
   device: string; at: string; month: string;
   money: { profit: number; drawer: number; stockValue: number; customerRemaining: number; supplierDue: number };
   tables: SyncCompareTable[];
-  queue: { pending: number; conflicts: number; notices: number; dropped: number; rejected: number };
+  queue: { pending: number; conflicts: number; notices: number; dropped: number; rejected: number; waiting?: number };
 }
 
 export const syncApi = {

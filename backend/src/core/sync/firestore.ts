@@ -7,6 +7,7 @@
 import type { ADb } from '../database/adb';
 import { isSynced } from './transport';
 import { ensureInstance } from './instance';
+import { attachRefUids } from './refUids';
 import { markSent, pendingChanges } from '../database/changeLog';
 import { applyRemoteDelete } from './merge';
 import { retryRejected } from './conflicts';
@@ -96,6 +97,7 @@ export async function publishPending(db: ADb, client: FirestoreClient, device: s
     let doc: ChangeDocument;
     try {
       out = await outgoing(db, e.tbl, e.rowId);
+      if (out.row) out.row = await attachRefUids(db, e.tbl, out.row);
       const parents = out.row ? await parentsFor(db, e.tbl, out.row) : [];
       doc = {
         id: `${device}_${instance}_${e.seq}`, instance, seq: e.seq, device, tbl: e.tbl, rowId: e.rowId,

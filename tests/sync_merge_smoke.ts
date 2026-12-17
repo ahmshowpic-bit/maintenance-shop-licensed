@@ -98,7 +98,9 @@ check('the local value survives the conflict', (A.db.prepare('SELECT labor_cost 
 // a row whose parent never arrived cannot be applied: it is reported, not guessed
 const orphan: MergeBundle = { from: 'computer', rows: { repairs: [{ ...bundle.rows.repairs![0], id: 999, customer_id: 424242, repair_number: 55, device_code: 'PC-0055' }] } };
 const r4 = await applyMergeBundle(a, orphan);
-check('a reference we have never seen is reported as a conflict, not inserted', r4.conflicts.some((c) => c.reason === 'missing-reference') && (A.db.prepare('SELECT count(*) AS n FROM repairs WHERE repair_number = 55').get() as { n: number }).n === 0);
+check('a reference we have never seen is held as waiting, not inserted', r4.waiting?.some((w) => w.tbl === 'repairs') === true && (A.db.prepare('SELECT count(*) AS n FROM repairs WHERE repair_number = 55').get() as { n: number }).n === 0, JSON.stringify(r4.waiting ?? []));
+check('and it is not a question he has to answer', !r4.conflicts.some((c) => c.reason === 'missing-reference'));
+check('it waits in the shape it arrived', (A.db.prepare('SELECT count(*) AS n FROM sync_waiting').get() as { n: number }).n === 1);
 check('nothing was half-written by the refused row', (A.db.prepare('SELECT count(*) AS n FROM id_map WHERE remote_id = 999').get() as { n: number }).n === 0);
 
 check('the snapshot comparison is order-independent', snapshotOf({ a: 1, b: 2 }) === snapshotOf({ b: 2, a: 1 }));

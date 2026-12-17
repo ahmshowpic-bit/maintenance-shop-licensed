@@ -198,6 +198,11 @@ export function SyncCard() {
       {open.length ? (
         <div className="mt-4">
           <h3 className="flex items-center gap-2 text-sm font-bold"><TriangleAlert size={16} aria-hidden="true" />{changed(open.length)}</h3>
+          {(status.data?.waiting ?? 0) > 0 ? (
+            <p className="mt-1 text-[11px] leading-6 text-muted">
+              {(status.data?.waiting ?? 0) === 1 ? 'فيه حركة مستنية' : `فيه ${status.data?.waiting} حاجات مستنية`} لحد ما توصل الحاجة اللي بتشاور عليها — هتتنقل لوحدها، مفيش حاجة تتعمل.
+            </p>
+          ) : null}
           {(status.data?.conflicts ?? 0) > open.length ? (
             <p className="mt-1 text-[11px] leading-6 text-muted">
               وفيه {(status.data?.conflicts ?? 0) - open.length} كمان — بنعرض الأحدث بس، وكلهم محفوظين وتقدر تجاوبهم واحد ورا التاني.

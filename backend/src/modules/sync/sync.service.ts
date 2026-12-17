@@ -21,8 +21,7 @@ import { pruneRecent, recentChanges, type RecentChange } from '../../core/sync/r
 import { detectDuplicates, openDuplicates, type DuplicatePair } from '../../core/sync/duplicates';
 import {
   differingFields, dismissSuspect, droppedCount, markReportsSeen, openConflictCount, openConflicts, openDropped, openNoticeCount, openNotices, openReportCount, openReports,
-  openSuspects, resolveConflict, resolveNotice, restoreDropped, suspectCount, type ConflictField, type DroppedPayment,
-} from '../../core/sync/conflicts';
+  openSuspects, resolveConflict, resolveNotice, restoreDropped, suspectCount, type ConflictField, type DroppedPayment, waitingCount } from '../../core/sync/conflicts';
 import { displayDeviceCode } from '../../../../shared/deviceCode';
 
 /** The folder the two devices exchange packets through: the app's hidden Drive folder, or a stand-in in a proof. */
@@ -49,6 +48,8 @@ export interface SyncProblem {
 }
 export interface SyncStatus {
   pending: number; conflicts: number; notices: number; dropped: number;
+  /** rows held here because the row they point at has not arrived: they apply by themselves, nothing to answer */
+  waiting?: number;
   /** the feed that makes sync instant: state, how many documents it delivered, and the reason it is dead. Null when off. */
   listener: { state: 'attaching' | 'live' | 'error'; delivered: number; lastAt: string | null; reason: string | null } | null;
   /** why there is no listener: no config, no signed-in session, or the SDK refused */
@@ -139,6 +140,7 @@ export class SyncService {
     const db = this.adb();
     return {
       pending: await pendingCount(db), conflicts: await openConflictCount(db), notices: await openNoticeCount(db),
+      waiting: await waitingCount(db),
       dropped: await droppedCount(db) + await suspectCount(db),
       listener: this.watch?.health() ?? null,
       listenerWhy: this.whyNoListener(),
@@ -297,6 +299,7 @@ export class SyncService {
       tables: await tableCounts(db),
       queue: {
         pending: await pendingCount(db), conflicts: await openConflictCount(db), notices: await openNoticeCount(db),
+        waiting: await waitingCount(db),
         dropped: await droppedCount(db) + await suspectCount(db),
         rejected: (await db.get<{ n: number }>("SELECT COUNT(*) AS n FROM sync_conflict WHERE resolved_at IS NULL AND reason = 'rejected'"))?.n ?? 0,
       },

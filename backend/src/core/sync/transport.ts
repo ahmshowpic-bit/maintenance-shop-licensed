@@ -12,6 +12,7 @@
 import type { ADb } from '../database/adb';
 import { markSent, pendingChanges, pruneDelivered } from '../database/changeLog';
 import { applyMergeBundle, applyRemoteDelete, MERGE_ORDER, POLYMORPHIC, snapshotOf, type MergeResult, type MergeTable, type Row } from './merge';
+import { attachRefUids } from './refUids';
 
 export interface SyncPacket {
   v: 1;
@@ -153,7 +154,7 @@ async function collectRows(db: ADb, entries: Array<{ seq: number; tbl: string; r
     const uid = await db.get<{ uid: string }>('SELECT uid FROM sync_uid WHERE tbl = ? AND local_id = ?', next.tbl, next.rowId);
     const agreed = await db.get<{ x: number }>('SELECT 1 AS x FROM sync_agreed WHERE tbl = ? AND local_id = ?', next.tbl, next.rowId);
     if (!rows.has(next.tbl)) rows.set(next.tbl, new Map());
-    rows.get(next.tbl)!.set(next.rowId, { ...row, __uid: uid?.uid ?? null, ...(agreed ? { __agreed: 1 } : {}) });
+    rows.get(next.tbl)!.set(next.rowId, await attachRefUids(db, next.tbl, { ...row, __uid: uid?.uid ?? null, ...(agreed ? { __agreed: 1 } : {}) }));
     // A row that has never been agreed gets a baseline here, so a change the other device makes from now on is an
     // ordinary apply. An EXISTING baseline is the last state both devices agreed on and is never overwritten here:
     // doing that would claim agreement on an edit the other device has not seen, and its own edit would then overwrite
@@ -330,6 +331,7 @@ async function syncOnceUnlocked(db: ADb, opts: { device: string; peer: string; s
     // a payment waiting for its repair's answer is held too: the other device keeps it unsent, so if anything happens to
     // this database before he answers, the money is still on its way instead of existing only here
     const held = [...(summary.applied?.conflicts ?? []).map((c) => ({ tbl: c.tbl, remoteId: c.remoteId })),
+      ...(summary.applied?.waiting ?? []).map((w) => ({ tbl: w.tbl, remoteId: w.remoteId })),
       ...(summary.applied?.skipped ?? []).map((s) => ({ tbl: s.tbl, remoteId: s.remoteId })),
       ...(summary.applied?.deferred ?? []).map((d) => ({ tbl: d.tbl, remoteId: d.remoteId }))];
     await store.put(ackName(peer), JSON.stringify({ throughSeq: packet.throughSeq, instance: packet.instance ?? null, at: new Date().toISOString(), held } satisfies AckBody));

@@ -69,6 +69,21 @@ export async function openConflicts(db: ADb, limit = 100): Promise<OpenConflict[
   return open;
 }
 
+export interface WaitingRow { tbl: string; remoteId: number; column: string | null; peer: string | null; at: string; tries: number }
+
+/**
+ * Rows this device is holding because the row they point at has not arrived yet. Not questions: nothing to answer, and they
+ * apply by themselves once the row they need is here. The card shows how many are waiting so a transfer that is incomplete
+ * is never invisible.
+ */
+export async function openWaiting(db: ADb, limit = 100): Promise<WaitingRow[]> {
+  return (await db.all<WaitingRow>(
+    'SELECT tbl, remote_id AS remoteId, column_name AS column, peer, at, tries FROM sync_waiting ORDER BY id DESC LIMIT ?', limit));
+}
+
+export const waitingCount = async (db: ADb): Promise<number> =>
+  (await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM sync_waiting'))?.n ?? 0;
+
 export const openConflictCount = async (db: ADb): Promise<number> =>
   (await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM sync_conflict WHERE resolved_at IS NULL'))?.n ?? 0;
 

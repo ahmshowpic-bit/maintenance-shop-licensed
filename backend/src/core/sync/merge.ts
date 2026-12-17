@@ -84,7 +84,7 @@ export const POLYMORPHIC: Record<string, { typeColumn: string; tables: Record<st
 export type Row = Record<string, unknown>;
 export interface MergeBundle { from: string; rows: Partial<Record<MergeTable, Row[]>> }
 export interface MergeConflict { tbl: MergeTable; remoteId: number; localId: number; reason: 'changed-here' | 'missing-reference' | 'rejected'; column?: string }
-export interface MergeResult { inserted: Record<string, number>; updated: Record<string, number>; deduped: Record<string, number>; unchanged: number; conflicts: MergeConflict[]; skipped: Array<{ tbl: string; remoteId: number; why: string }>; deferred: Array<{ tbl: string; remoteId: number; parent: string }>; rejected?: Array<{ tbl: string; remoteId: number; why: string }> }
+export interface MergeResult { inserted: Record<string, number>; updated: Record<string, number>; deduped: Record<string, number>; unchanged: number; conflicts: MergeConflict[]; skipped: Array<{ tbl: string; remoteId: number; why: string }>; deferred: Array<{ tbl: string; remoteId: number; parent: string }>; waiting?: Array<{ tbl: string; remoteId: number; column?: string }>; rejected?: Array<{ tbl: string; remoteId: number; why: string }> }
 
 /** A row the database itself refused. Not a disagreement between the devices: the row cannot exist here as it stands. */
 /**
@@ -155,7 +155,7 @@ export const agreedValues = (snapshot: string): Record<string, unknown> => {
 export const snapshotOf = (row: Row): string =>
   JSON.stringify(Object.keys(row).sort().filter((k) => k !== 'snapshot').map((k) => [k, row[k] ?? null]));
 
-async function foreignKeys(db: ADb, tbl: string): Promise<Array<{ column: string; target: string }>> {
+export async function foreignKeys(db: ADb, tbl: string): Promise<Array<{ column: string; target: string }>> {
   const rows = await db.all<{ table: string; from: string }>(`PRAGMA foreign_key_list(${quote(tbl)})`);
   return rows.map((r) => ({ column: r.from, target: r.table }));
 }
@@ -382,6 +382,17 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
   const dedupedCollections = new Set<string>();
   const map = new Map<string, Map<number, number>>();      // table -> remote id -> local id
 
+  // A reference also carries the uid of the row it points at, so it resolves even when that row is not in this packet.
+  const refUid = (remote: Row, key: string): string | undefined => {
+    const refs = (remote as Row & { __refs?: Record<string, string> }).__refs;
+    const uid = refs && typeof refs === 'object' ? refs[key] : undefined;
+    return typeof uid === 'string' && uid ? uid : undefined;
+  };
+  const lookupUid = async (tbl: string, uid: string | undefined): Promise<number | undefined> => {
+    if (!uid) return undefined;
+    const row = await db.get<{ local_id: number }>('SELECT local_id FROM sync_uid WHERE tbl = ? AND uid = ?', tbl, uid);
+    return row?.local_id;
+  };
   const lookup = async (tbl: string, remoteId: number): Promise<number | undefined> => {
     const cached = map.get(tbl)?.get(remoteId);
     if (cached !== undefined) return cached;
@@ -409,6 +420,19 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
   return txFor(db).run(async () => {
   try {
   await withJournalPaused(db, async () => {
+    // Whatever waited here for a row that had not arrived is tried again now, in the same transaction, exactly as it came:
+    // the moment the repair is here the money goes in with it, and a row that applied once is not applied twice (the merge
+    // recognises it by its uid).
+    if (bundle.from !== 'deferred') {
+      const waiting = await db.all<{ tbl: string; remote_id: number; row: string }>('SELECT tbl, remote_id, row FROM sync_waiting ORDER BY id');
+      for (const w of waiting) {
+        const tbl = w.tbl as MergeTable;
+        if (!MERGE_ORDER.includes(tbl)) continue;
+        const rows = (bundle.rows[tbl] ??= []);
+        if (rows.some((r) => Number(r.id) === Number(w.remote_id))) continue;
+        rows.push(JSON.parse(w.row) as Row);
+      }
+    }
     // A row can point at a row that only arrives later in the same bundle (a capital row that references the profit
     // row written with it), and MERGE_ORDER cannot order every pair. So the whole order is walked again for the rows
     // that were waiting on a reference; only a row still unresolved after the last pass is held for the owner.
@@ -431,14 +455,18 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
           if (key === 'id' || !cols.has(key) || DERIVED[tbl]?.includes(key)) continue;
           const fk = fks.find((f) => f.column === key);
           if (fk && value !== null) {
-            const mapped = await lookup(fk.target, Number(value));
+            let mapped = await lookup(fk.target, Number(value));
+            if (mapped === undefined) mapped = await lookupUid(fk.target, refUid(remote, key));
             if (mapped === undefined) { missing = key; break; }
+            await remember(fk.target, Number(value), mapped);
             values[key] = mapped;
           } else if (poly && key === 'ref_id' && value !== null) {
             const type = String(remote[poly.typeColumn] ?? '');
             const target = poly.tables[type];
-            const mapped = target ? await lookup(target, Number(value)) : undefined;
+            let mapped = target ? await lookup(target, Number(value)) : undefined;
+            if (mapped === undefined) mapped = target ? await lookupUid(target, refUid(remote, 'ref_id')) : undefined;
             if (mapped === undefined) { missing = key; break; }
+            if (target) await remember(target, Number(value), mapped);
             values[key] = mapped;
           } else values[key] = value;
         }
@@ -450,8 +478,15 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
         if (!remoteDeleted) delete values.deleted_at;
         if (missing) {
           if (pass < 2) { deferred++; continue; }   // the row it points at may arrive later in this same apply
-          await holdConflict(db, { tbl, remoteId, localId: 0, reason: 'missing-reference', column: missing, localRow: null, remoteRow: values });
-          result.conflicts.push({ tbl, remoteId, localId: 0, reason: 'missing-reference', column: missing });
+          // The row it points at is not here and will not be in this bundle: it waits, in the shape it arrived, and is
+          // replayed on every exchange until the row it needs is here. Not a question — there is nothing here to compare
+          // it with, and asking him to pick between an empty side and the real value is not a question he can answer.
+          await db.run(
+            `INSERT INTO sync_waiting (tbl, remote_id, column_name, peer, row) VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT(tbl, remote_id) DO UPDATE SET column_name = excluded.column_name, peer = excluded.peer,
+               row = excluded.row, tries = sync_waiting.tries + 1`,
+            tbl, remoteId, missing, bundle.from ?? null, JSON.stringify(remote));
+          (result.waiting ??= []).push({ tbl, remoteId, column: missing });
           continue;
         }
 
@@ -610,6 +645,15 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
           // No question about a row this device never had: it now holds the computer's row, deletion and all, which is
           // exactly the copy he asked for. A notice here would tell him «الكومبيوتر شال الحاجة دي» about something he never
           // entered, and ask him to confirm a deletion he did not make.
+          // A question this device already asked about this row — «مفيش مرجع» while the row it points at had not arrived —
+          // is answered by the row arriving and applying. It closes here by itself: he must never be shown a choice between
+          // an empty value and the real one for a row that was never really in doubt.
+          await db.run(`UPDATE sync_conflict SET resolved_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), resolution = 'remote'
+                        WHERE tbl = ? AND resolved_at IS NULL AND (remote_id = ? OR local_id = ?)`, tbl, remoteId, localId);
+          // A question this device already asked about this row is answered by the row arriving, and it stops waiting here.
+          await db.run(`UPDATE sync_conflict SET resolved_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), resolution = 'remote'
+                        WHERE tbl = ? AND resolved_at IS NULL AND (remote_id = ? OR local_id = ?)`, tbl, remoteId, localId);
+          await db.run('DELETE FROM sync_waiting WHERE tbl = ? AND remote_id = ?', tbl, remoteId);
           if (tbl === 'repair_payments' || tbl === 'supplier_payments') await noteSuspectDuplicate(db, tbl, localId, values);
           await noteRecent(db, tbl, localId, 'insert');          // what the settings screen lists as "came from the other device"
           result.inserted[tbl] = (result.inserted[tbl] ?? 0) + 1;
@@ -761,9 +805,10 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
             // version, and the other device would read it after its own answer expired and undo it.
             await db.run('INSERT INTO change_log (tbl, row_id, op, actor) VALUES (?, ?, \'update\', \'sync\')', tbl, known);
           }
-          // Whatever we were about to ask about this row is answered now.
+          // Whatever we were about to ask about this row is answered now, and it is not waiting any more.
           await db.run(`UPDATE sync_conflict SET resolved_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), resolution = 'remote'
                         WHERE tbl = ? AND resolved_at IS NULL AND (local_id = ? OR remote_id = ?)`, tbl, known, remoteId);
+          await db.run('DELETE FROM sync_waiting WHERE tbl = ? AND remote_id = ?', tbl, remoteId);
         }
         const after = await db.get<Row>(`SELECT * FROM ${quote(tbl)} WHERE id = ?`, known);
         await db.run('INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot, synced_at = strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\')', tbl, known, snapshotOf(after ?? {}));
