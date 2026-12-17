@@ -18,6 +18,7 @@ import { noteRecent } from './recent';
 
 /** Parents before children: a row's references are translated through the map, so the target must be there first. */
 export const MERGE_ORDER = [
+  'shop_profile',
   'categories', 'device_models', 'items', 'item_compatible_models', 'customers', 'suppliers',
   'repairs', 'repair_items', 'repair_payments', 'repair_status_history',
   'supplier_purchases', 'supplier_payments', 'supplier_payment_allocations',
@@ -34,6 +35,13 @@ export type MergeTable = (typeof MERGE_ORDER)[number];
  * as a conflict, never silently replaced.
  */
 const NATURAL_KEY: Partial<Record<MergeTable, string>> = { categories: 'name', device_models: 'name' };
+
+/**
+ * Tables that hold exactly ONE row on every device (the shop's own details). Two devices do not "each have a row": they have
+ * the same row, so it is matched by its fixed id and settled by the newer timestamp instead of being asked about. Settings
+ * are not a disagreement — the last one who saved wins, which is what he expects from a settings screen.
+ */
+const SINGLETON: Partial<Record<MergeTable, number>> = { shop_profile: 1 };
 
 /**
  * Columns a trigger keeps up to date. They are never taken from the other device: its own movements arrive as rows and
@@ -239,7 +247,8 @@ export async function applyRemoteDelete(db: ADb, tbl: MergeTable, remoteId: numb
   if (localId === null) return 'nothing';                    // this device never had it: nothing to protect, nothing to ask
   const current = await db.get<Row>(`SELECT * FROM ${quote(tbl)} WHERE id = ?`, localId);
   if (!current) return 'nothing';
-  if ('deleted_at' in current && current.deleted_at !== null && current.deleted_at !== undefined) return 'nothing';
+  if (!('deleted_at' in current)) return 'nothing';        // a singleton (the shop's details) is never deleted
+  if (current.deleted_at !== null && current.deleted_at !== undefined) return 'nothing';
   const before = await db.get<{ snapshot: string }>('SELECT snapshot FROM sync_row WHERE tbl = ? AND local_id = ?', tbl, localId);
   if (before && before.snapshot !== snapshotOf(current)) {
     await noteDeletedElsewhere(db, tbl, remoteId, localId);
@@ -469,6 +478,10 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
         const byUid = uid ? await db.get<{ local_id: number }>('SELECT local_id FROM sync_uid WHERE tbl = ? AND uid = ?', tbl, uid) : undefined;
         if (byUid) await remember(tbl, remoteId, byUid.local_id);
         let known = byUid ? byUid.local_id : await lookup(tbl, remoteId);
+        if (known === undefined && SINGLETON[tbl] !== undefined) {
+          const single = await db.get<{ id: number }>(`SELECT id FROM ${quote(tbl)} WHERE id = ?`, SINGLETON[tbl] as number);
+          if (single) { await remember(tbl, remoteId, single.id); known = single.id; }
+        }
         if (known === undefined) {
           const natural = NATURAL_KEY[tbl];
           const value = natural ? values[natural] : undefined;
@@ -588,6 +601,22 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
         }
         const current = await db.get<Row>(`SELECT * FROM ${quote(tbl)} WHERE id = ?`, known);
         if (!current) { result.skipped.push({ tbl, remoteId, why: 'mapped row is gone' }); continue; }
+        if (SINGLETON[tbl] !== undefined) {
+          // One row, last writer wins — by the row's own updated_at, the same stamp the rest of the app orders by. A phone
+          // that has just installed holds an empty row with an old stamp, so the computer's real name lands on the first
+          // exchange, and a change he makes afterwards is the newest thing either device has.
+          const theirs = String(values.updated_at ?? '');
+          const mine = String(current.updated_at ?? '');
+          if (!(theirs > mine)) { result.skipped.push({ tbl, remoteId, why: 'older than what is here' }); continue; }
+          const keys = Object.keys(values).filter((k) => k !== 'id');
+          await db.run(`UPDATE ${quote(tbl)} SET ${keys.map((k) => `${quote(k)} = ?`).join(', ')} WHERE id = ?`,
+            ...keys.map((k) => values[k] as never), known);
+          const after = await db.get<Row>(`SELECT * FROM ${quote(tbl)} WHERE id = ?`, known);
+          await db.run('INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot, synced_at = strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\')',
+            tbl, known, snapshotOf(after ?? values));
+          result.updated[tbl] = (result.updated[tbl] ?? 0) + 1;
+          continue;
+        }
         // A delete is a decision, not a disagreement. The other device deleting something this one still has is the
         // notice path («الموبايل شال»), and this device having deleted something the other one still carries must not
         // come back as a question: the delete is already on its way there as its own journal entry. Neither is a
