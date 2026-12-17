@@ -400,7 +400,6 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
   //   - a crash between a row insert and its uid/id_map write left a half-applied bundle. The uid trigger had already given
   //     that row a random uid, so the next attempt could not recognise it. Now the bundle is all-or-nothing.
   // The flag is reset in a finally as well: whatever happens, this device records its own changes again.
-  let rowFailures = 0;
   return txFor(db).run(async () => {
   try {
   await withJournalPaused(db, async () => {
@@ -488,8 +487,14 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
           const natural = NATURAL_KEY[tbl];
           const value = natural ? values[natural] : undefined;
           if (natural && value !== undefined && value !== null) {
-            const same = await db.get<{ id: number }>(`SELECT id FROM ${quote(tbl)} WHERE ${quote(natural)} = ?`, value as never);
-            if (same) {
+            // A shared code means the same PHYSICAL row only when the one here is a tombstone — the device he deleted whose
+            // older copy came back. Two devices that each numbered their first repair DV-0001 are two different devices: the
+            // arriving one gets a code of its own below, exactly as before, instead of being folded onto the local row.
+            const same = natural === 'device_code'
+              ? await db.get<{ id: number; deleted_at: string | null }>(`SELECT id, deleted_at FROM ${quote(tbl)} WHERE ${quote(natural)} = ?`, value as never)
+              : await db.get<{ id: number }>(`SELECT id FROM ${quote(tbl)} WHERE ${quote(natural)} = ?`, value as never);
+            const liveCollision = natural === 'device_code' && same !== undefined && !(same as { deleted_at?: string | null }).deleted_at;
+            if (same && !liveCollision) {
               await remember(tbl, remoteId, same.id);
               const local = await db.get<Row>(`SELECT * FROM ${quote(tbl)} WHERE id = ?`, same.id);
               // The same physical row, arriving with a uid this device never saw (the other device made its own copy of it
@@ -765,10 +770,10 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
           // statement that fails here fails because of this one row, and the run used to die anonymously as
           // «خطأ داخلي في قاعدة البيانات» with no row named. After ten in a row the cause is clearly not one row, so the
           // original error goes up and the run reports it.
-          if (!isRowRejection(e)) {
-            if (isConnectionFailure(e)) throw e;
-            if (++rowFailures > 10) throw e;
-          }
+          // ONLY a constraint rejection is about this one row. Anything else — a database error, a broken file, a busy
+          // lock — takes the whole bundle down with it: a half-applied bundle is worse than a failed sync, and the
+          // transaction rolls it back.
+          if (!isRowRejection(e)) throw e;
           // A stock movement is the exception: by his rule the parts physically sit in one place, the device that applied
           // the change FIRST wins, and the second movement is RETURNED — a report he reads, not a question he answers.
           if (tbl === 'stock_movements') {

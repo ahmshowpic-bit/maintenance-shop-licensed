@@ -11,7 +11,7 @@
  */
 import type { ADb } from '../database/adb';
 import { markSent, pendingChanges, pruneDelivered } from '../database/changeLog';
-import { applyMergeBundle, MERGE_ORDER, POLYMORPHIC, noteDeletedElsewhere, snapshotOf, type MergeResult, type MergeTable, type Row } from './merge';
+import { applyMergeBundle, applyRemoteDelete, MERGE_ORDER, POLYMORPHIC, snapshotOf, type MergeResult, type MergeTable, type Row } from './merge';
 
 export interface SyncPacket {
   v: 1;
@@ -181,15 +181,16 @@ async function collectRows(db: ADb, entries: Array<{ seq: number; tbl: string; r
 }
 
 /**
- * Apply what the other device sent. Its deletes are reported as notices, never acted on: deleting here is the owner's
- * call, and the notice is what he sees.
+ * Apply what the other device sent. A delete it reports is a TOMBSTONE decided by the same clock as every other row
+ * (applyRemoteDelete) — the same rule the queue transport follows, because the rule is about his data, not about which
+ * pipe carried it. A row he changed here after that deletion keeps his work; nothing is asked.
  */
 export async function applyPacket(db: ADb, packet: SyncPacket): Promise<MergeResult> {
   const result = await applyMergeBundle(db, { from: packet.device, rows: packet.rows });
   for (const d of packet.deletes ?? []) {
     const mapped = await db.get<{ local_id: number }>('SELECT local_id FROM id_map WHERE tbl = ? AND remote_id = ?', d.tbl, d.rowId);
-    await noteDeletedElsewhere(db, d.tbl, d.rowId, mapped?.local_id ?? null);
-    result.skipped.push({ tbl: d.tbl, remoteId: d.rowId, why: 'deleted on the other device' });
+    const what = await applyRemoteDelete(db, d.tbl as MergeTable, d.rowId, mapped?.local_id ?? null);
+    result.skipped.push({ tbl: d.tbl, remoteId: d.rowId, why: what === 'applied' ? 'deleted on the other device' : 'deleted on the other device, older copy kept' });
   }
   return result;
 }

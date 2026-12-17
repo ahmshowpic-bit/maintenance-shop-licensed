@@ -28,8 +28,14 @@ export interface FirestoreConfig {
 
 export const CONFIG_FILE = 'firebase.config.json';
 
+/**
+ * `process.env`, or an empty bag where there is no `process` — a browser, where this same module is loaded by the phone's
+ * bundle. Reaching for `process.env` there threw «process is not defined» at start-up, which killed the whole screen.
+ */
+const nodeEnv = (): NodeJS.ProcessEnv => (typeof process !== 'undefined' && process.env ? process.env : ({} as NodeJS.ProcessEnv));
+
 /** Where the builder puts the config: the app's data directory, or an explicit path. */
-export const configPaths = (env: NodeJS.ProcessEnv = process.env): string[] => {
+export const configPaths = (env: NodeJS.ProcessEnv = nodeEnv()): string[] => {
   const out: string[] = [];
   if (env.FM_FIREBASE_CONFIG_FILE) out.push(env.FM_FIREBASE_CONFIG_FILE);
   if (env.FM_DATA_DIR) out.push(path.join(env.FM_DATA_DIR, CONFIG_FILE));
@@ -45,7 +51,7 @@ export const configPaths = (env: NodeJS.ProcessEnv = process.env): string[] => {
  * The config, or null when it is not there. `FM_FIREBASE_CONFIG` (the JSON itself) wins, then the first readable file.
  * A malformed config throws instead of half-working: a shop that silently does not sync is worse than one that says why.
  */
-export function loadFirestoreConfig(env: NodeJS.ProcessEnv = process.env, readFile: (p: string) => string = (p) => fs.readFileSync(p, 'utf8')): FirestoreConfig | null {
+export function loadFirestoreConfig(env: NodeJS.ProcessEnv = nodeEnv(), readFile: (p: string) => string = (p) => fs.readFileSync(p, 'utf8')): FirestoreConfig | null {
   const parse = (raw: string, from: string): FirestoreConfig => {
     let parsed: Partial<FirestoreConfig>;
     try { parsed = JSON.parse(raw) as Partial<FirestoreConfig>; } catch { throw new Error(`Firebase config is not valid JSON (${from})`); }
