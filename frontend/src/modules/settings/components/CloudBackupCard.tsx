@@ -114,7 +114,11 @@ export function CloudBackupCard() {
           </div>
         ) : null}
         {!linked ? (
-          <p className="rounded-lg border border-dashed border-border p-3 text-center text-sm text-muted">اربط حساب Google الأول عشان تشوف النسخ.</p>
+          // No status at all is not "not linked": a read that failed (or has not landed) must not accuse him of never
+          // linking the account he linked. Say what actually happened.
+          <p className="rounded-lg border border-dashed border-border p-3 text-center text-sm text-muted">
+            {s ? 'اربط حساب Google الأول عشان تشوف النسخ.' : 'تعذّر قراءة حالة الحساب.'}
+          </p>
         ) : android.isError ? (
           <p role="alert" className="text-sm text-danger">{android.error.message}</p>
         ) : android.isPending ? (

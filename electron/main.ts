@@ -178,6 +178,9 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
       sync.setQueueSession(session.client, idToken);
       log('INFO', 'queue: signed in with the Google consent', { uid: session.uid.slice(0, 6) });
     },
+    // Dropping the Google link drops the queue session it created: otherwise the sync card keeps saying «المستمع شغال»
+    // after he pressed «فصل الحساب», and the program keeps exchanging with an account he disconnected.
+    onDisconnected: () => { sync.setQueueSession(null); try { syncRef?.stopAutoRun(); } catch { /* ignore */ } },
     dbPath, key, stateFile: path.join(dataDir, 'cloud-backup.json'),
     seal: {
       available: () => safeStorage.isEncryptionAvailable(),

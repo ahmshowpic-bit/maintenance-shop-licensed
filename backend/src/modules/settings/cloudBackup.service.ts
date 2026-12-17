@@ -33,6 +33,8 @@ export interface CloudBackupOptions {
   log?: (level: string, message: string, extra?: Record<string, string | number>) => void;
   /** Called with the id_token from the SAME Google consent: the queue signs in with it, so one screen turns both on. */
   onSignedIn?: (idToken: string) => Promise<void>;
+  /** Called when the link is dropped: the same consent signed the queue in, so that session goes with it. */
+  onDisconnected?: () => void;
   /** Called at most once per day when automatic backups keep failing. */
   onFailureNotice?: (message: string) => void;
   /** Called after a MANUAL backup (the button, or the first one right after linking): success or failure. */
@@ -225,6 +227,10 @@ export class CloudBackupService {
     this.save({});
     this.count = null; this.androidCount = null;
     this.log('INFO', 'cloud backup: unlinked');
+    // The same consent signs the queue in. Dropping the link must drop that session too: otherwise the sync card keeps
+    // saying «المستمع شغال» while this one truthfully says «مش مربوط», and the program keeps exchanging with an account
+    // he just disconnected. One link, one state.
+    try { this.o.onDisconnected?.(); } catch { /* never block the unlink on it */ }
   }
 
   /**
