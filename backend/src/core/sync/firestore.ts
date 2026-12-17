@@ -10,7 +10,7 @@ import { ensureInstance } from './instance';
 import { markSent, pendingChanges } from '../database/changeLog';
 import { noteDeletedElsewhere } from './merge';
 import { retryRejected } from './conflicts';
-import { applyMergeBundle, POLYMORPHIC, snapshotOf, type MergeResult, type Row } from './merge';
+import { applyMergeBundle, MERGE_ORDER, POLYMORPHIC, snapshotOf, type MergeResult, type Row } from './merge';
 import type { ChangeDocument, FirestoreClient } from './firestoreClient';
 
 export interface FirestoreRunSummary {
@@ -274,8 +274,43 @@ function mergeInto(total: MergeResult | null, one: MergeResult): MergeResult {
  * One exchange: publish ours, then take everything the shop's other devices published. Safe to run as often as he likes.
  * The peers are discovered, not configured: the shop is the account, and every device signed in as that shop is a peer.
  */
+/** Local-only marker: this device has already queued the rows it held before the queue existed. Never synced. */
+const SEED_MARK = 'queue_seed_v1';
+
+/**
+ * A device that already holds a shop's data must seed the queue for a device that has none.
+ *
+ * The journal only records changes made after it existed, and `publishPending` sends only entries that are still waiting —
+ * so rows created before the queue (or delivered long ago over the old Drive transport, which marks them sent) would never
+ * travel. That is exactly why a freshly installed phone stayed empty while the computer held three customers and their
+ * devices: nothing was ever queued for them.
+ *
+ * The first time a device uses the queue, every row of every shared table is queued once as an update, in MERGE_ORDER, so
+ * parents go before the rows that point at them. A row that is already waiting is not queued twice. The fact is recorded in
+ * `settings` (local only, never shipped), so it happens once per device and never again.
+ */
+export async function seedQueueOnce(db: ADb, device: string): Promise<number> {
+  const mark = `${SEED_MARK}:${device}`;
+  if (await db.get<{ value: string }>('SELECT value FROM settings WHERE key = ?', mark)) return 0;
+  let queued = 0;
+  for (const tbl of MERGE_ORDER) {
+    const r = await db.run(
+      `INSERT INTO change_log (tbl, row_id, op, actor)
+       SELECT ?, id, 'update', 'seed' FROM ${quote(tbl)}
+        WHERE id NOT IN (SELECT row_id FROM change_log WHERE tbl = ? AND sent_at IS NULL AND superseded_at IS NULL)`,
+      tbl, tbl);
+    queued += r.changes;
+  }
+  await db.run(`INSERT INTO settings (key, value) VALUES (?, ?)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
+    mark, new Date().toISOString());
+  return queued;
+}
+
 export async function firestoreExchange(db: ADb, client: FirestoreClient, device: string, peers?: string[]): Promise<FirestoreRunSummary> {
   await announce(db, client, device, device);
+  // the first exchange on a device also queues what it already held, so an empty device can be filled
+  await seedQueueOnce(db, device);
   // A device that was off for days must catch up in ONE open, so both directions drain in a loop with a time budget
   // instead of stopping at a single page. Order is preserved because each pass continues from the cursor.
   let sent = 0;

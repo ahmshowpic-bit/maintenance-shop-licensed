@@ -64,6 +64,14 @@ export type CloudStatus = {
   progress: { phase: 'packing' | 'uploading' | 'downloading' | 'verifying' | 'listing' | 'checking' | 'cleanup'; percent: number; sent: number; total: number } | null;
 };
 
+/**
+ * Codes that mean the stored Google link can never work again, so the card must ask for a fresh consent instead of showing
+ * «متصل» with a stale date. `invalid_grant` is a revoked or expired token; `invalid_client` and `unauthorized_client` are
+ * Google refusing the client itself (a deleted or replaced OAuth client), which a retry can never fix — the app answered
+ * `token_401` for the latter, because Google returns `unauthorized_client` on a refresh the client may not perform.
+ */
+export const RELINK_CODES: ReadonlySet<string> = new Set(['invalid_grant', 'invalid_client', 'unauthorized_client', 'token_401']);
+
 const pad = (n: number): string => String(n).padStart(2, '0');
 const kb = (bytes: number): string => `${Math.max(1, Math.round(bytes / 1024))} ك.ب`;
 export const localStamp = (d: Date): string => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}`;
@@ -315,7 +323,7 @@ export class CloudBackupService {
       const ce = this.fail(e, 'backup');
       const s = this.load(); const failures = (s.failures ?? 0) + 1;
       const wait = RETRY_MINUTES[Math.min(failures - 1, RETRY_MINUTES.length - 1)]!;
-      const revoked = ce.code === 'invalid_grant';
+      const revoked = RELINK_CODES.has(ce.code);
       const patch: Partial<State> = { failures, nextAttemptAt: new Date(this.now().getTime() + wait * 60_000).toISOString(), lastError: { code: ce.code, message: ce.message, at: this.now().toISOString() }, ...(revoked ? { needsReauth: true } : {}) };
       const today = dayOf(this.now());
       if (s.lastNoticeDay !== today) { patch.lastNoticeDay = today; try { this.o.onFailureNotice?.(ce.message); } catch { /* ignore */ } }
