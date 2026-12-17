@@ -224,6 +224,30 @@ export async function bundleFrom(db: ADb, from: string): Promise<MergeBundle> {
   return { from, rows };
 }
 
+/**
+ * The other device's row is gone outright (a hard delete, or a journal entry whose row no longer exists there). Same rule
+ * as a soft delete: the computer's version is the row, so a row nothing was done to here is deleted here too, silently.
+ * Only a row he actually changed on this device is worth a question — a deletion he did not make is never one.
+ */
+export async function applyRemoteDelete(db: ADb, tbl: MergeTable, remoteId: number, localId: number | null): Promise<'applied' | 'noticed' | 'nothing'> {
+  if (localId === null) return 'nothing';                    // this device never had it: nothing to protect, nothing to ask
+  const current = await db.get<Row>(`SELECT * FROM ${quote(tbl)} WHERE id = ?`, localId);
+  if (!current) return 'nothing';
+  if ('deleted_at' in current && current.deleted_at !== null && current.deleted_at !== undefined) return 'nothing';
+  const before = await db.get<{ snapshot: string }>('SELECT snapshot FROM sync_row WHERE tbl = ? AND local_id = ?', tbl, localId);
+  if (before && before.snapshot !== snapshotOf(current)) {
+    await noteDeletedElsewhere(db, tbl, remoteId, localId);
+    return 'noticed';
+  }
+  await withJournalPaused(db, async () => {
+    await db.run(`UPDATE ${quote(tbl)} SET deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND deleted_at IS NULL`, localId);
+    const gone = await db.get<Row>(`SELECT * FROM ${quote(tbl)} WHERE id = ?`, localId);
+    await db.run('INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot, synced_at = strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\')',
+      tbl, localId, snapshotOf(gone ?? current));
+  });
+  return 'applied';
+}
+
 /** Records "the other device deleted this" for the owner to see. Never touches the row itself. */
 export async function noteDeletedElsewhere(db: ADb, tbl: string, remoteId: number, localId: number | null): Promise<void> {
   await db.run(
@@ -396,9 +420,11 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
           } else values[key] = value;
         }
         try {
-        // A delete never travels as a column: this device's row stays exactly as it is, and he is told instead.
+        // A delete travels as a column only to a device that has never had the row: there it is the computer's version as it
+        // is, and there is nothing of his to protect. On a row this device already holds, the marker is dropped here and
+        // handled further down (applied silently when nothing was done to it here, reported when something was).
         const remoteDeleted = values.deleted_at !== undefined && values.deleted_at !== null && values.deleted_at !== '';
-        delete values.deleted_at;
+        if (!remoteDeleted) delete values.deleted_at;
         if (missing) {
           if (pass < 2) { deferred++; continue; }   // the row it points at may arrive later in this same apply
           await holdConflict(db, { tbl, remoteId, localId: 0, reason: 'missing-reference', column: missing, localRow: null, remoteRow: values });
@@ -528,7 +554,9 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
           // snapshot the row as it really is here, including columns a trigger filled in
           const inserted = await db.get<Row>(`SELECT * FROM ${quote(tbl)} WHERE id = ?`, localId);
           await db.run('INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot, synced_at = strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\')', tbl, localId, snapshotOf(inserted ?? values));
-          if (remoteDeleted) await noteDeletedElsewhere(db, tbl, remoteId, localId);
+          // No question about a row this device never had: it now holds the computer's row, deletion and all, which is
+          // exactly the copy he asked for. A notice here would tell him «الكومبيوتر شال الحاجة دي» about something he never
+          // entered, and ask him to confirm a deletion he did not make.
           if (tbl === 'repair_payments' || tbl === 'supplier_payments') await noteSuspectDuplicate(db, tbl, localId, values);
           await noteRecent(db, tbl, localId, 'insert');          // what the settings screen lists as "came from the other device"
           result.inserted[tbl] = (result.inserted[tbl] ?? 0) + 1;
@@ -560,6 +588,18 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
         const localDeleted = 'deleted_at' in current && current.deleted_at !== null && current.deleted_at !== undefined;
         if (remoteDeleted && localDeleted) { result.skipped.push({ tbl, remoteId, why: 'deleted on both devices' }); continue; }
         if (remoteDeleted) {
+          // He asks for the computer's version as it is. A row both devices agreed on, with nothing done to it here since,
+          // is exactly that row: it is deleted here too, with the computer's own time, and no question is raised.
+          const before = await db.get<{ snapshot: string }>('SELECT snapshot FROM sync_row WHERE tbl = ? AND local_id = ?', tbl, known);
+          if (!before || before.snapshot === snapshotOf(current)) {
+            await db.run(`UPDATE ${quote(tbl)} SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL`, String(values.deleted_at ?? '') || null, known);
+            const gone = await db.get<Row>(`SELECT * FROM ${quote(tbl)} WHERE id = ?`, known);
+            await db.run('INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot, synced_at = strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\')',
+              tbl, known, snapshotOf(gone ?? current));
+            result.skipped.push({ tbl, remoteId, why: 'deleted on the other device, nothing done to it here' });
+            continue;
+          }
+          // Something WAS done to it here: that is his work, and losing it is his call, never ours.
           await noteDeletedElsewhere(db, tbl, remoteId, known);
           result.skipped.push({ tbl, remoteId, why: 'deleted on the other device' });
           continue;

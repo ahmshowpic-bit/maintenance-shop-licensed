@@ -8,9 +8,9 @@ import type { ADb } from '../database/adb';
 import { isSynced } from './transport';
 import { ensureInstance } from './instance';
 import { markSent, pendingChanges } from '../database/changeLog';
-import { noteDeletedElsewhere } from './merge';
+import { applyRemoteDelete } from './merge';
 import { retryRejected } from './conflicts';
-import { applyMergeBundle, MERGE_ORDER, POLYMORPHIC, snapshotOf, type MergeResult, type Row } from './merge';
+import { applyMergeBundle, MERGE_ORDER, POLYMORPHIC, snapshotOf, type MergeResult, type MergeTable, type Row } from './merge';
 import type { ChangeDocument, FirestoreClient } from './firestoreClient';
 
 export interface FirestoreRunSummary {
@@ -190,7 +190,9 @@ export async function applyDocuments(db: ADb, peer: string, docs: ChangeDocument
       }
     }
     if (d.op === 'delete' || !d.row) {
-      await noteDeletedElsewhere(db, d.tbl, d.rowId, null);
+      // The row is gone on the other device. A row this one never had, or never touched, is deleted here too without a
+      // question; only a row he changed here is reported, because that is work of his the deletion would undo.
+      await applyRemoteDelete(db, d.tbl as MergeTable, d.rowId, known);
     } else {
       const row = JSON.parse(d.row) as Row;
       // the rows it points at go first, so its references can be translated
