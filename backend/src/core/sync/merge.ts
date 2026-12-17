@@ -87,6 +87,12 @@ export interface MergeResult { inserted: Record<string, number>; updated: Record
  * refused on a device whose profit balance does not cover it yet, used to rethrow and kill the entire exchange. It is one row:
  * it is held, shown with the reason, and retried after the rows that fund it arrive (retryRejected).
  */
+/** Failures that mean the database itself is unusable, not that one row was refused: those must stop the exchange. */
+export const isConnectionFailure = (e: unknown): boolean => {
+  const code = (e as { code?: unknown } | null)?.code;
+  return typeof code === 'string' && /^SQLITE_(IOERR|CORRUPT|FULL|NOMEM|BUSY|LOCKED|PROTOCOL|INTERRUPT|NOTADB|CANTOPEN|READONLY)/.test(code);
+};
+
 export const isRowRejection = (e: unknown): boolean => {
   const message = e instanceof Error ? e.message : String(e);
   // SQLite tags every refusal with a code, and a statement here is always one row: whatever the database refused, it
@@ -383,6 +389,7 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
   //   - a crash between a row insert and its uid/id_map write left a half-applied bundle. The uid trigger had already given
   //     that row a random uid, so the next attempt could not recognise it. Now the bundle is all-or-nothing.
   // The flag is reset in a finally as well: whatever happens, this device records its own changes again.
+  let rowFailures = 0;
   return txFor(db).run(async () => {
   try {
   await withJournalPaused(db, async () => {
@@ -683,10 +690,17 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
         if (!touched.has(tbl)) touched.set(tbl, new Set());
         touched.get(tbl)!.add(known);
         } catch (e) {
-          // One row the database itself refused must not stop the rest of the bundle, and must not be invisible either.
+          // One row must not stop the rest of the bundle, and must not be invisible either. A CONSTRAINT is about the row;
+          // anything else is only fatal when it is about the CONNECTION (a broken file, a full disk, a busy lock) — a
+          // statement that fails here fails because of this one row, and the run used to die anonymously as
+          // «خطأ داخلي في قاعدة البيانات» with no row named. After ten in a row the cause is clearly not one row, so the
+          // original error goes up and the run reports it.
+          if (!isRowRejection(e)) {
+            if (isConnectionFailure(e)) throw e;
+            if (++rowFailures > 10) throw e;
+          }
           // A stock movement is the exception: by his rule the parts physically sit in one place, the device that applied
           // the change FIRST wins, and the second movement is RETURNED — a report he reads, not a question he answers.
-          if (!isRowRejection(e)) throw e;
           if (tbl === 'stock_movements') {
             const itemId = values.item_id === undefined ? null : Number(values.item_id);
             const balance = itemId === null ? null : (await db.get<{ quantity: number }>('SELECT quantity FROM items WHERE id = ?', itemId))?.quantity ?? null;
@@ -694,7 +708,11 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
             result.rejected!.push({ tbl, remoteId, why: detail });
             continue;
           }
-          const detail = await holdRejected(db, { tbl, remoteId, peer: bundle.from, row: values, message: e instanceof Error ? e.message : String(e) });
+          const raw = e instanceof Error ? e.message : String(e);
+          // Filing it can fail too (a bookkeeping table that is itself unusable). The row is still one row: it is reported
+          // with the raw reason rather than taking the whole exchange down with it.
+          const detail = await holdRejected(db, { tbl, remoteId, peer: bundle.from, row: values, message: raw })
+            .catch(() => `${tbl}#${remoteId}: ${raw}`);
           result.rejected!.push({ tbl, remoteId, why: detail });
         }
       }

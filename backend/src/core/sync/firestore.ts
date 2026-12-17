@@ -13,12 +13,17 @@ import { retryRejected } from './conflicts';
 import { applyMergeBundle, MERGE_ORDER, POLYMORPHIC, snapshotOf, type MergeResult, type MergeTable, type Row } from './merge';
 import type { ChangeDocument, FirestoreClient } from './firestoreClient';
 
+/** One journal entry that could not go this run: it stays queued and the run names it. */
+export interface PublishFailure { tbl: string; rowId: number; why: string }
+
 export interface FirestoreRunSummary {
   sent: number;
   received: number;
   applied: MergeResult | null;
   /** documents read this run */
   read: number;
+  /** entries that could not go: still queued, and named so the run can say so */
+  failed: PublishFailure[];
 }
 
 const quote = (s: string): string => `"${s.replace(/"/g, '""')}"`;
@@ -78,7 +83,7 @@ async function outgoing(db: ADb, tbl: string, rowId: number): Promise<{ row: Row
  * sequence number mean something: a fresh install or a restore starts again at 1, and without it those entries sit below
  * the peer's cursor forever while the card shows sync working.
  */
-export async function publishPending(db: ADb, client: FirestoreClient, device: string, budgetMs = 8000): Promise<number> {
+export async function publishPending(db: ADb, client: FirestoreClient, device: string, budgetMs = 8000, failed: PublishFailure[] = []): Promise<number> {
   // Only the tables the shop shares. The journal also records local-only rows (settings, the activity log, technicians and
   // their PIN hashes); publishing them would put a technician's pin_hash in the shop's queue for no reason at all.
   const entries = (await pendingChanges(db, 200)).filter((e) => isSynced(e.tbl));
@@ -87,15 +92,31 @@ export async function publishPending(db: ADb, client: FirestoreClient, device: s
   const done: number[] = [];
   const until = Date.now() + budgetMs;
   for (const e of entries) {
-    const out = await outgoing(db, e.tbl, e.rowId);
-    const parents = out.row ? await parentsFor(db, e.tbl, out.row) : [];
-    const doc: ChangeDocument = {
-      id: `${device}_${instance}_${e.seq}`, instance, seq: e.seq, device, tbl: e.tbl, rowId: e.rowId,
-      op: out.row ? e.op : 'delete', at: e.at,
-      row: out.row ? JSON.stringify(out.row) : null, uid: out.uid, agreed: out.agreed, parents: JSON.stringify(parents),
-    };
+    let out: { row: Row | null; uid: string | null; agreed: boolean };
+    let doc: ChangeDocument;
+    try {
+      out = await outgoing(db, e.tbl, e.rowId);
+      const parents = out.row ? await parentsFor(db, e.tbl, out.row) : [];
+      doc = {
+        id: `${device}_${instance}_${e.seq}`, instance, seq: e.seq, device, tbl: e.tbl, rowId: e.rowId,
+        op: out.row ? e.op : 'delete', at: e.at,
+        row: out.row ? JSON.stringify(out.row) : null, uid: out.uid, agreed: out.agreed, parents: JSON.stringify(parents),
+      };
+    } catch (err) {
+      // Reading one row out of this device failed. The entry stays queued (it is not marked sent) and the rest of the
+      // batch still goes; the run reports it by name instead of dying as «خطأ داخلي في قاعدة البيانات».
+      failed.push({ tbl: e.tbl, rowId: e.rowId, why: err instanceof Error ? err.message : String(err) });
+      continue;
+    }
     if (Date.now() > until && done.length) { /* out of time: the rest goes on the next run, in order */ break; }
-    await client.publish(doc);
+    try {
+      await client.publish(doc);
+    } catch (err) {
+      // One document the queue refused (too large, a value Firestore will not take). Same rule: report it, keep it
+      // waiting, and let the rest of the batch through.
+      failed.push({ tbl: e.tbl, rowId: e.rowId, why: err instanceof Error ? err.message : String(err) });
+      continue;
+    }
     // A row that has never been agreed gets its baseline here, exactly as the file transport did when it built a packet:
     // without it the other device's echo of our own row comes back looking like a change and turns into a question.
     // An existing baseline is the last state both devices agreed on and is never overwritten.
@@ -316,9 +337,10 @@ export async function firestoreExchange(db: ADb, client: FirestoreClient, device
   // A device that was off for days must catch up in ONE open, so both directions drain in a loop with a time budget
   // instead of stopping at a single page. Order is preserved because each pass continues from the cursor.
   let sent = 0;
+  const failed: PublishFailure[] = [];
   const budget = Date.now() + 15_000;
   for (;;) {
-    const n = await publishPending(db, client, device, 6000);
+    const n = await publishPending(db, client, device, 6000, failed);
     sent += n;
     if (n === 0 || Date.now() > budget) break;
   }
@@ -334,5 +356,5 @@ export async function firestoreExchange(db: ADb, client: FirestoreClient, device
     }
   }
   const sum = (m: Record<string, number> | undefined): number => Object.values(m ?? {}).reduce((s, n) => s + n, 0);
-  return { sent, received: sum(applied?.inserted) + sum(applied?.updated), applied, read };
+  return { sent, received: sum(applied?.inserted) + sum(applied?.updated), applied, read, failed };
 }
