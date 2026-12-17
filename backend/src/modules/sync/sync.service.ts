@@ -136,6 +136,24 @@ export class SyncService {
   }
 
   /** One exchange. Safe to call on every open: a second run in the same moment joins the first instead of stacking. */
+  private autoRun: ReturnType<typeof setInterval> | null = null;
+
+  /**
+   * While the program is open the exchange repeats, so his edits leave without a restart and the other device's arrive
+   * without one either. This is the same `run()` the launch does — the launch is only the first tick of it. `run()` returns
+   * the in-flight promise, so a slow exchange delays the next tick instead of stacking on it, and nothing is published twice.
+   *
+   * He asked for changes to be near-instant with both apps open; five seconds is the interval the phone's feed uses.
+   */
+  startAutoRun(intervalMs = 5_000): void {
+    if (this.autoRun) return;
+    this.autoRun = setInterval(() => { void this.run().catch(() => undefined); }, intervalMs);
+  }
+  stopAutoRun(): void {
+    if (this.autoRun) { clearInterval(this.autoRun); this.autoRun = null; }
+  }
+  autoRunning(): boolean { return this.autoRun !== null; }
+
   async run(): Promise<SyncRunResult> {
     if (this.running) return this.running;
     this.running = this.exchange()

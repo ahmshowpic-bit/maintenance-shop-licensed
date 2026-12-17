@@ -77,6 +77,8 @@ let server: Server | null = null;
 let database: AppDatabase | null = null;
 let runtime: { apiBaseUrl: string; apiToken: string } | null = null;
 let logFile = '';
+/** The sync service of this run, so the quit path can stop its timer. Set where the service is created. */
+let syncRef: { stopAutoRun(): void } | null = null;
 let booting = true;     // true until the main window exists: closing the activation window must not quit the app
 
 function log(level: string, message: string, extra?: unknown): void {
@@ -211,6 +213,7 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
       return row?.id ?? null;
     },
   });
+  syncRef = sync;                        // so the quit path can stop the five-second exchange
   const c = buildContainer({ db: db.db, capabilities: db.capabilities, strictDrawer: true, cloud, sync, backup: {
       dbPath, dir: path.join(dataDir, 'backups'), key, migrationsDir: path.join(__dirname, 'migrations'),
       sealKey: (k) => keys.sealExisting(k),
@@ -263,6 +266,9 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
           void sync.run()
             .then((r) => log('INFO', `sync: sent ${r.sent}, acked ${r.acknowledged}, received ${r.received}, questions ${r.questions}, pending ${r.pending}`))
             .catch((e) => log('WARN', `sync: ${(e as Error).message}`));   // offline is not an error the owner must see
+          // …and again every five seconds while the program is open: a change made here reaches the phone without closing
+          // and reopening, and the phone's reaches this screen. `run()` never overlaps itself.
+          sync.startAutoRun(5_000);
         }, 1500);
       } else {
         // a start that cannot exchange must say so: silence here is what would make him stop trusting the feature
@@ -678,6 +684,7 @@ if (!app.requestSingleInstanceLock()) {
 
   app.on('window-all-closed', () => { if (!booting) app.quit(); });
   app.on('will-quit', () => {
+    try { syncRef?.stopAutoRun(); } catch { /* ignore */ }
     try { server?.close(); } catch { /* ignore */ }
     try { database?.db.pragma('wal_checkpoint(TRUNCATE)'); database?.close(); } catch { /* ignore */ }
   });
