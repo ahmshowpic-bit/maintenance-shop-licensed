@@ -12,6 +12,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 // the smallest service that can be started: it never exchanges here, its run() is replaced by a counter
 const svc = new SyncService({ db: null as never, device: 'pc', peer: 'android', drive: () => null });
+svc.setQueueSession({} as never, 'token'); // a live session: disconnect must keep the timer off (syncDisconnect_smoke)
 let runs = 0; let overlap = false; let active = 0;
 (svc as unknown as { run: () => Promise<unknown> }).run = async () => {
   active++; if (active > 1) overlap = true;

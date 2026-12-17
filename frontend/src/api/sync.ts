@@ -62,6 +62,8 @@ export interface SyncStatus {
   listener: SyncListenerHealth | null;
   listenerWhy: 'no-config' | 'no-session' | 'sdk' | null;
   listenerError: string | null;
+  /** false = account disconnected on this computer; sync stopped until reconnect (optional for older backends) */
+  signedIn?: boolean;
 }
 /** A movement that was returned: which movement, which quantity, which device, and what the balance was. */
 export interface SyncReport { id: number; tbl: string; remoteId: number; peer: string | null; detail: string; at: string }

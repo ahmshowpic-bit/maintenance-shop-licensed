@@ -5,7 +5,7 @@
  */
 import type { ADb } from '../database/adb';
 import { withJournalPaused } from '../database/changeLog';
-import { drainDeferred, isConnectionFailure, snapshotOf, type Row } from './merge';
+import { drainDeferred, isConnectionFailure, snapshotOf, withBalanceGuardsLifted, type Row } from './merge';
 import { rejectionDetail } from './syncWords';
 
 /**
@@ -172,8 +172,8 @@ export async function applyRejectedRow(db: ADb, id: number): Promise<{ applied: 
   try {
     // A row re-applied from a refusal is still a row that came from the other device: it must not enter this device's
     // journal, or it goes straight back up as if he had typed it.
-    const info = await withJournalPaused(db, async () => db.run(`INSERT INTO ${quote(c.tbl)} (${keys.map(quote).join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`,
-      ...keys.map((k) => row[k] as never)));
+    const info = await withBalanceGuardsLifted(db, () => withJournalPaused(db, async () => db.run(`INSERT INTO ${quote(c.tbl)} (${keys.map(quote).join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`,
+      ...keys.map((k) => row[k] as never))));
     const localId = Number(info.lastId);
     await db.run('INSERT OR IGNORE INTO id_map (tbl, remote_id, local_id) VALUES (?, ?, ?)', c.tbl, c.remote_id, localId);
     await db.run('INSERT INTO sync_uid (tbl, local_id, uid) SELECT ?, ?, COALESCE(?, lower(hex(randomblob(16)))) ON CONFLICT(tbl, local_id) DO UPDATE SET uid = excluded.uid',

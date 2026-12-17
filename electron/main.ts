@@ -177,6 +177,7 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
       const { signInQueueWithIdToken } = await import('../backend/src/core/sync/firebaseSession');
       const session = await signInQueueWithIdToken(cfg, idToken);
       sync.setQueueSession(session.client, idToken);
+      sync.startAutoRun(5_000); // reconnecting resumes the exchange; disconnect stopped it
       log('INFO', 'queue: signed in with the Google consent', { uid: session.uid.slice(0, 6) });
     },
     // Dropping the Google link drops the queue session it created: otherwise the sync card keeps saying «المستمع شغال»
@@ -243,6 +244,9 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
       if (!cfg) { log('WARN', 'queue: this build has no firebase config, so the queue stays off'); return; }
       const idToken = await gdrive.idTokenFromRefresh(refresh);
       if (!idToken) { log('WARN', 'queue: the stored Google grant returned no identity token; linking once more fixes it'); return; }
+      // He may have pressed «فصل الحساب» while this restore was in flight: a session
+      // restored after an explicit disconnect would restart sync on its own.
+      if (!cloud.storedRefreshToken()) { log('INFO', 'queue: account was disconnected during restore; staying off'); return; }
       const { signInQueueWithIdToken } = await import('../backend/src/core/sync/firebaseSession');
       const session = await signInQueueWithIdToken(cfg, idToken);
       sync.setQueueSession(session.client, idToken);

@@ -96,6 +96,30 @@ export const isRowRejection = (e: unknown): boolean => {
 
 const quote = (s: string): string => `"${s.replace(/"/g, '""')}"`;
 
+/**
+ * Owner-edit balance guards must not judge rows arriving by sync. Snapshot rows are
+ * staged in uid order, so a profit withdrawal can land before the collection that
+ * funded it; trg_pt_no_overdraw then aborted the whole first transfer («المبلغ أكبر
+ * من رصيد الأرباح», stuck at 0 of 2) even though the computer's final balance is
+ * sound. Rows from the other device are its authoritative state and apply as-is;
+ * derived balances settle after. The guard is lifted only inside the apply
+ * transaction and restored verbatim, so a local owner withdrawal above the balance
+ * stays refused. Nested applies find it already lifted and leave restoration to
+ * the outermost caller.
+ */
+export async function withBalanceGuardsLifted<T>(db: ADb, fn: () => Promise<T>): Promise<T> {
+  const trigger = await db.get<{ sql: string }>(
+    "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'trg_pt_no_overdraw' AND sql IS NOT NULL");
+  if (!trigger) return fn();
+  await db.run('DROP TRIGGER trg_pt_no_overdraw');
+  try {
+    return await fn();
+  } finally {
+    await db.run(trigger.sql);
+  }
+}
+
+
 /** The columns he would actually see differ: content only — never timestamps, storage codes or derived sums. */
 export const visibleDifference = (a: Row, b: Row, tbl = ''): string[] =>
   [...new Set([...Object.keys(a), ...Object.keys(b)])]
@@ -401,9 +425,21 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
     touched.get(tbl)!.add(localId);
   };
 
+  // Balance-bearing ledger rows apply inflows first: items.quantity carries
+  // CHECK (quantity >= 0), so a usage movement staged (uid order) before its
+  // purchase aborted the snapshot the same way the profit guard did. Final
+  // derived balances are order-independent; only the intermediate state is not.
+  for (const tbl of ['stock_movements', 'profit_transactions', 'capital_transactions'] as const) {
+    const rows = bundle.rows[tbl];
+    if (rows?.length) {
+      const delta = (r: Row): number => Number(tbl === 'stock_movements' ? r.change_qty ?? 0 : r.amount ?? 0);
+      bundle.rows[tbl] = [...rows].sort((a, b) => Number(delta(b) > 0) - Number(delta(a) > 0));
+    }
+  }
+
   return txFor(db).run(async () => {
     try {
-      await withJournalPaused(db, async () => {
+      await withBalanceGuardsLifted(db, () => withJournalPaused(db, async () => {
         if (bundle.from !== 'deferred') {
           const waiting = await db.all<{ tbl: string; remote_id: number; row: string }>('SELECT tbl, remote_id, row FROM sync_waiting ORDER BY id');
           for (const w of waiting) {
@@ -767,7 +803,7 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
             if (row) await setBaseline(db, tbl, id, row);
           }
         }
-      });
+      }));
     } finally {
       await db.run('UPDATE sync_state SET applying = 0 WHERE id = 1');
     }

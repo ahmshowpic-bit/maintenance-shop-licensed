@@ -20,6 +20,7 @@ import type { FirestoreConfig } from './firestoreConfig';
 import type { ChangeDocument } from './firestoreClient';
 import { changeName } from './firestoreClient';
 import { applyDocuments, readCursor } from './firestore';
+import { isRowRejection } from './merge';
 import { localBootstrap } from './protocol';
 import { failureDetail, failureText } from './failureText';
 
@@ -127,7 +128,14 @@ export async function listenQueue(a: {
             const n = Object.values(r.inserted).reduce((s, x) => s + x, 0) + Object.values(r.updated).reduce((s, x) => s + x, 0);
             if (n) { health.delivered += n; health.lastAt = new Date().toISOString(); if (a.onApplied) a.onApplied(n); }
           })
-          .catch((e: unknown) => { health.state = 'error'; health.reason = failureText(e); health.detail = failureDetail(e); });
+          .catch((e: unknown) => {
+            // One change the database refuses (a balance guard on partial state, say) is
+            // recorded as a held/rejected row by the apply path and retried on exchange;
+            // it must not stop the feed or brand it dead («المستمع واقف») while the rest
+            // still applies. Only feed/connection failures mark health as error.
+            if (isRowRejection(e)) { health.state = 'live'; health.reason = null; health.detail = failureDetail(e); return; }
+            health.state = 'error'; health.reason = failureText(e); health.detail = failureDetail(e);
+          });
       }, (e: unknown) => {
         // a refused or broken listen is NOT silent any more: the card says which, and the run-on-open path still carries it
         health.state = 'error';

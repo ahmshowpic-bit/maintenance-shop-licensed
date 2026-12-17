@@ -117,6 +117,8 @@ export function filesToDelete(files: CloudFile[], _now: Date, bad: ReadonlySet<s
 
 export class CloudBackupService {
   private connecting = false; private running = false; private timer: NodeJS.Timeout | null = null;
+  /** bumped on disconnect: a connect still in flight must not resurrect a link he just dropped */
+  private linkGeneration = 0;
   private count: number | null = null;          // Windows backups on Drive
   private androidCount: number | null = null;   // Android backups on Drive
   constructor(private readonly db: Db, private readonly o: CloudBackupOptions) {}
@@ -194,11 +196,13 @@ export class CloudBackupService {
     if (!/^\d{4}$/.test(password)) throw new AppError('VALIDATION_ERROR', 'الرمز يجب أن يكون 4 أرقام', 422);
     if (!this.o.seal.available()) throw new AppError('VALIDATION_ERROR', cloudText('seal_unavailable'), 422);
     this.connecting = true;
+    const generation = this.linkGeneration;
     this.patch({ lastError: undefined });
     void (async () => {
       try {
         const refresh = await this.o.drive.authorize();
         await this.o.drive.list(refresh);      // proves the Drive API is on and the scope works BEFORE we call it connected
+        if (generation !== this.linkGeneration) { this.connecting = false; return; } // disconnected mid-connect
         this.patch({ refreshTokenEnc: this.o.seal.enc(refresh), passwordEnc: this.o.seal.enc(password), connectedAt: this.now().toISOString(), needsReauth: false, lastError: undefined, failures: 0, nextAttemptAt: undefined });
         this.log('INFO', 'cloud backup: linked');
         // The same consent carried the identity: hand the id_token to whoever signs the queue in. Nothing is stored.
@@ -225,11 +229,13 @@ export class CloudBackupService {
   link(): void {
     if (this.connecting) throw new AppError('CONFLICT', 'الربط شغّال الآن، كمّل في المتصفح', 409);
     this.connecting = true;
+    const generation = this.linkGeneration;
     this.patch({ lastError: undefined });
     void (async () => {
       try {
         const refresh = await this.o.drive.authorize();
         await this.o.drive.list(refresh);                 // proves the Drive API is on and the scope works BEFORE we call it linked
+        if (generation !== this.linkGeneration) { this.connecting = false; return; } // disconnected mid-link
         this.patch({ refreshTokenEnc: this.o.seal.enc(refresh), connectedAt: this.now().toISOString(), needsReauth: false, lastError: undefined, failures: 0, nextAttemptAt: undefined });
         this.log('INFO', 'cloud backup: account linked (no backup password yet)');
         const idToken = this.o.drive.lastIdToken?.() ?? null;
@@ -266,6 +272,7 @@ export class CloudBackupService {
   }
 
   async disconnect(): Promise<void> {
+    this.linkGeneration += 1;
     const s = this.load();
     if (s.refreshTokenEnc) { try { await this.o.drive.revoke(this.token(s)); } catch { /* offline is fine */ } }
     this.save({});

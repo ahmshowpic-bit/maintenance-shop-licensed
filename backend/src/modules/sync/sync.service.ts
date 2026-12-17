@@ -64,6 +64,8 @@ export interface SyncStatus {
   last: SyncLastRun | null;
   /** null when the last attempt was fine; set when it was skipped or failed, so the card says it instead of staying silent */
   problem: SyncProblem | null;
+  /** a live Google session exists on this computer; false = disconnected, sync stopped until he reconnects */
+  signedIn: boolean;
 }
 export interface SyncConflictDto {
   id: number; tbl: string; remoteId: number; localId: number; reason: 'changed-here' | 'missing-reference' | 'rejected'; at: string;
@@ -113,7 +115,13 @@ export class SyncService {
     this.session = client;
     this.sessionToken = idToken;
     this.claimed = false;
-    if (!client) { void this.watch?.stop(); this.watch = null; }
+    if (!client) {
+      // Explicit disconnect («فصل الحساب»): stop the feed AND the 5s exchange, and say
+      // so on the card. Nothing restarts either until the owner reconnects the account.
+      void this.watch?.stop(); this.watch = null;
+      this.stopAutoRun();
+      this.problem = { at: new Date().toISOString(), kind: 'skipped', message: 'الحساب مفصول، فالمزامنة واقفة ومش هتتحرك لوحدها. اربط حساب Google تاني عشان تكمل.' };
+    }
   }
 
   /** Link the shop and claim it for this computer identity (or recognise ourselves / report fenced). */
@@ -174,6 +182,7 @@ export class SyncService {
       // A failure that a later exchange has already beaten must never sit on the card: he would read a stale warning
       // over a queue that is empty and a sync that is working.
       problem: this.problem && (!this.last || this.problem.at >= this.last.at) ? this.problem : null,
+      signedIn: this.session !== null,
     };
   }
 
@@ -192,7 +201,7 @@ export class SyncService {
    * retried by the next tick rather than by a new mechanism.
    */
   startAutoRun(intervalMs = 5_000): void {
-    if (this.autoRun) return;
+    if (this.autoRun || !this.session) return; // disconnected: never arm the timer
     this.autoRun = setInterval(() => { void this.run().catch(() => undefined); }, intervalMs);
   }
   stopAutoRun(): void {

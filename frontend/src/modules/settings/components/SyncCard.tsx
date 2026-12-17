@@ -188,11 +188,17 @@ export function SyncCard() {
       {/* Where linking stands, and the one action that belongs to it: a pairing code, or recovery when this
           computer is not the authorised one. The one-time recovery code sits above everything until he confirms
           he wrote it down — it is the only way back after a format. */}
+      {status.data?.signedIn === false ? (
+        <div className="mt-3 rounded-xl border border-warning/50 p-3">
+          <p className="text-sm font-bold text-warning">الحساب مفصول — المزامنة واقفة</p>
+          <p className="mt-1 text-xs leading-6 text-muted">مش هيتبعت ولا هيوصل أي حاجة، وأول نقلة مش هتكمل لوحدها، لحد ما تربط حساب Google تاني من كارت النسخ الاحتياطي.</p>
+        </div>
+      ) : null}
       {boot && bootstrap ? (
         <div className={`mt-3 rounded-xl border p-3 ${boot.tone === 'warn' ? 'border-warning/50' : 'border-border'}`}>
           <p className={`text-sm font-bold ${boot.tone === 'warn' ? 'text-warning' : ''}`}>{boot.title}</p>
           <p className="mt-1 text-xs leading-6 text-muted">{boot.text}</p>
-          {['pairing', 'bootstrapping', 'verifying'].includes(bootstrap.state) ? (
+          {status.data?.signedIn !== false && ['pairing', 'bootstrapping', 'verifying'].includes(bootstrap.state) ? (
             <div className="mt-3">
               <p className="flex items-center gap-2 text-xs font-bold">
                 <Loader2 size={14} className="animate-spin" aria-hidden="true" />
