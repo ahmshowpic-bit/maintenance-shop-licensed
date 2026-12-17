@@ -312,8 +312,17 @@ function mergeInto(total: MergeResult | null, one: MergeResult): MergeResult {
  * One exchange: publish ours, then take everything the shop's other devices published. Safe to run as often as he likes.
  * The peers are discovered, not configured: the shop is the account, and every device signed in as that shop is a peer.
  */
-/** Local-only marker: this device has already queued the rows it held before the queue existed. Never synced. */
-const SEED_MARK = 'queue_seed_v1';
+/**
+ * Local-only marker: this device has already queued the rows it held before the queue existed. Never synced.
+ *
+ * v2: the seed runs once more, on every device, after the build that made a reference travel with the uid of the row it
+ * points at. Rows a device published before that build carried ids the other side could not translate, so they were held
+ * as «مفيش مرجع» — fifteen money rows on his computer, and half a ledger on his phone — and the sender had already marked
+ * them delivered, so nothing would ever send them again. One more seed re-publishes every row this device created (rows
+ * that came FROM the other device are still skipped) with its uid, the other side resolves them, and those questions close
+ * by themselves. Nothing to press, nothing to answer.
+ */
+const SEED_MARK = 'queue_seed_v2';
 
 /**
  * A device that already holds a shop's data must seed the queue for a device that has none.

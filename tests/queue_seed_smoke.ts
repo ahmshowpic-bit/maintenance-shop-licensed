@@ -62,7 +62,7 @@ check('and the phone still holds one copy of each row',
 
 await pc.run("INSERT INTO customers (name, phone) VALUES ('عميل جديد','01000000000')");
 check('seeding a device that has already seeded does nothing, even with a new row present', (await seedQueueOnce(pc, 'pc')) === 0);
-check('the marker lives in settings, which is never shipped', (await count(pc, "SELECT COUNT(*) AS n FROM settings WHERE key LIKE 'queue_seed_v1:%'")) === 1);
+check('the marker lives in settings, which is never shipped', (await count(pc, "SELECT COUNT(*) AS n FROM settings WHERE key LIKE 'queue_seed_%:%'")) === 1);
 
 await phone.run("UPDATE customers SET phone = '01111245388' WHERE name = 'محمد مصطفى'");
 const back = await firestoreExchange(phone, phoneClient, 'android');
