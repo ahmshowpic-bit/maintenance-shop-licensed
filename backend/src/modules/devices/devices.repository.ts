@@ -183,7 +183,7 @@ export class RepairItemRepository extends BaseRepository {
   }
   sumTotals(repairId: number): { partsTotal: number; partsCost: number } {
     return mapRow(this.stmt(`SELECT COALESCE(SUM(quantity*price_at_time),0) AS parts_total, COALESCE(SUM(quantity*cost_at_time),0) AS parts_cost
-                             FROM repair_items WHERE repair_id = ?`).get(repairId));
+                             FROM repair_items WHERE repair_id = ? AND deleted_at IS NULL`).get(repairId));
   }
 }
 
