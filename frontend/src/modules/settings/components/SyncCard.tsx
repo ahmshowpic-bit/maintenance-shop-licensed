@@ -201,7 +201,7 @@ export function SyncCard() {
                   : bootstrap.state === 'verifying'
                     ? 'بنتأكد من اللي وصل الموبايل سجل سجل…'
                     : bootstrap.chunksTotal > 0
-                      ? `بنبعت للموبايل: جزء ${Math.min(bootstrap.chunksDone, bootstrap.chunksTotal)} من ${bootstrap.chunksTotal}`
+                      ? `الموبايل استلم: جزء ${Math.min(bootstrap.chunksDone, bootstrap.chunksTotal)} من ${bootstrap.chunksTotal}`
                       : 'بنجهّز بيانات المحل للإرسال…'}
               </p>
               <div className="mt-2 h-2 overflow-hidden rounded-full bg-background" role="progressbar"

@@ -31,7 +31,7 @@ import { changeName } from './firestoreClient';
 import { retryRejected } from './conflicts';
 import {
   advanceBaselinesFromAck, approvePairingIfAny, checkBootstrapAck, downloadBootstrap, localBootstrap,
-  pollPairingApproval, pruneQueue, publishBootstrap, readControl, readManifest, writeAck,
+  pollPairingApproval, pruneQueue, publishBootstrap, readControl, readManifest, refreshPhoneProgress, writeAck,
   type AckRow, type BootstrapState, type ControlState, type DeviceRole,
 } from './protocol';
 
@@ -403,6 +403,7 @@ export async function firestoreExchange(db: ADb, ctx: ExchangeContext): Promise<
       const manifest = await readManifest(ctx.client, control.generation);
       if (!manifest) await publishBootstrap(db, ctx.client, control.generation, control.phoneInstance);
       else await checkBootstrapAck(db, ctx.client);
+      await refreshPhoneProgress(db, ctx.client, control.generation);
       const fresh = await readControl(ctx.client);
       if (fresh) control = fresh;
     }

@@ -79,7 +79,7 @@ export interface FirestoreClient {
   changeNames(device: string, instance: string, fromSeq: number, toSeq: number, limit?: number): Promise<string[]>;
 }
 
-interface FetchLike { (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }): Promise<{ ok: boolean; status: number; text(): Promise<string> }> }
+interface FetchLike { (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal }): Promise<{ ok: boolean; status: number; text(): Promise<string> }> }
 
 const FIRESTORE = 'https://firestore.googleapis.com/v1';
 
@@ -129,7 +129,15 @@ export function createFirestoreClient(target: FirestoreTarget, opts: { fetchImpl
   });
 
   const call = async (url: string, method: string, body?: unknown): Promise<unknown> => {
-    const res = await doFetch(url, { method, headers: headers(), body: body === undefined ? undefined : JSON.stringify(body) });
+    // A hung request must not freeze the exchange tick forever (live stall: chunk upload
+    // hung, PC card frozen at chunk 1, phone waiting for a manifest that never landed).
+    // 30s, then the next tick retries; publishBootstrap skips chunks already uploaded.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30_000);
+    let res: Awaited<ReturnType<FetchLike>>;
+    try {
+      res = await doFetch(url, { method, headers: headers(), body: body === undefined ? undefined : JSON.stringify(body), signal: controller.signal });
+    } finally { clearTimeout(timer); }
     const text = await res.text();
     if (!res.ok) throw new FirestoreError(res.status, text, method);
     return text ? JSON.parse(text) as unknown : {};

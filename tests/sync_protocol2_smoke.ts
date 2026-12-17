@@ -7,7 +7,7 @@
 import { makeWorld, claim, pairAndBootstrap, count, checker, SHOP, type Device } from './protocol_harness';
 import { firestoreExchange, publishPending } from '../backend/src/core/sync/firestore';
 import {
-  bootstrapStatus, downloadBootstrap, localBootstrap, recoverShop, startPairing, submitPairingRequest,
+  bootstrapStatus, downloadBootstrap, localBootstrap, recoverShop, refreshPhoneProgress, startPairing, submitPairingRequest,
 } from '../backend/src/core/sync/protocol';
 import { shopDigest } from '../backend/src/core/sync/canonical';
 import { createFirestoreClient } from '../backend/src/core/sync/firestoreClient';
@@ -114,12 +114,18 @@ await pollPairingApproval(phone2.db, phone2.client, phone2.uid);
     && JSON.stringify(firstSeen) === JSON.stringify(order.filter((k) => firstSeen.includes(k))),
     JSON.stringify(firstSeen));
   const pcStatus = await bootstrapStatus(pc.db, 'pc');
-  check('computer status carries named section progress',
-    pcStatus.sections.length === 5 && pcStatus.sections[0]?.key === 'home'
-    && pcStatus.chunksDone === pcStatus.chunksTotal && pcStatus.chunksTotal >= 2,
-    JSON.stringify(pcStatus.sections));
+  check('computer bar shows phone-confirmed receipt (0 before phone downloads, not uploaded count)',
+    pcStatus.chunksDone === 0 && pcStatus.chunksTotal >= 2,
+    JSON.stringify(pcStatus));
 }
 const interrupted = await downloadBootstrap(phone2.db, phone2.client, phone2.uid, { maxChunks: 1 });
+await refreshPhoneProgress(pc.db, pc.client, (await localBootstrap(pc.db)).generation);
+{
+  const pcMid = await bootstrapStatus(pc.db, 'pc');
+  check('computer bar matches phone-confirmed chunk + named sections mid-transfer',
+    pcMid.chunksDone === 1 && pcMid.sections.length === 5 && pcMid.sections[0]?.key === 'home',
+    JSON.stringify(pcMid));
+}
 check('transfer interrupts after one chunk and stays read-only',
   interrupted.state === 'bootstrapping' && interrupted.chunksDone === 1 && interrupted.chunksTotal >= 2,
   JSON.stringify(interrupted));

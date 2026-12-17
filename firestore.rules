@@ -142,7 +142,7 @@ service cloud.firestore {
           allow create, update: if isPc();
           allow delete: if isPc();
         }
-        match /meta/ack {
+        match /meta/{docId} {
           allow get: if canRead();
           allow create, update: if isPhone()
             && request.resource.data.generation == control(shopId).generation

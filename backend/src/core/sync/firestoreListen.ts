@@ -50,6 +50,11 @@ export interface QueueHealth {
 }
 
 const asString = (v: unknown): string => (typeof v === 'string' ? v : '');
+
+/** Peer changes apply only once the first transfer verified. Applying post-cutoff changes
+ *  into a half-transferred phone (matching generation, state bootstrapping/verify-failed)
+ *  polluted it with rows the bootstrap then counted as the phone's own data. */
+export function listenerMayApply(state: string): boolean { return state === 'verified'; }
 const asNumber = (v: unknown): number => (typeof v === 'number' ? v : Number(v ?? 0) || 0);
 
 /** One document from the feed, in the shape the merge already understands. */
@@ -113,7 +118,7 @@ export async function listenQueue(a: {
         // one apply at a time, in arrival order: the merge is a transaction and the cursor moves with it
         chain = chain.then(async () => {
           const local = await localBootstrap(a.db).catch(() => null);
-          const docs = local
+          const docs = local && listenerMayApply(local.state)
             ? all.filter((d) => d.protocol === 2 && d.generation === local.generation && (!local.peer_uid || d.authorUid === local.peer_uid))
             : [];
           return applyDocuments(a.db, peer as 'pc' | 'android', docs).then((o) => o.result);

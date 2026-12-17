@@ -65,8 +65,10 @@ export interface BootstrapStatus {
   pairingExpiresAt: string | null;
   /** shown once after claim/recovery, until the owner confirms he wrote it down */
   recoveryCodeOnce: string | null;
-  /** visible-first transfer sections with done/current/pending, once a snapshot is staged */
+  /** phone-confirmed received sections (meta/progress): identical to the phone's card */
   sections: BootstrapSectionProgress[];
+  /** transfer in flight but the phone confirmed no progress for over 90s */
+  stalled: boolean;
 }
 
 const quote = (s: string): string => `"${s.replace(/"/g, '""')}"`;
@@ -134,18 +136,23 @@ export async function bootstrapStatus(db: ADb, role: DeviceRole): Promise<Bootst
   const appliedChunks = local.generation
     ? (await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM sync_bootstrap_chunk WHERE generation = ?', local.generation))?.n ?? 0
     : 0;
-  // On the computer chunksDone means chunks published so far (recorded by publishBootstrap);
-  // on the phone it means chunks applied. Either way the card's bar moves.
+  // One source of truth (owner requirement): on the computer chunksDone is what the
+  // PHONE confirmed it received (bootstrap/{gen}/meta/progress, mirrored by
+  // refreshPhoneProgress), never staged/uploaded counts — those ran ahead of the phone
+  // because the manifest is written last.
   const chunksDone = role === 'pc'
-    ? Math.max(appliedChunks, Number(await setting(db, CHUNKS_DONE_KEY) ?? 0) || 0)
+    ? Number(await setting(db, CHUNKS_DONE_KEY) ?? 0) || 0
     : appliedChunks;
+  const progressAt = await setting(db, 'sync_bootstrap_progress_at');
+  const stalled = (local.state === 'bootstrapping' || local.state === 'verifying')
+    && !!progressAt && Date.now() - Date.parse(progressAt) > 90_000;
   const chunksTotal = Number(await setting(db, 'sync_bootstrap_chunks_total') ?? 0) || 0;
   const pairingCode = role === 'pc' ? await setting(db, 'sync_pairing_code') : null;
   const pairingExpiresAt = role === 'pc' ? await setting(db, 'sync_pairing_expires') : null;
   const valid = pairingCode && pairingExpiresAt && pairingExpiresAt > nowIso();
   return {
     state: local.state, generation: local.generation, detail: local.detail,
-    chunksDone, chunksTotal,
+    chunksDone, chunksTotal, stalled,
     pairingCode: valid ? pairingCode : null,
     pairingExpiresAt: valid ? pairingExpiresAt : null,
     recoveryCodeOnce: await setting(db, 'sync_recovery_once'),
@@ -481,24 +488,16 @@ export async function publishBootstrap(
   if (!chunks.length) chunks.push({ id: 'c0000', body: '[]', digest: sha256Hex('[]'), rows: 0, sections: [] });
 
   await putSetting(db, 'sync_bootstrap_chunks_total', String(chunks.length));
-  const publishProgress = async (done: number): Promise<void> => {
-    await putSetting(db, CHUNKS_DONE_KEY, String(done));
-    let currentSeen = false;
-    const sections = BOOTSTRAP_SECTIONS.map((sec) => {
-      const arrived = chunks.every((c, i) => i < done || !c.sections.includes(sec.key));
-      const isDone = arrived && !currentSeen;
-      const state: BootstrapSectionState = isDone ? 'done' : currentSeen ? 'pending' : 'current';
-      if (!isDone) currentSeen = true;
-      return { key: sec.key, label: sec.label, state };
-    });
-    await putSetting(db, SECTIONS_KEY, JSON.stringify(sections));
-  };
-  await publishProgress(0);
-  for (const [i, chunk] of chunks.entries()) {
+  // The bar shows phone-confirmed receipt only; until the phone writes meta/progress
+  // it honestly reads 0 received, however much has been uploaded.
+  await putSetting(db, CHUNKS_DONE_KEY, '0');
+  await dropSetting(db, SECTIONS_KEY);
+  for (const chunk of chunks) {
+    const existing = await pcClient.getDoc(`bootstrap/${generation}/chunks/${chunk.id}`).catch(() => null);
+    if (existing && String(existing.fields.digest ?? '') === chunk.digest) continue;
     await pcClient.patchDoc(`bootstrap/${generation}/chunks/${chunk.id}`, {
       generation, index: Number(chunk.id.slice(1)), body: chunk.body, digest: chunk.digest, rows: chunk.rows,
     });
-    await publishProgress(i + 1);
   }
   const manifest: BootstrapManifest = {
     generation, cutoffSeq, pcInstance, phoneInstance, ready: true, createdAt: nowIso(),
@@ -630,6 +629,8 @@ export async function downloadBootstrap(
     });
     applied.add(chunk.id);
     doneThisRun += 1;
+    await writeBootstrapProgress(phoneClient, generation, phoneUid, applied.size,
+      manifest.chunks.length, sectionsForChunks(manifest, applied), 'bootstrapping');
   }
 
   await setLocal(db, { state: 'verifying', detail: null });
@@ -671,6 +672,59 @@ export async function downloadBootstrap(
     });
   });
   return { state: 'verified', detail: null, chunksDone: applied.size, chunksTotal: manifest.chunks.length };
+}
+
+function sectionsForChunks(
+  manifest: BootstrapManifest, applied: Set<string>,
+): BootstrapSectionProgress[] {
+  let currentSeen = false;
+  return BOOTSTRAP_SECTIONS.map((sec) => {
+    const arrived = manifest.chunks.every((c) => applied.has(c.id) || !(c.sections ?? []).includes(sec.key));
+    const isDone = arrived && !currentSeen;
+    const state: BootstrapSectionState = isDone ? 'done' : currentSeen ? 'pending' : 'current';
+    if (!isDone) currentSeen = true;
+    return { key: sec.key, label: sec.label, state };
+  });
+}
+export async function writeBootstrapProgress(
+  client: FirestoreClient, generation: number, phoneUid: string,
+  chunksDone: number, chunksTotal: number, sections: BootstrapSectionProgress[], state: string,
+): Promise<void> {
+  await client.patchDoc(`bootstrap/${generation}/meta/progress`, {
+    generation, phoneUid, chunksDone, chunksTotal,
+    sections: JSON.stringify(sections), state, at: nowIso(),
+  }).catch(() => undefined);
+}
+
+export interface PhoneBootstrapProgress {
+  chunksDone: number; chunksTotal: number; sections: BootstrapSectionProgress[]; state: string;
+}
+export async function readBootstrapProgress(
+  client: FirestoreClient, generation: number,
+): Promise<PhoneBootstrapProgress | null> {
+  const doc = await client.getDoc(`bootstrap/${generation}/meta/progress`).catch(() => null);
+  if (!doc || Number(doc.fields.generation ?? 0) !== generation) return null;
+  let sections: BootstrapSectionProgress[] = [];
+  try { sections = JSON.parse(String(doc.fields.sections ?? '[]')) as BootstrapSectionProgress[]; } catch { sections = []; }
+  return {
+    chunksDone: Number(doc.fields.chunksDone ?? 0),
+    chunksTotal: Number(doc.fields.chunksTotal ?? 0),
+    sections: Array.isArray(sections) ? sections : [],
+    state: String(doc.fields.state ?? ''),
+  };
+}
+
+/** Mirror the phone-confirmed progress into local status storage: both bars, same numbers. */
+export async function refreshPhoneProgress(db: ADb, pcClient: FirestoreClient, generation: number): Promise<void> {
+  const progress = await readBootstrapProgress(pcClient, generation);
+  if (!progress) return;
+  const prev = await setting(db, CHUNKS_DONE_KEY);
+  await putSetting(db, CHUNKS_DONE_KEY, String(progress.chunksDone));
+  if (progress.chunksTotal > 0) await putSetting(db, 'sync_bootstrap_chunks_total', String(progress.chunksTotal));
+  await putSetting(db, SECTIONS_KEY, JSON.stringify(progress.sections));
+  if (prev !== String(progress.chunksDone)) {
+    await putSetting(db, 'sync_bootstrap_progress_at', nowIso());
+  }
 }
 
 /**
