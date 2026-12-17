@@ -162,13 +162,10 @@ const oldId = (pc.db.prepare("SELECT id FROM customers WHERE name = 'عميل ق
 pc.db.prepare('DELETE FROM customers WHERE id = ?').run(oldId);
 await both();
 const notices = await openNotices(phone.adb);
-scenario('a delete on the computer', 'the phone keeps the row and is told, nothing disappears',
-  count(phone.db, "SELECT count(*) AS n FROM customers WHERE name = 'عميل قديم'") === 1 && notices.length === 1,
-  `rowStillThere=${count(phone.db, "SELECT count(*) AS n FROM customers WHERE name = 'عميل قديم'")} notices=${notices.length}`);
-await resolveNotice(phone.adb, notices[0]!.id, 'kept');
-await both();
-scenario('…and he answers «سيبها»', 'the row stays and the notice does not return', (await openNotices(phone.adb)).length === 0,
-  `open=${(await openNotices(phone.adb)).length}`);
+// a delete is a tombstone: it is applied on the phone and nothing is asked about it
+scenario('a delete on the computer', 'the phone applies it and is asked nothing',
+  count(phone.db, "SELECT count(*) AS n FROM customers WHERE name = 'عميل قديم' AND deleted_at IS NULL") === 0 && notices.length === 0,
+  `alive=${count(phone.db, "SELECT count(*) AS n FROM customers WHERE name = 'عميل قديم' AND deleted_at IS NULL")} notices=${notices.length}`);
 
 // ---- 5. a dropped upload: the computer never read the phone's packet
 phone.db.prepare("INSERT INTO repairs (repair_number, device_code, code_number, customer_id, labor_cost, total, status) VALUES (3,'DV-0003',3,1,40000,40000,'in_repair')").run();

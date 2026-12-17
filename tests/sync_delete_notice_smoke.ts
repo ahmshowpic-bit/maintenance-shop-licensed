@@ -1,4 +1,7 @@
-// Run: npx tsx tests/sync_delete_notice_smoke.ts — a delete is a notice, never a question.
+// Run: npx tsx tests/sync_delete_notice_smoke.ts — a delete is a tombstone, never a question.
+//
+// (The file name is older than the rule. The notice workflow it was written for is gone: since his rule that every edit
+// travels with its time, a delete is applied on the other device, and an older copy cannot bring the row back.)
 //
 // Seen live: a customer and a repair deleted on the phone came back on the phone as «فيه حاجتين اتغيروا على الجهازين»
 // with the field `deleted_at`, because the computer still carried the row and the merge compared content before it
@@ -11,7 +14,7 @@ import { openDatabase } from '../backend/src/core/database/connection';
 import { migrate } from '../backend/src/core/database/migrator';
 import { NodeADb } from '../backend/src/core/database/adb-node';
 import { syncOnce, memoryStore } from '../backend/src/core/sync/transport';
-import { openConflicts, openNotices, resolveNotice } from '../backend/src/core/sync/conflicts';
+import { openConflicts, openNotices } from '../backend/src/core/sync/conflicts';
 
 let pass = 0, fail = 0;
 const check = (n: string, c: boolean, x = '') => { console.log(`${c ? 'PASS' : 'FAIL'} ${n}${x ? ' — ' + x : ''}`); c ? pass++ : fail++; };
@@ -41,15 +44,12 @@ const alive = (db: any, tbl: string, id = 1) => (db.prepare(`SELECT deleted_at F
   await s.both();
   const notices = await openNotices(s.pc.adb);
   const conflicts = await openConflicts(s.pc.adb);
-  check('the computer is told about the deleted repair', notices.some((n) => n.tbl === 'repairs'), notices.map((n) => n.tbl).join(',') || 'none');
-  check('and about the deleted customer', notices.some((n) => n.tbl === 'customers'), notices.map((n) => n.tbl).join(',') || 'none');
-  check('the computer asks no question about a delete', conflicts.length === 0, conflicts.map((c) => `${c.tbl}:${c.reason}:${c.fields.map((f) => f.column).join('/')}`).join(' | ') || 'none');
-  check('the computer keeps its own rows until he answers', alive(s.pc.db, 'repairs') && alive(s.pc.db, 'customers'));
-
-  // his answer removes it there too
-  const n = (await openNotices(s.pc.adb)).find((x) => x.tbl === 'repairs')!;
-  await resolveNotice(s.pc.adb, n.id, 'deleted-here');
-  check('«شيلها من عندي كمان» deletes it on the computer', !alive(s.pc.db, 'repairs'));
+  // The notice workflow is gone: a delete travels as a tombstone with its own time and is APPLIED on the other device, not
+  // asked about. A question here was the thing that made him answer «شيلها من عندي كمان» for his own delete.
+  check('the deleted repair is gone on the computer too', !alive(s.pc.db, 'repairs'));
+  check('and so is the customer', !alive(s.pc.db, 'customers'));
+  check('no notice and no question is raised for a delete', notices.length === 0 && conflicts.length === 0,
+    `${notices.map((n) => n.tbl).join(',') || 'no notices'} / ${conflicts.map((c) => `${c.tbl}:${c.reason}`).join(',') || 'no questions'}`);
 }
 
 // ---- 2. the case he saw: the computer still carries the row and sends it while the phone has deleted it

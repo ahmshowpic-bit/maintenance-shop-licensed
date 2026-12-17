@@ -57,9 +57,15 @@ let passed = 0; const t = (name: string) => { passed++; console.log(`  ✓ ${nam
   t('every spelling of the number resolves to the same repair; 125 is not confused with 25');
 
   console.log('\n[3] list: a query that is just a number puts that device FIRST, the rest still follow');
-  for (const q of ['25', encodeURIComponent('٢٥'), 'dv25', 'DV-0025']) {
+  // A bare number is a search: every code containing it, exact first. A typed code («dv25», «DV-0025») names ONE device, so the
+  // list returns that device and nothing else — the same reading /by-code gives it.
+  for (const q of ['25', encodeURIComponent('٢٥')]) {
     const rows = ok(await api('GET', `/repairs?q=${q}&pageSize=50`)).data;
     assert.deepEqual(rows.map((x: any) => x.deviceCode), ['DV-0025', 'DV-0250', 'DV-0125'], q);   // exact first, then newest first
+  }
+  for (const q of ['dv25', 'DV-0025', 'dv%2025']) {
+    const rows = ok(await api('GET', `/repairs?q=${q}&pageSize=50`)).data;
+    assert.deepEqual(rows.map((x: any) => x.deviceCode), ['DV-0025'], q);
   }
   assert.equal(ok(await api('GET', '/repairs?q=dv-0125')).data[0].deviceCode, 'DV-0125');
   assert.equal(ok(await api('GET', '/repairs?q=25')).meta.total, 3);

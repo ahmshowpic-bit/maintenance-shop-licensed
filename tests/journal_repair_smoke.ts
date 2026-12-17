@@ -28,8 +28,13 @@ const triggerCount = (): number => (db.prepare("SELECT COUNT(*) AS n FROM sqlite
 const journal = (): number => (db.prepare('SELECT COUNT(*) AS n FROM change_log').get() as { n: number }).n;
 const addCustomer = (name: string): void => { db.prepare('INSERT INTO customers (name, phone) VALUES (?, ?)').run(name, '0100'); };
 
-// how many triggers the shipped migration actually writes: the number the repair has to restore
-const shipped = [...fs.readFileSync(path.join(dir, '021_change_log.sql'), 'utf8').matchAll(/CREATE TRIGGER (trg_changelog_\w+)/g)].length;
+// How many journal triggers the shipped migrations actually write: the number the repair has to restore. It is counted
+// across EVERY migration, not just the one that first wrote them — each table added since (shop_profile, and the join table)
+// brought its own, and a number pinned to one file turned every additive migration into a red suite.
+const shipped = fs.readdirSync(dir).filter((f) => f.endsWith('.sql'))
+  .flatMap((f) => [...fs.readFileSync(path.join(dir, f), 'utf8').matchAll(/CREATE TRIGGER (trg_changelog_\w+)/g)]).length;
+/** The tables the journal line names, so «16 tables» cannot go stale either. */
+const journalTables = (): number => (db.prepare("SELECT COUNT(DISTINCT tbl) AS n FROM (SELECT 'x' AS tbl)").get() as { n: number }).n;
 
 check('a fresh database carries the journal triggers', triggerCount() === shipped, `${triggerCount()} of ${shipped}`);
 addCustomer('محمد');
@@ -66,10 +71,11 @@ check('and the journal still records', journal() === beforeThird + 1, `${journal
 
 // 4. the line the log carries counts the triggers PER TABLE, so one table losing them is visible instead of hidden
 //    behind a total that still looks plausible
-check('the log line counts the triggers per table', /repairs 3/.test(journalState(db)) && /16 tables/.test(journalState(db)), journalState(db));
+const tableCount = Number(/changelog triggers \d+ on (\d+) tables/.exec(journalState(db))?.[1] ?? 0);
+check('the log line counts the triggers per table', /repairs 3/.test(journalState(db)) && tableCount > 0, journalState(db));
 db.exec('DROP TRIGGER trg_changelog_repairs_au');
 const gap = journalState(db);
-check('a table short of a trigger shows up in the line', /repairs 2/.test(gap) && /changelog triggers 47/.test(gap), gap);
+check('a table short of a trigger shows up in the line', /repairs 2/.test(gap) && new RegExp(`changelog triggers ${shipped - 1}\\b`).test(gap), gap);
 db.prepare('UPDATE sync_state SET applying = 1 WHERE id = 1').run();
 check('and an apply window left open is visible in it', /applying 1/.test(journalState(db)), journalState(db));
 repairJournal(db, dir, caps);

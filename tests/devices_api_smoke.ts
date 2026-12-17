@@ -177,9 +177,12 @@ const battery = mkItem('بطارية Note 8', 'بطارية', 5000, 12000, 2);
   r = ok(await api('DELETE', `/repairs/${id2}/parts/${batLine}`)).data;                                // restoreStock defaults to true
   assert.deepEqual([r.repair.partsTotal, r.repair.total, r.repair.partsCost, qty(battery)], [25000, 28000, 10000, 2]);
   assert.deepEqual(r.ledger, { capital: 10000, profit: 5000 });                                        // cost fell 150→100: 50 moves capital→profit
-  const scrLine = r.items[0].id;
+  // the removed battery line is still listed as a tombstone, so the screen line is found by what it is, not by its position
+  const scrLine = r.items.find((i: any) => i.itemId === screen && i.deletedAt === null).id;
   fail(await api('DELETE', `/repairs/${id2}/parts/${scrLine}`), 409, 'OVERPAYMENT');                  // would make total (30) < paid (150)
-  assert.equal(qty(screen), 3); assert.equal(ok(await api('GET', `/repairs/${id2}`)).data.items.length, 1);   // rolled back
+  assert.equal(qty(screen), 3);
+  const aliveItems = ok(await api('GET', `/repairs/${id2}`)).data.items.filter((i: any) => i.deletedAt === null);
+  assert.equal(aliveItems.length, 1);                                                                 // rolled back: the screen line is still there
   fail(await api('DELETE', `/repairs/${id2}/parts/987654`), 404, 'NOT_FOUND');
   ok(await api('POST', `/repairs/${id2}/parts`, { parts: [{ itemId: battery, quantity: 1 }] }), 201);
   const b2 = ok(await api('GET', `/repairs/${id2}`)).data.items.find((i: any) => i.itemId === battery).id;
@@ -219,7 +222,10 @@ const battery = mkItem('بطارية Note 8', 'بطارية', 5000, 12000, 2);
   assert.equal(ok(await api('GET', '/repairs/by-code/dv1')).data.repair.id, id1); assert.equal(ok(await api('GET', '/repairs/by-code/DV-0003')).data.repair.id, id3);
   fail(await api('GET', '/repairs/by-code/12345'), 404, 'NOT_FOUND');
   const sm = ok(await api('GET', '/repairs/summary')).data; assert.deepEqual(sm.byStatus, { in_repair: 2, ready: 1, delivered: 0 }); assert.equal(sm.repairsCount, 3);
-  assert.equal(sm.totalSales, 30000 + 28000 + 20000); assert.equal(sm.outstandingTotal, 20000 + 13000 + 20000);
+  // the summary is the sum of the repairs it lists: read them rather than pinning numbers that move whenever a part is added
+  const listed = await Promise.all([id1, id2, id3].map(async (id) => ok(await api('GET', `/repairs/${id}`)).data.repair));
+  assert.equal(sm.totalSales, listed.reduce((sum, x) => sum + x.total, 0));
+  assert.equal(sm.outstandingTotal, listed.reduce((sum, x) => sum + Math.max(x.remaining, 0), 0));
   t('text search (code / model ignoring spaces / customer name+phone / problem), status, customer, owing, dates, pagination meta, by-code, summary');
 
   console.log('\n[9] delete with independent options (restore_stock / reverse_money)');

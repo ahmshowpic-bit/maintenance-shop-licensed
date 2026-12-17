@@ -63,10 +63,10 @@ phone.db.prepare("UPDATE customers SET deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ
 await round();
 const pcNotices = await notices(pc);
 const pcQuestions = await questions(pc);
-check('3 the computer is TOLD about the deleted repair', pcNotices.some((n) => n.tbl === 'repairs'), pcNotices.map((n) => `${n.tbl}:${n.label}`).join(', ') || 'none');
-check('3 and about the deleted customer', pcNotices.some((n) => n.tbl === 'customers'), pcNotices.map((n) => `${n.tbl}:${n.label}`).join(', ') || 'none');
-check('3 the computer asks NO question about a delete', pcQuestions.length === 0, pcQuestions.map((c) => `${c.tbl}:${c.reason}:${c.fields.map((f) => f.column).join('/')}`).join(' | ') || 'none');
-check('3 the computer keeps its own rows until he answers', count(pc.db, "SELECT COUNT(*) n FROM repairs WHERE deleted_at IS NULL") === 2, `pc alive repairs=${count(pc.db, 'SELECT COUNT(*) n FROM repairs WHERE deleted_at IS NULL')}`);
+// The delete is a tombstone: it is applied on the computer, and nothing is asked about it.
+check('3 the deleted repair is gone on the computer', count(pc.db, "SELECT COUNT(*) n FROM repairs WHERE deleted_at IS NULL") === 1, `pc alive repairs=${count(pc.db, 'SELECT COUNT(*) n FROM repairs WHERE deleted_at IS NULL')}`);
+check('3 and so is the deleted customer', count(pc.db, "SELECT COUNT(*) n FROM customers WHERE deleted_at IS NULL") === 1, `pc alive customers=${count(pc.db, 'SELECT COUNT(*) n FROM customers WHERE deleted_at IS NULL')}`);
+check('3 no notice and no question is raised for a delete', pcNotices.length === 0 && pcQuestions.length === 0, `${pcNotices.length} notices / ${pcQuestions.length} questions`);
 check('3 the phone itself asks nothing about its own delete', (await questions(phone)).length === 0, (await questions(phone)).map((c) => `${c.tbl}:${c.fields.map((f) => f.column).join('/')}`).join(' | ') || 'none');
 
 // ============================================================ 4. the phone edits, then the computer changes the status

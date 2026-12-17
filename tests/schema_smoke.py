@@ -1,5 +1,5 @@
 """Smoke test of the SQL migrations on a stock SQLite (python). Run: python3 tests/schema_smoke.py"""
-import sqlite3, glob, os, sys
+import sqlite3, glob, os, re, sys
 here = os.path.dirname(os.path.abspath(__file__))
 db = sqlite3.connect(":memory:", isolation_level=None)
 db.execute("PRAGMA foreign_keys=ON")
@@ -78,7 +78,10 @@ fails("DELETE FROM profit_transactions", contains="LEDGER_IMMUTABLE")
 print("-- sync schema (019-034), the same set the phone now carries")
 # the newest schema this build can open must be the newest migration on disk, or a backup from the other side is refused
 newest = max(int(os.path.basename(f)[:3]) for f in glob.glob(os.path.join(here, "../backend/src/migrations/*.sql")))
-assert newest == 34, f"newest migration is {newest}, expected 34"
+# The invariant is that the newest file on disk is what this build expects — not a number that goes stale on every additive
+# migration. The expected value is the one Windows refuses to open above (APP_SCHEMA_MAX), so the two cannot drift apart.
+expected = int(re.search(r"APP_SCHEMA_MAX = (\d+)", open(os.path.join(here, "../shared/types/settings.ts")).read()).group(1))
+assert newest == expected, f"newest migration is {newest}, but APP_SCHEMA_MAX says {expected}"
 print("  newest migration is 034 ok")
 
 # additive columns: every pre-existing repair keeps a NULL prefix, so it still shows its DV- code

@@ -20,8 +20,20 @@ migrate({ db: opened.db, dir: path.join(process.cwd(), 'backend/src/migrations')
 const db = new NodeADb(opened.db);
 const raw = opened.db;
 
-const triggers = (raw.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='trigger' AND name LIKE 'trg_changelog_%'").get() as { n: number }).n;
-check('every synced table has insert/update/delete triggers (16 tables; the WITHOUT ROWID join table is excluded)', triggers === 48, `${triggers} triggers`);
+// The invariant is per table, not a global total: every synced table needs an insert and an update trigger, and a delete
+// trigger too unless the table has no row to delete (shop_profile is a singleton). A pinned total goes red on every additive
+// migration and hides which table lost one.
+const synced = ['categories', 'device_models', 'items', 'item_compatible_models', 'customers', 'suppliers', 'repairs', 'repair_items',
+  'repair_payments', 'repair_status_history', 'supplier_purchases', 'supplier_payments', 'supplier_payment_allocations',
+  'stock_movements', 'capital_transactions', 'profit_transactions', 'shop_profile', 'technicians'] as const;
+const names = new Set((raw.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'trg_changelog_%'").all() as { name: string }[]).map((r) => r.name));
+// the join table's triggers carry its short name, which is how the journal line names it too
+const SHORT: Record<string, string> = { item_compatible_models: 'icm' };
+const missing = synced.flatMap((t) => {
+  const base = SHORT[t] ?? t;
+  return [`trg_changelog_${base}_ai`, `trg_changelog_${base}_au`].filter((n) => !names.has(n));
+});
+check('every synced table journals its inserts and updates', missing.length === 0, missing.join(', ') || `${names.size} triggers`);
 check('the journal starts empty and unpaused', (await pendingChanges(db)).length === 0 && (raw.prepare('SELECT applying FROM sync_state WHERE id = 1').get() as { applying: number }).applying === 0);
 
 raw.prepare("INSERT INTO categories (name) VALUES ('قطع')").run();

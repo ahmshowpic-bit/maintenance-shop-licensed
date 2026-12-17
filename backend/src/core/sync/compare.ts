@@ -65,7 +65,7 @@ export async function tableCounts(db: ADb): Promise<CompareTable[]> {
  * (two identical withdrawals are two real operations), the probe is the physical facts plus the moment they were recorded.
  */
 const DUPLICATE_PROBE: Partial<Record<string, readonly string[]>> = {
-  stock_movements: ['item_id', 'kind', 'quantity', 'created_at'],
+  stock_movements: ['item_id', 'change_qty', 'reason', 'ref_type', 'ref_id', 'created_at'],
 };
 
 export async function duplicateGroups(db: ADb, tbl: string): Promise<number> {

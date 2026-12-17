@@ -117,7 +117,8 @@ export class RepairRepository extends BaseRepository {
       AND (@quickOnly = 0 OR r.is_quick = 1)
       AND (@from IS NULL OR r.received_at >= @from)
       AND (@to IS NULL OR r.received_at < @to)
-      AND (@q = '' OR r.device_code LIKE '%' || @qLike || '%' ESCAPE '\\'
+      AND (@q = '' OR (@qExactCode IS NOT NULL AND r.device_code = @qExactCode)
+           OR r.device_code LIKE '%' || @qLike || '%' ESCAPE '\\'
            OR CAST(r.repair_number AS TEXT) = @q
            OR REPLACE(REPLACE(r.device_model, ' ', ''), '-', '') LIKE '%' || @qCompactLike || '%' ESCAPE '\\'
            OR r.problem LIKE '%' || @qLike || '%' ESCAPE '\\'
@@ -126,6 +127,9 @@ export class RepairRepository extends BaseRepository {
       status: p.status ?? null, customerId: p.customerId ?? null, owingOnly: p.owingOnly ? 1 : 0, quickOnly: p.quickOnly ? 1 : 0,
       from: p.receivedFrom ?? null, to: p.receivedTo ?? null,
       q, qLike: esc(q), qCompactLike: esc(q.replace(/[\s-]+/g, '') || q), customerIdsJson: JSON.stringify(p.customerIds ?? []),
+      // «dv25» and «٢٥» mean DV-0025, exactly as /by-code reads them: the list used to match the typed text literally, so a
+      // spelling the by-code route accepted found nothing in the search box.
+      qExactCode: p.exactCode ?? null,
     };
     const total = (this.stmt(`SELECT COUNT(*) AS n FROM repairs r JOIN v_repair_financials f ON f.repair_id = r.id WHERE ${where}`).get(named) as { n: number }).n;
     // a query that is just a number ("25") puts DV-0025 first, ahead of DV-0125 / DV-0250 which merely contain it
