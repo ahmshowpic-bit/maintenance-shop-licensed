@@ -3,6 +3,29 @@ import { changed, COLUMN_LABEL, columnLabel, lastRunLine, recentLine, RECENT_DIR
 
 const conflict = (over: object = {}) => ({ id: 1, tbl: 'customers', remoteId: 3, localId: 1, reason: 'changed-here' as const, at: '2026-12-14T09:00:00.000Z', fields: [], label: 'محمد', detail: null, peer: null, ...over });
 
+describe('what the last exchange did', () => {
+  const last = { at: '2026-12-17T11:20:00.000Z', sent: 7, received: 2, updated: 1, questions: 0, pending: 0 };
+  it('says what left and what arrived when it worked, so «أعرف إزاي إنه رفع» has an answer', () => {
+    const line = lastRunLine({ last, problem: null });
+    expect(line?.tone).toBe('muted');
+    expect(line?.text).toContain('اتبعت 7 للموبايل');
+    expect(line?.text).toContain('وصل 2 من الموبايل');
+  });
+  it('still says why when it did not', () => {
+    const line = lastRunLine({ last: null, problem: { at: last.at, kind: 'error', message: 'تعذّر الاتصال' } });
+    expect(line?.tone).toBe('warning');
+    expect(line?.text).toContain('تعذّر الاتصال');
+  });
+  it('says nothing before the first exchange', () => {
+    expect(lastRunLine({ last: null, problem: null })).toBeNull();
+    expect(lastRunLine(undefined)).toBeNull();
+  });
+  it('names the direction as a finished move, so it cannot be read backwards', () => {
+    expect(RECENT_DIRECTION.in).toBe('وصل من الموبايل');
+    expect(RECENT_DIRECTION.out).toBe('راح للموبايل');
+  });
+});
+
 describe('the sync card wording', () => {
   it('counts in his words, not «1 حاجات»', () => {
     expect(changed(1)).toBe('فيه حاجة واحدة اتغيرت على الجهازين');
@@ -37,20 +60,23 @@ describe('the sync card wording', () => {
   });
 
   it('says there was nothing new when the exchange moved nothing', () => {
-    expect(lastRunLine({ last: { at: '2026-12-15T18:00:00.000Z', sent: 0, received: 0, updated: 0, questions: 0, pending: 0 }, problem: null }))
-      .toEqual({ tone: 'muted', text: 'آخر مرة فتحت البرنامج: مفيش جديد على الجهازين' });
+    const line = lastRunLine({ last: { at: '2026-12-15T18:00:00.000Z', sent: 0, received: 0, updated: 0, questions: 0, pending: 0 }, problem: null });
+    expect(line?.tone).toBe('muted');
+    expect(line?.text).toContain('اتبعت 0 للموبايل');
+    expect(line?.text).toContain('وصل 0 من الموبايل');
   });
 
-  it('counts what moved, and counts an updated row as one that arrived', () => {
-    expect(lastRunLine({ last: { at: '2026-12-15T18:00:00.000Z', sent: 3, received: 1, updated: 2, questions: 0, pending: 0 }, problem: null }))
-      .toEqual({ tone: 'muted', text: 'آخر مرة فتحت البرنامج: اترفع للطابور 3 تغيير، ووصل 3' });
+  it('counts what left and what arrived', () => {
+    const line = lastRunLine({ last: { at: '2026-12-15T18:00:00.000Z', sent: 3, received: 1, updated: 2, questions: 0, pending: 0 }, problem: null });
+    expect(line?.text).toContain('اتبعت 3 للموبايل');
+    expect(line?.text).toContain('وصل 1 من الموبايل');
   });
 
   it('says it as a warning when the start was skipped or the exchange failed', () => {
     expect(lastRunLine({ last: null, problem: { at: '2026-12-15T18:00:00.000Z', kind: 'skipped', message: 'المزامنة ماتعملتش: حساب Google مش مقروء.' } }))
-      .toEqual({ tone: 'warning', text: 'آخر مرة فتحت البرنامج: المزامنة ماتعملتش: حساب Google مش مقروء.' });
+      .toEqual({ tone: 'warning', text: 'آخر مزامنة ما كملتش: المزامنة ماتعملتش: حساب Google مش مقروء.' });
     expect(lastRunLine({ last: { at: '2026-12-15T18:00:00.000Z', sent: 5, received: 0, updated: 0, questions: 0, pending: 5 }, problem: { at: '2026-12-15T18:05:00.000Z', kind: 'error', message: 'تعذّر الاتصال بـ Google Drive' } }))
-      .toEqual({ tone: 'warning', text: 'آخر مرة فتحت البرنامج: تعذّر الاتصال بـ Google Drive' });
+      .toEqual({ tone: 'warning', text: 'آخر مزامنة ما كملتش: تعذّر الاتصال بـ Google Drive' });
   });
 
   it('never puts a column name or a stored timestamp in front of him', () => {
@@ -68,8 +94,8 @@ describe('the sync card wording', () => {
     expect(recentLine({ key: 'k', tbl: 'customers', label: 'محمد', op: 'insert', at: '2026-12-15T19:00:00.000Z', direction: 'in' })).toBe('عميل: محمد');
     expect(recentLine({ key: 'k', tbl: 'customers', label: '', op: 'insert', at: '2026-12-15T19:00:00.000Z', direction: 'in' })).toBe('عميل');
     expect(recentLine({ key: 'k', tbl: 'unknown_table', label: '', op: 'update', at: '2026-12-15T19:00:00.000Z', direction: 'in' })).toBe('بيانات');
-    expect(RECENT_DIRECTION.in).toBe('من الموبايل');
-    expect(RECENT_DIRECTION.out).toBe('للموبايل');
+    expect(RECENT_DIRECTION.in).toBe('وصل من الموبايل');
+    expect(RECENT_DIRECTION.out).toBe('راح للموبايل');
   });
 
   it('labels the columns he will read', () => {

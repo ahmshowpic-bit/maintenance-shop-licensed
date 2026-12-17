@@ -52,14 +52,24 @@ export const shownValue = (column: string, value: unknown): string => {
  * use any more, and the queue's own line (the listener, with its number) is what says sync is alive. A skipped or failed
  * exchange still speaks, because silence is exactly what cost him an afternoon.
  */
+/**
+ * What the last exchange did, in one line, whether it worked or not.
+ *
+ * It used to speak only when something went wrong, so «أعرف إزاي إنه رفع» had no answer on the screen: the only number was
+ * the listener's incoming count. Now a good exchange says what left and what arrived, with the time, and the card refreshes
+ * it every five seconds so the number moves while a big send is running.
+ */
 export const lastRunLine = (s: { last: SyncLastRun | null; problem: SyncProblem | null } | undefined): { tone: 'muted' | 'warning'; text: string } | null => {
   const problem = s?.problem ?? null;
   if (problem) return { tone: 'warning', text: `آخر مزامنة ما كملتش: ${problem.message}` };
-  return null;
+  const last = s?.last ?? null;
+  if (!last) return null;
+  return { tone: 'muted', text: `آخر مزامنة: اتبعت ${last.sent} للموبايل، ووصل ${last.received} من الموبايل — ${formatDateTime(last.at)}` };
 };
 
 /** Which way a change went, in the words of the device he is holding. */
-export const RECENT_DIRECTION: Record<SyncRecent['direction'], string> = { in: 'من الموبايل', out: 'للموبايل' };
+/** A completed move, so the line cannot be read the wrong way round: what arrived, and what left. */
+export const RECENT_DIRECTION: Record<SyncRecent['direction'], string> = { in: 'وصل من الموبايل', out: 'راح للموبايل' };
 
 /** One line of the "what moved lately" list: the row in his words, and whether it came or went. */
 export const recentLine = (r: SyncRecent): string => {

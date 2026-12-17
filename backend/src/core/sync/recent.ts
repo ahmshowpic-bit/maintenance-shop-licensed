@@ -71,7 +71,10 @@ export async function recentChanges(db: ADb, limit = RECENT_LIMIT): Promise<Rece
            SELECT tbl, local_id, op, at, 'in' AS direction FROM sync_recent
            UNION ALL
            SELECT tbl, row_id AS local_id, op, COALESCE(sent_at, at) AS at, 'out' AS direction
-             FROM change_log WHERE sent_at IS NOT NULL AND superseded_at IS NULL
+             FROM change_log
+            -- a seeded row is the first fill of a new device, not a change he made and sent: it must not flood this list
+            -- (and it must not relabel a row that ARRIVED from the other device as if it had gone the other way)
+            WHERE sent_at IS NOT NULL AND superseded_at IS NULL AND COALESCE(actor, '') <> 'seed'
          )
      )
      WHERE rn = 1

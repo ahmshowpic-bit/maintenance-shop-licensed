@@ -20,7 +20,8 @@ const key = ['sync', 'conflicts'] as const;
 export function SyncCard() {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: key, queryFn: syncApi.conflicts });
-  const status = useQuery({ queryKey: ['sync', 'status'] as const, queryFn: syncApi.status });
+  // five seconds while the card is open: the counters move by themselves, so a send is visible without leaving the screen
+  const status = useQuery({ queryKey: ['sync', 'status'] as const, queryFn: syncApi.status, refetchInterval: 5_000 });
   const recent = useQuery({ queryKey: ['sync', 'recent'] as const, queryFn: syncApi.recent });
   const notices = useQuery({ queryKey: ['sync', 'notices'] as const, queryFn: syncApi.notices });
   const dropped = useQuery({ queryKey: ['sync', 'dropped'] as const, queryFn: syncApi.dropped });
@@ -95,7 +96,7 @@ export function SyncCard() {
     <Card className="p-4">
       <h2 className="flex items-center gap-2 text-lg font-bold"><CloudDownload size={18} aria-hidden="true" />المزامنة مع الموبايل</h2>
       <p className="mt-1 text-xs leading-6 text-muted">
-        الشغل اللي بتعمله على الكومبيوتر بيروح للموبايل، واللي بيتعمل على الموبايل بيرجع للكومبيوتر، كل مرة تفتح البرنامج. لو نفس الحاجة اتغيرت على الجهازين، مش بنختار عنك: بنسألك.
+        الشغل اللي بتعمله على الكومبيوتر بيروح للموبايل، واللي بيتعمل على الموبايل بيرجع للكومبيوتر — وهي مفتوحة على الجهازين، بيوصل لوحده من غير ما تعمل حاجة. لو نفس الحاجة اتغيرت على الجهازين، مش بنختار عنك: بنسألك.
       </p>
 
       {line ? <p className={`mt-2 text-xs leading-6 ${line.tone === 'warning' ? 'text-warning' : 'text-muted'}`}>{line.text}</p> : null}
