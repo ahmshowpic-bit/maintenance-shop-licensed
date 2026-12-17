@@ -1,0 +1,52 @@
+/**
+ * What the card says when an exchange or the feed fails.
+ *
+ * A network drop is not a terminal state and «fetch failed» is a developer message, not an answer: he read it on the card
+ * and could not tell whether his work had been lost. So a failure is classified once, here, and the card gets a sentence in
+ * Arabic that says what happened and what the app is doing about it. The raw text is kept for the log only.
+ *
+ * The rule for the raw text: it never reaches the screen, whatever the library decided to call the error.
+ */
+export type FailureKind = 'offline' | 'session' | 'other';
+
+const OFFLINE = /fetch failed|failed to fetch|networkerror|network request failed|network error|enotfound|econnrefused|econnreset|econnaborted|etimedout|err_internet_disconnected|err_network|err_name_not_resolved|offline|unavailable|timed out|timeout/i;
+const SESSION = /auth\/(?:invalid|expired|user)|id[_ -]?token|permission-denied|unauthenticated|unauthorized|\b401\b|\b403\b/i;
+const ARABIC = /[\u0600-\u06FF]/;
+
+/** Which kind of failure this is. A dropped connection and a lost session need different sentences. */
+export const failureKind = (e: unknown): FailureKind => {
+  const raw = typeof e === 'string'
+    ? e
+    : `${(e as { code?: unknown })?.code ?? ''} ${(e as Error)?.message ?? ''} ${(e as { name?: unknown })?.name ?? ''}`;
+  if (OFFLINE.test(raw)) return 'offline';
+  if (SESSION.test(raw)) return 'session';
+  return 'other';
+};
+
+/** The developer text, for a log line. Never the card. */
+export const failureDetail = (e: unknown): string =>
+  String((e as { code?: string })?.code ? `${(e as { code?: string }).code}: ${(e as Error)?.message ?? ''}` : (e as Error)?.message ?? e).slice(0, 200);
+
+/**
+ * The sentence the card shows. Anything already written in his words is passed through unchanged: the app's own errors
+ * (the Drive link, the missing config) are Arabic and more specific than a generic line.
+ */
+export const failureText = (e: unknown): string => {
+  switch (failureKind(e)) {
+    case 'offline':
+      return 'النت قطع. اللي عملته محفوظ وهيوصل لوحده أول ما النت يرجع.';
+    case 'session':
+      return 'الحساب محتاج تسجيل دخول تاني. اربط حساب Google من كارت النسخ الاحتياطي.';
+    default: {
+      const raw = String((e as Error)?.message ?? e ?? '').trim();
+      return raw && ARABIC.test(raw) ? raw : 'حصلت مشكلة والمزامنة ما كملتش. اللي عملته محفوظ وهنحاول تاني لوحدنا.';
+    }
+  }
+};
+
+/**
+ * How long to wait before the next attempt. A dropped connection is retried soon and then backs off so a long outage does
+ * not hammer the network: 5s, 10s, 20s, 40s, then every 60s. A success resets it to the base.
+ */
+export const retryDelayMs = (failures: number, baseMs = 5_000, capMs = 60_000): number =>
+  failures <= 0 ? baseMs : Math.min(baseMs * 2 ** Math.min(failures - 1, 5), capMs);

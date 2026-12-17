@@ -11,10 +11,21 @@ describe('what the last exchange did', () => {
     expect(line?.text).toContain('اتبعت 7 للموبايل');
     expect(line?.text).toContain('وصل 2 من الموبايل');
   });
-  it('still says why when it did not', () => {
-    const line = lastRunLine({ last: null, problem: { at: last.at, kind: 'error', message: 'تعذّر الاتصال' } });
+  it('still says why when it did not, and that it is retrying', () => {
+    const line = lastRunLine({ last: null, problem: { at: last.at, kind: 'error', message: 'النت قطع. اللي عملته محفوظ.' } });
     expect(line?.tone).toBe('warning');
-    expect(line?.text).toContain('تعذّر الاتصال');
+    expect(line?.text).toContain('النت قطع');
+    expect(line?.text).toContain('بنجرب تاني لوحدنا');
+  });
+  it('keeps the last time sync really worked, so a failure is not a dead end', () => {
+    const line = lastRunLine({ last, problem: { at: '2026-12-17T11:25:00.000Z', kind: 'error', message: 'النت قطع.' } });
+    expect(line?.text).toContain('بنجرب تاني لوحدنا');
+    expect(line?.text).toContain('آخر مرة نجحت');
+  });
+  it('drops a failure that a later exchange already beat, so a stale warning never sits on a working queue', () => {
+    const line = lastRunLine({ last, problem: { at: '2026-12-17T11:10:00.000Z', kind: 'error', message: 'النت قطع.' } });
+    expect(line?.tone).toBe('muted');
+    expect(line?.text).toContain('اتبعت 7 للموبايل');
   });
   it('says nothing before the first exchange', () => {
     expect(lastRunLine({ last: null, problem: null })).toBeNull();
@@ -76,7 +87,7 @@ describe('the sync card wording', () => {
     expect(lastRunLine({ last: null, problem: { at: '2026-12-15T18:00:00.000Z', kind: 'skipped', message: 'المزامنة ماتعملتش: حساب Google مش مقروء.' } }))
       .toEqual({ tone: 'warning', text: 'آخر مزامنة ما كملتش: المزامنة ماتعملتش: حساب Google مش مقروء.' });
     expect(lastRunLine({ last: { at: '2026-12-15T18:00:00.000Z', sent: 5, received: 0, updated: 0, questions: 0, pending: 5 }, problem: { at: '2026-12-15T18:05:00.000Z', kind: 'error', message: 'تعذّر الاتصال بـ Google Drive' } }))
-      .toEqual({ tone: 'warning', text: 'آخر مزامنة ما كملتش: تعذّر الاتصال بـ Google Drive' });
+      .toEqual({ tone: 'warning', text: 'تعذّر الاتصال بـ Google Drive بنجرب تاني لوحدنا. آخر مرة نجحت: 15‏/12‏/2026، 8:00 م' });
   });
 
   it('never puts a column name or a stored timestamp in front of him', () => {

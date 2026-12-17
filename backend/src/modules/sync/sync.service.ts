@@ -13,6 +13,7 @@ import { syncOnce } from '../../core/sync/transport';
 import { loadFirestoreConfig, type FirestoreConfig } from '../../core/sync/firestoreConfig';
 import { createFirestoreClient, type FirestoreClient } from '../../core/sync/firestoreClient';
 import { listenQueue, type QueueListener } from '../../core/sync/firestoreListen';
+import { failureDetail, failureText } from '../../core/sync/failureText';
 import { pruneQueue } from '../../core/sync/prune';
 import { firestoreExchange } from '../../core/sync/firestore';
 import { pruneRecent, recentChanges, type RecentChange } from '../../core/sync/recent';
@@ -38,7 +39,13 @@ export interface SyncRunResult {
 /** What the exchange at start actually did. Kept in memory: the program runs it once per opening, so this is that run. */
 export interface SyncLastRun { at: string; sent: number; received: number; updated: number; questions: number; pending: number }
 /** Why the last attempt did not happen or did not finish: `skipped` = it never started (no readable Google link). */
-export interface SyncProblem { at: string; kind: 'skipped' | 'error'; message: string }
+export interface SyncProblem {
+  at: string; kind: 'skipped' | 'error';
+  /** what the card shows: Arabic, and only ever his words */
+  message: string;
+  /** the raw library text, for a log line. Never rendered. */
+  detail?: string;
+}
 export interface SyncStatus {
   pending: number; conflicts: number; notices: number; dropped: number;
   /** the feed that makes sync instant: state, how many documents it delivered, and the reason it is dead. Null when off. */
@@ -107,6 +114,8 @@ export class SyncService {
     addPayment?: (repairId: number, a: { amount: number; note: string | null; paidAt: string }) => Promise<number | null> | number | null;
     /** The Firebase config, when it was injected: the shop account comes with it for the test pair. Null keeps Drive. */
     firebase?: () => FirestoreConfig | null;
+    /** The feed's factory, injected so a proof can watch it die and come back. Defaults to the real listener. */
+    listen?: (a: Parameters<typeof listenQueue>[0]) => Promise<QueueListener>;
   }) {}
 
   private adb(): NodeADb { return new NodeADb(this.o.db); }
@@ -131,19 +140,26 @@ export class SyncService {
       listener: this.watch?.health() ?? null,
       listenerWhy: this.whyNoListener(),
       listenerError: this.watchError,
-      last: this.last, problem: this.problem,
+      last: this.last,
+      // A failure that a later exchange has already beaten must never sit on the card: he would read a stale warning
+      // over a queue that is empty and a sync that is working.
+      problem: this.problem && (!this.last || this.problem.at >= this.last.at) ? this.problem : null,
     };
   }
 
   /** One exchange. Safe to call on every open: a second run in the same moment joins the first instead of stacking. */
   private autoRun: ReturnType<typeof setInterval> | null = null;
+  /** the feed failed: when the next attach attempt is allowed, so a dead listener is rebuilt instead of staying dead */
+  private listenerNextAt = 0;
+  private listenerRebuilds = 0;
 
   /**
    * While the program is open the exchange repeats, so his edits leave without a restart and the other device's arrive
    * without one either. This is the same `run()` the launch does — the launch is only the first tick of it. `run()` returns
    * the in-flight promise, so a slow exchange delays the next tick instead of stacking on it, and nothing is published twice.
    *
-   * He asked for changes to be near-instant with both apps open; five seconds is the interval the phone's feed uses.
+   * The tick stays fixed on purpose: it is what already recovered on its own three minutes after a drop, so a failure is
+   * retried by the next tick rather than by a new mechanism.
    */
   startAutoRun(intervalMs = 5_000): void {
     if (this.autoRun) return;
@@ -159,13 +175,14 @@ export class SyncService {
     this.running = this.exchange()
       .then((r) => {
         this.last = { at: new Date().toISOString(), sent: r.sent, received: r.received, updated: r.updated, questions: r.questions, pending: r.pending };
-        this.problem = null;                 // a good exchange clears the old warning
+        this.problem = null;                 // and clears the old warning
         // the duplicate scan runs with the exchange, once, instead of on every read of the list
         void detectDuplicates(this.adb()).catch(() => undefined);
         return r;
       })
       .catch((e: unknown) => {
-        this.problem = { at: new Date().toISOString(), kind: 'error', message: (e as Error)?.message || 'تعذّرت المزامنة مع الموبايل' };
+        // What he reads is Arabic and says what the app will do about it; the library's own words go to the log only.
+        this.problem = { at: new Date().toISOString(), kind: 'error', message: failureText(e), detail: failureDetail(e) };
         throw e;
       })
       .finally(() => { this.running = null; });
@@ -195,14 +212,24 @@ export class SyncService {
     await pruneRecent(db);
     // History he will never read is not free on his plan: prune on every open, so a long-lived shop stays small.
     void pruneQueue(db).catch(() => undefined);
+    // A feed that died is rebuilt instead of staying dead: the card said «المستمع واقف» and only a restart brought it back.
+    // Backed off, so a network that stays down does not spin an attach attempt every five seconds.
+    if (this.watch && this.watch.health().state === 'error') {
+      this.watchError = this.watch.health().reason;
+      await this.stopWatch();
+      // The first rebuild is immediate: a feed that died with the connection comes back with it. A feed that keeps dying
+      // waits 30s between attempts, so a network that stays down does not spin an attach every five seconds.
+      this.listenerNextAt = this.listenerRebuilds === 0 ? 0 : Date.now() + 30_000;
+      this.listenerRebuilds += 1;
+    }
     // A real listener, not a timer: billed only when a document changes, so an idle open program costs nothing.
-    if (!this.watch?.running()) {
+    if (!this.watch?.running() && Date.now() >= this.listenerNextAt) {
       const peers = (await client.devices()).filter((d) => d !== this.o.device);
       if (!idToken) this.watchWhy = 'no-session';
       else {
-        this.watch = await listenQueue({ config: cfg, db, device: this.o.device, peers, idToken })
-          .catch((e: unknown) => { this.watchWhy = 'sdk'; this.watchError = String((e as Error)?.message ?? e).slice(0, 160); return null; });
-        if (this.watch) { this.watchWhy = null; this.watchError = null; }
+        this.watch = await (this.o.listen ?? listenQueue)({ config: cfg, db, device: this.o.device, peers, idToken })
+          .catch((e: unknown) => { this.watchWhy = 'sdk'; this.watchError = failureText(e); return null; });
+        if (this.watch) { this.watchWhy = null; this.watchError = null; this.listenerRebuilds = 0; }
       }
       // no listener (no signed-in session, or the SDK cannot attach): the run-on-open path carries it, and the card says why
     }

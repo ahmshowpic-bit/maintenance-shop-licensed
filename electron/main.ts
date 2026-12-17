@@ -270,7 +270,8 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
             .then((r) => log('INFO', `sync: sent ${r.sent}, acked ${r.acknowledged}, received ${r.received}, questions ${r.questions}, pending ${r.pending}`))
             .catch((e) => log('WARN', `sync: ${(e as Error).message}`));   // offline is not an error the owner must see
           // …and again every five seconds while the program is open: a change made here reaches the phone without closing
-          // and reopening, and the phone's reaches this screen. `run()` never overlaps itself.
+          // and reopening, and the phone's reaches this screen. `run()` never overlaps itself, and the same tick is what
+          // retries a dropped connection by itself.
           sync.startAutoRun(5_000);
         }, 1500);
       } else {

@@ -20,6 +20,7 @@ import type { FirestoreConfig } from './firestoreConfig';
 import type { ChangeDocument } from './firestoreClient';
 import { changeName } from './firestoreClient';
 import { applyDocuments, readCursor } from './firestore';
+import { failureDetail, failureText } from './failureText';
 
 export interface QueueListener {
   stop(): Promise<void>;
@@ -41,7 +42,10 @@ export interface QueueHealth {
   /** documents applied through the feed since the program started: 0 while attaching, and 0 forever when it is dead */
   delivered: number;
   lastAt: string | null;
+  /** what the card prints: Arabic, and only ever his words */
   reason: string | null;
+  /** the SDK's own text, for the log. Never rendered. */
+  detail?: string | null;
 }
 
 const asString = (v: unknown): string => (typeof v === 'string' ? v : '');
@@ -106,11 +110,12 @@ export async function listenQueue(a: {
             const n = Object.values(r.inserted).reduce((s, x) => s + x, 0) + Object.values(r.updated).reduce((s, x) => s + x, 0);
             if (n) { health.delivered += n; health.lastAt = new Date().toISOString(); if (a.onApplied) a.onApplied(n); }
           })
-          .catch((e: unknown) => { health.state = 'error'; health.reason = String((e as Error)?.message ?? e).slice(0, 160); });
+          .catch((e: unknown) => { health.state = 'error'; health.reason = failureText(e); health.detail = failureDetail(e); });
       }, (e: unknown) => {
         // a refused or broken listen is NOT silent any more: the card says which, and the run-on-open path still carries it
         health.state = 'error';
-        health.reason = String((e as { code?: string })?.code ?? (e as Error)?.message ?? e).slice(0, 160);
+        health.reason = failureText(e);
+        health.detail = failureDetail(e);
       }));
     }
     return {

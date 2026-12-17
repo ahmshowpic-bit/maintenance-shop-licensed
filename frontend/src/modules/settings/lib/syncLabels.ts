@@ -61,8 +61,17 @@ export const shownValue = (column: string, value: unknown): string => {
  */
 export const lastRunLine = (s: { last: SyncLastRun | null; problem: SyncProblem | null } | undefined): { tone: 'muted' | 'warning'; text: string } | null => {
   const problem = s?.problem ?? null;
-  if (problem) return { tone: 'warning', text: `آخر مزامنة ما كملتش: ${problem.message}` };
   const last = s?.last ?? null;
+  // Only a failure that is still the newest thing that happened speaks. Once an exchange has succeeded, the card shows
+  // that success: a stale warning over an empty queue is exactly what made him think nothing was happening.
+  if (problem && (!last || problem.at >= last.at)) {
+    // A failed exchange is retried by the exchange's own tick, so the line must not read like a dead end: it says what
+    // happened, that the app is retrying, and when sync last really worked — all three true. A start that never happened
+    // (no readable Google link) is not being retried by anything, so it keeps the plain warning instead of promising one.
+    if (problem.kind === 'skipped') return { tone: 'warning', text: `آخر مزامنة ما كملتش: ${problem.message}` };
+    const worked = last ? ` آخر مرة نجحت: ${formatDateTime(last.at)}` : '';
+    return { tone: 'warning', text: `${problem.message} بنجرب تاني لوحدنا.${worked}` };
+  }
   if (!last) return null;
   return { tone: 'muted', text: `آخر مزامنة: اتبعت ${last.sent} للموبايل، ووصل ${last.received} من الموبايل — ${formatDateTime(last.at)}` };
 };
