@@ -1,6 +1,7 @@
 // Run: npx tsx tests/repo_smoke.ts   (uses node:sqlite through ShimDb; real app uses better-sqlite3-multiple-ciphers)
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { ShimDb } from './sqlite-shim';
 import { migrate } from '../backend/src/core/database/migrator';
@@ -26,8 +27,12 @@ assert.equal(egpToPiastres('12.5'), 1250); assert.equal(egpToPiastres(7), 700); 
 assert.equal(legacyPoundsToPiastres(10.005), 1001); assert.equal(legacyPoundsToPiastres(0.1 + 0.2), 30);
 
 // ---- migrator
-const r1 = migrate({ db, dir: path.join(here, '../backend/src/migrations'), capabilities: caps });
-assert.equal(r1.applied.length, 11); assert.equal(r1.currentVersion, 14);
+// the migrator applies every migration on disk, in order: a pinned count goes stale on every additive migration
+const migDir = path.join(here, '../backend/src/migrations');
+const migFiles = fs.readdirSync(migDir).filter((f) => f.endsWith('.sql')).sort();
+const newest = Number(migFiles[migFiles.length - 1].slice(0, 3));
+const r1 = migrate({ db, dir: migDir, capabilities: caps });
+assert.equal(r1.applied.length, migFiles.length); assert.equal(r1.currentVersion, newest);
 assert.equal(migrate({ db, dir: path.join(here, '../backend/src/migrations'), capabilities: caps }).applied.length, 0);
 const r2 = migrate({ db: new ShimDb() as any, dir: path.join(here, '../backend/src/migrations'), capabilities: { ...caps, fts5Trigram: false } });
 assert.deepEqual(r2.skipped, ['007_search_fts.sql']);   // optional FTS skipped without trigram support
