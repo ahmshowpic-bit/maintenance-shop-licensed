@@ -119,7 +119,9 @@ export const isRowRejection = (e: unknown): boolean => {
 const quote = (s: string): string => `"${s.replace(/"/g, '""')}"`;
 
 /** Columns that record when/where, not what: two devices seeded from the same migration differ only in these. */
-const NOT_CONTENT = new Set(['created_at', 'updated_at', 'updated_by']);
+// `photo_count` travels like any other column, but it is never a disagreement: the phone is the only device that can have the
+// photos, so a difference in the number is never something for him to choose between.
+const NOT_CONTENT = new Set(['created_at', 'updated_at', 'updated_by', 'photo_count']);
 
 /** Columns this device owns: when the row was written here, and the storage number behind the sticker code. */
 const LOCAL_ONLY = new Set(['created_at', 'updated_at', 'updated_by', 'device_code', 'repair_number', 'deleted_at']);

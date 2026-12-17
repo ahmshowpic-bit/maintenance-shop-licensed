@@ -219,6 +219,13 @@ export function RepairDetailsDialog({ repairId, onClose }: { repairId: number | 
             </div>
             <div className="space-y-4">
               <InfoPanel details={d} />
+              {/* The intake pictures stay on the phone (his decision: nothing paid, nothing uploaded). The record carries how
+                  many there are, so this record does not look as if none were taken. No line when there are none. */}
+              {d.repair.photoCount > 0 && (
+                <p data-photos-on-phone className="rounded-lg border border-dashed border-border p-3 text-xs leading-6 text-muted">
+                  فيه {d.repair.photoCount.toLocaleString('ar-EG')} {d.repair.photoCount === 1 ? 'صورة' : 'صور'} للجهاز ده على الموبايل. الصور نفسها بتفضل على الموبايل ومش بتترفع، وبتتشال بعد ٣٠ يوم من التسليم.
+                </p>
+              )}
               <div className="overflow-hidden rounded-lg border border-border">
                 <Collapsible title="القطع المستخدمة" hint={d.items.length > 0 ? `${d.items.length} · ${formatEgp(d.repair.partsTotal)}` : 'لا يوجد'}><PartsPanel details={d} bare /></Collapsible>
                 <Collapsible title="التسعير والخصم" hint={formatEgp(d.repair.total)}><PricingPanel details={d} bare /></Collapsible>

@@ -17,6 +17,8 @@ export interface Repair {
   isQuick: boolean;
   /** Warranty on the whole repair (parts + labor) in days, from the delivery day. 0 = none. */
   warrantyDays: number;
+  /** Intake photos that exist on the phone. The files stay there; this number is what the computer can know. */
+  photoCount: number;
 }
 export interface RepairWithFinancials extends Repair {
   /** Delivered without being repaired («تعذّر الإصلاح»): derived from the status history, so it is true for old devices too. */
