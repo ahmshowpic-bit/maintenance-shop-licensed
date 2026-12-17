@@ -49,16 +49,24 @@ export async function openConflicts(db: ADb, limit = 100): Promise<OpenConflict[
   // L12: the newest page, then put back in the order it was filed, so the list still reads oldest-first inside the page.
   const rows = (await db.all<{ id: number; tbl: string; remote_id: number; local_id: number; reason: OpenConflict['reason']; at: string; local_row: string | null; remote_row: string; peer: string | null; detail: string | null }>(
     'SELECT id, tbl, remote_id, local_id, reason, at, local_row, remote_row, peer, detail FROM sync_conflict WHERE resolved_at IS NULL ORDER BY id DESC LIMIT ?', limit)).reverse();
-  return rows.map((r) => {
+  const open: OpenConflict[] = [];
+  const equal: number[] = [];
+  for (const r of rows) {
     const local = r.local_row ? JSON.parse(r.local_row) as Row : null;
     const remote = JSON.parse(r.remote_row) as Row;
-    return {
-      id: r.id, tbl: r.tbl, remoteId: r.remote_id, localId: r.local_id, reason: r.reason, at: r.at,
-      localRow: local, remoteRow: remote, peer: r.peer, detail: r.detail,
-      // a refused row has nothing to compare column by column: the sentence says what happened
-      fields: r.reason === 'rejected' ? [] : differingFields(local, remote),
-    };
-  });
+    // a refused row has nothing to compare column by column: the sentence says what happened
+    const fields = r.reason === 'rejected' ? [] : differingFields(local, remote);
+    // A question only exists when the two sides really disagree on a value he would see. One that compares equal was never a
+    // question — a timestamp, an id, a null against an empty string — so it is closed here, silently, instead of asking him
+    // «فيه حاجتين اتغيروا» about two rows that say the same thing.
+    if (r.reason !== 'rejected' && fields.length === 0) { equal.push(r.id); continue; }
+    open.push({ id: r.id, tbl: r.tbl, remoteId: r.remote_id, localId: r.local_id, reason: r.reason, at: r.at, localRow: local, remoteRow: remote, peer: r.peer, detail: r.detail, fields });
+  }
+  if (equal.length) {
+    await db.run(`UPDATE sync_conflict SET resolved_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), resolution = 'equal'
+                  WHERE resolved_at IS NULL AND id IN (${equal.map(() => '?').join(',')})`, ...equal).catch(() => undefined);
+  }
+  return open;
 }
 
 export const openConflictCount = async (db: ADb): Promise<number> =>

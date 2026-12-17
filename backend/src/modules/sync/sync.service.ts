@@ -14,6 +14,7 @@ import { loadFirestoreConfig, type FirestoreConfig } from '../../core/sync/fires
 import { createFirestoreClient, type FirestoreClient } from '../../core/sync/firestoreClient';
 import { listenQueue, type QueueListener } from '../../core/sync/firestoreListen';
 import { failureDetail, failureText } from '../../core/sync/failureText';
+import { tableCounts, type ComparePayload } from '../../core/sync/compare';
 import { pruneQueue } from '../../core/sync/prune';
 import { firestoreExchange } from '../../core/sync/firestore';
 import { pruneRecent, recentChanges, type RecentChange } from '../../core/sync/recent';
@@ -116,6 +117,8 @@ export class SyncService {
     firebase?: () => FirestoreConfig | null;
     /** The feed's factory, injected so a proof can watch it die and come back. Defaults to the real listener. */
     listen?: (a: Parameters<typeof listenQueue>[0]) => Promise<QueueListener>;
+    /** The home screen's own figures, so «مقارنة الجهازين» cannot disagree with the card it sits under. */
+    dashboard?: (month?: string) => Promise<{ treasury: { monthProfit: number; capital: number }; stock: { inventoryValue: number }; repairs: { outstanding: number }; suppliers: { outstanding: number } }>;
   }) {}
 
   private adb(): NodeADb { return new NodeADb(this.o.db); }
@@ -277,6 +280,29 @@ export class SyncService {
       conflicts: await openConflictCount(db),
       notices: await openNoticeCount(db),
       skipped: (applied?.skipped ?? []).map((s) => ({ tbl: s.tbl, remoteId: s.remoteId, why: s.why })),
+    };
+  }
+
+  /**
+   * «مقارنة الجهازين»: this device's own numbers, table by table, next to the five figures the home screen shows.
+   *
+   * He read two different sets of money off his two screens and nothing could say which table was short. The duplicate count
+   * is the part that separates «never arrived» from «arrived twice», which need opposite fixes.
+   */
+  async compare(month?: string): Promise<ComparePayload> {
+    const db = this.adb();
+    const d = this.o.dashboard ? await this.o.dashboard(month).catch(() => null) : null;
+    return {
+      device: this.o.device, at: new Date().toISOString(), month: month ?? 'current',
+      tables: await tableCounts(db),
+      queue: {
+        pending: await pendingCount(db), conflicts: await openConflictCount(db), notices: await openNoticeCount(db),
+        dropped: await droppedCount(db) + await suspectCount(db),
+        rejected: (await db.get<{ n: number }>("SELECT COUNT(*) AS n FROM sync_conflict WHERE resolved_at IS NULL AND reason = 'rejected'"))?.n ?? 0,
+      },
+      money: d
+        ? { profit: d.treasury.monthProfit, drawer: d.treasury.capital, stockValue: d.stock.inventoryValue, customerRemaining: d.repairs.outstanding, supplierDue: d.suppliers.outstanding }
+        : { profit: 0, drawer: 0, stockValue: 0, customerRemaining: 0, supplierDue: 0 },
     };
   }
 

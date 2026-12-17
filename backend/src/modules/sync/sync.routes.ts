@@ -16,6 +16,11 @@ const S = {
 export function createSyncRouter(svc: SyncService): Router {
   const r = Router();
   r.get('/', h(async (_req, res) => ok(res, await svc.status())));
+  // «مقارنة الجهازين»: what this device holds, table by table, and the five figures the home screen shows
+  r.get('/compare', h(async (req, res) => {
+    const month = typeof req.query.month === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(req.query.month) ? req.query.month : undefined;
+    ok(res, await svc.compare(month));
+  }));
   r.post('/run', h(async (_req, res) => {
     try { ok(res, await svc.run()); } catch (e) {
       // a Drive failure is shown with its own reason, never the generic 500 text

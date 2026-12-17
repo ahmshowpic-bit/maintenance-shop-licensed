@@ -56,8 +56,19 @@ export interface SyncDropped {
 }
 
 /** The exchange with the phone. It runs by itself when the program opens; these read the result and take his answers. */
+/** «مقارنة الجهازين»: this device's own numbers, table by table, next to the five figures the home screen shows. */
+export interface SyncCompareTable { tbl: string; rows: number; deleted: number; duplicates: number }
+export interface SyncCompare {
+  device: string; at: string; month: string;
+  money: { profit: number; drawer: number; stockValue: number; customerRemaining: number; supplierDue: number };
+  tables: SyncCompareTable[];
+  queue: { pending: number; conflicts: number; notices: number; dropped: number; rejected: number };
+}
+
 export const syncApi = {
   status: async () => (await request<SyncStatus>({ method: 'GET', url: '/sync' })).data,
+  /** what this device holds, table by table, and the five figures the home screen shows — read it on both devices */
+  compare: async (month?: string) => (await request<SyncCompare>({ method: 'GET', url: `/sync/compare${month ? `?month=${month}` : ''}` })).data,
   recent: async () => (await request<SyncRecent[]>({ method: 'GET', url: '/sync/recent' })).data,
   conflicts: async () => (await request<SyncConflict[]>({ method: 'GET', url: '/sync/conflicts' })).data,
   /** what the exchange returned rather than applied: a movement that lost, in his words */

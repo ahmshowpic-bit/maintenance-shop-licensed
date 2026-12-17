@@ -62,7 +62,7 @@ const DERIVED: Partial<Record<MergeTable, readonly string[]>> = {
  * inserted a second time. Only an EXACT match dedupes; two payments of the same amount on different minutes stay two
  * payments, because that is what the shop actually did.
  */
-const LEDGER_IDENTITY: Partial<Record<MergeTable, readonly string[]>> = {
+export const LEDGER_IDENTITY: Partial<Record<MergeTable, readonly string[]>> = {
   repair_payments: ['repair_id', 'amount', 'paid_at'],
   supplier_payments: ['supplier_id', 'amount', 'paid_at'],
   supplier_payment_allocations: ['payment_id', 'purchase_id', 'amount'],

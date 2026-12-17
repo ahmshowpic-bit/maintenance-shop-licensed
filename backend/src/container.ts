@@ -69,6 +69,6 @@ export function buildContainer(args: {
     '/settings': guarded(settings.router),
   };
 
-  return { tx, services: { inventory, treasury, customers, suppliers: suppliers.service, devices: devices.service }, routers };
+  return { tx, services: { inventory, treasury, customers, suppliers: suppliers.service, devices: devices.service, reports: reports.service }, routers };
 }
 export type Container = ReturnType<typeof buildContainer>;

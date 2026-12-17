@@ -79,6 +79,8 @@ let runtime: { apiBaseUrl: string; apiToken: string } | null = null;
 let logFile = '';
 /** The sync service of this run, so the quit path can stop its timer. Set where the service is created. */
 let syncRef: { stopAutoRun(): void } | null = null;
+/** the reports service, for «مقارنة الجهازين»: assigned with the container, read at call time */
+let reportsRef: { dashboard(now: Date, month?: string): Promise<{ treasury: { monthProfit: number; capital: number }; stock: { inventoryValue: number }; repairs: { outstanding: number }; suppliers: { outstanding: number } }> } | null = null;
 let booting = true;     // true until the main window exists: closing the activation window must not quit the app
 
 function log(level: string, message: string, extra?: unknown): void {
@@ -215,6 +217,9 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
       const row = db.db.prepare('SELECT id FROM repair_payments WHERE repair_id = ? AND paid_at = ? ORDER BY id DESC LIMIT 1').get(repairId, a.paidAt) as { id: number } | undefined;
       return row?.id ?? null;
     },
+    // the comparison reads the home screen's own figures from the same service, so the two cannot disagree. The container is
+    // built a few lines below, so this resolves it at call time rather than at construction.
+    dashboard: (month?: string) => Promise.resolve(reportsRef!.dashboard(new Date(), month)),
   });
   syncRef = sync;                        // so the quit path can stop the five-second exchange
   const c = buildContainer({ db: db.db, capabilities: db.capabilities, strictDrawer: true, cloud, sync, backup: {
@@ -224,6 +229,7 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
     },
   });
   devices = c.services.devices as unknown as typeof devices;
+  reportsRef = c.services.reports as unknown as typeof reportsRef;
   /**
    * The queue comes back by itself after a restart.
    *

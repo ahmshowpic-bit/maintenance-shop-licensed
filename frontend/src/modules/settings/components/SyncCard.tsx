@@ -31,6 +31,10 @@ export function SyncCard() {
 
   const open = (q.data ?? []).filter((c) => !later.includes(c.id));
   const line = lastRunLine(status.data);
+  // «مقارنة الجهازين»: this device's own numbers, so the same block read on both machines answers «which table is short?»
+  // without guessing. It changes nothing.
+  const [compareOpen, setCompareOpen] = useState(false);
+  const compare = useQuery({ queryKey: ['sync', 'compare'] as const, queryFn: () => syncApi.compare(), enabled: compareOpen, refetchInterval: compareOpen ? 10_000 : false });
   /**
    * The listener, in one line with one number he can read out: how many changes arrived through the feed since the program
    * opened. Zero with a live feed means nothing has changed yet; zero with a dead one means sync is not instant, and the line
@@ -100,6 +104,43 @@ export function SyncCard() {
       </p>
 
       {line ? <p className={`mt-2 text-xs leading-6 ${line.tone === 'warning' ? 'text-warning' : 'text-muted'}`}>{line.text}</p> : null}
+
+      {/* The two devices, side by side: the five numbers the home screen shows, then every table with how many rows it holds
+          here and how many of those say the same thing twice. A difference in one number plus a table with duplicates is the
+          whole diagnosis. */}
+      <div className="mt-3">
+        <Button size="sm" variant="outline" onClick={() => setCompareOpen((v) => !v)}>{compareOpen ? 'إخفاء مقارنة الجهازين' : 'مقارنة الجهازين'}</Button>
+        {compareOpen && (
+          <div className="mt-2 rounded-lg border border-border p-3 text-xs leading-6">
+            {compare.isError ? <p className="text-warning">تعذّرت قراءة أرقام الجهاز. جرّب تاني بعد شوية.</p> : null}
+            {compare.data && (
+              <>
+                <p className="text-muted">أرقام الجهاز ده لوحده. افتح نفس الشاشة على الموبايل وقارن السطر بسطر.</p>
+                <table className="mt-2 w-full text-start">
+                  <tbody>
+                    {[['الأرباح', compare.data.money.profit], ['الدرج', compare.data.money.drawer], ['قيمة المخزون', compare.data.money.stockValue], ['المتبقي عند العملاء', compare.data.money.customerRemaining], ['مستحقات الموردين', compare.data.money.supplierDue]].map(([label, value]) => (
+                      <tr key={String(label)}><td className="py-0.5 text-muted">{label}</td><td className="py-0.5 font-semibold">{formatEgp(Number(value))}</td></tr>
+                    ))}
+                  </tbody>
+                </table>
+                <table className="mt-3 w-full text-start">
+                  <thead><tr className="text-muted"><th className="py-0.5">الجدول</th><th className="py-0.5">صفوف</th><th className="py-0.5">مكرر</th></tr></thead>
+                  <tbody>
+                    {compare.data.tables.filter((t) => t.rows > 0 || t.duplicates > 0).map((t) => (
+                      <tr key={t.tbl} className={t.duplicates > 0 ? 'text-warning' : undefined}>
+                        <td className="py-0.5">{TABLE_LABEL[t.tbl] ?? t.tbl}</td>
+                        <td className="py-0.5">{t.rows}</td>
+                        <td className="py-0.5">{t.duplicates}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <p className="mt-2 text-muted">مكرر = صفوف بتقول نفس الحاجة أكتر من مرة. لو الرقم ده مش صفر على جهاز، المشكلة مش صف ناقص.</p>
+              </>
+            )}
+          </div>
+        )}
+      </div>
       {listenerLine ? <p className={`mt-2 text-xs leading-6 ${listenerLine.tone === 'warn' ? 'text-warning' : 'text-muted'}`}>{listenerLine.text}</p> : null}
 
       {q.isError ? <p className="mt-3 text-sm text-muted">تعذّر قراءة قائمة الأسئلة.</p> : null}
