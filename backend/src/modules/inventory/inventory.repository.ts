@@ -133,9 +133,12 @@ export class ItemRepository extends BaseRepository {
 
   setCompatibleModels(itemId: number, modelIds: number[]): void {
     this.requireTx('items.setCompatibleModels');
-    this.stmt('DELETE FROM item_compatible_models WHERE item_id = ?').run(itemId);
-    const ins = this.stmt('INSERT OR IGNORE INTO item_compatible_models (item_id, device_model_id) VALUES (?, ?)');
-    for (const m of modelIds) ins.run(itemId, m);
+    // The links he removed become tombstones with the time they were removed (the row stays, flagged), so the other device
+    // can order them against its own copy instead of seeing them vanish.
+    this.stmt('UPDATE item_compatible_models SET deleted_at = ?, updated_at = ? WHERE item_id = ? AND deleted_at IS NULL').run(nowIso(), nowIso(), itemId);
+    const ins = this.stmt(`INSERT INTO item_compatible_models (item_id, device_model_id, deleted_at) VALUES (?, ?, NULL)
+      ON CONFLICT(item_id, device_model_id) DO UPDATE SET deleted_at = NULL, updated_at = ?`);
+    for (const m of modelIds) ins.run(itemId, m, nowIso());
   }
 
   /** Rebuilds search_text (name + brand + category + code + compatible models) and name_norm. */

@@ -173,7 +173,9 @@ export class RepairItemRepository extends BaseRepository {
   }
   remove(id: number): boolean {
     this.requireTx('repairItems.remove');
-    return this.stmt('DELETE FROM repair_items WHERE id = ?').run(id).changes > 0;
+    // A tombstone, never a missing row: the other device must be able to tell "he removed this line" from "it never
+    // arrived", and an older copy of the line must not put it back.
+    return this.stmt('UPDATE repair_items SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL').run(nowIso(), nowIso(), id).changes > 0;
   }
   listByRepair(repairId: number): RepairItem[] {
     return mapRows<RepairItem>(this.stmt(`SELECT ri.*, it.brand AS item_brand FROM repair_items ri LEFT JOIN items it ON it.id = ri.item_id

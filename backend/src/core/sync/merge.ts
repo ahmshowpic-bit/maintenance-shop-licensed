@@ -34,7 +34,7 @@ export type MergeTable = (typeof MERGE_ORDER)[number];
  * in the same order). They are matched by name instead of being inserted a second time; a row that differs is reported
  * as a conflict, never silently replaced.
  */
-const NATURAL_KEY: Partial<Record<MergeTable, string>> = { categories: 'name', device_models: 'name' };
+const NATURAL_KEY: Partial<Record<MergeTable, string>> = { categories: 'name', device_models: 'name', repairs: 'device_code' };
 
 /**
  * Tables that hold exactly ONE row on every device (the shop's own details). Two devices do not "each have a row": they have
@@ -490,6 +490,25 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
             if (same) {
               await remember(tbl, remoteId, same.id);
               const local = await db.get<Row>(`SELECT * FROM ${quote(tbl)} WHERE id = ?`, same.id);
+              // The same physical row, arriving with a uid this device never saw (the other device made its own copy of it
+              // before the link). If what is here is a tombstone, the clock decides — never a new row beside it, which is
+              // how a device he deleted came back.
+              if (local && local.deleted_at !== null && local.deleted_at !== undefined) {
+                if (String(values.updated_at ?? '') > String(local.deleted_at)) {
+                  const backKeys = Object.keys(values).filter((k) => k !== 'id' && k !== 'deleted_at');
+                  await db.run(`UPDATE ${quote(tbl)} SET ${backKeys.map((k) => `${quote(k)} = ?`).join(', ')}, deleted_at = NULL WHERE id = ?`,
+                    ...backKeys.map((k) => values[k] as never), same.id);
+                  const back = await db.get<Row>(`SELECT * FROM ${quote(tbl)} WHERE id = ?`, same.id);
+                  await db.run('INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot', tbl, same.id, snapshotOf(back ?? values));
+                  await noteRecent(db, tbl, same.id, 'update');
+                  result.updated[tbl] = (result.updated[tbl] ?? 0) + 1;
+                  if (!touched.has(tbl)) touched.set(tbl, new Set());
+                  touched.get(tbl)!.add(same.id);
+                } else {
+                  result.skipped.push({ tbl, remoteId, why: 'deleted here, the copy arriving is older' });
+                }
+                continue;
+              }
               const identical = !!local && sameContent(local, { ...values, id: same.id });
               if (identical || (local && visibleDifference(local, values).length === 0)) {
                 await db.run('INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot', tbl, same.id, snapshotOf(local ?? values));
@@ -617,30 +636,50 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
           result.updated[tbl] = (result.updated[tbl] ?? 0) + 1;
           continue;
         }
-        // A delete is a decision, not a disagreement. The other device deleting something this one still has is the
-        // notice path («الموبايل شال»), and this device having deleted something the other one still carries must not
-        // come back as a question: the delete is already on its way there as its own journal entry. Neither is a
-        // conflict, and neither may fall through to the snapshot comparison below, which would file one.
+        // A delete is a decision with a TIME on it, not a disagreement and not an absence. Every row that can be deleted
+        // carries `deleted_at`, and the merge decides by the same clock it uses everywhere else: the newer of "this row was
+        // deleted at X" and "this row was edited at Y" is the row. So an older copy can never bring back something he
+        // deleted, and a genuine edit made AFTER the delete does bring it back, because that is exactly what he did.
+        // Nothing here asks him a question: a deletion is never a disagreement.
         const localDeleted = 'deleted_at' in current && current.deleted_at !== null && current.deleted_at !== undefined;
-        if (remoteDeleted && localDeleted) { result.skipped.push({ tbl, remoteId, why: 'deleted on both devices' }); continue; }
-        if (remoteDeleted) {
-          // He asks for the computer's version as it is. A row both devices agreed on, with nothing done to it here since,
-          // is exactly that row: it is deleted here too, with the computer's own time, and no question is raised.
-          const before = await db.get<{ snapshot: string }>('SELECT snapshot FROM sync_row WHERE tbl = ? AND local_id = ?', tbl, known);
-          if (!before || before.snapshot === snapshotOf(current)) {
-            await db.run(`UPDATE ${quote(tbl)} SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL`, String(values.deleted_at ?? '') || null, known);
-            const gone = await db.get<Row>(`SELECT * FROM ${quote(tbl)} WHERE id = ?`, known);
-            await db.run('INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot, synced_at = strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\')',
-              tbl, known, snapshotOf(gone ?? current));
-            result.skipped.push({ tbl, remoteId, why: 'deleted on the other device, nothing done to it here' });
+        if ('deleted_at' in current) {
+          const mineGone = localDeleted ? String(current.deleted_at) : '';
+          const theirsGone = remoteDeleted ? String(values.deleted_at) : '';
+          if (mineGone && theirsGone) { result.skipped.push({ tbl, remoteId, why: 'deleted on both devices' }); continue; }
+          if (theirsGone) {
+            // Their tombstone against this device's row: newer wins, and the tombstone carries its own time.
+            if (theirsGone > String(current.updated_at ?? '')) {
+              await db.run(`UPDATE ${quote(tbl)} SET deleted_at = ?, updated_at = ? WHERE id = ?`,
+                theirsGone, theirsGone, known);
+              const gone = await db.get<Row>(`SELECT * FROM ${quote(tbl)} WHERE id = ?`, known);
+              await db.run('INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot, synced_at = strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\')',
+                tbl, known, snapshotOf(gone ?? current));
+              result.skipped.push({ tbl, remoteId, why: 'deleted on the other device' });
+            } else {
+              // His edit here is newer than their delete: the row stands, and nothing is asked.
+              result.skipped.push({ tbl, remoteId, why: 'edit here is newer than the delete' });
+            }
             continue;
           }
-          // Something WAS done to it here: that is his work, and losing it is his call, never ours.
-          await noteDeletedElsewhere(db, tbl, remoteId, known);
-          result.skipped.push({ tbl, remoteId, why: 'deleted on the other device' });
-          continue;
+          if (mineGone) {
+            // This device deleted it. Only a genuinely NEWER edit from there brings it back.
+            if (!(String(values.updated_at ?? '') > mineGone)) {
+              result.skipped.push({ tbl, remoteId, why: 'deleted here, the copy arriving is older' });
+              continue;
+            }
+            const keys = Object.keys(values).filter((k) => k !== 'id' && k !== 'deleted_at');
+            await db.run(`UPDATE ${quote(tbl)} SET ${keys.map((k) => `${quote(k)} = ?`).join(', ')}, deleted_at = NULL WHERE id = ?`,
+              ...keys.map((k) => values[k] as never), known);
+            const back = await db.get<Row>(`SELECT * FROM ${quote(tbl)} WHERE id = ?`, known);
+            await db.run('INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot, synced_at = strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\')',
+              tbl, known, snapshotOf(back ?? values));
+            await noteRecent(db, tbl, known, 'update');
+            result.updated[tbl] = (result.updated[tbl] ?? 0) + 1;
+            if (!touched.has(tbl)) touched.set(tbl, new Set());
+            touched.get(tbl)!.add(known);
+            continue;
+          }
         }
-        if (localDeleted) { result.skipped.push({ tbl, remoteId, why: 'deleted here' }); continue; }
         const stored = await db.get<{ snapshot: string }>('SELECT snapshot FROM sync_row WHERE tbl = ? AND local_id = ?', tbl, known);
         if (!agreed && stored && stored.snapshot !== snapshotOf(current)) {
           // This row changed here since the last agreement. That is only a question if the other device changed it
