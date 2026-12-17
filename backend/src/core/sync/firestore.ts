@@ -10,7 +10,7 @@ import { ensureInstance } from './instance';
 import { markSent, pendingChanges } from '../database/changeLog';
 import { applyRemoteDelete } from './merge';
 import { retryRejected } from './conflicts';
-import { applyMergeBundle, MERGE_ORDER, POLYMORPHIC, snapshotOf, type MergeResult, type MergeTable, type Row } from './merge';
+import { applyMergeBundle, holdRejected, isConnectionFailure, MERGE_ORDER, POLYMORPHIC, snapshotOf, type MergeResult, type MergeTable, type Row } from './merge';
 import type { ChangeDocument, FirestoreClient } from './firestoreClient';
 
 /** One journal entry that could not go this run: it stays queued and the run names it. */
@@ -210,6 +210,7 @@ export async function applyDocuments(db: ADb, peer: string, docs: ChangeDocument
         await writeCursor(db, peer, instance, d.seq); continue;
       }
     }
+    try {
     if (d.op === 'delete' || !d.row) {
       // The row is gone on the other device. A row this one never had, or never touched, is deleted here too without a
       // question; only a row he changed here is reported, because that is work of his the deletion would undo.
@@ -258,6 +259,18 @@ export async function applyDocuments(db: ADb, peer: string, docs: ChangeDocument
       total.skipped.push(...one.skipped);
       total.deferred.push(...one.deferred);
       if (one.rejected?.length) total.rejected = [...(total.rejected ?? []), ...one.rejected];
+    }
+    } catch (e) {
+      // ONE document. The bundle files a refused row itself; this is for everything around it — reading the row, the rows it
+      // points at, the bookkeeping. Anything that is not the connection failing is about this document, so it is filed with
+      // his words, the cursor moves past it, and the listener keeps running. Before this the listener stopped on every tick
+      // («المستمع واقف: خطأ داخلي في قاعدة البيانات») while the documents around the bad one still applied.
+      if (isConnectionFailure(e)) throw e;
+      const raw = e instanceof Error ? e.message : String(e);
+      const row = d.row ? (JSON.parse(d.row) as Row) : {};
+      const detail = await holdRejected(db, { tbl: d.tbl as MergeTable, remoteId: d.rowId, peer, row, message: raw })
+        .catch(() => `${d.tbl}#${d.rowId}: ${raw}`);
+      total.rejected = [...(total.rejected ?? []), { tbl: d.tbl, remoteId: d.rowId, why: detail }];
     }
     const applied = await localIdOf(db, d.tbl, d.uid, d.rowId);
     if (applied !== null) {
@@ -317,11 +330,16 @@ export async function seedQueueOnce(db: ADb, device: string): Promise<number> {
   if (await db.get<{ value: string }>('SELECT value FROM settings WHERE key = ?', mark)) return 0;
   let queued = 0;
   for (const tbl of MERGE_ORDER) {
+    // Never a row that CAME from the other device: a row this device received is already known there, and queueing it here
+    // sent his computer's own data straight back at it («دي أصلاً بيانات الكومبيوتر، ليه يبعتها تاني»). A row that arrived has
+    // a row in id_map (the remote id it was mapped from); a row he created on this device has none, and that is exactly the
+    // row the seed exists for.
     const r = await db.run(
       `INSERT INTO change_log (tbl, row_id, op, actor)
        SELECT ?, id, 'update', 'seed' FROM ${quote(tbl)}
-        WHERE id NOT IN (SELECT row_id FROM change_log WHERE tbl = ? AND sent_at IS NULL AND superseded_at IS NULL)`,
-      tbl, tbl);
+        WHERE id NOT IN (SELECT row_id FROM change_log WHERE tbl = ? AND sent_at IS NULL AND superseded_at IS NULL)
+          AND id NOT IN (SELECT local_id FROM id_map WHERE tbl = ?)`,
+      tbl, tbl, tbl);
     queued += r.changes;
   }
   await db.run(`INSERT INTO settings (key, value) VALUES (?, ?)

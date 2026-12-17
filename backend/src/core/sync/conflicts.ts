@@ -4,7 +4,8 @@
  * about twice and the decision stays as evidence.
  */
 import type { ADb } from '../database/adb';
-import { drainDeferred, isRowRejection, snapshotOf, type Row } from './merge';
+import { withJournalPaused } from '../database/changeLog';
+import { drainDeferred, isConnectionFailure, snapshotOf, type Row } from './merge';
 import { rejectionDetail } from './syncWords';
 
 /**
@@ -146,8 +147,10 @@ export async function applyRejectedRow(db: ADb, id: number): Promise<{ applied: 
   delete row.__agreed;
   const keys = Object.keys(row).filter((k) => k !== 'id');
   try {
-    const info = await db.run(`INSERT INTO ${quote(c.tbl)} (${keys.map(quote).join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`,
-      ...keys.map((k) => row[k] as never));
+    // A row re-applied from a refusal is still a row that came from the other device: it must not enter this device's
+    // journal, or it goes straight back up as if he had typed it.
+    const info = await withJournalPaused(db, async () => db.run(`INSERT INTO ${quote(c.tbl)} (${keys.map(quote).join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`,
+      ...keys.map((k) => row[k] as never)));
     const localId = Number(info.lastId);
     await db.run('INSERT OR IGNORE INTO id_map (tbl, remote_id, local_id) VALUES (?, ?, ?)', c.tbl, c.remote_id, localId);
     await db.run('INSERT INTO sync_uid (tbl, local_id, uid) SELECT ?, ?, COALESCE(?, lower(hex(randomblob(16)))) ON CONFLICT(tbl, local_id) DO UPDATE SET uid = excluded.uid',
@@ -159,10 +162,14 @@ export async function applyRejectedRow(db: ADb, id: number): Promise<{ applied: 
     if (c.peer) await db.run("UPDATE sync_remote SET last_seen_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE device = ?", c.peer).catch(() => undefined);
     return { applied: true, localId };
   } catch (e) {
-    if (!isRowRejection(e)) throw e;
+    // Same rule as the bundle: a statement here is one row, so anything that is not the connection itself is about this
+    // row. It used to rethrow, and because the retry runs after EVERY listener tick, one row the database would not take
+    // stopped the listener over and over («المستمع واقف: خطأ داخلي في قاعدة البيانات») while the rest still applied.
+    if (isConnectionFailure(e)) throw e;
     const message = e instanceof Error ? e.message : String(e);
     const detail = rejectionDetail({ tbl: c.tbl, peer: c.peer, row, message });
-    await db.run("UPDATE sync_conflict SET detail = ?, at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", detail, id);
+    await db.run("UPDATE sync_conflict SET detail = ?, at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", detail, id)
+      .catch(() => undefined);
     return { applied: false, localId: 0, detail };
   }
 }
@@ -177,8 +184,13 @@ export async function retryRejected(db: ADb, peer?: string | null, limit = 20): 
     : await db.all<{ id: number }>("SELECT id FROM sync_conflict WHERE resolved_at IS NULL AND reason = 'rejected' ORDER BY id LIMIT ?", limit);
   let applied = 0;
   for (const r of rows) {
-    const out = await applyRejectedRow(db, r.id);
-    if (out.applied) applied++;
+    try {
+      const out = await applyRejectedRow(db, r.id);
+      if (out.applied) applied++;
+    } catch (e) {
+      // one unfixable row must not stop the others from being retried, and must never reach the listener's catch-all
+      if (isConnectionFailure(e)) throw e;
+    }
   }
   return { applied, still: rows.length - applied };
 }
