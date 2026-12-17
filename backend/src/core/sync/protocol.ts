@@ -27,7 +27,7 @@ import type { ADb } from '../database/adb';
 import { txFor } from '../database/adb';
 import { withJournalPaused } from '../database/changeLog';
 import {
-  MERGE_ORDER, canonicalRow, digestCanonical, digestDatabase, foreignKeys, referenceFailures,
+  MERGE_ORDER, POLYMORPHIC, canonicalRow, digestCanonical, digestDatabase, foreignKeys, referenceFailures,
   type MergeTable, type Row, type TableDigest,
 } from './canonical';
 import { applyMergeBundle, snapshotOf } from './merge';
@@ -65,6 +65,8 @@ export interface BootstrapStatus {
   pairingExpiresAt: string | null;
   /** shown once after claim/recovery, until the owner confirms he wrote it down */
   recoveryCodeOnce: string | null;
+  /** visible-first transfer sections with done/current/pending, once a snapshot is staged */
+  sections: BootstrapSectionProgress[];
 }
 
 const quote = (s: string): string => `"${s.replace(/"/g, '""')}"`;
@@ -102,11 +104,41 @@ async function setLocal(db: ADb, patch: Partial<LocalRow>): Promise<void> {
     ...cols.map((c) => (patch as Record<string, unknown>)[c] as never), nowIso());
 }
 
+export interface BootstrapSection { key: string; label: string; tables: MergeTable[] }
+/** Visible-first transfer sections (owner direction, parity with Android v78): home figures first,
+ * then inventory/parts, customers, repairs, suppliers. FK-safe parent-before-child order. */
+export const BOOTSTRAP_SECTIONS: BootstrapSection[] = [
+  { key: 'home', label: 'الرئيسية والدرج والأرباح', tables: ['shop_profile', 'capital_transactions', 'profit_transactions'] },
+  { key: 'inventory', label: 'المخزون وقطع الغيار', tables: ['categories', 'device_models', 'items', 'item_compatible_models', 'stock_movements'] },
+  { key: 'customers', label: 'العملاء', tables: ['customers'] },
+  { key: 'repairs', label: 'الصيانة', tables: ['repairs', 'repair_items', 'repair_payments', 'repair_status_history'] },
+  { key: 'suppliers', label: 'الموردين', tables: ['suppliers', 'supplier_purchases', 'supplier_payments', 'supplier_payment_allocations'] },
+];
+const SECTION_OF = new Map<MergeTable, number>(
+  BOOTSTRAP_SECTIONS.flatMap((sec, i) => sec.tables.map((t) => [t, i] as [MergeTable, number])));
+export type BootstrapSectionState = 'done' | 'current' | 'pending';
+export interface BootstrapSectionProgress { key: string; label: string; state: BootstrapSectionState }
+const SECTIONS_KEY = 'sync_bootstrap_sections';
+const CHUNKS_DONE_KEY = 'sync_bootstrap_chunks_done';
+async function storedSectionProgress(db: ADb): Promise<BootstrapSectionProgress[]> {
+  try {
+    const raw = await setting(db, SECTIONS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as BootstrapSectionProgress[];
+    return Array.isArray(parsed) ? parsed.filter((x) => x && typeof x.key === 'string') : [];
+  } catch { return []; }
+}
+
 export async function bootstrapStatus(db: ADb, role: DeviceRole): Promise<BootstrapStatus> {
   const local = await localBootstrap(db);
-  const chunksDone = local.generation
+  const appliedChunks = local.generation
     ? (await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM sync_bootstrap_chunk WHERE generation = ?', local.generation))?.n ?? 0
     : 0;
+  // On the computer chunksDone means chunks published so far (recorded by publishBootstrap);
+  // on the phone it means chunks applied. Either way the card's bar moves.
+  const chunksDone = role === 'pc'
+    ? Math.max(appliedChunks, Number(await setting(db, CHUNKS_DONE_KEY) ?? 0) || 0)
+    : appliedChunks;
   const chunksTotal = Number(await setting(db, 'sync_bootstrap_chunks_total') ?? 0) || 0;
   const pairingCode = role === 'pc' ? await setting(db, 'sync_pairing_code') : null;
   const pairingExpiresAt = role === 'pc' ? await setting(db, 'sync_pairing_expires') : null;
@@ -117,6 +149,7 @@ export async function bootstrapStatus(db: ADb, role: DeviceRole): Promise<Bootst
     pairingCode: valid ? pairingCode : null,
     pairingExpiresAt: valid ? pairingExpiresAt : null,
     recoveryCodeOnce: await setting(db, 'sync_recovery_once'),
+    sections: await storedSectionProgress(db),
   };
 }
 
@@ -242,6 +275,8 @@ export async function startPairing(db: ADb, pcClient: FirestoreClient): Promise<
   await putSetting(db, 'sync_pairing_code', code);
   await putSetting(db, 'sync_pairing_expires', expiresAt);
   await putSetting(db, 'sync_pairing_attempts', '0');
+  await dropSetting(db, SECTIONS_KEY); await dropSetting(db, CHUNKS_DONE_KEY);
+  await dropSetting(db, 'sync_bootstrap_chunks_total');
   await setLocal(db, { state: 'pairing', peer_uid: null, peer_instance: null, detail: null });
   return { code, expiresAt };
 }
@@ -330,7 +365,7 @@ export interface BootstrapManifest {
   phoneInstance: string;
   ready: boolean;
   createdAt: string;
-  chunks: Array<{ id: string; digest: string; rows: number }>;
+  chunks: Array<{ id: string; digest: string; rows: number; sections?: string[] }>;
   tables: Record<string, TableDigest>;
 }
 
@@ -347,23 +382,51 @@ export async function publishBootstrap(
   const cutoffSeq = await txFor(db).run(async () => {
     const cutoff = (await db.get<{ seq: number | null }>('SELECT MAX(seq) AS seq FROM change_log'))?.seq ?? 0;
     await db.run('DELETE FROM sync_bootstrap_stage WHERE generation = ?', generation);
+    // Prefetch every uid and FK map once. The old staging asked the database per row per
+    // reference (attachRefUids) and inserted row by row through the synchronous driver, which
+    // froze the whole program while a snapshot staged. Same rows, same refs, batched writes.
+    const uidOf = new Map<string, string>();
+    for (const u of await db.all<{ tbl: string; local_id: number; uid: string }>('SELECT tbl, local_id, uid FROM sync_uid')) {
+      uidOf.set(`${u.tbl}:${u.local_id}`, u.uid);
+    }
+    const fkOf = new Map<string, Awaited<ReturnType<typeof foreignKeys>>>();
+    for (const tbl of MERGE_ORDER) fkOf.set(tbl, await foreignKeys(db, tbl));
+    const stageRows: unknown[][] = [];
+    const baseRows: unknown[][] = [];
     for (const tbl of MERGE_ORDER) {
-      const rows = await db.all<Row>(
-        `SELECT t.*, (SELECT u.uid FROM sync_uid u WHERE u.tbl = ? AND u.local_id = t.id) AS __uid FROM ${quote(tbl)} t ORDER BY t.id`,
-        tbl);
+      const rows = await db.all<Row>(`SELECT t.* FROM ${quote(tbl)} t ORDER BY t.id`);
       for (const row of rows) {
+        row.__uid = uidOf.get(`${tbl}:${Number(row.id)}`) ?? null;
         if (!row.__uid) throw new Error(`row without uid in ${tbl}#${String(row.id)}`);
-        await attachRefUids(db, tbl, row);
-        await db.run('INSERT INTO sync_bootstrap_stage (generation, tbl, uid, row) VALUES (?, ?, ?, ?)',
-          generation, tbl, String(row.__uid), JSON.stringify(row));
-        // The staged row is the agreed baseline at the cutoff: the next edit on either device is judged against
-        // exactly this state, including rows the computer received long ago and never journaled.
-        await db.run(
-          `INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?)
-           ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot, synced_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
-          tbl, Number(row.id), snapshotOf(row, tbl));
+        const refs: Record<string, string> = {};
+        for (const fk of fkOf.get(tbl)!) {
+          const v = row[fk.column];
+          if (typeof v !== 'number') continue;
+          const uid = uidOf.get(`${fk.target}:${v}`);
+          if (uid) refs[fk.column] = uid;
+        }
+        const poly = POLYMORPHIC[tbl];
+        if (poly && typeof row.ref_id === 'number') {
+          const target = poly.tables[String(row[poly.typeColumn] ?? '')];
+          const uid = target ? uidOf.get(`${target}:${row.ref_id}`) : undefined;
+          if (uid) refs.ref_id = uid;
+        }
+        if (Object.keys(refs).length) row.__refs = refs;
+        stageRows.push([generation, tbl, String(row.__uid), JSON.stringify(row)]);
+        // The staged row is the agreed baseline at the cutoff (see sync_row upsert below).
+        baseRows.push([tbl, Number(row.id), snapshotOf(row, tbl)]);
       }
     }
+    const batch = async (sql: string, rows: unknown[][], width: number): Promise<void> => {
+      for (let i = 0; i < rows.length; i += 200) {
+        const part = rows.slice(i, i + 200);
+        await db.run(sql.replace('VALUES ?', `VALUES ${part.map(() => `(${Array(width).fill('?').join(',')})`).join(',')}`),
+          ...part.flat());
+      }
+    };
+    await batch('INSERT INTO sync_bootstrap_stage (generation, tbl, uid, row) VALUES ?', stageRows, 4);
+    await batch(`INSERT INTO sync_row (tbl, local_id, snapshot) VALUES ?
+           ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot, synced_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`, baseRows, 3);
     await setLocal(db, { cutoff_seq: cutoff });
     return cutoff;
   });
@@ -393,34 +456,53 @@ export async function publishBootstrap(
     tables[tbl] = { count: canonical.length, digest: digestCanonical(canonical), derivedDigest: digestCanonical(derived) };
   }
 
-  // pack chunks in merge order (parents before children), each well under Firestore's 1 MiB document limit
-  const chunks: Array<{ id: string; body: string; digest: string; rows: number }> = [];
+  // pack chunks in visible-first section order, each well under Firestore's 1 MiB document
+  // limit; every chunk names its sections so the phone applies in section order and both
+  // cards can say what is arriving and what remains, by name
+  const ordered = [...staged].sort((a, b) => (SECTION_OF.get(a.tbl) ?? 99) - (SECTION_OF.get(b.tbl) ?? 99));
+  const chunks: Array<{ id: string; body: string; digest: string; rows: number; sections: string[] }> = [];
   let current: Array<{ tbl: string; row: Row }> = [];
   let currentBytes = 2;
   const flush = (): void => {
     if (!current.length) return;
     const body = JSON.stringify(current);
-    chunks.push({ id: `c${String(chunks.length).padStart(4, '0')}`, body, digest: sha256Hex(body), rows: current.length });
+    const sections = [...new Set(current.map((e) => BOOTSTRAP_SECTIONS[SECTION_OF.get(e.tbl as MergeTable) ?? 0]!.key))];
+    chunks.push({ id: `c${String(chunks.length).padStart(4, '0')}`, body, digest: sha256Hex(body), rows: current.length, sections });
     current = [];
     currentBytes = 2;
   };
-  for (const entry of staged) {
+  for (const entry of ordered) {
     const size = JSON.stringify(entry).length + 1;
     if (current.length && currentBytes + size > CHUNK_MAX_BYTES) flush();
     current.push(entry);
     currentBytes += size;
   }
   flush();
-  if (!chunks.length) chunks.push({ id: 'c0000', body: '[]', digest: sha256Hex('[]'), rows: 0 });
+  if (!chunks.length) chunks.push({ id: 'c0000', body: '[]', digest: sha256Hex('[]'), rows: 0, sections: [] });
 
-  for (const chunk of chunks) {
+  await putSetting(db, 'sync_bootstrap_chunks_total', String(chunks.length));
+  const publishProgress = async (done: number): Promise<void> => {
+    await putSetting(db, CHUNKS_DONE_KEY, String(done));
+    let currentSeen = false;
+    const sections = BOOTSTRAP_SECTIONS.map((sec) => {
+      const arrived = chunks.every((c, i) => i < done || !c.sections.includes(sec.key));
+      const isDone = arrived && !currentSeen;
+      const state: BootstrapSectionState = isDone ? 'done' : currentSeen ? 'pending' : 'current';
+      if (!isDone) currentSeen = true;
+      return { key: sec.key, label: sec.label, state };
+    });
+    await putSetting(db, SECTIONS_KEY, JSON.stringify(sections));
+  };
+  await publishProgress(0);
+  for (const [i, chunk] of chunks.entries()) {
     await pcClient.patchDoc(`bootstrap/${generation}/chunks/${chunk.id}`, {
       generation, index: Number(chunk.id.slice(1)), body: chunk.body, digest: chunk.digest, rows: chunk.rows,
     });
+    await publishProgress(i + 1);
   }
   const manifest: BootstrapManifest = {
     generation, cutoffSeq, pcInstance, phoneInstance, ready: true, createdAt: nowIso(),
-    chunks: chunks.map(({ id, digest, rows }) => ({ id, digest, rows })), tables,
+    chunks: chunks.map(({ id, digest, rows, sections }) => ({ id, digest, rows, sections })), tables,
   };
   // the manifest goes last, ready: a phone that sees it can rely on every chunk already being there
   await pcClient.patchDoc(`bootstrap/${generation}`, {
@@ -457,18 +539,33 @@ export async function isSeedOnly(db: ADb): Promise<boolean> {
   return !profile || (profile.name === '' && profile.phone === '' && profile.address === '');
 }
 
+// Append-only ledger delete triggers (migrations 002-005, 051), parity with Android: a wipe is
+// the one legitimate whole-ledger delete, so drop exactly these inside the caller's transaction
+// and recreate them verbatim; SQLite DDL is transactional, a failed wipe rolls the drops back.
+const LEDGER_DELETE_TRIGGERS = [
+  'trg_sm_no_delete', 'trg_spay_no_delete', 'trg_spa_no_delete',
+  'trg_rsh_no_delete', 'trg_ct_no_delete', 'trg_pt_no_delete',
+] as const;
+
 async function wipeSyncedTables(db: ADb): Promise<void> {
   await withJournalPaused(db, async () => {
-    for (const tbl of [...MERGE_ORDER].reverse()) await db.run(`DELETE FROM ${quote(tbl)}`);
-    await db.run('DELETE FROM id_map');
-    await db.run('DELETE FROM sync_alias');
-    await db.run('DELETE FROM sync_row');
-    await db.run('DELETE FROM sync_field_state');
-    await db.run('DELETE FROM sync_waiting');
-    await db.run('DELETE FROM sync_deferred');
-    await db.run(`DELETE FROM sync_uid WHERE tbl IN (${MERGE_ORDER.map(() => '?').join(',')})`, ...MERGE_ORDER);
-    // seed journal entries must never publish: the phone's first word is its ack, not its seed data
-    await db.run("UPDATE change_log SET superseded_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE sent_at IS NULL AND superseded_at IS NULL");
+    const triggers = await db.all<{ name: string; sql: string }>(
+      `SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND sql IS NOT NULL AND name IN (${LEDGER_DELETE_TRIGGERS.map(() => '?').join(',')})`,
+      ...LEDGER_DELETE_TRIGGERS);
+    for (const t of triggers) await db.run(`DROP TRIGGER ${quote(t.name)}`);
+    try {
+      for (const tbl of [...MERGE_ORDER].reverse()) await db.run(`DELETE FROM ${quote(tbl)}`);
+      await db.run('DELETE FROM id_map');
+      await db.run('DELETE FROM sync_alias');
+      await db.run('DELETE FROM sync_row');
+      await db.run('DELETE FROM sync_field_state');
+      await db.run('DELETE FROM sync_waiting');
+      await db.run('DELETE FROM sync_deferred');
+      await db.run(`DELETE FROM sync_uid WHERE tbl IN (${MERGE_ORDER.map(() => '?').join(',')})`, ...MERGE_ORDER);
+      await db.run("UPDATE change_log SET superseded_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE sent_at IS NULL AND superseded_at IS NULL");
+    } finally {
+      for (const t of triggers) await db.run(t.sql);
+    }
   });
 }
 

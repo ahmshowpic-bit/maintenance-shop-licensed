@@ -18,7 +18,7 @@ import {
 } from '../../core/sync/protocol';
 import { markReviewSeen, openReview, reviewCount, type ReviewEntry } from '../../core/sync/merge';
 import { listenQueue, type QueueListener } from '../../core/sync/firestoreListen';
-import { failureDetail, failureText } from '../../core/sync/failureText';
+import { failureDetail, failureKind, failureText } from '../../core/sync/failureText';
 import { tableCounts, type ComparePayload } from '../../core/sync/compare';
 import { pruneQueue } from '../../core/sync/prune';
 import { firestoreExchange } from '../../core/sync/firestore';
@@ -128,6 +128,9 @@ export class SyncService {
     this.claimed = true;
   }
   private last: SyncLastRun | null = null;
+  private offlineStreak = 0;
+  private duplicatesScanned = false;
+  private lastPruneAt = 0;
   private problem: SyncProblem | null = null;
   constructor(private readonly o: {
     db: Db; device: string; peer: string;
@@ -157,12 +160,13 @@ export class SyncService {
 
   async status(): Promise<SyncStatus> {
     const db = this.adb();
+    const [bootstrap, review, pending, conflicts, notices, waiting, dropped, suspects] = await Promise.all([
+      bootstrapStatus(db, 'pc'), reviewCount(db), pendingCount(db), openConflictCount(db),
+      openNoticeCount(db), waitingCount(db), droppedCount(db), suspectCount(db),
+    ]);
     return {
-      bootstrap: await bootstrapStatus(db, 'pc'),
-      review: await reviewCount(db),
-      pending: await pendingCount(db), conflicts: await openConflictCount(db), notices: await openNoticeCount(db),
-      waiting: await waitingCount(db),
-      dropped: await droppedCount(db) + await suspectCount(db),
+      bootstrap, review, pending, conflicts, notices, waiting,
+      dropped: dropped + suspects,
       listener: this.watch?.health() ?? null,
       listenerWhy: this.whyNoListener(),
       listenerError: this.watchError,
@@ -202,12 +206,25 @@ export class SyncService {
       .then((r) => {
         this.last = { at: new Date().toISOString(), sent: r.sent, received: r.received, updated: r.updated, questions: r.questions, pending: r.pending };
         this.problem = null;                 // and clears the old warning
-        // the duplicate scan runs with the exchange, once, instead of on every read of the list
-        void detectDuplicates(this.adb()).catch(() => undefined);
+        this.offlineStreak = 0;
+        // Duplicate scan reads every repair: it used to run after EVERY 5s tick, which is a
+        // full-table scan twelve times a minute through the synchronous driver — the program
+        // felt heavy/hung. It only has new input when rows arrived, plus once per session
+        // so the banner still shows on open.
+        if (r.received > 0 || !this.duplicatesScanned) {
+          this.duplicatesScanned = true;
+          void detectDuplicates(this.adb()).catch(() => undefined);
+        }
         return r;
       })
       .catch((e: unknown) => {
-        // What he reads is Arabic and says what the app will do about it; the library's own words go to the log only.
+        // A transient network failure at startup (fetch_failed while the network/token warms
+        // up) must not flash an error he then watches heal itself: the 5s tick retries, so
+        // only surface offline failures after a short streak. Real errors surface at once.
+        if (failureKind(e) === 'offline') {
+          this.offlineStreak += 1;
+          if (this.offlineStreak < 4) throw e;
+        } else this.offlineStreak = 0;
         this.problem = { at: new Date().toISOString(), kind: 'error', message: failureText(e), detail: failureDetail(e) };
         throw e;
       })
@@ -232,8 +249,12 @@ export class SyncService {
     const shopId = this.session.shopId();
     const summary = await withDeviceClient(db, cfg, shopId, (client, identity) =>
       firestoreExchange(db, { role: 'pc', client, deviceUid: identity.uid }));
-    await pruneRecent(db);
-    void pruneQueue(db).catch(() => undefined);
+    // pruning is housekeeping, not sync: every 5 minutes is plenty, not every 5s tick
+    if (Date.now() - this.lastPruneAt > 300_000) {
+      this.lastPruneAt = Date.now();
+      await pruneRecent(db);
+      void pruneQueue(db).catch(() => undefined);
+    }
     if (this.watch && this.watch.health().state === 'error') {
       this.watchError = this.watch.health().reason;
       await this.stopWatch();

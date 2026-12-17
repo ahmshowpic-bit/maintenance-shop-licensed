@@ -71,12 +71,20 @@ export class GoogleDrive implements CloudDrive {
   private log(m: string, e?: Record<string, string | number>): void { try { this.o.log?.(m, e); } catch { /* never throw from logging */ } }
 
   private async call(url: string, init: Init, step: string, timeoutMs = 60_000): Promise<Res> {
-    try { return await doFetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) }); } catch (e) {
-      const c = (e as { cause?: { code?: unknown } }).cause?.code;
-      const detail = typeof c === 'string' ? c.replace(/[^\w]/g, '').slice(0, 30) : 'fetch_failed';
-      this.log(`${step}: network error`, { detail });
-      throw cloudError('network', detail);
+    // Transient network failures (the startup fetch_failed while the network/token warms up)
+    // retry with backoff on safe calls: reads and token refresh. Upload chunk PUTs name their
+    // byte range, so repeating one is safe too. Multipart one-shot upload is not retried.
+    const retryable = step !== 'upload' || init.method === 'PUT';
+    let lastDetail = 'fetch_failed';
+    for (let attempt = 0; attempt < (retryable ? 3 : 1); attempt++) {
+      if (attempt) await new Promise((r) => setTimeout(r, attempt * 1500));
+      try { return await doFetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) }); } catch (e) {
+        const c = (e as { cause?: { code?: unknown } }).cause?.code;
+        lastDetail = typeof c === 'string' ? c.replace(/[^\w]/g, '').slice(0, 30) : 'fetch_failed';
+        this.log(`${step}: network error`, { detail: lastDetail, attempt: attempt + 1 });
+      }
     }
+    throw cloudError('network', lastDetail);
   }
 
   /** Rejects early when the build's secret is missing or is clearly the Client ID pasted into the secret slot. Never logs the value. */

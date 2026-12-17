@@ -101,6 +101,24 @@ await submitPairingRequest(phone2.db, phone2.client, phone2.uid, pairing2.code);
 await firestoreExchange(pc.db, pc.ctx);
 const { pollPairingApproval } = await import('../backend/src/core/sync/protocol');
 await pollPairingApproval(phone2.db, phone2.client, phone2.uid);
+// visible-first section order: manifest chunks name their sections, home first, suppliers last
+{
+  const gen2 = (await localBootstrap(pc.db)).generation;
+  const manifestDoc = [...fake.docs.entries()].find(([k]) => k.endsWith(`/bootstrap/${gen2}`))?.[1];
+  const rawChunks = (manifestDoc?.fields.chunks as { stringValue?: string } | undefined)?.stringValue ?? '[]';
+  const manifestChunks = JSON.parse(rawChunks) as Array<{ sections?: string[] }>;
+  const order = ['home', 'inventory', 'customers', 'repairs', 'suppliers'];
+  const firstSeen = [...new Set(manifestChunks.flatMap((c) => c.sections ?? []))];
+  check('manifest chunks name sections visible-first (home first, suppliers last)',
+    manifestChunks.length >= 2 && firstSeen[0] === 'home'
+    && JSON.stringify(firstSeen) === JSON.stringify(order.filter((k) => firstSeen.includes(k))),
+    JSON.stringify(firstSeen));
+  const pcStatus = await bootstrapStatus(pc.db, 'pc');
+  check('computer status carries named section progress',
+    pcStatus.sections.length === 5 && pcStatus.sections[0]?.key === 'home'
+    && pcStatus.chunksDone === pcStatus.chunksTotal && pcStatus.chunksTotal >= 2,
+    JSON.stringify(pcStatus.sections));
+}
 const interrupted = await downloadBootstrap(phone2.db, phone2.client, phone2.uid, { maxChunks: 1 });
 check('transfer interrupts after one chunk and stays read-only',
   interrupted.state === 'bootstrapping' && interrupted.chunksDone === 1 && interrupted.chunksTotal >= 2,

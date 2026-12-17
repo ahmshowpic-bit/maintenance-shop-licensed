@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { CloudDownload, History, TriangleAlert } from 'lucide-react';
+import { CloudDownload, History, Loader2, TriangleAlert } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { syncApi, type SyncConflict, type SyncStatus } from '@/api/sync';
@@ -21,8 +21,12 @@ const key = ['sync', 'conflicts'] as const;
 export function SyncCard() {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: key, queryFn: syncApi.conflicts });
-  // five seconds while the card is open: the counters move by themselves, so a send is visible without leaving the screen
-  const status = useQuery({ queryKey: ['sync', 'status'] as const, queryFn: syncApi.status, refetchInterval: 5_000 });
+  // Fast only while something is actually moving (pairing/transfer); idle polling every 5s
+  // re-rendered the whole card and kept the backend busy for nothing.
+  const status = useQuery({
+    queryKey: ['sync', 'status'] as const, queryFn: syncApi.status,
+    refetchInterval: (query) => (['pairing', 'bootstrapping', 'verifying'].includes(query.state.data?.bootstrap?.state ?? '') ? 2_000 : 15_000),
+  });
   const recent = useQuery({ queryKey: ['sync', 'recent'] as const, queryFn: syncApi.recent });
   const notices = useQuery({ queryKey: ['sync', 'notices'] as const, queryFn: syncApi.notices });
   const dropped = useQuery({ queryKey: ['sync', 'dropped'] as const, queryFn: syncApi.dropped });
@@ -188,9 +192,35 @@ export function SyncCard() {
         <div className={`mt-3 rounded-xl border p-3 ${boot.tone === 'warn' ? 'border-warning/50' : 'border-border'}`}>
           <p className={`text-sm font-bold ${boot.tone === 'warn' ? 'text-warning' : ''}`}>{boot.title}</p>
           <p className="mt-1 text-xs leading-6 text-muted">{boot.text}</p>
-          {bootstrap.state === 'bootstrapping' && bootstrap.chunksDone > 0 && bootstrap.chunksTotal > 0 ? (
-            <div className="mt-2 h-2 overflow-hidden rounded-full bg-background" role="progressbar" aria-valuemin={0} aria-valuemax={bootstrap.chunksTotal} aria-valuenow={Math.min(bootstrap.chunksDone, bootstrap.chunksTotal)}>
-              <div className="h-full bg-primary" style={{ width: `${Math.min(100, Math.round((bootstrap.chunksDone / bootstrap.chunksTotal) * 100))}%` }} />
+          {['pairing', 'bootstrapping', 'verifying'].includes(bootstrap.state) ? (
+            <div className="mt-3">
+              <p className="flex items-center gap-2 text-xs font-bold">
+                <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                {bootstrap.state === 'pairing'
+                  ? 'مستنيين الموبايل يكتب الكود…'
+                  : bootstrap.state === 'verifying'
+                    ? 'بنتأكد من اللي وصل الموبايل سجل سجل…'
+                    : bootstrap.chunksTotal > 0
+                      ? `بنبعت للموبايل: جزء ${Math.min(bootstrap.chunksDone, bootstrap.chunksTotal)} من ${bootstrap.chunksTotal}`
+                      : 'بنجهّز بيانات المحل للإرسال…'}
+              </p>
+              <div className="mt-2 h-2 overflow-hidden rounded-full bg-background" role="progressbar"
+                aria-valuemin={0} aria-valuemax={Math.max(bootstrap.chunksTotal, 1)}
+                aria-valuenow={Math.min(bootstrap.chunksDone, Math.max(bootstrap.chunksTotal, 1))}>
+                <div className="h-full bg-primary transition-[width] duration-500"
+                  style={{ width: `${bootstrap.chunksTotal > 0 ? Math.min(100, Math.round((bootstrap.chunksDone / bootstrap.chunksTotal) * 100)) : 8}%` }} />
+              </div>
+              {bootstrap.sections?.length ? (
+                <ul className="mt-2 space-y-1 text-xs leading-6">
+                  {bootstrap.sections.map((sec) => (
+                    <li key={sec.key} className={sec.state === 'current' ? 'font-bold' : 'text-muted'}>
+                      {sec.state === 'done' ? '✓ ' : sec.state === 'current' ? '⏳ ' : '• '}
+                      {sec.label}
+                      {sec.state === 'done' ? ' — اتبعتت' : sec.state === 'current' ? ' — بتتبعت دلوقتي' : ' — لسه جاية'}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
             </div>
           ) : null}
 
@@ -215,11 +245,21 @@ export function SyncCard() {
             ) : (
               <div className="mt-3">
                 <Button size="sm" variant="outline" disabled={linkBusy === 'pairing'} onClick={() => setPairingConfirm(true)}>
-                  {pairingCode && !codeExpired ? 'عرض كود جديد بدل ده' : 'ربط موبايل جديد'}
+                  {linkBusy === 'pairing' ? <><Loader2 size={14} className="animate-spin" aria-hidden="true" />بنعرض الكود…</>
+                    : pairingCode && !codeExpired ? 'عرض كود جديد بدل ده' : 'ربط موبايل جديد'}
                 </Button>
               </div>
             )
-          ) : null}
+          ) : (
+            <div className="mt-3">
+              <Button size="sm" variant="outline" disabled>ربط موبايل جديد</Button>
+              <p className="mt-1 text-[11px] leading-6 text-muted">
+                {bootstrap.state === 'fenced'
+                  ? 'الربط مقفول هنا لأن المحل مربوط بكومبيوتر تاني. استرجع الربط بالكود اللي تحت الأول.'
+                  : 'الربط مقفول لحد ما نقلة الموبايل الحالي تخلص وتتأكد، عشان ما نقطعش النقلة في النص.'}
+              </p>
+            </div>
+          )}
 
           {bootstrap.state === 'fenced' ? (
             <div className="mt-3">

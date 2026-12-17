@@ -37,6 +37,8 @@ export interface BootstrapStatus {
   pairingExpiresAt: string | null;
   /** shown once after first link/recovery, until he confirms he wrote it down */
   recoveryCodeOnce: string | null;
+  /** visible-first transfer sections; optional so an older backend answer still renders */
+  sections?: Array<{ key: string; label: string; state: 'done' | 'current' | 'pending' }>;
 }
 /** A value that lost when both devices changed the same thing: kept in the clear, never silently dropped. */
 export interface SyncReviewEntry {

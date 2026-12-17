@@ -376,6 +376,13 @@ export class CloudBackupService {
       const wait = RETRY_MINUTES[Math.min(failures - 1, RETRY_MINUTES.length - 1)]!;
       const revoked = RELINK_CODES.has(ce.code);
       const patch: Partial<State> = { failures, nextAttemptAt: new Date(this.now().getTime() + wait * 60_000).toISOString(), lastError: { code: ce.code, message: ce.message, at: this.now().toISOString() }, ...(revoked ? { needsReauth: true } : {}) };
+      // First automatic network failure (typically the startup fetch_failed that heals in
+      // seconds): retry quietly in 2 minutes, no error on the card and no toast. Only a
+      // repeated failure, or a manual backup he asked for, surfaces.
+      if (ce.code === 'network' && !manual && failures < 2) {
+        this.patch({ failures, nextAttemptAt: new Date(this.now().getTime() + 2 * 60_000).toISOString(), lastError: undefined });
+        throw ce;
+      }
       const today = dayOf(this.now());
       if (s.lastNoticeDay !== today) { patch.lastNoticeDay = today; try { this.o.onFailureNotice?.(ce.message); } catch { /* ignore */ } }
       this.patch(patch);

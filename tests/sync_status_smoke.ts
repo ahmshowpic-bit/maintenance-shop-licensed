@@ -74,8 +74,14 @@ const failing = signedService({ ...cfg, baseUrl: 'http://127.0.0.1:9' });
 let why = '';
 try { await failing.run(); } catch (e) { why = (e as Error).message; }
 const s4 = await failing.status();
-check('a failed exchange is recorded with a problem for the card', s4.problem?.kind === 'error' && why !== '',
+// a single transient offline failure (startup fetch_failed) is retried silently by the tick,
+// not flashed on the card; a streak of them surfaces as a problem
+check('first transient offline failure is not flashed on the card', s4.problem === null && why !== '',
   `${s4.problem?.message} / ${why.slice(0, 60)}`);
+for (let i = 0; i < 3; i++) { try { await failing.run(); } catch { /* expected */ } }
+const s4b = await failing.status();
+check('repeated offline failures surface a problem for the card', s4b.problem?.kind === 'error',
+  `${s4b.problem?.message}`);
 check('a failure does not invent a last run that never happened', s4.last === null, JSON.stringify(s4.last));
 
 // ---- 6. and a later good run clears it again
