@@ -89,7 +89,15 @@ export interface MergeResult { inserted: Record<string, number>; updated: Record
  */
 export const isRowRejection = (e: unknown): boolean => {
   const message = e instanceof Error ? e.message : String(e);
+  // SQLite tags every refusal with a code, and a statement here is always one row: whatever the database refused, it
+  // refused one row of the bundle. Matching the code catches the refusals whose TEXT has none of the words below —
+  // a STRICT type mismatch ('cannot store TEXT value in INTEGER column'), and our own triggers that abort with a plain
+  // message such as 'delivered_at is immutable once set' (004_devices.sql). Those used to rethrow, which killed the
+  // whole exchange and showed on his card as «خطأ داخلي في قاعدة البيانات» instead of one row he can see and answer.
+  const code = (e as { code?: unknown } | null)?.code;
+  if (typeof code === 'string' && code.startsWith('SQLITE_CONSTRAINT')) return true;
   if (/unique constraint failed|check constraint failed|not null constraint failed|foreign key constraint failed/i.test(message)) return true;
+  if (/cannot store .* value in .* column|datatype mismatch/i.test(message)) return true;
   // our own coded trigger refusals: 'CODE: what happened' (PROFIT_OVERDRAW, and any future code in the same shape)
   return /^[A-Z][A-Z_]{3,}: /.test(message.trim());
 };
@@ -232,7 +240,11 @@ export async function noteDeletedElsewhere(db: ADb, tbl: string, remoteId: numbe
  */
 const keptDelivery = (current: Row, values: Row): boolean =>
   !!current.delivered_at && (values.delivered_at === null || values.delivered_at === undefined || values.delivered_at === ''
-    || values.status !== 'delivered');
+    || values.status !== 'delivered'
+    // Both devices handed the device over, seconds apart. The delivery here already happened and its time is part of it,
+    // so the other device's time is NOT written over ours — writing it is what the frozen-delivered_at trigger refuses,
+    // and that refusal (a plain message, not a coded one) used to kill the whole exchange on every tick.
+    || values.delivered_at !== current.delivered_at);
 
 /** How close two payments of the same amount must be to be worth showing him. A note, never a rule. */
 export const SUSPECT_WINDOW_MINUTES = 30;
