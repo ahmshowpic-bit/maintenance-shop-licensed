@@ -207,8 +207,24 @@ export interface OpenNotice { id: number; tbl: string; remoteId: number; localId
 
 /** Deletions the other device reported. Shown next to the questions; answering one is his call, never ours. */
 export async function openNotices(db: ADb, limit = 100): Promise<OpenNotice[]> {
-  return await db.all<OpenNotice>(
+  const rows = await db.all<OpenNotice>(
     'SELECT id, tbl, remote_id AS remoteId, local_id AS localId, at FROM sync_notice WHERE resolved_at IS NULL ORDER BY id LIMIT ?', limit);
+  const out: OpenNotice[] = [];
+  for (const n of rows) {
+    // A notice only earns a place in front of him when answering it could change something. A row this device never had,
+    // a row already deleted here, and a row nothing was done to since the last agreement are all "the computer's version
+    // is the row" — closing them silently is what stops him reading «الكومبيوتر شال» about a device he never removed.
+    const row = n.localId === null ? null : await db.get<Row>(`SELECT * FROM "${n.tbl.replace(/"/g, '""')}" WHERE id = ?`, n.localId);
+    const gone = !row || (row.deleted_at !== null && row.deleted_at !== undefined);
+    const snap = row && !gone ? await db.get<{ snapshot: string }>('SELECT snapshot FROM sync_row WHERE tbl = ? AND local_id = ?', n.tbl, n.localId) : null;
+    const untouched = !snap || snap.snapshot === snapshotOf(row as Row);
+    if (gone || untouched) {
+      await db.run("UPDATE sync_notice SET resolved_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), resolution = 'kept' WHERE id = ? AND resolved_at IS NULL", n.id);
+      continue;
+    }
+    out.push(n);
+  }
+  return out;
 }
 
 export const openNoticeCount = async (db: ADb): Promise<number> =>
