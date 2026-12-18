@@ -223,11 +223,12 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
         const cfg = loadFirestoreConfig();
         if (!cfg) return false;
         const idToken = await gdrive.idTokenFromRefresh(refresh);
-        if (!idToken) { cloud.markNeedsReauth(); return false; }
+        if (!idToken) return false; // grant alive but no id_token this time: retry silently, never demand re-link
         if (!cloud.storedRefreshToken()) return false; // disconnected mid-restore
         const { signInQueueWithIdToken } = await import('../backend/src/core/sync/firebaseSession');
         const session = await signInQueueWithIdToken(cfg, idToken, () => { sync.sessionDied(); });
         if (!cloud.storedRefreshToken()) return false;
+        cloud.clearNeedsReauth();
         sync.setQueueSession(session.client, session.idToken);
         sync.startAutoRun(5_000);
         log('INFO', 'queue: session restored from the stored Google grant, with no prompt', { uid: session.uid.slice(0, 6) });

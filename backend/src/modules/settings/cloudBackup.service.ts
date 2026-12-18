@@ -165,6 +165,8 @@ export class CloudBackupService {
     if (s.refreshTokenEnc && !s.needsReauth) this.patch({ needsReauth: true });
   }
   needsReauth(): boolean { return this.load().needsReauth === true; }
+  /** Session restored from the stored grant: any earlier re-link flag is stale. */
+  clearNeedsReauth(): void { if (this.load().needsReauth) this.patch({ needsReauth: false }); }
   private progress: CloudStatus['progress'] = null;
   private progressAt = 0;
   private listing = false;                      // refreshing the Android list (a backup run keeps the progress for itself)

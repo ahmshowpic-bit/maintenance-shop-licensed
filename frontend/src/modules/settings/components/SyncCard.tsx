@@ -165,7 +165,12 @@ export function SyncCard() {
   const syncLine = ((): { text: string; tone: 'ok' | 'warn' } | null => {
     if (lh?.state === 'live') return { text: `المزامنة التلقائية تعمل. وصل ${lh.delivered} تغييرًا منذ فتح البرنامج.`, tone: 'ok' };
     if (lh?.state === 'attaching') return { text: 'جارٍ بدء المزامنة التلقائية…', tone: 'ok' };
-    if (lh?.state === 'error') return { text: `${userErrorText(lh.reason ?? '', 'توقفت المزامنة التلقائية.')} ستُعاد المحاولة تلقائيًا.`, tone: 'warn' };
+    if (lh?.state === 'error') {
+      // Linked + verified: a transient refresh failure retries silently in the
+      // background; never contradict «الحساب مربوط» with a re-link warning.
+      if (signedIn && bootstrap?.state === 'verified') return { text: 'المزامنة التلقائية تعمل، وتُعاد أي محاولة متعثرة تلقائيًا في الخلفية.', tone: 'ok' };
+      return { text: `${userErrorText(lh.reason ?? '', 'توقفت المزامنة التلقائية.')} ستُعاد المحاولة تلقائيًا.`, tone: 'warn' };
+    }
     if (why === 'no-session') return { text: 'المزامنة التلقائية متوقفة لأن الحساب غير مربوط على هذا الجهاز. اربط حساب Google أعلاه لتصل التغييرات تلقائيًا.', tone: 'warn' };
     if (why === 'no-config') return { text: 'المزامنة غير مهيأة في هذا الإصدار. حدّث البرنامج.', tone: 'warn' };
     if (why === 'sdk') return { text: `${userErrorText(status.data?.listenerError ?? '', 'تعذّر بدء المزامنة التلقائية.')} ستُعاد المحاولة تلقائيًا.`, tone: 'warn' };

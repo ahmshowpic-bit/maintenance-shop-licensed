@@ -60,6 +60,8 @@ export interface BootstrapStatus {
   detail: string | null;
   chunksDone: number;
   chunksTotal: number;
+  /** last confirmed peer activity (progress/heartbeat), for presence display */
+  peerLastSeenAt?: string | null;
   /** computer only: the pairing code currently on screen, while it is valid */
   pairingCode: string | null;
   pairingExpiresAt: string | null;
@@ -161,7 +163,7 @@ export async function bootstrapStatus(db: ADb, role: DeviceRole): Promise<Bootst
   const valid = pairingCode && pairingExpiresAt && pairingExpiresAt > nowIso();
   return {
     state: local.state, generation: local.generation, detail: local.detail,
-    chunksDone, chunksTotal, stalled,
+    chunksDone, chunksTotal, stalled, peerLastSeenAt: progressAt ?? null,
     pairingCode: valid ? pairingCode : null,
     pairingExpiresAt: valid ? pairingExpiresAt : null,
     recoveryCodeOnce: await setting(db, 'sync_recovery_once'),
