@@ -74,6 +74,9 @@ export function CloudBackupCard() {
           {s?.lastBackupAt ? `آخر نسخة: ${formatDateTime(s.lastBackupAt)}${s.lastBytes ? ` • ${formatBytes(s.lastBytes)}` : ''}${s.count || s.androidCount ? ` • ${(s.count ?? 0).toLocaleString('ar-EG')} للحاسوب / ${(s.androidCount ?? 0).toLocaleString('ar-EG')} للهاتف` : ''}` : 'لم تُرفع نسخة بعد'}
         </p>
       )}
+      {linked && s?.backupCoordination ? <p className="text-sm text-muted">{s.backupCoordination.peerDoneAt && (!s.backupCoordination.ownDoneAt || s.backupCoordination.peerDoneAt > s.backupCoordination.ownDoneAt)
+        ? `آخر نسخة رفعها الهاتف: ${formatDateTime(s.backupCoordination.peerDoneAt)}. نسخة واحدة يوميًا للجهازين، والقديمة تُحذف.`
+        : 'نسخة واحدة يوميًا للجهازين: يرفعها الحاسوب، والهاتف يرفعها مكانه إذا غاب، والقديمة تُحذف.'}</p> : null}
       {s?.lastError && !needsCode ? <p role="alert" className="rounded-lg bg-warning-soft px-3 py-1.5 text-sm text-warning">⚠️ {userErrorText(s.lastError.message, 'تعذّر النسخ الاحتياطي إلى Google Drive.')}</p> : null}
       {prog ? (
         <div role="progressbar" aria-label={prog.label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={prog.percent ?? undefined} className="space-y-1">

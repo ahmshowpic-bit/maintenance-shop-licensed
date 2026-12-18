@@ -68,8 +68,8 @@ export interface FirestoreClient {
   /** The peer's changes in one journal after `after` (a sequence number), oldest first. */
   changes(device: string, instance: string, after: number | null, limit?: number): Promise<ChangeDocument[]>;
   devices(): Promise<string[]>;
-  publishDevice(device: string, body: { name: string; at: string; instance?: string | null }): Promise<void>;
-  deviceInfo(device: string): Promise<{ name: string; at: string; instance: string | null; updateTime: string } | null>;
+  publishDevice(device: string, body: { name: string; at: string; instance?: string | null; backupClaimDay?: string; backupClaimAt?: string; backupDoneDay?: string; backupDoneAt?: string }): Promise<void>;
+  deviceInfo(device: string): Promise<{ name: string; at: string; instance: string | null; updateTime: string; backupClaimDay: string; backupClaimAt: string; backupDoneDay: string; backupDoneAt: string } | null>;
   /** Generic document access under shops/{shopId}/ — control, pairing, bootstrap, acks. Path is relative to the shop. */
   getDoc(path: string): Promise<FsDoc | null>;
   patchDoc(path: string, fields: Record<string, string | number | boolean | null>): Promise<FsDoc>;
@@ -230,13 +230,13 @@ export function createFirestoreClient(target: FirestoreTarget, opts: { fetchImpl
       });
     },
 
-    async publishDevice(device: string, body: { name: string; at: string; instance?: string | null }): Promise<void> {
-      await client.patchDoc(`devices/${device}`, { name: body.name, at: body.at, instance: body.instance ?? '' });
+    async publishDevice(device: string, body: { name: string; at: string; instance?: string | null; backupClaimDay?: string; backupClaimAt?: string; backupDoneDay?: string; backupDoneAt?: string }): Promise<void> {
+      await client.patchDoc(`devices/${device}`, { name: body.name, at: body.at, instance: body.instance ?? '', backupClaimDay: body.backupClaimDay ?? '', backupClaimAt: body.backupClaimAt ?? '', backupDoneDay: body.backupDoneDay ?? '', backupDoneAt: body.backupDoneAt ?? '' });
     },
-    async deviceInfo(device: string): Promise<{ name: string; at: string; instance: string | null; updateTime: string } | null> {
+    async deviceInfo(device: string): Promise<{ name: string; at: string; instance: string | null; updateTime: string; backupClaimDay: string; backupClaimAt: string; backupDoneDay: string; backupDoneAt: string } | null> {
       const doc = await client.getDoc(`devices/${device}`).catch(() => null);
       if (!doc) return null;
-      return { name: String(doc.fields.name ?? device), at: String(doc.fields.at ?? ''), instance: (doc.fields.instance as string) || null, updateTime: doc.updateTime ?? '' };
+      return { name: String(doc.fields.name ?? device), at: String(doc.fields.at ?? ''), instance: (doc.fields.instance as string) || null, updateTime: doc.updateTime ?? '', backupClaimDay: String(doc.fields.backupClaimDay ?? ''), backupClaimAt: String(doc.fields.backupClaimAt ?? ''), backupDoneDay: String(doc.fields.backupDoneDay ?? ''), backupDoneAt: String(doc.fields.backupDoneAt ?? '') };
     },
     async devices(): Promise<string[]> {
       const docs = await client.listDocs('devices').catch(() => [] as FsDoc[]);

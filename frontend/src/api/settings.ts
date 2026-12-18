@@ -3,7 +3,8 @@ import type { ActivityRow, LockInfo, LoginPeople, LoginResult, ShiftSummary, Tec
 import { downloadFile, request, setActorToken, uploadRaw } from './client';
 
 /** Cloud-backup status as the server sends it: the shared shape plus whether the 4-digit backup code is saved yet. */
-export type CloudBackupStatusFull = CloudBackupStatus & { hasBackupPassword?: boolean };
+export type CloudBackupStatusFull = CloudBackupStatus & { hasBackupPassword?: boolean;
+  backupCoordination?: { ownDoneAt: string | null; peerDoneAt: string | null }; peerOnline?: boolean | null };
 
 export const settingsApi = {
   get: async () => (await request<SettingsData>({ method: 'GET', url: '/settings' })).data,

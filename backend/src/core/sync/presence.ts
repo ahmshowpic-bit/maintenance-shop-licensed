@@ -24,6 +24,7 @@ import type { ADb } from '../database/adb';
 import { ensureInstance } from './instance';
 import type { FirestoreClient } from './firestoreClient';
 import type { DeviceRole } from './protocol';
+import { emptyBackupCoordination, type BackupCoordinationState } from './backupCoordination';
 
 export const HEARTBEAT_INTERVAL_MS = 45_000;
 export const PRESENCE_EXPIRY_MS = 120_000;
@@ -34,6 +35,30 @@ const PEER_AT_KEY = 'sync_presence_peer_at';
 const PEER_READ_AT_KEY = 'sync_presence_peer_read_at';
 /** shared with protocol.ts stall detection: peer return grants a fresh stall window */
 const PROGRESS_AT_KEY = 'sync_bootstrap_progress_at';
+/** Daily-backup coordination rides the heartbeat: own claim/done published, peer's stored. */
+const BACKUP_KEYS = {
+  ownClaimDay: 'backup_claim_day', ownClaimAt: 'backup_claim_at',
+  ownDoneDay: 'backup_done_day', ownDoneAt: 'backup_done_at',
+  peerClaimDay: 'backup_peer_claim_day', peerClaimAt: 'backup_peer_claim_at',
+  peerDoneDay: 'backup_peer_done_day', peerDoneAt: 'backup_peer_done_at',
+} as const;
+
+export async function storedBackupCoordination(db: ADb): Promise<BackupCoordinationState> {
+  const out = emptyBackupCoordination();
+  for (const [field, key] of Object.entries(BACKUP_KEYS)) {
+    (out as unknown as Record<string, string | null>)[field] = (await setting(db, key)) || null;
+  }
+  return out;
+}
+/** Claim today's upload (before uploading) / record it done (after verified upload). */
+export async function recordBackupClaim(db: ADb, day: string, atIso: string): Promise<void> {
+  await putSetting(db, BACKUP_KEYS.ownClaimDay, day); await putSetting(db, BACKUP_KEYS.ownClaimAt, atIso);
+  await putSetting(db, OWN_AT_KEY, ''); // force the next tick to publish the claim at once
+}
+export async function recordBackupDone(db: ADb, day: string, atIso: string): Promise<void> {
+  await putSetting(db, BACKUP_KEYS.ownDoneDay, day); await putSetting(db, BACKUP_KEYS.ownDoneAt, atIso);
+  await putSetting(db, OWN_AT_KEY, '');
+}
 
 const setting = async (db: ADb, key: string): Promise<string | null> =>
   (await db.get<{ value: string }>('SELECT value FROM settings WHERE key = ?', key))?.value ?? null;
@@ -78,8 +103,11 @@ export async function recordHeartbeat(
 ): Promise<boolean> {
   if (!presenceDue(await setting(db, OWN_AT_KEY), nowMs, HEARTBEAT_INTERVAL_MS)) return false;
   await putSetting(db, OWN_AT_KEY, new Date(nowMs).toISOString());
+  const backup = await storedBackupCoordination(db).catch(() => emptyBackupCoordination());
   await client.publishDevice(role, {
     name: role, at: new Date(nowMs).toISOString(), instance: await ensureInstance(db),
+    backupClaimDay: backup.ownClaimDay ?? '', backupClaimAt: backup.ownClaimAt ?? '',
+    backupDoneDay: backup.ownDoneDay ?? '', backupDoneAt: backup.ownDoneAt ?? '',
   }).catch(() => undefined); // presence must never break the exchange; next interval retries
   return true;
 }
@@ -106,6 +134,10 @@ export async function refreshPeerPresence(
   const seenAt = info.updateTime || info.at;
   if (!seenAt || Number.isNaN(Date.parse(seenAt))) return before;
   await putSetting(db, PEER_AT_KEY, seenAt);
+  await putSetting(db, BACKUP_KEYS.peerClaimDay, info.backupClaimDay ?? '');
+  await putSetting(db, BACKUP_KEYS.peerClaimAt, info.backupClaimAt ?? '');
+  await putSetting(db, BACKUP_KEYS.peerDoneDay, info.backupDoneDay ?? '');
+  await putSetting(db, BACKUP_KEYS.peerDoneAt, info.backupDoneAt ?? '');
   const after = peerPresence(seenAt, nowMs);
   if (before.peerOnline === false && after.peerOnline === true) {
     await putSetting(db, PROGRESS_AT_KEY, new Date(nowMs).toISOString());

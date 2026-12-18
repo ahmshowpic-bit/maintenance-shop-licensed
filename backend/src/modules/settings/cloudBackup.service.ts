@@ -8,6 +8,7 @@ import { stageRestore } from '../../core/database/restore';
 import { AppError } from '../../core/errors';
 import { ANDROID_BACKUP_NAME, readBackupHeader, writeBackup, type BackupHeader } from './backupFormat';
 import { CloudError, cloudError, cloudText, type CloudDrive, type CloudFile, type UploadProgress } from './cloudDrive';
+import { backupDayOf, decideDailyBackup, emptyBackupCoordination, type BackupCoordinationState } from '../../../../shared/backupCoordination';
 
 export const CLOUD_NAME = /^pc-backup-(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-(\d{2})\.msbak$/;
 export const CLOUD_PROPS = { app: 'fixmanager', platform: 'pc', format: 'msbak-v1' } as const;
@@ -78,6 +79,8 @@ export type CloudStatus = {
   lastBackupAt: string | null; lastBytes: number | null; count: number | null; androidCount: number | null; lastError: { code: string; message: string } | null;
   /** Live progress of the running backup (null when nothing is running). */
   progress: { phase: 'packing' | 'uploading' | 'downloading' | 'verifying' | 'listing' | 'checking' | 'cleanup'; percent: number; sent: number; total: number } | null;
+  /** who claimed/finished today's one copy, and whether the phone is present */
+  backupCoordination: BackupCoordinationState; peerOnline: boolean | null;
 };
 
 /**
@@ -107,7 +110,10 @@ const timeOf = (f: CloudFile): number => { const t = Date.parse(f.createdTime); 
  * so an Android file (or any file that is not ours) can never be deleted here. Newest = Drive's creation time, then the name stamp.
  */
 export function filesToDelete(files: CloudFile[], _now: Date, bad: ReadonlySet<string> = new Set(), keepId?: string): CloudFile[] {
-  const mine = pcFiles(files, bad).sort((a, b) => timeOf(b) - timeOf(a) || b.name.localeCompare(a.name));
+  // One current backup total: after a verified upload every older copy goes,
+  // whichever device made it. Only our own named copies are ever candidates.
+  const mine = files.filter((f) => f.appProperties.app === CLOUD_PROPS.app && (CLOUD_NAME.test(f.name) || ANDROID_BACKUP_NAME.test(f.name)) && !bad.has(f.id))
+    .sort((a, b) => timeOf(b) - timeOf(a) || b.name.localeCompare(a.name));
   // the copy that was just uploaded and verified is never one of the candidates, even if Drive's clock says an older file is
   // newer: with a single copy kept, being wrong about that would delete the only good backup
   const keep = new Set<string>(keepId ? [keepId] : []);
@@ -187,6 +193,33 @@ export class CloudBackupService {
     this.progress = { phase, percent, sent, total: p.total };
   }
 
+  /** Daily-backup coordination state shared with the phone through the presence heartbeat (settings table). */
+  coordination(): BackupCoordinationState {
+    const out = emptyBackupCoordination();
+    try {
+      const rows = this.db.prepare("SELECT key, value FROM settings WHERE key LIKE 'backup_%'").all() as Array<{ key: string; value: string }>;
+      const map: Record<string, keyof BackupCoordinationState> = {
+        backup_claim_day: 'ownClaimDay', backup_claim_at: 'ownClaimAt', backup_done_day: 'ownDoneDay', backup_done_at: 'ownDoneAt',
+        backup_peer_claim_day: 'peerClaimDay', backup_peer_claim_at: 'peerClaimAt', backup_peer_done_day: 'peerDoneDay', backup_peer_done_at: 'peerDoneAt',
+      };
+      for (const r of rows) { const f = map[r.key]; if (f) out[f] = r.value || null; }
+    } catch { /* settings unreadable: coordination falls back to local gates */ }
+    return out;
+  }
+  private putCoordination(key: string, value: string): void {
+    try {
+      this.db.prepare(`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`).run(key, value);
+      this.db.prepare("UPDATE settings SET value = '' WHERE key = 'sync_presence_own_at'").run(); // publish at once
+    } catch { /* never block a backup on bookkeeping */ }
+  }
+  private peerOnline(): boolean | null {
+    try {
+      const row = this.db.prepare("SELECT value FROM settings WHERE key = 'sync_presence_peer_at'").get() as { value: string } | undefined;
+      const at = row?.value ? Date.parse(row.value) : NaN;
+      return Number.isFinite(at) ? this.now().getTime() - at < 120_000 : null;
+    } catch { return null; }
+  }
+
   status(): CloudStatus {
     const s = this.load();
     const linked = !!s.refreshTokenEnc;
@@ -195,6 +228,7 @@ export class CloudBackupService {
       hasBackupPassword: !!s.passwordEnc,
       lastBackupAt: s.lastBackupAt ?? null, lastBytes: s.lastBytes ?? null, count: this.count, androidCount: this.androidCount, lastError: s.lastError ? { code: s.lastError.code, message: s.lastError.message } : null,
       progress: this.running || this.listing ? this.progress : null,
+      backupCoordination: this.coordination(), peerOnline: this.peerOnline(),
     };
   }
 
@@ -361,6 +395,8 @@ export class CloudBackupService {
         return;
       }
       // the database must be healthy BEFORE anything is written or uploaded: a damaged database never becomes a backup (and nothing is deleted)
+      this.putCoordination('backup_claim_day', backupDayOf(now.getTime()));
+      this.putCoordination('backup_claim_at', now.toISOString());
       const check = this.db.pragma('quick_check') as Array<Record<string, string>>;
       if (!check.every((r) => Object.values(r)[0] === 'ok')) throw cloudError('db_check_failed');
       this.db.pragma('wal_checkpoint(TRUNCATE)');
@@ -390,9 +426,11 @@ export class CloudBackupService {
       }
       this.progress = { phase: 'cleanup', percent: 100, sent: bytes, total: bytes };
       this.patch({ lastBackupAt: now.toISOString(), lastBytes: bytes, lastDbSha: header.dbSha256, lastDataSig: dataSig, lastCheckAt: now.toISOString(), lastSuccessDay: dayOf(now), failures: 0, nextAttemptAt: undefined, lastError: undefined, needsReauth: false });
+      this.putCoordination('backup_done_day', backupDayOf(now.getTime()));
+      this.putCoordination('backup_done_at', now.toISOString());
       if (manual) this.notice({ kind: 'success', message: `تم رفع نسخة احتياطية إلى Google Drive (${kb(bytes)}).` });
       try {
-        const doomed = filesToDelete(after, now, bad, up.id);                    // every Windows file except this verified one; never an Android file
+        const doomed = filesToDelete(after, now, bad, up.id);                    // every older copy except this verified one: one current backup total
         for (const f of doomed) await this.o.drive.remove(refresh, f.id);
         const gone = new Set(doomed.map((f) => f.id));
         this.count = pcFiles(after, bad).filter((f) => !gone.has(f.id)).length;
@@ -457,6 +495,10 @@ export class CloudBackupService {
     // state for most of the day, so it returns quietly instead of logging every minute.
     const doneDay = this.lastSuccessDay(s);
     if (doneDay !== null && doneDay >= dayOf(now)) return;
+    // One daily copy per account: skip when the phone already did today's or
+    // holds a fresh claim; a stale claim expires and the computer covers.
+    const decision = decideDailyBackup({ role: 'pc', nowMs: now.getTime(), peerOnline: this.peerOnline(), state: this.coordination() });
+    if (decision.action === 'skip') return;
     // Still due. A pending retry keeps its own 15/30/60 minute time, checked before the comparison interval; a failure
     // does not stamp lastCheckAt, or the retry would wait for a whole interval on top of its own wait.
     if (s.nextAttemptAt && now.getTime() < Date.parse(s.nextAttemptAt)) return skip('waiting for retry time');

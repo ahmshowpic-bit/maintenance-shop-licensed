@@ -35,7 +35,8 @@ import { attachRefUids } from './refUids';
 import { ensureInstance } from './instance';
 import { sha256Hex } from './sha256';
 import type { FirestoreClient } from './firestoreClient';
-import { storedPeerPresence } from './presence';
+import { storedBackupCoordination, storedPeerPresence } from './presence';
+import type { BackupCoordinationState } from './backupCoordination';
 
 export type DeviceRole = 'pc' | 'android';
 export type PhoneState = 'none' | 'pairing' | 'bootstrapping' | 'verified';
@@ -67,6 +68,8 @@ export interface BootstrapStatus {
   peerOnline?: boolean | null;
   /** transfer waiting on an offline peer: paused, not sending; resumes by itself on return */
   transferPaused?: boolean;
+  /** daily-backup coordination: who claimed/finished today's one copy */
+  backup?: BackupCoordinationState;
   /** computer only: the pairing code currently on screen, while it is valid */
   pairingCode: string | null;
   pairingExpiresAt: string | null;
@@ -180,6 +183,7 @@ export async function bootstrapStatus(db: ADb, role: DeviceRole): Promise<Bootst
     state: local.state, generation: local.generation, detail: local.detail,
     chunksDone, chunksTotal, stalled, peerLastSeenAt: presence.peerLastSeenAt,
     peerOnline: presence.peerOnline, transferPaused,
+    backup: await storedBackupCoordination(db).catch(() => undefined),
     pairingCode: valid ? pairingCode : null,
     pairingExpiresAt: valid ? pairingExpiresAt : null,
     recoveryCodeOnce: await setting(db, 'sync_recovery_once'),
@@ -816,9 +820,35 @@ export async function refreshPhoneProgress(db: ADb, pcClient: FirestoreClient, g
   }
 }
 
+/** Delete one generation's snapshot documents entirely: chunks, meta, manifest. */
+export async function cleanupBootstrapGeneration(pcClient: FirestoreClient, generation: number): Promise<number> {
+  let deleted = 0;
+  const del = async (path: string) => { await pcClient.deleteDoc(path).then(() => { deleted += 1; }).catch(() => undefined); };
+  for (const chunk of await pcClient.listDocs(`bootstrap/${generation}/chunks`).catch(() => [])) {
+    await del(`bootstrap/${generation}/chunks/${chunk.id}`);
+  }
+  for (const meta of await pcClient.listDocs(`bootstrap/${generation}/meta`).catch(() => [])) {
+    await del(`bootstrap/${generation}/meta/${meta.id}`);
+  }
+  await del(`bootstrap/${generation}`);
+  return deleted;
+}
+
+/** Sweep every generation up to `through` (verified current + all older): server kept clean. */
+export async function sweepBootstrapGenerations(pcClient: FirestoreClient, through: number): Promise<number> {
+  let deleted = 0;
+  const gens = await pcClient.listDocs('bootstrap').catch(() => []);
+  for (const g of gens) {
+    const n = Number(g.id);
+    if (Number.isFinite(n) && n <= through) deleted += await cleanupBootstrapGeneration(pcClient, n);
+  }
+  if (!gens.some((g) => Number(g.id) === through)) deleted += await cleanupBootstrapGeneration(pcClient, through);
+  return deleted;
+}
+
 /**
  * The computer sees the phone's ack: mark the phone verified in the control record and prune the snapshot chunks
- * (the manifest and ack stay as evidence). The phone may already write — the rules accept its ack — so this is
+ * The phone may already write — the rules accept its ack — so this is
  * bookkeeping and economy, not a gate the phone waits on.
  */
 export async function checkBootstrapAck(db: ADb, pcClient: FirestoreClient): Promise<boolean> {
@@ -829,8 +859,10 @@ export async function checkBootstrapAck(db: ADb, pcClient: FirestoreClient): Pro
     || String(ack.fields.phoneUid ?? '') !== control.phoneUid) return false;
   await writeControl(pcClient, { ...control, phoneState: 'verified' });
   await setLocal(db, { state: 'verified', detail: null });
-  const chunks = await pcClient.listDocs(`bootstrap/${control.generation}/chunks`).catch(() => []);
-  for (const chunk of chunks) await pcClient.deleteDoc(`bootstrap/${control.generation}/chunks/${chunk.id}`).catch(() => undefined);
+  // Data arrived, applied and verified on the phone (its ack): the snapshot
+  // leaves the server entirely — chunks, manifest, progress, ack, and every
+  // older generation. Nothing is deleted before this verified receipt.
+  await sweepBootstrapGenerations(pcClient, control.generation);
   await db.run('DELETE FROM sync_bootstrap_stage WHERE generation = ?', control.generation);
   return true;
 }
@@ -893,7 +925,8 @@ export async function advanceBaselinesFromAck(db: ADb, client: FirestoreClient, 
 }
 
 /**
- * Spark-plan economy: change documents both devices have acked past are deleted, keeping a tail for safety.
+ * Server kept clean: change documents the peer acked (received+applied) are deleted; unacked ones never are,
+ * so an offline peer loses nothing.
  * Only the computer prunes (the rules allow it), a bounded number per run, and never anything unacked.
  */
 export async function pruneQueue(db: ADb, pcClient: FirestoreClient, control: ControlState): Promise<number> {
@@ -902,7 +935,7 @@ export async function pruneQueue(db: ADb, pcClient: FirestoreClient, control: Co
   const phoneAck = await readAck(pcClient, 'android');  // how far the phone got in the computer's journal
   let deleted = 0;
   const pruneJournal = async (device: DeviceRole, instance: string, ackedThrough: number): Promise<void> => {
-    const upto = ackedThrough - 50;
+    const upto = ackedThrough; // acked = received+applied on the peer: delete, keep nothing
     if (upto <= 0 || !instance) return;
     const names = await pcClient.changeNames(device, instance, 0, upto, 200).catch(() => [] as string[]);
     for (const name of names) {
@@ -911,7 +944,14 @@ export async function pruneQueue(db: ADb, pcClient: FirestoreClient, control: Co
   };
   await pruneJournal('pc', control.pcInstance, phoneAck?.throughSeq ?? 0);
   await pruneJournal('android', control.phoneInstance, myAck?.throughSeq ?? 0);
-  void db;
+  // Bootstrap sweep at most once a day per generation (Spark economy); the
+  // ack path above already cleaned the moment verification landed.
+  const sweepKey = `sync_bootstrap_swept:${control.generation}`;
+  const sweptAt = await setting(db, sweepKey).catch(() => null);
+  if (!sweptAt || Date.now() - Date.parse(sweptAt) > 86_400_000) {
+    deleted += await sweepBootstrapGenerations(pcClient, control.generation).catch(() => 0);
+    await putSetting(db, sweepKey, nowIso()).catch(() => undefined);
+  }
   return deleted;
 }
 
