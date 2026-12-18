@@ -385,6 +385,17 @@ export function SyncCard() {
                     ))}
                   </tbody>
                 </table>
+                {(compare.data.owing ?? []).length ? (
+                  <table className="mt-3 w-full text-start">
+                    <thead><tr className="text-muted"><th className="py-0.5">عميل عليه مبلغ</th><th className="py-0.5">الأجهزة</th><th className="py-0.5">المتبقي</th></tr></thead>
+                    <tbody>
+                      {(compare.data.owing ?? []).map((o) => (
+                        <tr key={o.uid ?? o.name}><td className="py-0.5">{o.name}</td><td className="py-0.5">{o.repairs}</td><td className="py-0.5 font-semibold">{formatEgp(o.owed)}</td></tr>
+                      ))}
+                    </tbody>
+                  </table>
+                ) : null}
+                <p className="mt-2 text-muted">إذا اختلفت قائمة العملاء المدينين بين الجهازين، تُصحح تلقائيًا من الكمبيوتر عند استقرار المزامنة.</p>
                 <p className="mt-2 text-muted">المكرر هو سجلات تكرر المعلومة نفسها. إذا لم يكن هذا الرقم صفرًا على جهاز، فالمشكلة ليست سجلًا ناقصًا.</p>
               </>
             )}

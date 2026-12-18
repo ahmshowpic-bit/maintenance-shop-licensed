@@ -20,7 +20,7 @@ import { markReviewSeen, openReview, resolveReviewChoice, reviewCount, type Revi
 import { listenQueue, type QueueListener } from '../../core/sync/firestoreListen';
 import { createInstantSync, registerInstantSync } from '../../core/sync/instantSync';
 import { failureDetail, failureKind, failureText } from '../../core/sync/failureText';
-import { tableCounts, type ComparePayload } from '../../core/sync/compare';
+import { owingCustomers, tableCounts, type ComparePayload } from '../../core/sync/compare';
 import { pruneQueue } from '../../core/sync/prune';
 import { firestoreExchange } from '../../core/sync/firestore';
 import { pruneRecent, recentChanges, type RecentChange } from '../../core/sync/recent';
@@ -415,7 +415,7 @@ export class SyncService {
     const d = this.o.dashboard ? await this.o.dashboard(month).catch(() => null) : null;
     return {
       device: this.o.device, at: new Date().toISOString(), month: month ?? 'current',
-      tables: await tableCounts(db),
+      tables: await tableCounts(db), owing: await owingCustomers(db),
       queue: {
         pending: await pendingCount(db), conflicts: await openConflictCount(db), notices: await openNoticeCount(db),
         waiting: await waitingCount(db),

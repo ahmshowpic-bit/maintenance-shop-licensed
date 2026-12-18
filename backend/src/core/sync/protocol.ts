@@ -242,7 +242,7 @@ export async function readControl(client: FirestoreClient): Promise<ControlState
   };
 }
 
-async function writeControl(client: FirestoreClient, control: ControlState, recoveryProof = ''): Promise<void> {
+export async function writeControl(client: FirestoreClient, control: ControlState, recoveryProof = ''): Promise<void> {
   await client.patchDoc('control/state', {
     protocol: control.protocol, generation: control.generation,
     pcUid: control.pcUid, pcInstance: control.pcInstance,

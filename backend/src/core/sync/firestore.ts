@@ -29,7 +29,8 @@ import {
 import type { ChangeDocument, FirestoreClient } from './firestoreClient';
 import { changeName } from './firestoreClient';
 import { retryRejected } from './conflicts';
-import { recordHeartbeat, refreshPeerPresence } from './presence';
+import { recordHeartbeat, refreshPeerPresence, storedPeerPresence } from './presence';
+import { maybeReconcileOwing } from './reconcile';
 import {
   advanceBaselinesFromAck, approvePairingIfAny, checkBootstrapAck, downloadBootstrap, localBootstrap,
   pollPairingApproval, pruneQueue, publishBootstrap, readControl, readManifest, refreshPhoneProgress, writeAck, handleBootstrapRetryRequest,
@@ -466,6 +467,13 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
   }
 
   if (ctx.role === 'pc') await pruneQueue(db, ctx.client, control).catch(() => 0);
+  // Owing anti-entropy: settled verified exchange, yet the debtor lists differ
+  // (bootstrap-era residue / a change that never landed) — publish a fresh
+  // snapshot generation from the reference; the phone adopts it automatically.
+  if (ctx.role === 'pc' && sent === 0 && read === 0) {
+    const presence = await storedPeerPresence(db).catch(() => null);
+    await maybeReconcileOwing(db, ctx.client, control, presence?.peerOnline ?? null).catch(() => false);
+  }
 
   const after = await localBootstrap(db);
   const sum = (m: Record<string, number> | undefined): number => Object.values(m ?? {}).reduce((s, n) => s + n, 0);

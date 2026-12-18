@@ -11,6 +11,7 @@
  */
 import type { ADb } from '../database/adb';
 import { LEDGER_IDENTITY, MERGE_ORDER } from './merge';
+import { sha256Hex } from './sha256';
 
 export interface CompareMoney {
   /** profit of the shown month, as the home screen shows it */
@@ -40,6 +41,7 @@ export interface DeviceCompare {
   money: CompareMoney;
   tables: CompareTable[];
   queue: { pending: number; conflicts: number; notices: number; dropped: number; rejected: number; waiting?: number };
+  owing?: OwingCustomer[];
 }
 
 /** Every table the exchange carries, with how many rows this device holds and how many of them are tombstones. */
@@ -75,4 +77,45 @@ export async function duplicateGroups(db: ADb, tbl: string): Promise<number> {
     `SELECT COUNT(*) AS n FROM (SELECT 1 FROM ${JSON.stringify(tbl)}
        GROUP BY ${cols.map((c: string) => JSON.stringify(c)).join(', ')} HAVING COUNT(*) > 1)`);
   return row?.n ?? 0;
+}
+
+/** One customer who still owes, record-level: the compare screen names him so an extra owing row is visible, not guessed. */
+export interface OwingCustomer { uid: string | null; name: string; repairs: number; billed: number; paid: number; owed: number }
+
+/**
+ * Every live customer with money still owed, computed exactly as the customers
+ * page computes it (live repairs, live payments, per-repair floor at zero).
+ * The sync uid rides along so the same customer can be matched across devices
+ * even though local ids differ; a row without a uid never left this device.
+ */
+export async function owingCustomers(db: ADb): Promise<OwingCustomer[]> {
+  return db.all<OwingCustomer>(`
+    WITH pay AS (SELECT repair_id, SUM(amount) AS paid FROM repair_payments WHERE deleted_at IS NULL GROUP BY repair_id),
+    fin AS (SELECT r.customer_id, COUNT(*) AS repairs, SUM(r.total) AS billed,
+                   SUM(COALESCE(p.paid, 0)) AS paid, SUM(MAX(r.total - COALESCE(p.paid, 0), 0)) AS owed
+            FROM repairs r LEFT JOIN pay p ON p.repair_id = r.id
+            WHERE r.deleted_at IS NULL GROUP BY r.customer_id)
+    SELECT (SELECT u.uid FROM sync_uid u WHERE u.tbl = 'customers' AND u.local_id = c.id) AS uid,
+           c.name AS name, f.repairs AS repairs, f.billed AS billed, f.paid AS paid, f.owed AS owed
+    FROM customers c JOIN fin f ON f.customer_id = c.id
+    WHERE c.deleted_at IS NULL AND f.owed > 0
+    ORDER BY f.owed DESC, c.name`);
+}
+
+/** Device-independent digest of who owes what: uid (or name when never synced), owed, repair count. */
+export function owingDigest(rows: OwingCustomer[]): string {
+  const lines = rows.map((r) => `${r.uid ?? `name:${r.name}`}:${r.owed}:${r.repairs}`).sort();
+  return sha256Hex(lines.join('\n'));
+}
+
+/** Settings keys carrying the peer heartbeat's owing digest (see reconcile.ts). */
+export const PEER_OWING_KEYS = {
+  digest: 'sync_peer_owing_digest', count: 'sync_peer_owing_count',
+  total: 'sync_peer_owing_total', pending: 'sync_peer_pending',
+} as const;
+
+/** Unpublished local changes: a reconcile snapshot must never overtake them. */
+export async function ownPendingCount(db: ADb): Promise<number> {
+  return ((await db.get<{ n: number }>(
+    'SELECT COUNT(*) AS n FROM change_log WHERE sent_at IS NULL AND superseded_at IS NULL').catch(() => null))?.n ?? 0);
 }

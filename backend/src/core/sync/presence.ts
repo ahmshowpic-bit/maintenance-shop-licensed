@@ -25,6 +25,7 @@ import { ensureInstance } from './instance';
 import type { FirestoreClient } from './firestoreClient';
 import type { DeviceRole } from './protocol';
 import { emptyBackupCoordination, type BackupCoordinationState } from './backupCoordination';
+import { owingCustomers, owingDigest, ownPendingCount, PEER_OWING_KEYS } from './compare';
 
 export const HEARTBEAT_INTERVAL_MS = 45_000;
 export const PRESENCE_EXPIRY_MS = 120_000;
@@ -104,10 +105,13 @@ export async function recordHeartbeat(
   if (!presenceDue(await setting(db, OWN_AT_KEY), nowMs, HEARTBEAT_INTERVAL_MS)) return false;
   await putSetting(db, OWN_AT_KEY, new Date(nowMs).toISOString());
   const backup = await storedBackupCoordination(db).catch(() => emptyBackupCoordination());
+  const owing = await owingCustomers(db).catch(() => []);
   await client.publishDevice(role, {
     name: role, at: new Date(nowMs).toISOString(), instance: await ensureInstance(db),
     backupClaimDay: backup.ownClaimDay ?? '', backupClaimAt: backup.ownClaimAt ?? '',
     backupDoneDay: backup.ownDoneDay ?? '', backupDoneAt: backup.ownDoneAt ?? '',
+    owingDigest: owingDigest(owing), owingCount: owing.length,
+    owingTotal: owing.reduce((sum, r) => sum + r.owed, 0), pending: await ownPendingCount(db).catch(() => 0),
   }).catch(() => undefined); // presence must never break the exchange; next interval retries
   return true;
 }
@@ -138,6 +142,10 @@ export async function refreshPeerPresence(
   await putSetting(db, BACKUP_KEYS.peerClaimAt, info.backupClaimAt ?? '');
   await putSetting(db, BACKUP_KEYS.peerDoneDay, info.backupDoneDay ?? '');
   await putSetting(db, BACKUP_KEYS.peerDoneAt, info.backupDoneAt ?? '');
+  await putSetting(db, PEER_OWING_KEYS.digest, info.owingDigest ?? '');
+  await putSetting(db, PEER_OWING_KEYS.count, String(info.owingCount ?? 0));
+  await putSetting(db, PEER_OWING_KEYS.total, String(info.owingTotal ?? 0));
+  await putSetting(db, PEER_OWING_KEYS.pending, String(info.pending ?? 0));
   const after = peerPresence(seenAt, nowMs);
   if (before.peerOnline === false && after.peerOnline === true) {
     await putSetting(db, PROGRESS_AT_KEY, new Date(nowMs).toISOString());
