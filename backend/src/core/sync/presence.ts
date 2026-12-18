@@ -109,7 +109,7 @@ export async function setReconcileState(db: ADb, state: string | null): Promise<
 export async function storedReconcileStatus(db: ADb, role: DeviceRole): Promise<{ reconciling: boolean; reconcileState: string | null }> {
   const state = (await setting(db, role === 'pc' ? RECONCILE_STATE_KEY : PEER_RECONCILE_KEY)) || null;
   const active = state === 'waiting' || state === 'running' || state === 'error';
-  if (role === 'android' && active && (await storedPeerPresence(db)).peerOnline === false) {
+  if (active && (await storedPeerPresence(db)).peerOnline === false) {
     return { reconciling: false, reconcileState: null };
   }
   return { reconciling: active, reconcileState: state };

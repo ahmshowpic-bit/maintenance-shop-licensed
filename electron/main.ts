@@ -192,7 +192,7 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
     },
     drive: gdrive,
     log: (level, m, e) => log(level, m, e),
-    onFailureNotice: (message) => { try { new Notification({ title: PRODUCT, body: `تعذّر النسخ الاحتياطي إلى Google Drive: ${message}` }).show(); } catch { /* ignore */ } },
+    onFailureNotice: (message) => { try { const w = mainWindow; if (!w || w.isDestroyed() || !w.isFocused() || w.isMinimized() || !w.isVisible()) new Notification({ title: PRODUCT, body: `تعذّر النسخ الاحتياطي إلى Google Drive: ${message}` }).show(); } catch { /* ignore */ } },
     // a backup the owner started (the button, or the first one right after linking) always reports back; the daily automatic one stays quiet unless it fails
     onNotice: (n) => { try { const w = mainWindow; if (!w || w.isDestroyed() || !w.isFocused() || w.isMinimized() || !w.isVisible()) new Notification({ title: PRODUCT, body: n.message }).show(); } catch { /* ignore */ } },
     // restoring an Android backup from the same Drive folder: the phone backup's key is sealed for THIS Windows user, and the
