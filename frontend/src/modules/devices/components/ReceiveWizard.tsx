@@ -121,7 +121,7 @@ function Inner({ onOpenChange, onCreated, customer }: {
       <div ref={bodyRef} className="space-y-4">
         {step === STEP_PHONE && (
           <>
-            <StepTitle title="رقم هاتف العميل" sub="اكتب الرقم أولاً: لو العميل مسجَّل يظهر اسمه تلقائياً" />
+            <StepTitle title="رقم هاتف العميل" sub="اكتب الرقم أولًا: إذا كان العميل مسجلًا ظهر اسمه تلقائيًا" />
             <div className="flex gap-2">
               <Input id="rw-phone" aria-label="رقم الهاتف" dir="ltr" inputMode="tel" className={cn(bigField, 'text-right')} value={s.phone} onChange={(e) => set({ phone: e.target.value })} />
               <Button type="button" variant="outline" onClick={pastePhone} title="لصق الرقم المنسوخ" aria-label="لصق الرقم المنسوخ" className="h-12 shrink-0 gap-1.5">

@@ -15,6 +15,7 @@ import { PaymentDialog } from '../components/PaymentDialog';
 import { StatementDialog } from '../components/StatementDialog';
 import { SupplierFormDialog } from '../components/SupplierFormDialog';
 import { useSupplierList, useSupplierSummary } from '../hooks/useSuppliers';
+import { ErrorState } from '@/components/ErrorState';
 
 const th = 'whitespace-nowrap px-3 py-2.5 text-start text-xs font-bold text-muted';
 const td = 'px-3 py-3 align-middle';
@@ -78,12 +79,12 @@ export function SuppliersPage() {
           {filtered && <Button variant="ghost" onClick={() => { setText(''); setParams({}, { replace: true }); }}>مسح الفلاتر</Button>}
         </div>
 
-        {list.isError ? <p role="alert" className="p-10 text-center text-danger">تعذّر تحميل الموردين: {list.error.message}</p>
+        {list.isError ? <ErrorState title="تعذّر تحميل الموردين." error={list.error} onRetry={() => void list.refetch()} retrying={list.isFetching} />
           : list.isPending ? <p className="p-10 text-center text-muted">جارٍ التحميل…</p>
           : rows.length === 0 ? (
             <div className="p-12 text-center">
               <p className="font-semibold">{filtered ? 'لا يوجد موردون مطابقون' : 'لا يوجد موردون بعد'}</p>
-              <p className="mt-1 text-sm text-muted">{filtered ? 'جرّب تغيير البحث أو مسح الفلاتر' : 'اضغط «مورد جديد» لإضافة أول مورد'}</p>
+              <p className="mt-1 text-sm text-muted">{filtered ? 'غيّر البحث أو امسح عوامل التصفية' : 'اضغط «مورد جديد» لإضافة أول مورد'}</p>
             </div>
           ) : (
             <div className="overflow-x-auto">

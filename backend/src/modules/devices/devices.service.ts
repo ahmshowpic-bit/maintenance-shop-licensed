@@ -70,7 +70,7 @@ export class DevicesService {
     const normalized = normalizeDeviceCode(code);
     const r = this.d.repairs.getByDeviceCode(normalized);
     if (!r) {
-      throw new AppError('NOT_FOUND', this.d.repairs.isDeletedCode(normalized) ? `العملية ${normalized} اتحذفت` : `مفيش جهاز بالرقم ${normalized}`, 404);
+      throw new AppError('NOT_FOUND', this.d.repairs.isDeletedCode(normalized) ? `حُذفت العملية ${normalized}.` : `لا يوجد جهاز بالرقم ${normalized}.`, 404);
     }
     return this.loadDetails(r.id);
   }
@@ -125,7 +125,7 @@ export class DevicesService {
         : { name: (input.customer?.name ?? '').trim() || QUICK_CUSTOMER_NAME, phone: input.customer?.phone ?? null };
       const customer = this.d.customers.resolve(ref);
       if (remaining > 0 && (customer.name === QUICK_CUSTOMER_NAME || !customer.phone)) {
-        throw new AppError('VALIDATION_ERROR', 'فيه متبقي على العميل: لازم اسمه ورقم تليفونه عشان تقدر تحصّل منه', 422, { remaining });
+        throw new AppError('VALIDATION_ERROR', 'يوجد مبلغ متبقٍ على العميل: يلزم اسمه ورقم هاتفه لتحصيله منه.', 422, { remaining });
       }
 
       const parts = input.itemId ? this.prepareParts([{ itemId: input.itemId, quantity: input.quantity }]) : [];
@@ -163,7 +163,7 @@ export class DevicesService {
       this.d.repairs.updateInfo(id, { customerId, deviceModel: patch.deviceModel, problem: patch.problem });
       this.d.repairs.setQuick(id, false);
       const change = this.d.repairs.changeStatus(id, 'in_repair');
-      if (change) this.d.history.append(id, change.from, change.to, patch.note ?? 'اتحولت من طياري');
+      if (change) this.d.history.append(id, change.from, change.to, patch.note ?? 'حُوّلت من عملية طياري');
       return { data: this.loadDetails(id), warnings: [] };
     });
   }
@@ -330,8 +330,8 @@ export class DevicesService {
     return this.d.tx.run(() => {
       const warnings: Warning[] = [];
       const pair = this.d.duplicates.get(pairId);
-      if (!pair) throw new AppError('NOT_FOUND', 'التكرار ده مش موجود', 404);
-      if (pair.decided_at) throw new AppError('CONFLICT', 'التكرار ده اتقرر خلاص', 409);
+      if (!pair) throw new AppError('NOT_FOUND', 'هذا التكرار غير موجود.', 404);
+      if (pair.decided_at) throw new AppError('CONFLICT', 'اتُخذ قرار في هذا التكرار من قبل.', 409);
       const a = this.mustGet(pair.a_id);
       const b = this.mustGet(pair.b_id);
       const [survivor, other] = a.receivedAt < b.receivedAt || (a.receivedAt === b.receivedAt && a.id < b.id) ? [a, b] : [b, a];
@@ -392,8 +392,8 @@ export class DevicesService {
   leaveDuplicate(pairId: number): Result<{ left: true }> {
     return this.d.tx.run(() => {
       const pair = this.d.duplicates.get(pairId);
-      if (!pair) throw new AppError('NOT_FOUND', 'التكرار ده مش موجود', 404);
-      if (pair.decided_at) throw new AppError('CONFLICT', 'التكرار ده اتقرر خلاص', 409);
+      if (!pair) throw new AppError('NOT_FOUND', 'هذا التكرار غير موجود.', 404);
+      if (pair.decided_at) throw new AppError('CONFLICT', 'اتُخذ قرار في هذا التكرار من قبل.', 409);
       this.d.duplicates.decide(pairId, 'left');
       return { data: { left: true as const }, warnings: [] };
     });

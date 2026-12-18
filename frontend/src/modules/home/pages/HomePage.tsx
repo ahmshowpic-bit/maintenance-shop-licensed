@@ -13,6 +13,7 @@ import { backupIsStale, daysSince } from '@/modules/settings/lib/backupForm';
 import { DuplicateBanner } from '@/modules/sync/components/DuplicateBanner';
 import { useDashboard } from '../hooks/useDashboard';
 import { monthLabel, shiftMonth } from '../lib/months';
+import { ErrorState } from '@/components/ErrorState';
 
 /** How far back the month picker goes. */
 const MAX_MONTHS_BACK = 36;
@@ -54,7 +55,7 @@ export function HomePage() {
   const [currentKey, setCurrentKey] = useState<string | null>(null);   // "this month" as the server sees it (Cairo calendar)
   if (d?.month.isCurrent && d.month.key !== currentKey) setCurrentKey(d.month.key);
 
-  if (q.isError) return <p role="alert" className="p-10 text-center text-danger">تعذّر تحميل اللوحة: {q.error.message}</p>;
+  if (q.isError) return <ErrorState title="تعذّر تحميل الصفحة الرئيسية." error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />;
   if (!d) return <p className="p-10 text-center text-muted">جارٍ التحميل…</p>;
 
   const r = d.repairs;
@@ -87,14 +88,14 @@ export function HomePage() {
 
       {isManager && !empty && backupIsStale(d.lastBackupAt) && (
         <Link to="/settings" role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning/50 bg-warning-soft px-4 py-3 text-sm font-semibold text-warning hover:border-warning">
-          <span>{d.lastBackupAt === null ? 'لم تأخذ أي نسخة احتياطية لبياناتك بعد.' : `آخر نسخة احتياطية كانت منذ ${daysSince(d.lastBackupAt)} يوم.`}</span>
-          <span className="underline">خد نسخة الآن</span>
+          <span>{d.lastBackupAt === null ? 'لم تُنشئ نسخة احتياطية لبياناتك بعد.' : `آخر نسخة احتياطية كانت منذ ${daysSince(d.lastBackupAt)} يوم.`}</span>
+          <span className="underline">إنشاء نسخة الآن</span>
         </Link>
       )}
 
       {empty && (
         <Card className="border-primary/40 bg-primary-soft/40 p-5 text-sm">
-          <p className="font-bold text-primary">أهلاً بك! لسه ما فيش بيانات.</p>
+          <p className="font-bold text-primary">مرحبًا بك. لا توجد بيانات بعد.</p>
           <p className="mt-1 text-muted">ابدأ بإيداع في الدرج من <Link to="/capital" className="font-semibold text-primary underline">الدرج</Link>، وأضف أصناف <Link to="/inventory" className="font-semibold text-primary underline">المخزون</Link>، وبعدها سجّل أول عملية <Link to="/repairs" className="font-semibold text-primary underline">صيانة</Link>.</p>
         </Card>
       )}
@@ -112,7 +113,7 @@ export function HomePage() {
 
       <Section
         title="الصيانة" to="/repairs"
-        badge={<span className="inline-flex items-center gap-1 rounded-full border border-primary/25 bg-primary-soft px-2.5 py-0.5 text-xs font-bold text-primary" title={`الأعداد تخص الأجهزة اللي استُلمت في ${viewing.isCurrent ? 'هذا الشهر' : monthLabel(viewing.key)} فقط، وقد يكون في قسم الصيانة أجهزة أقدم`}><CalendarDays size={13} aria-hidden="true" />{viewing.isCurrent ? 'هذا الشهر' : monthLabel(viewing.key)}</span>}
+        badge={<span className="inline-flex items-center gap-1 rounded-full border border-primary/25 bg-primary-soft px-2.5 py-0.5 text-xs font-bold text-primary" title={`الأعداد تخص الأجهزة التي استُلمت في ${viewing.isCurrent ? 'هذا الشهر' : monthLabel(viewing.key)} فقط، وقد يكون في قسم الصيانة أجهزة أقدم`}><CalendarDays size={13} aria-hidden="true" />{viewing.isCurrent ? 'هذا الشهر' : monthLabel(viewing.key)}</span>}
       >
         <div className="grid grid-cols-2 divide-x divide-x-reverse divide-border sm:grid-cols-4">
           {([['in_repair', r.inRepair, false], ['ready', r.ready, false], ['delivered', r.delivered, false], ['delivered', r.failed, true]] as const).map(([st, n, failed]) => (
@@ -135,7 +136,7 @@ export function HomePage() {
 
       <div className="grid gap-5 lg:grid-cols-2">
         <Section title="تنبيهات المخزون" to="/inventory?status=low" linkLabel="فتح المخزون">
-          {d.alerts.length === 0 ? <p className="p-6 text-center text-sm text-muted">لا توجد نواقص 👍</p> : (
+          {d.alerts.length === 0 ? <p className="p-6 text-center text-sm text-muted">لا توجد نواقص</p> : (
             <ul className="divide-y divide-border">
               {d.alerts.map((a) => (
                 <li key={a.itemId}>

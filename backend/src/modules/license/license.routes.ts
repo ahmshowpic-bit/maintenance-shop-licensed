@@ -8,7 +8,7 @@ import { asyncHandler as h } from '../../core/middleware/asyncHandler';
 import { valid, validate } from '../../core/middleware/validate';
 
 const S = {
-  activate: { body: z.strictObject({ code: z.string({ error: 'كود التفعيل مطلوب' }).trim().min(10, 'كود التفعيل غير مكتمل').max(4000, 'كود التفعيل طويل جداً') }) },
+  activate: { body: z.strictObject({ code: z.string({ error: 'كود التفعيل مطلوب' }).trim().min(10, 'كود التفعيل غير مكتمل').max(4000, 'كود التفعيل طويل جدًا') }) },
 } as const;
 
 /**

@@ -18,7 +18,7 @@ export function DeleteCustomerDialog({ customer, onClose }: { customer: Customer
       </>}
     >
       {customer && (owes
-        ? <p className="rounded-lg bg-warning-soft p-3 text-sm text-warning">لا يمكن حذف <strong>{customer.name}</strong> لأن عليه {formatEgp(customer.remaining)} متبقية. سدّد المبلغ من صفحة الصيانة أولاً.</p>
+        ? <p className="rounded-lg bg-warning-soft p-3 text-sm text-warning">لا يمكن حذف <strong>{customer.name}</strong> لأن لديه مبلغًا متبقيًا قدره {formatEgp(customer.remaining)}. سدّد المبلغ من صفحة الصيانة أولًا.</p>
         : <p className="text-sm">هل تريد حذف <strong>{customer.name}</strong>؟</p>)}
     </DialogShell>
   );

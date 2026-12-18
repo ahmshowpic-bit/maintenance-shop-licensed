@@ -8,9 +8,10 @@ import { onSessionLost } from '@/api/client';
 import { AppLink } from '@/components/AppLink';
 import { installRewardSounds } from '@/modules/feedback/lib/installRewardSounds';
 import { cn } from '@/lib/cn';
+import { userErrorText } from '@/lib/userError';
 import { SecurityAlert } from '@/modules/auth/components/SecurityAlert';
 import { ShiftSummaryDialog } from '@/modules/auth/components/ShiftSummaryDialog';
-import { ActorContext, isBlockedFor, MANAGER_ACTOR, ROLE_LABEL, RoleContext, TECHNICIAN_BLOCKED, type Actor, type Role } from '@/modules/auth/role';
+import { isBlockedFor, MANAGER_ACTOR, ROLE_LABEL, RoleContext, TECHNICIAN_BLOCKED, type Actor, type Role } from '@/modules/auth/role';
 import { useIdleLock } from '@/modules/auth/useIdleLock';
 import { SmartAlertsPanel } from '@/modules/notifications/components/SmartAlertsPanel';
 import { LicenseBanner } from '@/modules/license/components/LicenseBanner';
@@ -23,19 +24,19 @@ import { GlobalHotkeys } from './GlobalHotkeys';
 import { QuickActionsProvider } from './QuickActions';
 import { ShortcutsDialog } from './ShortcutsDialog';
 
-const NAV: Array<{ to: string; label: string; icon: LucideIcon; ready: boolean }> = [
-  { to: '/', label: 'الرئيسية', icon: Home, ready: true },
-  { to: '/inventory', label: 'المخزون', icon: Boxes, ready: true },
-  { to: '/repairs', label: 'الصيانة', icon: Wrench, ready: true },
-  { to: '/customers', label: 'العملاء', icon: Users, ready: true },
-  { to: '/suppliers', label: 'الموردين', icon: Truck, ready: true },
-  { to: '/capital', label: 'الدرج', icon: Wallet, ready: true },
-  { to: '/profits', label: 'الأرباح', icon: Coins, ready: true },
-  { to: '/reports', label: 'التقارير', icon: BarChart3, ready: true },
-  { to: '/settings', label: 'الإعدادات', icon: Settings, ready: true },
+const NAV: Array<{ to: string; label: string; icon: LucideIcon }> = [
+  { to: '/', label: 'الرئيسية', icon: Home },
+  { to: '/inventory', label: 'المخزون', icon: Boxes },
+  { to: '/repairs', label: 'الصيانة', icon: Wrench },
+  { to: '/customers', label: 'العملاء', icon: Users },
+  { to: '/suppliers', label: 'الموردين', icon: Truck },
+  { to: '/capital', label: 'الدرج', icon: Wallet },
+  { to: '/profits', label: 'الأرباح', icon: Coins },
+  { to: '/reports', label: 'التقارير', icon: BarChart3 },
+  { to: '/settings', label: 'الإعدادات', icon: Settings },
 ];
 
-/** Sidebar on the right (RTL), content on the left. Sections that are not built yet are visible but disabled. */
+/** Sidebar on the right (RTL), content on the left. */
 export function AppLayout() {
   const shop = useSettings();
   const shopName = shop.data?.shopName || DEFAULT_SHOP_NAME;
@@ -64,7 +65,19 @@ export function AppLayout() {
   useEffect(() => installRewardSounds(), []);
   useEffect(() => { document.title = shopName; }, [shopName]);        // Electron shows the page title in the window's title bar
 
-  if (!shop.data && !shop.isError) return <div className="h-full bg-sidebar" />;     // nothing is shown until we know whether the lock is on
+  if (!shop.data && shop.isError) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-3 bg-background p-6 text-center">
+        <p role="alert" className="font-semibold text-danger">تعذّر بدء البرنامج.</p>
+        <p className="max-w-md text-sm leading-6 text-muted">{userErrorText(shop.error, 'تعذّر الاتصال بخدمة البرنامج. أعد تشغيل البرنامج وحاول مرة أخرى.')}</p>
+        <button type="button" disabled={shop.isFetching} onClick={() => void shop.refetch()}
+          className="rounded-lg bg-primary px-4 py-2 text-sm font-bold text-white disabled:opacity-60">
+          {shop.isFetching ? 'جارٍ إعادة المحاولة…' : 'إعادة المحاولة'}
+        </button>
+      </div>
+    );
+  }
+  if (!shop.data) return <div className="flex h-full items-center justify-center bg-sidebar text-sm font-semibold text-white/80" role="status">جارٍ فتح البرنامج…</div>;
   if (pinEnabled && role === null) return <LockScreen shopName={shopName} onUnlock={(a, al) => { setActor(a); setAlert(al); }} allowGuest />;
   const current: Role = role ?? 'manager';
   const modeLabel = current === 'manager' ? ROLE_LABEL.manager : actor && actor.name !== 'فني' ? `فني: ${actor.name}` : ROLE_LABEL.technician;
@@ -73,7 +86,6 @@ export function AppLayout() {
 
   return (
     <RoleContext.Provider value={current}>
-    <ActorContext.Provider value={actor ?? MANAGER_ACTOR}>
     <QuickActionsProvider>
     <div className="flex h-full">
       <aside className="flex w-44 shrink-0 flex-col overflow-hidden bg-sidebar text-white" aria-label="التنقل الرئيسي">
@@ -84,19 +96,13 @@ export function AppLayout() {
           </div>
         </div>
         <nav className="flex flex-col gap-1 px-3">
-          {nav.map(({ to, label, icon: Icon, ready }, idx) =>
-            ready ? (
-              <AppLink key={to} to={to} aria-current={(to === '/' ? pathname === '/' : pathname === to || pathname.startsWith(`${to}/`)) ? 'page' : undefined}
-                className={cn('flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold transition-colors', (to === '/' ? pathname === '/' : pathname === to || pathname.startsWith(`${to}/`)) ? 'bg-primary' : 'hover:bg-sidebar-hover')}>
-                <Icon size={18} />{label}
-                {idx < 9 && <span className="ms-auto text-[10px] font-bold opacity-40" dir="ltr" title={`Ctrl+${idx + 1}`} aria-hidden="true">{idx + 1}</span>}
-              </AppLink>
-            ) : (
-              <span key={to} aria-disabled="true" className="flex cursor-not-allowed items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold opacity-45">
-                <Icon size={18} />{label}<span className="ms-auto text-[10px] font-bold">قريباً</span>
-              </span>
-            ),
-          )}
+          {nav.map(({ to, label, icon: Icon }, idx) => (
+            <AppLink key={to} to={to} aria-current={(to === '/' ? pathname === '/' : pathname === to || pathname.startsWith(`${to}/`)) ? 'page' : undefined}
+              className={cn('flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold transition-colors', (to === '/' ? pathname === '/' : pathname === to || pathname.startsWith(`${to}/`)) ? 'bg-primary' : 'hover:bg-sidebar-hover')}>
+              <Icon size={18} />{label}
+              {idx < 9 && <span className="ms-auto text-[10px] font-bold opacity-40" dir="ltr" title={`Ctrl+${idx + 1}`} aria-hidden="true">{idx + 1}</span>}
+            </AppLink>
+          ))}
         </nav>
         <UpdateNotice />
         <SmartAlertsPanel />
@@ -115,7 +121,6 @@ export function AppLayout() {
       <FundShortfallHost />
     </div>
     </QuickActionsProvider>
-    </ActorContext.Provider>
     </RoleContext.Provider>
   );
 }

@@ -14,11 +14,11 @@ import { StaffService, type Actor } from './staff.service';
 export const DEFAULT_SHOP_NAME = 'AHMED FIX PRO';
 const KEYS = { shopName: 'shop_name', shopPhone: 'shop_phone', shopAddress: 'shop_address' } as const;
 
-const text = (max: number, label: string) => z.string({ error: `${label} غير صالح` }).trim().max(max, `${label} طويل جداً (الحد ${max} حرفاً)`);
+const text = (max: number, label: string) => z.string({ error: `${label} غير صالح` }).trim().max(max, `${label} طويل جدًا (الحد ${max} حرفًا)`);
 const name = z.string({ error: 'اسم الملف غير صالح' }).max(80);
 const pin = z.string({ error: 'الرمز مطلوب' }).regex(/^\d{4}$/, 'الرمز يجب أن يكون 4 أرقام');
 const AUTO_LOCK_CHOICES = [0, 5, 10, 15, 30, 60];
-const techName = z.string({ error: 'اسم الفني مطلوب' }).trim().min(1, 'اسم الفني مطلوب').max(40, 'اسم الفني طويل جداً (الحد 40 حرفاً)');
+const techName = z.string({ error: 'اسم الفني مطلوب' }).trim().min(1, 'اسم الفني مطلوب').max(40, 'اسم الفني طويل جدًا (الحد 40 حرفًا)');
 /** Owner's decision (29 Nov 2026): the local backup password is exactly 4 digits, for creating, verifying and restoring. Same pattern and message as backup.service.ts. */
 const BACKUP_PASSWORD = z.string({ error: 'كلمة المرور مطلوبة' }).regex(PASSWORD_PATTERN, 'كلمة المرور يجب أن تكون 4 أرقام فقط');
 const S = {

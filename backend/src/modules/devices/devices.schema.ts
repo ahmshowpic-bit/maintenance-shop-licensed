@@ -18,7 +18,7 @@ const piastres = (label: string) =>
     .max(MAX_PIASTRES, `${label} كبير جداً`);
 const positivePiastres = (label: string) => piastres(label).min(1, `${label} يجب أن يكون أكبر من صفر`);
 const optText = (max: number, label: string) =>
-  z.string({ error: `${label} غير صالح` }).trim().max(max, `${label} طويل جداً (الحد ${max} حرفاً)`)
+  z.string({ error: `${label} غير صالح` }).trim().max(max, `${label} طويل جدًا (الحد ${max} حرفًا)`)
     .transform((v) => (v === '' ? null : v)).nullable().optional();
 const isoDate = z.string({ error: 'تاريخ غير صالح' }).refine(isIso, 'تاريخ غير صالح');
 const boolEnum = (msg: string) => z.enum(['true', 'false', '1', '0'], { error: msg }).transform((v) => v === 'true' || v === '1');
@@ -36,7 +36,7 @@ const status = z.enum(REPAIR_STATUSES, { error: 'حالة غير صالحة (in_
 const customerRef = z.union([
   z.strictObject({ id: posInt('معرّف العميل غير صالح') }),
   z.strictObject({
-    name: z.string({ error: 'اسم العميل مطلوب' }).trim().min(1, 'اسم العميل مطلوب').max(120, 'اسم العميل طويل جداً'),
+    name: z.string({ error: 'اسم العميل مطلوب' }).trim().min(1, 'اسم العميل مطلوب').max(120, 'اسم العميل طويل جدًا'),
     phone: optText(30, 'رقم الهاتف'),
   }),
 ], { error: 'بيانات العميل غير صالحة: أرسل id أو name' });
@@ -51,7 +51,7 @@ const partLine = z.strictObject({
 // ---- bodies --------------------------------------------------------------------------------------
 export const createRepairBody = z.strictObject({
   customer: customerRef,
-  deviceType: z.string().trim().min(1, 'نوع الجهاز مطلوب').max(60, 'نوع الجهاز طويل جداً').default('موبايل'),
+  deviceType: z.string().trim().min(1, 'نوع الجهاز مطلوب').max(60, 'نوع الجهاز طويل جدًا').default('موبايل'),
   deviceModel: optText(120, 'موديل الجهاز'),
   problem: optText(1000, 'العطل'),
   parts: z.array(partLine, { error: 'القطع يجب أن تكون قائمة' }).max(50, 'عدد القطع كبير جداً').default([]),
@@ -71,7 +71,7 @@ export const quickRepairBody = z.strictObject({
   ], { error: 'بيانات العميل غير صالحة' }).optional(),
   itemId: posInt('معرّف القطعة غير صالح').optional(),
   quantity: z.number({ error: 'الكمية غير صالحة' }).int('الكمية يجب أن تكون عدداً صحيحاً').min(1, 'الكمية يجب أن تكون 1 على الأقل').max(10_000, 'الكمية كبيرة جداً').default(1),
-  deviceType: z.string().trim().min(1, 'نوع الجهاز مطلوب').max(60, 'نوع الجهاز طويل جداً').default('موبايل'),
+  deviceType: z.string().trim().min(1, 'نوع الجهاز مطلوب').max(60, 'نوع الجهاز طويل جدًا').default('موبايل'),
   deviceModel: optText(120, 'اسم الجهاز'),
   work: optText(1000, 'وصف الشغل'),
   price: positivePiastres('السعر'),
@@ -89,7 +89,7 @@ export const convertQuickBody = z.strictObject({
 
 export const updateInfoBody = z.strictObject({
   customer: customerRef.optional(),
-  deviceType: z.string().trim().min(1, 'نوع الجهاز مطلوب').max(60, 'نوع الجهاز طويل جداً').optional(),
+  deviceType: z.string().trim().min(1, 'نوع الجهاز مطلوب').max(60, 'نوع الجهاز طويل جدًا').optional(),
   deviceModel: optText(120, 'موديل الجهاز'),
   problem: optText(1000, 'العطل'),
   notes: optText(2000, 'الملاحظات'),
@@ -115,7 +115,7 @@ export const updatePaymentBody = z.strictObject({
 export const listQuery = z.strictObject({
   status: status.optional(),
   customerId: paramId.optional(),
-  q: z.string().trim().max(100, 'نص البحث طويل جداً').optional(),
+  q: z.string().trim().max(100, 'نص البحث طويل جدًا').optional(),
   /** only repairs with remaining > 0 */
   owing: queryBool.optional(),
   /** only «طياري» jobs */

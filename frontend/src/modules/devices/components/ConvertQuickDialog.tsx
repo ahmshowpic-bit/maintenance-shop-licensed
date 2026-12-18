@@ -10,6 +10,7 @@ import { Field, Input } from '@/components/ui/input';
 import { formatEgp } from '@/lib/money';
 import { useConvertQuick } from '../hooks/useRepairs';
 import { MIN_PHONE_DIGITS, phoneDigits, QUICK_CUSTOMER_NAME } from '../lib/quickForm';
+import { userErrorText } from '@/lib/userError';
 
 /**
  * «طياري» → regular repair. The part stays consumed once and what was paid becomes an advance: only the missing details are asked
@@ -44,7 +45,7 @@ export function ConvertQuickDialog({ details, open, onOpenChange, onConverted }:
         deviceModel: f.deviceModel.trim() || null,
         ...(anonymous ? { customer: { name: f.name.trim(), ...(phone ? { phone } : {}) } } : {}),
       });
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'تعذّر حفظ رقم العميل'); }
+    } catch (e) { toast.error(userErrorText(e, 'تعذّر حفظ رقم العميل')); }
   };
 
   return (
@@ -52,7 +53,7 @@ export function ConvertQuickDialog({ details, open, onOpenChange, onConverted }:
       saveKey
       open={open} onOpenChange={onOpenChange} size="md"
       title={<span className="flex items-center gap-2"><Wrench size={18} aria-hidden="true" />ترحيل لصيانة عادية</span>}
-      description={`${repair.deviceCode} هترجع «تحت الصيانة» بنفس الرقم`}
+      description={`${repair.deviceCode} ستعود «قيد الصيانة» بالرقم نفسه`}
       footer={<>
         <Button onClick={() => void submit()} disabled={convert.isPending}>{convert.isPending ? 'جارٍ الترحيل…' : 'ترحيل'}</Button>
         <Button variant="outline" onClick={() => onOpenChange(false)}>إلغاء</Button>
@@ -60,7 +61,7 @@ export function ConvertQuickDialog({ details, open, onOpenChange, onConverted }:
     >
       <form className="space-y-4" noValidate onSubmit={(e) => { e.preventDefault(); void submit(); }}>
         <p className="rounded-lg bg-info-soft px-3 py-2 text-sm text-info">
-          القطعة متتخصمش من المخزون تاني{repair.paidTotal > 0 ? `، والمدفوع ${formatEgp(repair.paidTotal)} بيفضل دفعة مقدمة` : ''}. المتبقي: {formatEgp(repair.remaining)}.
+          لن تُخصم القطعة من المخزون مرة أخرى{repair.paidTotal > 0 ? `، والمدفوع ${formatEgp(repair.paidTotal)} يبقى دفعة مقدمة` : ''}. المتبقي: {formatEgp(repair.remaining)}.
         </p>
         <Field label="العطل" htmlFor="cv-problem"><Input id="cv-problem" autoFocus value={f.problem} onChange={(e) => setF({ ...f, problem: e.target.value })} /></Field>
         <Field label="موديل الجهاز" htmlFor="cv-model"><Input id="cv-model" value={f.deviceModel} onChange={(e) => setF({ ...f, deviceModel: e.target.value })} /></Field>

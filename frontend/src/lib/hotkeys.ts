@@ -45,7 +45,7 @@ export const navCombo = (n: number): Combo => ({ code: `Digit${n}`, ctrl: true }
 export interface ShortcutInfo { keys: string[]; label: string }
 export const SHORTCUT_GROUPS: Array<{ title: string; items: ShortcutInfo[] }> = [
   { title: 'فتح سريع (من أي صفحة)', items: [
-    { keys: ['F2'], label: 'طياري: تسجيل شغل سريع (عميل ماشي على الفور)' },
+    { keys: ['F2'], label: 'طياري: تسجيل عمل سريع (عميل على عجلة)' },
     { keys: ['F3'], label: 'عملية صيانة جديدة (استلام جهاز)' },
     { keys: ['F4'], label: 'صنف جديد في المخزون' },
     { keys: ['F5'], label: 'عميل جديد' },
@@ -65,10 +65,10 @@ export const SHORTCUT_GROUPS: Array<{ title: string; items: ShortcutInfo[] }> = 
     { keys: ['Esc'], label: 'قفل المعالج' },
   ] },
   { title: 'عام', items: [
-    { keys: ['Ctrl', 'S'], label: 'حفظ في أي نافذة أو معالج مفتوح (زي Ctrl+Enter؛ في المعالج في الخطوة الأخيرة فقط). مش شغال في نوافذ الحذف' },
+    { keys: ['Ctrl', 'S'], label: 'حفظ في أي نافذة أو معالج مفتوح (مثل Ctrl+Enter؛ في المعالج في الخطوة الأخيرة فقط). لا يعمل في نوافذ الحذف' },
     { keys: ['Ctrl', 'P'], label: 'طباعة التقرير (في صفحة التقارير فقط)' },
     { keys: ['Ctrl', '1…9'], label: 'التنقل بين صفحات القائمة الجانبية بالترتيب' },
-    { keys: ['Ctrl', 'L'], label: 'قفل البرنامج (لو الرمز مفعّل)' },
+    { keys: ['Ctrl', 'L'], label: 'قفل البرنامج (إذا كان الرمز مفعّلًا)' },
     { keys: ['F1'], label: 'عرض هذه القائمة (أو علامة ؟)' },
   ] },
 ];

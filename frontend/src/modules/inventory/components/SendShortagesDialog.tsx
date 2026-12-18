@@ -9,6 +9,7 @@ import { waNumber } from '@/lib/whatsapp';
 import { useSettings } from '@/modules/settings/hooks/useSettings';
 import { useCategories } from '../hooks/useInventory';
 import { buildShortagesHtml, groupShortages, shortagesFileName, shortagesWhatsAppText } from '../lib/shortagesReport';
+import { userErrorText } from '@/lib/userError';
 
 const PHONE_KEY = 'ms.reportWhatsAppPhone';   // the same remembered number as the monthly report
 const remembered = (): string => { try { return window.localStorage.getItem(PHONE_KEY) ?? ''; } catch { return ''; } };
@@ -27,19 +28,19 @@ export function SendShortagesDialog({ open, onOpenChange }: { open: boolean; onO
   const send = async () => {
     if (busy) return;
     if (invalid) { setShowError(true); return; }
-    if (!window.shopShell) { toast.error('الإرسال على واتساب متاح في نسخة سطح المكتب بس'); return; }
+    if (!window.shopShell) { toast.error('الإرسال عبر واتساب متاح في نسخة سطح المكتب فقط.'); return; }
     setBusy(true);
     try {
       const shop = { name: settings.data?.shopName ?? '', phone: settings.data?.shopPhone ?? '', address: settings.data?.shopAddress ?? '' };
       const groups = groupShortages(await fetchAllShortages(), cats.data ?? []);
-      if (groups.length === 0) { toast.success('مفيش نواقص في المخزون دلوقتي'); onOpenChange(false); return; }
+      if (groups.length === 0) { toast.success('لا توجد نواقص في المخزون الآن.'); onOpenChange(false); return; }
       const now = new Date();
       const r = await window.shopShell.sendReportWhatsApp(buildShortagesHtml(groups, shop, now), shortagesFileName(now), number, shortagesWhatsAppText(groups, shop.name));
       try { if (typed) window.localStorage.setItem(PHONE_KEY, phone.trim()); } catch { /* remembering the number is a convenience only */ }
-      toast.success(r.copied ? 'الملف اتنسخ: افتح المحادثة واضغط Ctrl+V ثم إرسال' : 'اتحفظ الملف وفتحنا مكانه: اسحبه لمحادثة واتساب', { duration: 9000 });
+      toast.success(r.copied ? 'نُسخ الملف: افتح المحادثة واضغط Ctrl+V ثم إرسال.' : 'حُفظ الملف وفُتح موقعه: اسحبه إلى محادثة واتساب.', { duration: 9000 });
       onOpenChange(false);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'تعذّر إرسال تقرير النواقص');
+      toast.error(userErrorText(e, 'تعذّر إرسال تقرير النواقص'));
     } finally { setBusy(false); }
   };
 
@@ -54,13 +55,13 @@ export function SendShortagesDialog({ open, onOpenChange }: { open: boolean; onO
       </>}
     >
       <form className="space-y-4" noValidate onSubmit={(e) => { e.preventDefault(); void send(); }}>
-        <Field label="رقم واتساب (اختياري)" htmlFor="sh-phone" error={showError && invalid ? 'الرقم غير صالح' : undefined} hint="سيبه فاضي لو عايز تختار المحادثة بنفسك">
+        <Field label="رقم واتساب (اختياري)" htmlFor="sh-phone" error={showError && invalid ? 'الرقم غير صالح' : undefined} hint="اتركه فارغًا إذا أردت اختيار المحادثة بنفسك">
           <Input id="sh-phone" autoFocus dir="ltr" inputMode="tel" className="text-right" placeholder="01xxxxxxxxx" aria-invalid={showError && invalid} value={phone} onChange={(e) => setPhone(e.target.value)} />
         </Field>
         <ol className="list-decimal space-y-1 rounded-lg bg-info-soft px-6 py-3 text-sm text-info">
           <li>بنحفظ التقرير PDF في «المستندات ← تقارير FixManager».</li>
           <li>بنفتح واتساب والرسالة جاهزة.</li>
-          <li>اضغط <b dir="ltr">Ctrl+V</b> في المحادثة عشان الملف يتضاف، وبعدين إرسال.</li>
+          <li>اضغط <b dir="ltr">Ctrl+V</b> في المحادثة لإضافة الملف، ثم إرسال.</li>
         </ol>
       </form>
     </DialogShell>

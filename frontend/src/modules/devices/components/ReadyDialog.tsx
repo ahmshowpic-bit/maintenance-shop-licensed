@@ -43,7 +43,7 @@ export function ReadyDialog({ details, open, onOpenChange }: { details: RepairDe
 
   const confirm = async () => {
     setShowErrors(true);
-    if (Object.keys(errors).length) { toast.error('راجع الحقول المظلّلة بالأحمر'); return; }
+    if (Object.keys(errors).length) { toast.error('راجع الحقول المميزة بالأحمر.'); return; }
     setBusy(true);
     try {
       if (parts.length) {

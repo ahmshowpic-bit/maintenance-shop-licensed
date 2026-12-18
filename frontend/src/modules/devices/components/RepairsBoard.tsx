@@ -11,14 +11,15 @@ import { STATUS_THEME } from '../lib/statusTheme';
 import { FailedRepairDialog } from './FailedRepairDialog';
 import { ReadyDialog } from './ReadyDialog';
 import { RepairCard } from './RepairCard';
+import { ErrorState } from '@/components/ErrorState';
 
 const ACTIVE_LIMIT = 100;      // devices still in the shop: practically all of them
 const HISTORY_LIMIT = 10;      // the delivered column starts as a recent-history strip…
 const MORE_STEP = 20;          // …and «عرض المزيد» reveals older ones
 const MAX_LIMIT = 200;         // the server's page-size ceiling
 const EMPTY: Record<RepairStatus, string> = {
-  in_repair: 'مفيش أجهزة تحت الصيانة دلوقتي ✨',
-  ready: 'مفيش أجهزة مستنية عملاءها',
+  in_repair: 'لا توجد أجهزة قيد الصيانة الآن',
+  ready: 'لا توجد أجهزة بانتظار عملائها',
   delivered: 'لا توجد عمليات تسليم بعد',
 };
 
@@ -67,7 +68,7 @@ function Column({ status, owing, quick, q, wide, shop, highlight, onOpen, onRead
         </div>
       </header>
 
-      {list.isError ? <p role="alert" className="p-4 text-center text-sm text-danger">تعذّر التحميل: {list.error.message}</p>
+      {list.isError ? <ErrorState title="تعذّر تحميل عمليات الصيانة." error={list.error} onRetry={() => void list.refetch()} retrying={list.isFetching} />
         : list.isPending ? <p className="p-4 text-center text-sm text-muted">جارٍ التحميل…</p>
         : rows.length === 0 ? <p className="rounded-xl border border-dashed border-border bg-card/60 p-6 text-center text-sm text-muted">{filtered ? 'لا توجد نتائج مطابقة' : EMPTY[status]}</p>
         : <div className={cn('gap-3', wide ? 'grid sm:grid-cols-2 xl:grid-cols-3' : 'space-y-3')}>

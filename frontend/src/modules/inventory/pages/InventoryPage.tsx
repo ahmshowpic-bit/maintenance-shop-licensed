@@ -17,6 +17,7 @@ import { MovementsDialog } from '../components/MovementsDialog';
 import { StockActionDialog, type StockMode } from '../components/StockActionDialog';
 import { StockSummary } from '../components/StockSummary';
 import { useCategories, useItemList } from '../hooks/useInventory';
+import { ErrorState } from '@/components/ErrorState';
 
 const PAGE_SIZE = 25;
 const STATUSES = ['out', 'low', 'ok'] as const;
@@ -86,13 +87,13 @@ export function InventoryPage() {
         </div>
 
         {list.isError ? (
-          <p role="alert" className="p-10 text-center text-danger">تعذّر تحميل المخزون: {list.error.message}</p>
+          <ErrorState title="تعذّر تحميل المخزون." error={list.error} onRetry={() => void list.refetch()} retrying={list.isFetching} />
         ) : list.isPending ? (
           <p className="p-10 text-center text-muted">جارٍ التحميل…</p>
         ) : rows.length === 0 ? (
           <div className="p-12 text-center">
             <p className="font-semibold">{filtered ? 'لا توجد أصناف مطابقة' : 'المخزون فارغ'}</p>
-            <p className="mt-1 text-sm text-muted">{filtered ? 'جرّب تغيير البحث أو مسح الفلاتر' : 'اضغط «صنف جديد» لإضافة أول صنف'}</p>
+            <p className="mt-1 text-sm text-muted">{filtered ? 'غيّر البحث أو امسح عوامل التصفية' : 'اضغط «صنف جديد» لإضافة أول صنف'}</p>
           </div>
         ) : (
           <ItemsTable rows={rows} actions={{

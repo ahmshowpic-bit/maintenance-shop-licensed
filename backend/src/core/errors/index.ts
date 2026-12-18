@@ -22,12 +22,12 @@ export class AppError extends Error {
 export function mapSqliteError(e: unknown): AppError {
   if (e instanceof AppError) return e;
   const msg = e instanceof Error ? e.message : String(e);
-  if (msg.includes('LEDGER_IMMUTABLE')) return new AppError('LEDGER_IMMUTABLE', 'السجل المالي/المخزني لا يمكن تعديله أو حذفه', 409);
-  if (msg.includes('PROFIT_OVERDRAW')) return new AppError('INSUFFICIENT_BALANCE', 'المبلغ أكبر من رصيد الأرباح', 409);
-  if (msg.includes('CHECK constraint failed: quantity >= 0')) return new AppError('INSUFFICIENT_STOCK', 'الكمية المطلوبة أكبر من المتاح', 409);
-  if (msg.includes('CHECK constraint failed: paid_amount')) return new AppError('OVERPAYMENT', 'المبلغ أكبر من المتبقي', 409);
-  if (msg.includes('UNIQUE constraint failed')) return new AppError('CONFLICT', 'القيمة موجودة مسبقاً', 409, { raw: msg });
-  if (msg.includes('FOREIGN KEY constraint failed')) return new AppError('CONFLICT', 'السجل مرتبط ببيانات أخرى', 409);
-  if (msg.includes('CHECK constraint failed')) return new AppError('VALIDATION_ERROR', 'بيانات غير صالحة', 422, { raw: msg });
-  return new AppError('INTERNAL_ERROR', 'خطأ داخلي في قاعدة البيانات', 500, { raw: msg });
+  if (msg.includes('LEDGER_IMMUTABLE')) return new AppError('LEDGER_IMMUTABLE', 'لا يمكن تعديل السجل المالي أو المخزني أو حذفه.', 409);
+  if (msg.includes('PROFIT_OVERDRAW')) return new AppError('INSUFFICIENT_BALANCE', 'المبلغ أكبر من رصيد الأرباح.', 409);
+  if (msg.includes('CHECK constraint failed: quantity >= 0')) return new AppError('INSUFFICIENT_STOCK', 'الكمية المطلوبة أكبر من المتاح.', 409);
+  if (msg.includes('CHECK constraint failed: paid_amount')) return new AppError('OVERPAYMENT', 'المبلغ أكبر من المبلغ المتبقي.', 409);
+  if (msg.includes('UNIQUE constraint failed')) return new AppError('CONFLICT', 'هذه القيمة موجودة مسبقًا.', 409);
+  if (msg.includes('FOREIGN KEY constraint failed')) return new AppError('CONFLICT', 'هذا السجل مرتبط ببيانات أخرى.', 409);
+  if (msg.includes('CHECK constraint failed')) return new AppError('VALIDATION_ERROR', 'البيانات غير صالحة. راجع القيم وحاول مرة أخرى.', 422);
+  return new AppError('INTERNAL_ERROR', 'تعذّر إتمام العملية. حاول مرة أخرى، وإذا تكرر الخطأ أعد تشغيل البرنامج.', 500);
 }

@@ -26,6 +26,7 @@ import { PricingPanel } from './PricingPanel';
 import { QuickCustomerPanel } from './QuickCustomerPanel';
 import { ReadyDialog } from './ReadyDialog';
 import { StatusControl } from './StatusControl';
+import { userErrorText } from '@/lib/userError';
 
 function warrantyText(r: { warrantyDays: number; deliveredAt: string | null }): string {
   const s = warrantyState(r);
@@ -54,7 +55,7 @@ function InfoPanel({ details }: { details: RepairDetails }) {
         </div>
         <Field label="العطل" htmlFor="ei-problem"><Input id="ei-problem" value={f.problem} onChange={(e) => setF({ ...f, problem: e.target.value })} /></Field>
         <Field label="ملاحظات" htmlFor="ei-notes"><Textarea id="ei-notes" rows={2} value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>
-        <Field label="الضمان (قطع + شغل يدوي)"><WarrantyPicker value={f.warrantyDays} onChange={(n) => setF({ ...f, warrantyDays: n })} /></Field>
+        <Field label="الضمان (قطع + عمل يدوي)"><WarrantyPicker value={f.warrantyDays} onChange={(n) => setF({ ...f, warrantyDays: n })} /></Field>
         <div className="flex gap-2">
           <Button size="sm" disabled={!f.deviceType.trim() || updateInfo.isPending}
             onClick={() => updateInfo.mutate({ deviceType: f.deviceType.trim(), deviceModel: f.deviceModel.trim() || null, problem: f.problem.trim() || null, notes: f.notes.trim() || null, warrantyDays: f.warrantyDays }, { onSuccess: () => setEdit(false) })}>حفظ</Button>
@@ -126,7 +127,7 @@ function useDelivery(repairId: number, status: RepairStatus | undefined, remaini
   useEffect(() => { setConfirming(false); }, [repairId]);      // the dialog instance is reused: a question asked about one repair must not follow us to the next
 
   const deliver = async (collect: boolean) => {
-    if (status !== 'ready') { toast.info('سجّل «الجهاز جاهز» أولاً قبل التسليم'); return; }
+    if (status !== 'ready') { toast.info('سجّل «الجهاز جاهز» أولًا قبل التسليم.'); return; }
     setBusy(true);
     try {
       if (collect && remaining > 0) await addPayment.mutateAsync({ amount: remaining, note: 'عند التسليم' });
@@ -153,7 +154,7 @@ function DeliveryFooter({ details, delivery, onClose, onDelete, onReady, onConve
   if (confirming && owes) {
     return (
       <div role="alertdialog" aria-label="تأكيد التسليم" className="flex w-full flex-wrap items-center gap-2 rounded-lg bg-warning-soft px-3 py-2">
-        <span className="text-sm font-bold text-warning">{formatEgp(repair.remaining)} هتفضل دين على العميل. متأكد إنك هتسلّم من غير تحصيل؟</span>
+        <span className="text-sm font-bold text-warning">سيبقى {formatEgp(repair.remaining)} دينًا على العميل. هل تريد التسليم دون تحصيل؟</span>
         <span className="ms-auto flex gap-2">
           <Button size="sm" disabled={busy} onClick={() => void deliver(false)}>{busy ? 'جارٍ التسليم…' : 'تأكيد التسليم كدين'}</Button>
           <Button size="sm" variant="outline" disabled={busy} onClick={() => setConfirming(false)}>تراجع</Button>
@@ -172,7 +173,7 @@ function DeliveryFooter({ details, delivery, onClose, onDelete, onReady, onConve
         : <Button variant="success" disabled={busy} onClick={() => void deliver(false)}><Truck size={16} />{busy ? 'جارٍ التسليم…' : 'تسليم الجهاز'}</Button>)}
       {repair.status === 'in_repair' && <Button variant="soft" disabled={changeStatus.isPending} onClick={onReady}>الجهاز جاهز؟</Button>}
       {delivered && <span className="text-sm font-semibold text-success">✓ تم التسليم{repair.deliveredAt ? ` · ${formatDateTime(repair.deliveredAt)}` : ''}</span>}
-      {repair.isQuick && <Button variant="soft" title="الجهاز رجع أو محتاج شغل أكتر: يتحول لصيانة عادية بنفس الرقم" onClick={onConvert}><Wrench size={15} />ترحيل لصيانة عادية</Button>}
+      {repair.isQuick && <Button variant="soft" title="عاد الجهاز أو يحتاج إلى عمل إضافي: يتحول إلى صيانة عادية بالرقم نفسه" onClick={onConvert}><Wrench size={15} />ترحيل لصيانة عادية</Button>}
       {canRepeatFor(details.customer) && <Button variant="outline" title="استلام جهاز آخر بنفس بيانات العميل" onClick={() => openNewFor(details.customer as CustomerBrief)}><UserPlus size={15} />جهاز جديد لنفس العميل</Button>}
       <Button variant="ghost" className="ms-auto text-danger" onClick={onDelete}><Trash2 size={15} />حذف العملية</Button>
       <Button variant="outline" onClick={onClose}>إغلاق</Button>
@@ -201,7 +202,7 @@ export function RepairDetailsDialog({ repairId, onClose }: { repairId: number | 
       footer={d && <DeliveryFooter details={d} delivery={delivery} onClose={onClose} onDelete={() => setDeleting(true)} onReady={() => setReadying(true)} onConvert={() => setConverting(true)} />}
     >
       {q.isPending && <p className="py-10 text-center text-muted">جارٍ التحميل…</p>}
-      {q.isError && <p role="alert" className="py-10 text-center text-danger">تعذّر تحميل العملية: {q.error.message}</p>}
+      {q.isError && <p role="alert" className="py-10 text-center text-danger">{userErrorText(q.error, 'تعذّر تحميل العملية.')}</p>}
       {d && (
         <div className="space-y-4">
           <StatusControl value={d.repair.status} disabled={actions.changeStatus.isPending || delivery.busy}
@@ -223,7 +224,7 @@ export function RepairDetailsDialog({ repairId, onClose }: { repairId: number | 
                   many there are, so this record does not look as if none were taken. No line when there are none. */}
               {d.repair.photoCount > 0 && (
                 <p data-photos-on-phone className="rounded-lg border border-dashed border-border p-3 text-xs leading-6 text-muted">
-                  فيه {d.repair.photoCount.toLocaleString('ar-EG')} {d.repair.photoCount === 1 ? 'صورة' : 'صور'} للجهاز ده على الموبايل. الصور نفسها بتفضل على الموبايل ومش بتترفع، وبتتشال بعد ٣٠ يوم من التسليم.
+                  {d.repair.photoCount === 1 ? 'توجد صورة واحدة' : d.repair.photoCount === 2 ? 'توجد صورتان' : `توجد ${d.repair.photoCount.toLocaleString('ar-EG')} صور`} لهذا الجهاز على الهاتف. تبقى الصور على الهاتف ولا تُرفع، وتُحذف بعد 30 يومًا من التسليم.
                 </p>
               )}
               <div className="overflow-hidden rounded-lg border border-border">

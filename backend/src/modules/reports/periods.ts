@@ -63,7 +63,7 @@ const isMonthKey = (s: string | undefined): s is string => !!s && /^\d{4}-(0[1-9
 export function resolveMonth(key: string | undefined, now: Date = new Date()): { key: string; isCurrent: boolean; from: string; to: string } {
   const current = cairoMonthKey(now);
   const k = key ?? current;
-  if (!isMonthKey(k)) throw new AppError('VALIDATION_ERROR', 'شهر غير صالح (YYYY-MM)', 422);
+  if (!isMonthKey(k)) throw new AppError('VALIDATION_ERROR', 'الشهر غير صالح.', 422);
   if (k > current) throw new AppError('VALIDATION_ERROR', 'لا يمكن عرض شهر لم يأتِ بعد', 422);
   const [y, m] = k.split('-').map(Number) as [number, number];
   const next = m === 12 ? `${y + 1}-01-01` : `${y}-${pad(m + 1)}-01`;

@@ -14,6 +14,6 @@ export function sessionTokenGuard(token: string): RequestHandler {
     const m = /^Bearer (.+)$/.exec(req.header('authorization') ?? '');
     const got = crypto.createHash('sha256').update(m?.[1] ?? '').digest();
     if (m && crypto.timingSafeEqual(got, expected)) return next();
-    next(new AppError('UNAUTHORIZED', 'جلسة غير صالحة', 401));
+    next(new AppError('UNAUTHORIZED', 'انتهت الجلسة. أعد فتح البرنامج.', 401));
   };
 }

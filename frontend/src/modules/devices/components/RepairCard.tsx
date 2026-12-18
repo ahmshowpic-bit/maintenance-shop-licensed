@@ -11,6 +11,7 @@ import { useQuickActions } from '@/layouts/QuickActions';
 import { canRepeatFor } from '../lib/sameCustomer';
 import { STATUS_THEME } from '../lib/statusTheme';
 import { debtMessage, readyMessage, sendWhatsApp, waNumber } from '@/lib/whatsapp';
+import { userErrorText } from '@/lib/userError';
 
 const DAY_MS = 86_400_000;
 export const ageInDays = (iso: string, now = Date.now()): number => Math.max(0, Math.floor((now - new Date(iso).getTime()) / DAY_MS));
@@ -38,16 +39,16 @@ export function RepairCard({ r, shopName, shopPhone, onOpen, onReady, onFailed, 
     if (!r.customer) return;
     const text = readyMessage({ name: r.customer.name, device: r.deviceModel, total: r.total, remaining: r.remaining, shopName, shopPhone });
     sendWhatsApp(r.customer.phone, text)
-      .then((route) => toast.success(route === 'app' ? 'فُتحت المحادثة في تطبيق واتساب — راجع الرسالة واضغط إرسال' : 'فُتحت المحادثة في واتساب ويب — راجع الرسالة واضغط إرسال'))
-      .catch((e: Error) => toast.error(`تعذّر فتح واتساب: ${e.message}`));
+      .then((route) => toast.success(route === 'app' ? 'فُتحت المحادثة في تطبيق واتساب. راجع الرسالة واضغط إرسال.' : 'فُتحت المحادثة في واتساب ويب. راجع الرسالة واضغط إرسال.'))
+      .catch((e: Error) => toast.error(userErrorText(e, 'تعذّر فتح واتساب. تحقق من الرقم وحاول مرة أخرى.')));
   };
   /** a «طياري» delivered with a balance: remind the customer on WhatsApp */
   const canRemind = r.isQuick && r.remaining > 0 && !!r.customer && waNumber(r.customer.phone) !== null;
   const remind = () => {
     if (!r.customer) return;
     sendWhatsApp(r.customer.phone, debtMessage({ name: r.customer.name, device: r.deviceModel, remaining: r.remaining, shopName, shopPhone }))
-      .then(() => toast.success('فُتحت المحادثة في واتساب — راجع الرسالة واضغط إرسال'))
-      .catch((e: Error) => toast.error(`تعذّر فتح واتساب: ${e.message}`));
+      .then(() => toast.success('فُتحت المحادثة في واتساب. راجع الرسالة واضغط إرسال.'))
+      .catch((e: Error) => toast.error(userErrorText(e, 'تعذّر فتح واتساب. تحقق من الرقم وحاول مرة أخرى.')));
   };
   /** a quick job without a device name is known by what was done to it */
   const title = r.deviceModel || (r.isQuick && r.problem ? r.problem : r.deviceType);
@@ -69,7 +70,7 @@ export function RepairCard({ r, shopName, shopPhone, onOpen, onReady, onFailed, 
       </div>
 
       <div className="flex items-center justify-between gap-2">
-        <div className="min-w-0 truncate text-xs text-muted" title={r.problem ?? undefined}>{r.problem ? `${r.isQuick ? 'الشغل' : 'العطل'}: ${r.problem}` : r.isQuick ? 'شغل سريع' : 'العطل لم يُحدَّد بعد'}</div>
+        <div className="min-w-0 truncate text-xs text-muted" title={r.problem ?? undefined}>{r.problem ? `${r.isQuick ? 'العمل' : 'العطل'}: ${r.problem}` : r.isQuick ? 'عمل سريع' : 'العطل لم يُحدَّد بعد'}</div>
         <span className={cn('shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold', MONTH_TONE[month.kind])} title={`تاريخ الاستلام: ${formatDate(r.receivedAt)}`}>{month.label}</span>
       </div>
 

@@ -123,37 +123,37 @@ export function buildAdvice(d: ForecastData, f: AdviceFacts, complete: MonthStat
   const c = d.current;
 
   if (d.completeMonths === 0 && c.profitSoFar === 0 && d.months.every((m) => m.received === 0)) {
-    return [{ id: 'no-data', level: 'info', text: 'لسه ما فيش عمليات كفاية. أول ما تشتغل كام يوم هتبدأ التوقعات والنصايح تظهر.' }];
+    return [{ id: 'no-data', level: 'info', text: 'لا توجد عمليات كافية بعد. بعد أيام من العمل ستبدأ التوقعات والنصائح في الظهور.' }];
   }
-  if (d.completeMonths < 3) add('few-months', 'info', `عندك ${d.completeMonths} ${d.completeMonths === 1 ? 'شهر كامل' : 'شهور كاملة'} من البيانات بس، فالتوقعات تقريبية وهتبقى أدق مع كل شهر جديد.`);
+  if (d.completeMonths < 3) add('few-months', 'info', `لديك ${d.completeMonths} ${d.completeMonths === 1 ? 'شهر كامل' : 'شهور كاملة'} من البيانات فقط، لذا فالتوقعات تقريبية وستصبح أدق مع كل شهر جديد.`);
 
   const v = c.vsPrevious;
   if (v && v.profitPrevSamePoint > 0 && c.day >= 7) {
     const pct = Math.round(((v.profitNow - v.profitPrevSamePoint) / v.profitPrevSamePoint) * 100);
-    if (pct >= 15) add('pace-up', 'good', `ربحك لحد يوم ${c.day} أعلى من الشهر اللي فات في نفس الوقت بنسبة ${pct}%. استمر على نفس الإيقاع.`);
-    else if (pct <= -15) add('pace-down', 'warn', `ربحك لحد يوم ${c.day} أقل من الشهر اللي فات في نفس الوقت بنسبة ${-pct}%. راجع العمليات الجاهزة اللي لسه ما اتسلّمتش والفلوس اللي ما اتحصّلتش.`);
+    if (pct >= 15) add('pace-up', 'good', `ربحك حتى يوم ${c.day} أعلى من الشهر الماضي في الوقت نفسه بنسبة ${pct}%. واصل على الإيقاع نفسه.`);
+    else if (pct <= -15) add('pace-down', 'warn', `ربحك حتى يوم ${c.day} أقل من الشهر الماضي في الوقت نفسه بنسبة ${-pct}%. راجع العمليات الجاهزة غير المسلّمة والمبالغ غير المحصّلة.`);
   }
   const a = c.vsAverage;
   if (a && a.average > 0 && d.completeMonths >= 2) {
-    if (a.projected >= a.average * 1.1) add('above-avg', 'good', `الشهر ده متوقع يخلص حوالي ${egp(a.projected)}، أعلى من متوسط شهورك (${egp(a.average)}).`);
-    else if (a.projected <= a.average * 0.9 && c.day >= 10) add('below-avg', 'warn', `الشهر ده متوقع يخلص حوالي ${egp(a.projected)}، أقل من متوسط شهورك (${egp(a.average)}).`);
+    if (a.projected >= a.average * 1.1) add('above-avg', 'good', `من المتوقع أن ينتهي هذا الشهر عند نحو ${egp(a.projected)}، أعلى من متوسط شهورك (${egp(a.average)}).`);
+    else if (a.projected <= a.average * 0.9 && c.day >= 10) add('below-avg', 'warn', `من المتوقع أن ينتهي هذا الشهر عند نحو ${egp(a.projected)}، أقل من متوسط شهورك (${egp(a.average)}).`);
   }
 
   const avgCollected = complete.length ? mean(complete.map((m) => m.collected)) : 0;
   if (f.outstanding > 0 && avgCollected > 0 && f.outstanding >= avgCollected * 0.3) {
-    add('debts', 'warn', `الفلوس اللي عند العملاء ${egp(f.outstanding)}، يعني حوالي ${Math.round((f.outstanding / avgCollected) * 100)}% من متوسط تحصيلك الشهري.${f.topDebtor ? ` ابدأ بـ «${f.topDebtor.name}» (${egp(f.topDebtor.outstanding)}).` : ''}`);
+    add('debts', 'warn', `المبالغ لدى العملاء ${egp(f.outstanding)}، أي نحو ${Math.round((f.outstanding / avgCollected) * 100)}% من متوسط تحصيلك الشهري.${f.topDebtor ? ` ابدأ بـ «${f.topDebtor.name}» (${egp(f.topDebtor.outstanding)}).` : ''}`);
   }
   if (f.readyDevices.count > 0 && (f.readyDevices.oldestDays ?? 0) >= 7) {
-    add('ready-waiting', 'warn', `${f.readyDevices.count} جهاز جاهز مستني التسليم، وأقدمهم بقاله ${f.readyDevices.oldestDays} يوم. اتصل بأصحابهم، لأن كل جهاز تسليمه بيدخّل فلوس.`);
+    add('ready-waiting', 'warn', `${f.readyDevices.count} جهاز جاهز بانتظار التسليم، وأقدمها منذ ${f.readyDevices.oldestDays} يومًا. اتصل بأصحابها، فتسليم كل جهاز يُدخل مبلغًا.`);
   }
-  if (f.shortItems.length > 0) add('restock', 'warn', `قطع بتستخدمها في الصيانة مخزونها خلص أو قارب: ${f.shortItems.slice(0, 4).join('، ')}. اطلبها قبل ما توقف شغل.`);
+  if (f.shortItems.length > 0) add('restock', 'warn', `قطع تُستخدم في الصيانة نفد مخزونها أو قارب: ${f.shortItems.slice(0, 4).join('، ')}. اطلبها قبل أن يتوقف العمل.`);
 
   const withMargin = complete.filter((m) => m.marginPct !== null);
   const [prev, last] = [withMargin[withMargin.length - 2], withMargin[withMargin.length - 1]];
   if (prev && last && (prev.marginPct as number) - (last.marginPct as number) >= 5) {
-    add('margin', 'warn', `هامش ربحك نزل من ${prev.marginPct}% إلى ${last.marginPct}%. راجع أسعار القطع من الموردين أو سعر المصنعية.`);
+    add('margin', 'warn', `انخفض هامش الربح من ${prev.marginPct}% إلى ${last.marginPct}%. راجع أسعار القطع من الموردين أو أجور الصيانة.`);
   }
 
-  if (!out.some((x) => x.level === 'warn')) add('all-good', 'good', 'مفيش مشاكل واضحة في الأرقام دلوقتي. كمّل.');
+  if (!out.some((x) => x.level === 'warn')) add('all-good', 'good', 'لا توجد مشكلات واضحة في الأرقام الآن.');
   return out;
 }

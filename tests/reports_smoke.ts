@@ -52,7 +52,7 @@ t('periods: Cairo day boundaries (DST-safe), named periods, custom range rules, 
 
 // ---------- empty shop ----------
 let d = ok(await api('GET', '/dashboard'));
-assert.deepEqual(d.repairs, { inRepair: 0, ready: 0, delivered: 0, outstanding: 0, receivedToday: 0, deliveredToday: 0, collectedToday: 0 });
+assert.deepEqual(d.repairs, { inRepair: 0, ready: 0, delivered: 0, failed: 0, outstanding: 0, receivedToday: 0, deliveredToday: 0, collectedToday: 0 });
 assert.deepEqual(d.treasury, { capital: 0, profit: 0, monthProfit: 0 });
 assert.deepEqual([d.alerts, d.debtors, d.recent], [[], [], []]);
 let s = ok(await api('GET', '/reports/summary?period=month'));
@@ -113,12 +113,13 @@ assert.equal(ok(await api('GET', '/reports/summary?period=yesterday')).repairs.r
 t('month totals equal the sum of its days; last month / yesterday are empty');
 
 // a repair received 40 days ago lands in neither this month nor today; profit withdrawal shows up
-const old = new Date(Date.now() - 40 * 86_400_000).toISOString();
+const oldDate = new Date(Date.now() - 40 * 86_400_000); oldDate.setUTCHours(12, 0, 0, 0); // midday UTC = same Cairo calendar day, whatever hour the suite runs
+const old = oldDate.toISOString();
 ok(await api('POST', '/repairs', { customer: { name: 'قديم' }, laborCost: 5000, paidNow: 5000, receivedAt: old }), 201);
 assert.equal(ok(await api('GET', '/reports/summary?period=today')).repairs.received, 2);
 ok(await api('POST', '/treasury/profits/withdraw', { amount: 10000 }), 201);
 assert.equal(ok(await api('GET', '/reports/summary?period=today')).treasury.profit.withdrawn, 10000);
-const dayStr = new Date(Date.now() - 40 * 86_400_000).toISOString().slice(0, 10);
+const dayStr = old.slice(0, 10);
 const custom = ok(await api('GET', `/reports/summary?period=custom&from=${dayStr}&to=${dayStr}`));
 assert.equal(custom.period.days, 1); assert.equal(custom.repairs.received, 1);
 t('periods filter by received date; custom range; profit withdrawal appears in the report');
@@ -143,10 +144,11 @@ const nowKey = ok(await api('GET', '/dashboard')).month.key as string;
 const curD = ok(await api('GET', `/dashboard?month=${nowKey}`));
 assert.equal(curD.month.isCurrent, true); assert.equal(curD.repairs.inRepair, 1); assert.equal(curD.activity.received, 2); assert.equal(curD.activity.delivered, 1);
 const [yy, mm] = nowKey.split('-').map(Number) as [number, number];
-const pastKey = mm === 1 ? `${yy - 1}-12` : `${yy}-${String(mm - 1).padStart(2, '0')}`;
+const pastDate = new Date(Date.UTC(yy, mm - 4, 1)); // three months back: empty on any run date (the 40-day-old repair can land in last month)
+const pastKey = `${pastDate.getUTCFullYear()}-${String(pastDate.getUTCMonth() + 1).padStart(2, '0')}`;
 const pastD = ok(await api('GET', `/dashboard?month=${pastKey}`));
 assert.equal(pastD.month.isCurrent, false);
-assert.deepEqual(pastD.repairs, { inRepair: 0, ready: 0, delivered: 0, outstanding: 0, receivedToday: 2, deliveredToday: 1, collectedToday: 60000 });
+assert.deepEqual(pastD.repairs, { inRepair: 0, ready: 0, delivered: 0, failed: 0, outstanding: 0, receivedToday: 2, deliveredToday: 1, collectedToday: 60000 });
 assert.deepEqual(pastD.activity, { received: 0, delivered: 0, collected: 0 });
 assert.equal(pastD.treasury.monthProfit, 0); assert.equal(pastD.treasury.profit, curD.treasury.profit);      // the month's profit is empty, the balance is "now"
 assert.deepEqual([pastD.debtors, pastD.recent], [[], []]);

@@ -7,6 +7,7 @@ import { DialogShell } from '@/components/ui/dialog';
 import { formatDateTime } from '@/lib/dates';
 import { formatEgp } from '@/lib/money';
 import { useMovements } from '../hooks/useInventory';
+import { userErrorText } from '@/lib/userError';
 
 const PAGE = 20;
 const th = 'whitespace-nowrap px-3 py-2 text-start text-xs font-bold text-muted';
@@ -22,7 +23,7 @@ export function MovementsDialog({ item, onClose }: { item: InventoryItem | null;
   return (
     <DialogShell open={item !== null} onOpenChange={(o) => !o && onClose()} size="lg" title={item ? `سجل حركات: ${itemLabel(item.name, item.brand)}` : ''} description="كل تغيير في الكمية مسجّل هنا ولا يُحذف">
       {q.isPending ? <p className="p-8 text-center text-muted">جارٍ التحميل…</p>
-        : q.isError ? <p role="alert" className="p-8 text-center text-danger">{q.error.message}</p>
+        : q.isError ? <p role="alert" className="p-8 text-center text-danger">{userErrorText(q.error, 'تعذّر تحميل الحركات.')}</p>
         : rows.length === 0 ? <p className="p-8 text-center text-muted">لا توجد حركات بعد</p>
         : (
           <div className="overflow-x-auto">

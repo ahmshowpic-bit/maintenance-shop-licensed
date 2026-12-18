@@ -34,7 +34,7 @@ export function PinCard({ settings }: { settings: SettingsData }) {
   };
   const submitDisable = () => { if (!isPin(current)) return setErrors({ current: 'اكتب الرمز الحالي' }); setErrors({}); disable.mutate(undefined); };
 
-  const copyKey = async () => { if (await copyText(recoveryKey ?? '')) toast.success('تم نسخ المفتاح'); else toast.error('تعذّر النسخ، انسخه يدوياً'); };
+  const copyKey = async () => { if (await copyText(recoveryKey ?? '')) toast.success('تم نسخ المفتاح'); else toast.error('تعذّر النسخ، انسخه يدويًا'); };
 
   return (
     <Card className="space-y-3 p-4">
@@ -57,7 +57,7 @@ export function PinCard({ settings }: { settings: SettingsData }) {
         </div>
         <div className={`rounded-xl border p-3 ${enabled ? 'border-warning/40 bg-warning-soft/60' : 'border-border bg-background'}`}>
           <div className="flex items-center gap-2 text-sm font-bold text-warning"><UserRound size={18} />وضع الفني</div>
-          <p className="mt-1 text-xs text-muted">يدخل باسمه ورمزه الخاص (تضيفه من «الفنيون» بالأسفل)، أو من زر «دخول كفني» بدون رمز لو لم تضف فنيين. يتعامل مع الصيانة والمخزون والعملاء والموردين بشكل عادي.</p>
+          <p className="mt-1 text-xs text-muted">يدخل باسمه ورمزه الخاص (تضيفه من «الفنيون» بالأسفل)، أو من زر «دخول كفني» دون رمز إذا لم تضف فنيين. يتعامل مع الصيانة والمخزون والعملاء والموردين بشكل عادي.</p>
           <p className="mt-1.5 flex items-start gap-1.5 text-xs font-semibold text-warning"><EyeOff size={14} className="mt-0.5 shrink-0" />تُخفى عنه البيانات المالية الحساسة: الدرج والأرباح والتقارير والإعدادات.</p>
         </div>
       </div>
@@ -66,7 +66,7 @@ export function PinCard({ settings }: { settings: SettingsData }) {
       {recoveryKey && (
         <div role="status" className="space-y-2 rounded-lg border border-warning/40 bg-warning-soft p-4">
           <p className="text-sm font-bold">احفظ مفتاح الاسترجاع الآن</p>
-          <p className="text-xs">لو نسيت الرمز، هذا المفتاح هو الطريقة الوحيدة لإلغاء القفل. لن يظهر مرة أخرى.</p>
+          <p className="text-xs">إذا نسيت الرمز، فهذا المفتاح هو الطريقة الوحيدة لإلغاء القفل. لن يظهر مرة أخرى.</p>
           <div className="flex items-center gap-2">
             <code dir="ltr" className="flex-1 rounded-md bg-card px-3 py-2 text-center text-base font-bold tracking-wider select-all">{recoveryKey}</code>
             <Button variant="outline" size="icon" aria-label="نسخ المفتاح" onClick={() => void copyKey()}><Copy size={16} /></Button>

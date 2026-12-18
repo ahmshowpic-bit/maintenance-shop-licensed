@@ -203,7 +203,7 @@ export async function holdRejected(db: ADb, a: { tbl: MergeTable; remoteId: numb
 export async function reportReturnedMovement(db: ADb, a: { remoteId: number; peer: string | null; row: Row; balance: number | null }): Promise<string> {
   const qty = Number(a.row.change_qty ?? 0);
   const item = a.row.item_id === undefined ? '' : (await db.get<{ name: string }>('SELECT name FROM items WHERE id = ?', Number(a.row.item_id)))?.name ?? '';
-  const detail = `حركة مخزون ${qty > 0 ? '+' : ''}${qty}${item ? ` على «${item}»` : ''} جاية من ${deviceWord(a.peer)}، والرصيد عندك ${a.balance ?? 0}: اترجعت، والرصيد مش هيتغير`;
+  const detail = `حركة مخزون ${qty > 0 ? '+' : ''}${qty}${item ? ` على «${item}»` : ''} واردة من ${deviceWord(a.peer)}، والرصيد هنا ${a.balance ?? 0}: لم تُطبق، ولن يتغير الرصيد.`;
   await db.run(
     `INSERT INTO sync_report (tbl, remote_id, peer, detail) VALUES ('stock_movements', ?, ?, ?)
      ON CONFLICT(tbl, remote_id) DO UPDATE SET peer = excluded.peer, detail = excluded.detail, at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), seen_at = NULL`,
@@ -215,7 +215,7 @@ export async function reportLostCount(db: ADb, a: { remoteId: number; peer: stri
   const counted = Number(a.row.counted_qty ?? 0);
   const whenCounted = Number(a.row.book_qty ?? 0);
   const item = a.row.item_id === undefined ? '' : (await db.get<{ name: string }>('SELECT name FROM items WHERE id = ?', Number(a.row.item_id)))?.name ?? '';
-  const detail = `جرد${item ? ` «${item}»` : ''} جاي من ${deviceWord(a.peer)}: عدّيت ${counted} والرصيد كان ${whenCounted}، والرصيد عندك دلوقتي ${a.book} — الجرد مش هيتطبق، والرصيد مش هيتغير`;
+  const detail = `جرد${item ? ` «${item}»` : ''} وارد من ${deviceWord(a.peer)}: العدد ${counted} وكان الرصيد ${whenCounted}، والرصيد هنا الآن ${a.book} — لن يُطبق الجرد ولن يتغير الرصيد.`;
   await db.run(
     `INSERT INTO sync_report (tbl, remote_id, peer, detail) VALUES ('stock_movements', ?, ?, ?)
      ON CONFLICT(tbl, remote_id) DO UPDATE SET peer = excluded.peer, detail = excluded.detail, at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), seen_at = NULL`,

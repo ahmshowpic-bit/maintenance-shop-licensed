@@ -175,7 +175,7 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
       const cfg = loadFirestoreConfig();
       if (!cfg) throw new Error('no firebase config in this build');
       const { signInQueueWithIdToken } = await import('../backend/src/core/sync/firebaseSession');
-      const session = await signInQueueWithIdToken(cfg, idToken);
+      const session = await signInQueueWithIdToken(cfg, idToken, () => { sync.setQueueSession(null); sync.stopAutoRun(); });
       sync.setQueueSession(session.client, idToken);
       sync.startAutoRun(5_000); // reconnecting resumes the exchange; disconnect stopped it
       log('INFO', 'queue: signed in with the Google consent', { uid: session.uid.slice(0, 6) });
@@ -191,9 +191,9 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
     },
     drive: gdrive,
     log: (level, m, e) => log(level, m, e),
-    onFailureNotice: (message) => { try { new Notification({ title: PRODUCT, body: `فشل النسخ الاحتياطي على Google Drive: ${message}` }).show(); } catch { /* ignore */ } },
+    onFailureNotice: (message) => { try { new Notification({ title: PRODUCT, body: `تعذّر النسخ الاحتياطي إلى Google Drive: ${message}` }).show(); } catch { /* ignore */ } },
     // a backup the owner started (the button, or the first one right after linking) always reports back; the daily automatic one stays quiet unless it fails
-    onNotice: (n) => { try { new Notification({ title: PRODUCT, body: n.message }).show(); } catch { /* ignore */ } },
+    onNotice: (n) => { try { const w = mainWindow; if (!w || w.isDestroyed() || !w.isFocused() || w.isMinimized() || !w.isVisible()) new Notification({ title: PRODUCT, body: n.message }).show(); } catch { /* ignore */ } },
     // restoring an Android backup from the same Drive folder: the phone backup's key is sealed for THIS Windows user, and the
     // program restarts so the swap happens before the database opens (same path as a local backup).
     sealKey: (k) => keys.sealExisting(k),
@@ -248,7 +248,7 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
       // restored after an explicit disconnect would restart sync on its own.
       if (!cloud.storedRefreshToken()) { log('INFO', 'queue: account was disconnected during restore; staying off'); return; }
       const { signInQueueWithIdToken } = await import('../backend/src/core/sync/firebaseSession');
-      const session = await signInQueueWithIdToken(cfg, idToken);
+      const session = await signInQueueWithIdToken(cfg, idToken, () => { sync.setQueueSession(null); sync.stopAutoRun(); });
       sync.setQueueSession(session.client, idToken);
       log('INFO', 'queue: signed in from the stored Google link, with no prompt', { uid: session.uid.slice(0, 6) });
     } catch (e) {
@@ -285,7 +285,7 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
       } else {
         // a start that cannot exchange must say so: silence here is what would make him stop trusting the feature
         log('WARN', 'sync: skipped — the Google link could not be read, so nothing was exchanged; relink from the backup card');
-        sync.noteSkipped('المزامنة ماتعملتش: حساب Google مش مقروء. اربط الحساب من كارت النسخ الاحتياطي.');
+        sync.noteSkipped('تعذّرت المزامنة: تعذّرت قراءة حساب Google. اربط الحساب من بطاقة النسخ الاحتياطي.');
       }
     });
     s.on('error', reject);
@@ -519,7 +519,7 @@ function createWindow(profile: Profile): void {
 
 function fatal(message: string, err: unknown): void {
   log('FATAL', message, err);
-  dialog.showErrorBox(TITLE, `${message}\n\n${err instanceof Error ? err.message : String(err)}\n\nسجل الأخطاء:\n${logFile}`);
+  dialog.showErrorBox(TITLE, `${message}\n\nأعد تشغيل البرنامج. إذا تكرر الخطأ، تواصل مع الدعم وأرسل ملف سجل الأخطاء:\n${logFile}`);
   app.exit(1);
 }
 
@@ -659,7 +659,7 @@ if (!app.requestSingleInstanceLock()) {
       if (typeof count !== 'number' || !Number.isInteger(count) || count < 0 || count > 999) return;
       if (process.platform === 'win32') {
         const png = typeof badge === 'string' && badge.startsWith('data:image/png;base64,') && badge.length < 30_000 ? nativeImage.createFromDataURL(badge) : null;
-        if (count > 0 && png && !png.isEmpty()) win.setOverlayIcon(png, `${count} تنبيهات تحتاج متابعة`);
+        if (count > 0 && png && !png.isEmpty()) win.setOverlayIcon(png, `تنبيهات تحتاج إلى متابعة: ${count}`);
         else win.setOverlayIcon(null, '');
       }
       if (typeof notify === 'object' && notify !== null && Notification.isSupported()) {

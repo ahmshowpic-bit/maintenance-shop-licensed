@@ -48,7 +48,7 @@ export function reportWhatsAppText(s: ReportSummary, shopName: string): string {
     `• عمليات مستلمة: ${s.repairs.received} · مسلّمة: ${s.repairs.delivered}`,
     `• قيمة الفواتير: ${formatEgp(s.repairs.sales)}`,
     `• اتحصّل فعلاً: ${formatEgp(s.repairs.collected)}`,
-    `• الربح اللي دخل: ${formatEgp(s.treasury.profit.earned)}`,
+    `• الربح الداخل في الأرباح: ${formatEgp(s.treasury.profit.earned)}`,
     'التقرير الكامل في ملف الـ PDF 📎',
   ].join('\n');
 }
@@ -139,15 +139,15 @@ export function buildReportHtml(s: ReportSummary, shop: ReportShop, now: Date = 
   const contact = [shop.phone.trim(), shop.address.trim()].filter(Boolean).map(esc).join(' · ');
 
   const kpis = [
-    kpi('عمليات مستلمة', String(r.received), 'اتفتحت في الفترة دي', '#2f55d4'),
-    kpi('عمليات مسلّمة', String(r.delivered), 'اتسلّمت للعملاء في الفترة دي', '#168a52'),
+    kpi('عمليات مستلمة', String(r.received), 'فُتحت في هذه الفترة', '#2f55d4'),
+    kpi('عمليات مسلّمة', String(r.delivered), 'سُلّمت إلى العملاء في هذه الفترة', '#168a52'),
     kpi('قيمة الفواتير', formatEgp(r.sales), 'إجمالي فواتير العمليات المستلمة في الفترة', '#1c2541'),
-    kpi('اتحصّل فعلاً', formatEgp(r.collected), 'كل الفلوس اللي دخلت في الفترة، حتى من عمليات قديمة', '#0f8b8d'),
-    kpi('الربح المتوقع من الفواتير', formatEgp(r.operationProfit), 'الفاتورة ناقص تكلفة القطع، حتى لو لسه ما اتحصّلتش', '#7a4fd1'),
-    kpi('الربح اللي دخل الأرباح', formatEgp(tp.earned), 'اللي زاد عن تكلفة القطع من الفلوس المحصّلة فعلاً', '#168a52'),
+    kpi('المحصّل فعليًا', formatEgp(r.collected), 'كل المبالغ التي دخلت في الفترة، حتى من عمليات قديمة', '#0f8b8d'),
+    kpi('الربح المتوقع من الفواتير', formatEgp(r.operationProfit), 'الفاتورة ناقص تكلفة القطع، حتى لو لم تُحصّل بعد', '#7a4fd1'),
+    kpi('الربح الداخل في الأرباح', formatEgp(tp.earned), 'ما زاد عن تكلفة القطع من المبالغ المحصّلة فعليًا', '#168a52'),
   ].join('');
 
-  const note = `<div class="note"><b>إزاي أقرا الأرقام؟</b> «الربح المتوقع» بيتحسب على الفاتورة كلها أول ما العملية تتفتح. «الربح اللي دخل الأرباح» بيدخل بس لما العميل يدفع: أول فلوس بتدفع بترجّع تمن القطعة، وبعدها كل جنيه ربح. فلو في فواتير لسه ما اتحصّلتش، أو اتحصّلت فلوس من عمليات قديمة، الرقمين هيبقوا مختلفين، وده طبيعي.</div>`;
+  const note = `<div class="note"><b>كيف تُقرأ الأرقام؟</b> «الربح المتوقع» يُحسب على الفاتورة كلها عند فتح العملية. «الربح الداخل في الأرباح» يدخل فقط عندما يدفع العميل: أول مبلغ يغطي ثمن القطعة، وبعده كل جنيه ربح. فإذا وُجدت فواتير لم تُحصّل بعد، أو حُصّلت مبالغ من عمليات قديمة، اختلف الرقمان، وهذا طبيعي.</div>`;
 
   const money = (rows: Array<[string, string, string?]>): string =>
     table([{ t: 'البند' }, { t: 'المبلغ', n: true }], rows.map(([a, b, cls]) => [esc(a), `<span class="${cls ?? 'strong'}">${esc(b)}</span>`]), '');
@@ -185,7 +185,7 @@ ${section('عملاء عليهم مبالغ', '#c97d00', debtors)}
 ${section('مستحقات الموردين', '#c97d00', suppliers)}
 </div>
 ${section(`نواقص المخزون (${s.stock.outOfStock} نافد · ${s.stock.lowStock} منخفض)`, '#d6403a', low + lowMore)}
-<div class="legend" style="margin-top:8px">العملاء والموردين والمخزون بحالتهم «دلوقتي» وقت إصدار التقرير، مش خاصين بالفترة.</div>
+<div class="legend" style="margin-top:8px">العملاء والموردون والمخزون بحالتهم وقت إصدار التقرير، وليست خاصة بالفترة.</div>
 </div>
 ${footHtml(shopName)}
 </body></html>`;

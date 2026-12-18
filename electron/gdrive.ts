@@ -33,7 +33,7 @@ export interface GDriveOptions {
 }
 
 const page = (ok: boolean, text: string): string =>
-  `<!doctype html><meta charset="utf-8"><title>FixManager</title><body style="font-family:sans-serif;text-align:center;margin-top:15vh" dir="rtl"><h2>${ok ? '✅' : '⚠️'} ${text}</h2><p>${ok ? 'تقدر تقفل الصفحة وترجع للبرنامج.' : 'ارجع للبرنامج، هتلاقي السبب مكتوب في كارت النسخ الاحتياطي.'}</p></body>`;
+  `<!doctype html><meta charset="utf-8"><title>FixManager</title><body style="font-family:sans-serif;text-align:center;margin-top:15vh" dir="rtl"><h2>${ok ? '✅' : '⚠️'} ${text}</h2><p>${ok ? 'يمكنك إغلاق الصفحة والعودة إلى البرنامج.' : 'عد إلى البرنامج؛ ستجد السبب مكتوبًا في بطاقة النسخ الاحتياطي.'}</p></body>`;
 
 /** Google's own error code from a failed response; never the whole body (it can echo request data). */
 async function googleError(res: Res): Promise<{ code: string; reason: string }> {
@@ -143,7 +143,7 @@ export class GoogleDrive implements CloudDrive {
             // the identity half of the consent: kept in memory for this session only, never written anywhere
             this.identity = t.id_token ?? null;
             this.log('exchange: ok');
-            html(true, 'تم ربط Google Drive');      // the success page is shown ONLY after the exchange worked
+            html(true, 'تم ربط حساب Google');      // the success page is shown ONLY after the exchange worked
             finish(null, t.refresh_token);
           } catch (e) {
             const ce = e instanceof CloudError ? e : cloudError('exchange_failed');

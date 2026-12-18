@@ -6,7 +6,7 @@ import type { Row } from './merge';
 
 const TABLE_LABEL: Record<string, string> = {
   repairs: 'جهاز في الإصلاح', customers: 'عميل', items: 'صنف', suppliers: 'مورد', categories: 'قسم', device_models: 'موديل',
-  item_compatible_models: 'موديل بيشتغل على الصنف', technicians: 'فني', repair_items: 'قطعة في جهاز',
+  item_compatible_models: 'موديل متوافق مع الصنف', technicians: 'فني', repair_items: 'قطعة في جهاز',
   repair_payments: 'دفعة على جهاز', repair_status_history: 'تغيير حالة', supplier_purchases: 'فاتورة مورد',
   supplier_payments: 'دفعة لمورد', supplier_payment_allocations: 'توزيع دفعة', stock_movements: 'حركة مخزون',
   capital_transactions: 'حركة خزنة', profit_transactions: 'حركة أرباح',
@@ -14,7 +14,7 @@ const TABLE_LABEL: Record<string, string> = {
 
 /** The other device, in the words he uses for it. */
 export const deviceWord = (peer: string | null | undefined): string =>
-  peer === 'phone' || peer === 'android' ? 'الموبايل' : peer === 'pc' || peer === 'windows' ? 'الكمبيوتر' : (peer ? peer : 'الجهاز التاني');
+  peer === 'phone' || peer === 'android' ? 'الهاتف' : peer === 'pc' || peer === 'windows' ? 'الحاسوب' : 'الجهاز الآخر';
 
 /** How the row is named: the same values the questions use. */
 export function rowLabel(tbl: string, row: Row | null): string {
@@ -36,27 +36,27 @@ export function rejectionReason(tbl: string, message: string): string {
   const cols = (): string => (message.match(/failed:\s*(.+)$/i)?.[1] ?? '').trim();
   if (m.includes('unique')) {
     const c = cols();
-    if (c.includes('internal_code')) return 'فيه صنف تاني بنفس الكود';
-    if (c.includes('name_norm')) return 'فيه سجل تاني بنفس الاسم';
-    if (c.includes('payment_id') && c.includes('purchase_id')) return 'الدفعة متوزعة على الفاتورة دي قبل كده بمبلغ تاني';
-    if (tbl === 'items' || tbl === 'device_models' || tbl === 'categories') return 'فيه سجل تاني بنفس الاسم';
-    return 'السجل ده موجود عندك بالفعل';
+    if (c.includes('internal_code')) return 'يوجد صنف آخر بالكود نفسه';
+    if (c.includes('name_norm')) return 'يوجد سجل آخر بالاسم نفسه';
+    if (c.includes('payment_id') && c.includes('purchase_id')) return 'هذه الدفعة موزعة على الفاتورة نفسها بمبلغ مختلف';
+    if (tbl === 'items' || tbl === 'device_models' || tbl === 'categories') return 'يوجد سجل آخر بالاسم نفسه';
+    return 'هذا السجل موجود بالفعل';
   }
   if (m.includes('check')) {
-    if (m.includes('quantity') || tbl === 'items') return 'الكمية هتبقى بالسالب: البيع وصل قبل الشراء';
-    if (m.includes('amount')) return 'المبلغ مش مقبول';
-    return 'القيمة مش مقبولة عندك';
+    if (m.includes('quantity') || tbl === 'items') return 'ستصبح الكمية سالبة لأن البيع وصل قبل الشراء';
+    if (m.includes('amount')) return 'المبلغ غير مقبول';
+    return 'القيمة غير مقبولة';
   }
   // our own trigger refusals carry a code; he needs the reason, not the code
-  if (m.includes('profit_overdraw')) return 'السحب أكبر من رصيد الأرباح على الجهاز اللي بيستقبل — هيتطبّق لما توصل الحركة اللي موّلت الرصيد';
-  if (m.includes('not null')) return 'فيه خانة مطلوبة فاضية';
-  if (m.includes('foreign key')) return 'السجل اللي بيتكلم عنه مش موجود عندك';
-  return 'مقدرتش أطبّق السطر';
+  if (m.includes('profit_overdraw')) return 'السحب أكبر من رصيد الأرباح على الجهاز المستقبِل، وسيُطبق عند وصول الحركة المموِّلة للرصيد';
+  if (m.includes('not null')) return 'يوجد حقل مطلوب فارغ';
+  if (m.includes('foreign key')) return 'السجل المرتبط غير موجود';
+  return 'تعذّر تطبيق هذا السجل';
 }
 
 /** The sentence the card shows: which row, from which device, and why. */
 export function rejectionDetail(a: { tbl: string; peer?: string | null; row: Row | null; message: string }): string {
   const label = rowLabel(a.tbl, a.row);
   const what = `${TABLE_LABEL[a.tbl] ?? 'سجل'}${label ? ` «${label}»` : ''}`;
-  return `${what} جاي من ${deviceWord(a.peer)} ومقدرتش يتطبق: ${rejectionReason(a.tbl, a.message)}`;
+  return `${what} وارد من ${deviceWord(a.peer)} وتعذّر تطبيقه: ${rejectionReason(a.tbl, a.message)}.`;
 }

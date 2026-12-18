@@ -7,7 +7,7 @@ import type { BootstrapStatus, SyncConflict, SyncLastRun, SyncProblem, SyncRecen
  * checked without a screen. Money is stored in piastres; everything else is shown as it is. */
 export const MONEY = new Set(['amount', 'total', 'parts_total', 'labor_cost', 'discount', 'price', 'cost_price', 'sale_price', 'paid', 'remaining']);
 export const COLUMN_LABEL: Record<string, string> = {
-  name: 'الاسم', phone: 'التليفون', address: 'العنوان', notes: 'ملاحظات', note: 'ملاحظة',
+  name: 'الاسم', phone: 'الهاتف', address: 'العنوان', notes: 'ملاحظات', note: 'ملاحظة',
   problem: 'العيب', device_model: 'الموديل', device_type: 'النوع', status: 'الحالة', to_status: 'الحالة الجديدة',
   labor_cost: 'المصنعية', parts_total: 'قيمة القطع', discount: 'الخصم', total: 'الإجمالي',
   amount: 'المبلغ', quantity: 'الكمية', min_quantity: 'أقل كمية', price: 'السعر',
@@ -23,7 +23,7 @@ export const TABLE_LABEL: Record<string, string> = {
 
 /** «حاجة واحدة اتغيرت», «حاجتين اتغيروا», «٥ حاجات اتغيروا»: he reads the count, not a number next to a singular. */
 export const changed = (n: number): string =>
-  n === 1 ? 'فيه حاجة واحدة اتغيرت على الجهازين' : `فيه ${n === 2 ? 'حاجتين' : `${n} حاجات`} اتغيروا على الجهازين`;
+  n === 1 ? 'تغيّر سجل واحد على الجهازين' : n === 2 ? 'تغيّر سجلان على الجهازين' : `تغيّرت ${n} سجلات على الجهازين`;
 
 export const money = (v: unknown): string => (typeof v === 'number' ? formatEgp(v) : String(v ?? ''));
 
@@ -35,11 +35,11 @@ export const columnLabel = (column: string): string => COLUMN_LABEL[column] ?? '
 
 /** What he reads instead of a raw stored value: money as money, a status as its name, a date as a date. */
 export const shownValue = (column: string, value: unknown): string => {
-  if (column === 'deleted_at') return value ? 'اتشال' : 'موجود';
-  if (value === null || value === undefined || value === '') return 'فاضي';
+  if (column === 'deleted_at') return value ? 'محذوف' : 'موجود';
+  if (value === null || value === undefined || value === '') return 'فارغ';
   if (column === 'status' || column === 'to_status') return REPAIR_STATUS_LABEL[value as keyof typeof REPAIR_STATUS_LABEL] ?? String(value);
   if (MONEY.has(column)) return money(value);
-  if (typeof value === 'boolean') return value ? 'آه' : 'لأ';
+  if (typeof value === 'boolean') return value ? 'نعم' : 'لا';
   if (typeof value === 'number' && /_at$/.test(column)) return String(value);
   if (typeof value === 'string' && ISO.test(value)) return formatDateTime(value);
   return String(value);
@@ -68,17 +68,17 @@ export const lastRunLine = (s: { last: SyncLastRun | null; problem: SyncProblem 
     // A failed exchange is retried by the exchange's own tick, so the line must not read like a dead end: it says what
     // happened, that the app is retrying, and when sync last really worked — all three true. A start that never happened
     // (no readable Google link) is not being retried by anything, so it keeps the plain warning instead of promising one.
-    if (problem.kind === 'skipped') return { tone: 'warning', text: `آخر مزامنة ما كملتش: ${problem.message}` };
-    const worked = last ? ` آخر مرة نجحت: ${formatDateTime(last.at)}` : '';
-    return { tone: 'warning', text: `${problem.message} بنجرب تاني لوحدنا.${worked}` };
+    if (problem.kind === 'skipped') return { tone: 'warning', text: `لم تكتمل آخر مزامنة: ${problem.message}` };
+    const worked = last ? ` آخر مزامنة ناجحة: ${formatDateTime(last.at)}.` : '';
+    return { tone: 'warning', text: `${problem.message} ستُعاد المحاولة تلقائيًا.${worked}` };
   }
   if (!last) return null;
-  return { tone: 'muted', text: `آخر مزامنة: اتبعت ${last.sent} للموبايل، ووصل ${last.received} من الموبايل — ${formatDateTime(last.at)}` };
+  return { tone: 'muted', text: `آخر مزامنة: أُرسل ${last.sent} إلى الهاتف، ووصل ${last.received} منه — ${formatDateTime(last.at)}.` };
 };
 
 /** Which way a change went, in the words of the device he is holding. */
 /** A completed move, so the line cannot be read the wrong way round: what arrived, and what left. */
-export const RECENT_DIRECTION: Record<SyncRecent['direction'], string> = { in: 'وصل من الموبايل', out: 'راح للموبايل' };
+export const RECENT_DIRECTION: Record<SyncRecent['direction'], string> = { in: 'وصل من الهاتف', out: 'أُرسل إلى الهاتف' };
 
 /** One line of the "what moved lately" list: the row in his words, and whether it came or went. */
 export const recentLine = (r: SyncRecent): string => {
@@ -101,26 +101,24 @@ export const bootstrapLine = (b: BootstrapStatus | null | undefined): { tone: 'o
   if (!b) return null;
   switch (b.state) {
     case 'unpaired':
-      return { tone: 'warn', title: 'الموبايل مش مربوط', text: 'اربط حساب Google من الكارت اللي فوق، وبعدين اعرض كود ربط واكتبه على الموبايل الجديد. أول مرة، بيانات المحل كلها هتروح للموبايل لوحدها.' };
+      return { tone: 'warn', title: 'الهاتف غير مربوط', text: 'اربط حساب Google من البطاقة أعلاه، ثم اعرض كود الربط وأدخله على الهاتف الجديد. في أول مرة تُنقل بيانات المحل إلى الهاتف تلقائيًا.' };
     case 'pairing':
-      return { tone: 'muted', title: 'مستنيين الموبايل', text: 'اكتب الكود اللي ظاهر هنا على الموبايل الجديد. أول ما يوصله، بيانات المحل هتتبعت له لوحدها، والموبايل مش هيقدر يعدّل حاجة لحد ما يستلمها كلها ويتأكد منها.' };
+      return { tone: 'muted', title: 'بانتظار الهاتف', text: 'أدخل الكود الظاهر هنا على الهاتف الجديد. عند وصوله تُرسل بيانات المحل تلقائيًا، ولا يمكن التعديل على الهاتف حتى يكتمل الاستلام والتحقق.' };
     case 'bootstrapping':
       return {
-        tone: 'muted', title: 'بنبعت بيانات المحل للموبايل الجديد',
-        text: b.chunksTotal > 0
-          ? `البيانات اتجهزت في ${b.chunksTotal} ${b.chunksTotal === 1 ? 'جزء' : 'أجزاء'}، والموبايل بيستلمها دلوقتي. سيب الجهازين على النت لحد ما يخلص ويتأكد إن اللي وصله زي اللي هنا بالظبط.`
-          : 'البيانات بتتجهز وتتبعت للموبايل دلوقتي. سيب الجهازين على النت لحد ما يخلص ويتأكد إن اللي وصله زي اللي هنا بالظبط.',
+        tone: 'muted', title: 'جارٍ إرسال بيانات المحل إلى الهاتف الجديد',
+        text: 'جارٍ إرسال البيانات إلى الهاتف. أبقِ الجهازين متصلين بالإنترنت حتى يكتمل النقل والتحقق.',
       };
     case 'verifying':
-      return { tone: 'muted', title: 'بنتأكد من اللي وصل الموبايل', text: 'بنقارن اللي وصل الموبايل باللي هنا سجل سجل. الموبايل مش هيقدر يعدّل حاجة لحد ما التأكيد يخلص.' };
+      return { tone: 'muted', title: 'جارٍ التحقق مما وصل إلى الهاتف', text: 'تُقارن البيانات الواصلة إلى الهاتف بما هو موجود هنا سجلًا بسجل. لا يمكن التعديل على الهاتف حتى يكتمل التحقق.' };
     case 'verified':
-      if (b.detail === 'pairing-expired') return { tone: 'warn', title: 'كود الربط خلص وقته', text: 'الكود اللي كان ظاهر انتهى قبل ما الموبايل يكتبه. اعرض كود جديد لما تكون جاهز.' };
-      if (b.detail === 'pairing-attempts') return { tone: 'warn', title: 'اتقفل كود الربط', text: 'اتكتب كود غلط كذا مرة، فاتقفل الكود ده. اعرض كود جديد لما تكون جاهز.' };
-      return { tone: 'ok', title: 'المزامنة جاهزة ومتأكد منها', text: 'الكومبيوتر ده هو المرجع، والتغييرات بتتحرك بينه وبين الموبايل المربوط لوحدها.' };
+      if (b.detail === 'pairing-expired') return { tone: 'warn', title: 'انتهت صلاحية كود الربط', text: 'انتهى الكود قبل إدخاله على الهاتف. اعرض كودًا جديدًا عند الاستعداد.' };
+      if (b.detail === 'pairing-attempts') return { tone: 'warn', title: 'أُغلق كود الربط', text: 'أُدخل كود خاطئ عدة مرات، فأُغلق هذا الكود. اعرض كودًا جديدًا عند الاستعداد.' };
+      return { tone: 'ok', title: 'المزامنة جاهزة وتم التحقق منها', text: 'هذا الحاسوب هو المرجع، وتتنقل التغييرات بينه وبين الهاتف المربوط تلقائيًا.' };
     case 'verify-failed':
-      return { tone: 'warn', title: 'النقل للموبايل ما كملش', text: 'اللي وصل الموبايل ما طلعش زي اللي هنا، فالموبايل لسه مقفول للتعديل وبيانات الكومبيوتر زي ما هي. جرّب تربط الموبايل من جديد، ولو اتكررت كلّم الدعم.' };
+      return { tone: 'warn', title: 'لم يكتمل النقل إلى الهاتف', text: 'ما وصل إلى الهاتف لا يطابق ما هو موجود هنا، لذا يبقى التعديل على الهاتف مقفلًا وبيانات الحاسوب كما هي. أعد ربط الهاتف، وإذا تكرر الأمر تواصل مع الدعم.' };
     case 'fenced':
-      return { tone: 'warn', title: 'الكومبيوتر ده مش هو المربوط', text: 'المحل مربوط بكومبيوتر تاني، فالجهاز ده مش هيبعت ولا يستلم حاجة. لو ده كومبيوترك بعد فورمات أو تغيير، اكتب كود الاسترجاع اللي كتبته بره الجهاز عشان ترجع الربط هنا.' };
+      return { tone: 'warn', title: 'هذا الحاسوب ليس الحاسوب المربوط', text: 'المحل مربوط بحاسوب آخر، فلن يرسل هذا الجهاز أو يستقبل شيئًا. إذا كان هذا حاسوبك بعد تهيئة أو استبدال، أدخل كود الاسترجاع المحفوظ خارج الجهاز لاستعادة الربط هنا.' };
     default:
       return null;
   }
@@ -132,21 +130,21 @@ export const pairingExpiryLine = (expiresAt: string | null | undefined, now: Dat
   const end = new Date(expiresAt).getTime();
   if (Number.isNaN(end)) return null;
   const leftMs = end - now.getTime();
-  if (leftMs <= 0) return 'الكود ده خلص وقته. اعرض كود جديد.';
+  if (leftMs <= 0) return 'انتهت صلاحية هذا الكود. اعرض كودًا جديدًا.';
   const minutes = Math.ceil(leftMs / 60_000);
-  const left = minutes === 1 ? 'فاضل دقيقة واحدة' : minutes === 2 ? 'فاضل دقيقتين' : `فاضل ${minutes} دقايق`;
-  return `الكود شغال لحد ${formatTime(expiresAt)} — ${left}.`;
+  const left = minutes === 1 ? 'تبقّت دقيقة واحدة' : minutes === 2 ? 'تبقّت دقيقتان' : `تبقّت ${minutes} دقائق`;
+  return `الكود صالح حتى ${formatTime(expiresAt)} — ${left}.`;
 };
 
 /** Which device a value came from, in his words. An unknown author (an internal id) is never shown. */
 const authorWord = (author: string | null | undefined): string =>
-  author === 'pc' ? 'من الكومبيوتر' : author === 'android' || author === 'phone' ? 'من الموبايل' : '';
+  author === 'pc' ? 'من الحاسوب' : author === 'android' || author === 'phone' ? 'من الهاتف' : '';
 
 /** One side of a review entry as he reads it: a plain value, or «الاسم: محمد، التليفون: …» for several fields. */
 export const reviewValue = (column: string | null, raw: string | null): string => {
-  if (raw === null || raw === '') return 'فاضي';
-  if (raw === '(deleted)') return 'اتشال';
-  if (raw === '(delete)') return 'طلب الشيل';
+  if (raw === null || raw === '') return 'فارغ';
+  if (raw === '(deleted)') return 'محذوف';
+  if (raw === '(delete)') return 'طلب حذف';
   if (raw.startsWith('{')) {
     try {
       const obj = JSON.parse(raw) as Record<string, unknown>;
@@ -163,12 +161,12 @@ export const reviewValue = (column: string | null, raw: string | null): string =
 };
 
 const REVIEW_REASON: Record<string, string> = {
-  'same-field': 'نفس الحاجة اتغيرت على الجهازين، فاللي وصل الأول هو اللي فضل',
-  'delete-vs-edit': 'اتشالت من جهاز وكانت بتتعدل على التاني، ففضلت متشالة والتعديل محفوظ هنا',
-  'edit-vs-delete': 'اتعدلت بعد ما اتشالت، ففضلت متشالة والتعديل محفوظ هنا',
-  'ledger-erase': 'حركة فلوس ما ينفعش تتمسح، ففضلت زي ما هي',
-  'ledger-rewrite': 'حركة فلوس ما ينفعش تتغير بعد ما اتسجلت، ففضلت زي ما هي',
-  'delivery-stands': 'التسليم اللي حصل فعلًا هو اللي فضل',
+  'same-field': 'تغيّر الحقل نفسه على الجهازين، فبقيت القيمة التي وصلت أولًا',
+  'delete-vs-edit': 'حُذف من جهاز أثناء تعديله على الآخر، فبقي محذوفًا وحُفظ التعديل هنا',
+  'edit-vs-delete': 'عُدّل بعد حذفه، فبقي محذوفًا وحُفظ التعديل هنا',
+  'ledger-erase': 'لا يمكن حذف حركة مالية، فبقيت كما هي',
+  'ledger-rewrite': 'لا يمكن تغيير حركة مالية بعد تسجيلها، فبقيت كما هي',
+  'delivery-stands': 'بقي التسليم الذي حدث فعلًا',
 };
 
 /** One review-log entry: what it is about, why, what stayed and what did not. Nothing here needs an answer. */
@@ -179,8 +177,8 @@ export const reviewLine = (e: SyncReviewEntry): { title: string; why: string; ke
   const lostFrom = authorWord(e.lostAuthor);
   return {
     title,
-    why: REVIEW_REASON[e.reason] ?? 'حصل تعارض بين الجهازين، واللي فضل واللي ما اتطبقش محفوظين هنا',
-    kept: `اللي فضل${keptFrom ? ` (${keptFrom})` : ''}: ${reviewValue(e.column, e.kept)}`,
-    lost: `اللي ما اتطبقش${lostFrom ? ` (${lostFrom})` : ''}: ${reviewValue(e.column, e.lost)}`,
+    why: REVIEW_REASON[e.reason] ?? 'حدث تعارض بين الجهازين، والقيمة الباقية والقيمة غير المطبقة محفوظتان هنا',
+    kept: `القيمة الباقية${keptFrom ? ` (${keptFrom})` : ''}: ${reviewValue(e.column, e.kept)}`,
+    lost: `القيمة غير المطبقة${lostFrom ? ` (${lostFrom})` : ''}: ${reviewValue(e.column, e.lost)}`,
   };
 };

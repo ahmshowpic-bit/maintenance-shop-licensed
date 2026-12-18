@@ -43,6 +43,7 @@ export function useSmartAlerts() {
     });
   }, [inRepair.data, ready.data, debtors.data, stats.data, suppliers.data]);
 
+  const lastReported = useRef<number | null>(null);
   const [sound, setSound] = useState(soundEnabled);
   const soundRef = useRef(sound); soundRef.current = sound;
   const toggleSound = () => {
@@ -63,8 +64,14 @@ export function useSmartAlerts() {
     // taskbar badge always follows the number of cards that need attention; a Windows notification only for something NEW (never for what was already there when the app opened)
     const needAttention = alerts.filter((a) => a.tone !== 'success').length;
     const notice = worse && !first && worse.tone !== 'success' ? { title: 'تنبيه جديد', body: `${worse.title} — ${worse.detail}`, silent: !soundRef.current } : null;
-    reportAttention(needAttention, notice);
+    // The minute refresh rebuilds the same list: only report when the badge count changes
+    // or there is a genuinely new notice, instead of redrawing the badge every minute.
+    if (notice || needAttention !== lastReported.current) {
+      lastReported.current = needAttention;
+      reportAttention(needAttention, notice);
+    }
   }, [alerts, loaded]);
 
-  return { alerts, loaded, error: inRepair.isError || ready.isError || debtors.isError, sound, toggleSound };
+  const retry = (): void => { void inRepair.refetch(); void ready.refetch(); void debtors.refetch(); void stats.refetch(); void suppliers.refetch(); };
+  return { alerts, loaded, error: inRepair.isError || ready.isError || debtors.isError, retry, sound, toggleSound };
 }

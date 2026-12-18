@@ -43,7 +43,7 @@ export function GlobalHotkeys({ paths, canLock, onLock, onHelp }: { paths: strin
       if (window.localStorage.getItem(HINT_KEY)) return;
       window.localStorage.setItem(HINT_KEY, '1');
     } catch { return; }
-    toast.info('اضغط F1 لمعرفة اختصارات الكيبورد', { duration: 7000 });
+    toast.info('اضغط F1 لمعرفة اختصارات لوحة المفاتيح.', { duration: 7000, id: 'hotkeys-hint' });
   }, []);
   return null;
 }

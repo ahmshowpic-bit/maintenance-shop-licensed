@@ -40,18 +40,3 @@ export function playChime(tone: AlertTone): void {
   else { note(c, 880, 0, 0.25, 0.22); note(c, 660, 0.2, 0.25, 0.22); note(c, 880, 0.4, 0.25, 0.22); note(c, 1175, 0.6, 0.55, 0.22); }
 }
 
-/** Reads the sentence aloud when the machine has an Arabic voice installed; silently does nothing otherwise (the chime still plays). */
-export function speakArabic(text: string): void {
-  try {
-    const synth = window.speechSynthesis;
-    if (!synth) return;
-    const voice = synth.getVoices().find((v) => v.lang.toLowerCase().startsWith('ar'));
-    if (!voice) return;
-    synth.cancel();
-    const u = new SpeechSynthesisUtterance(text);
-    u.voice = voice;
-    u.lang = voice.lang;
-    u.rate = 0.95;
-    synth.speak(u);
-  } catch { /* no speech support */ }
-}

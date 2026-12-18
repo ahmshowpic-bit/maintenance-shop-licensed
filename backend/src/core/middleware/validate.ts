@@ -6,12 +6,15 @@ export interface RequestSchemas { params?: ZodType; query?: ZodType; body?: ZodT
 /** Parsed (and coerced/defaulted) request parts, typed from the schemas. */
 export type Valid<S extends RequestSchemas> = { [K in keyof S]: S[K] extends ZodType ? z.infer<S[K]> : never };
 
+const ARABIC = /[\u0600-\u06FF]/;
+export const VALIDATION_TEXT = 'البيانات غير صالحة. راجع الحقول وحاول مرة أخرى.';
+/** Library validation text is English and technical: only our own Arabic messages reach the customer. */
 export const zodDetails = (e: ZodError): Array<{ path: string; message: string }> =>
-  e.issues.map((i) => ({ path: i.path.join('.'), message: i.message }));
+  e.issues.map((i) => ({ path: i.path.join('.'), message: ARABIC.test(i.message) ? i.message : VALIDATION_TEXT }));
 
 export function toValidationError(e: ZodError): AppError {
   const details = zodDetails(e);
-  return new AppError('VALIDATION_ERROR', details[0]?.message ?? 'بيانات غير صالحة', 422, details);
+  return new AppError('VALIDATION_ERROR', details[0]?.message ?? VALIDATION_TEXT, 422, details);
 }
 
 /**

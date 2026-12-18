@@ -22,8 +22,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const migrationsDir = path.join(here, '../backend/src/migrations');
 const PIN = '0420';
 const PIN_SHA_018 = '874374aa6851b407203296a8fa775fa3cfd724a7156acc6c13a513b2278c1a31';
-/** The newest migration this build carries (037_sync_duplicate.sql), byte-identical to the phone's copy. */
-const PIN_SHA_MAX = '6d1bcbac2baef9d9131d23aed6bd04aedd1562abe884cf32f5000ca12b66c35a';
+/** The newest migration this build carries (053_sync_protocol2.sql). */
+const PIN_SHA_MAX = '99e1f2b29b671d5304c958a8bfe9a01eca0c3ac5dcc8ce9963062e1a5da99dd3';
 let passed = 0; const t = (s: string) => { passed++; console.log(`  ✓ ${s}`); };
 const tmp = (p: string): string => fs.mkdtempSync(path.join(os.tmpdir(), p));
 const count = (db: Db, sql: string): number => (db.prepare(sql).get() as { n: number }).n;
@@ -104,7 +104,7 @@ assert.equal(read.header.v === 2 && read.header.schemaVersion, 18);
 assert.equal(fs.statSync(v2).size, read.dataOffset + read.header.dbBytes);
 // the newest migration this build carries is the same file the phone carries, byte for byte
 assert.equal(loadMigrationFiles(migrationsDir).find((m) => m.version === APP_SCHEMA_MAX)!.checksum, PIN_SHA_MAX);
-assert.equal(APP_SCHEMA_MAX, 37);
+assert.equal(APP_SCHEMA_MAX, 53);
 assert.equal(normalizePin('٠٤٢٠'), PIN);                                                                        // Arabic-Indic digits
 t('the phone\'s v2 file is read: platform android, schema 18, size matches, and 018 here is byte-identical to the phone\'s');
 
@@ -138,7 +138,7 @@ t('restore: staged, swapped at the next start, opens at 18 with the phone rows, 
 // ---------- [3] wrong PIN ----------
 const pc2 = bootPc('pc2');
 assert.throws(() => stageRestore({ dataDir: pc2.dataDir, backupFile: v2, password: '9999', sourceName: 'x', sealKey: pc2.seal, migrationsDir }),
-  /الرقم السري غلط أو الملف تالف/);
+  /الرمز السري غير صحيح أو الملف تالف/);
 assert.equal(hasPendingRestore(pc2.dataDir), false);
 assert.ok(!fs.existsSync(path.join(pc2.dataDir, 'restore')));
 t('wrong PIN: a clear message ("wrong PIN or damaged file"), nothing staged, live data untouched');
@@ -187,7 +187,7 @@ const vBad = path.join(tmp('vbad-'), 'android-backup-2026-11-29T09-00-00.msbak')
 writeAndroidV2({ dbPath: phoneBad.dbPath, outPath: vBad, salt: saltBad, schemaVersion: 18 });
 const pc5 = bootPc('pc5');
 assert.throws(() => stageRestore({ dataDir: pc5.dataDir, backupFile: vBad, password: PIN, sourceName: 'x', sealKey: pc5.seal, migrationsDir }),
-  /مش متوافقة مع البرنامج/);
+  /غير متوافقة مع إصدار البرنامج الحالي/);
 assert.equal(hasPendingRestore(pc5.dataDir), false);
 t('a backup built on a different 018 (checksum differs) is refused before anything is written');
 
@@ -325,23 +325,23 @@ server7.close();
 // retention + verification: a change in the data makes the next manual backup upload
 const bump = (): void => { live7.db.prepare("INSERT INTO customers (name) VALUES (?)").run('c' + Math.random()); clock7 += 3600_000; };
 bump(); await svc7.runNow(true, true);
-assert.equal(removed.length, 1); assert.equal(removed[0], 'pc-old');                           // 3 Windows files -> the oldest goes
+assert.deepEqual([...removed].sort(), ['pc-new', 'pc-old']);                                      // verified upload -> only the newest Windows copy is kept
 assert.ok(pcFiles7.has('and-1') && pcFiles7.has('other'));
-assert.equal(svc7.status().count, 2); assert.equal(svc7.status().androidCount, 1);
-t('after a verified upload only the oldest Windows file beyond 2 is deleted; Android and other files stay');
+assert.equal(svc7.status().count, 1); assert.equal(svc7.status().androidCount, 1);
+t('after a verified upload only the newest Windows file is kept; Android and other files stay');
 bump(); lieOnUpload = 1;
-await assert.rejects(svc7.runNow(true, true), /verify_size/);
-assert.equal(removed.length, 1); assert.equal([...pcFiles7.keys()].filter((k) => k.startsWith('up')).length, 2);
+await assert.rejects(svc7.runNow(true, true), (e: { code?: string }) => e.code === 'verify_size');
+assert.equal(removed.length, 2); assert.equal([...pcFiles7.keys()].filter((k) => k.startsWith('up')).length, 2);
 const st = JSON.parse(fs.readFileSync(stateFile7, 'utf8')) as { badIds?: string[] }; assert.deepEqual(st.badIds, ['up2']);
 lieOnUpload = 0;
-const l8 = await svc7.listDrive(); assert.ok(!l8.windows.some((b) => b.id === 'up2')); assert.equal(l8.windowsCount, 2);
+const l8 = await svc7.listDrive(); assert.ok(!l8.windows.some((b) => b.id === 'up2')); assert.equal(l8.windowsCount, 1);
 assert.equal((await post7('/settings/cloud-backup/windows/up2/restore', { pin: '1234' }).catch(() => ({ status: 404 }))).status, 404);
 t('size mismatch after upload: error, NOTHING deleted, bad file recorded and never listed/counted');
 bump(); hdrCorrupt = true;
-await assert.rejects(svc7.runNow(true, true), /verify_header/); assert.equal(removed.length, 1); hdrCorrupt = false;
+await assert.rejects(svc7.runNow(true, true), (e: { code?: string }) => e.code === 'verify_header'); assert.equal(removed.length, 2); hdrCorrupt = false;
 t('header mismatch after upload: error, nothing deleted');
 bump(); const keepFiles = new Map(pcFiles7); const origList = drive7.list; drive7.list = async (r) => (await origList(r)).filter((f) => !f.name.endsWith('T' + new Date(clock7).toISOString().slice(11, 13) + '-00-00.msbak') || true).filter((f) => !f.id.startsWith('up4'));
-await assert.rejects(svc7.runNow(true, true), /verify_missing/); drive7.list = origList; assert.equal(removed.length, 1); void keepFiles;
+await assert.rejects(svc7.runNow(true, true), (e: { code?: string }) => e.code === 'verify_missing'); drive7.list = origList; assert.equal(removed.length, 2); void keepFiles;
 t('uploaded file not found on Drive: error, nothing deleted');
 // quick_check failure -> no upload
 // The backup service must see a database whose quick_check reports damage, and everything else must still work: a spread
@@ -350,7 +350,7 @@ const upBefore = upN;
 (svc7 as unknown as { db: unknown }).db = new Proxy(live7.db as object, {
   get: (target, prop, receiver) => (prop === 'pragma' ? (q: string) => (/quick_check/.test(q) ? [{ quick_check: 'row 1 missing' }] : (target as { pragma: (s: string) => unknown }).pragma(q)) : Reflect.get(target, prop, receiver)),
 }) as never;
-bump(); await assert.rejects(svc7.runNow(true, true), /db_check_failed/); assert.equal(upN, upBefore); assert.equal(removed.length, 1);
+bump(); await assert.rejects(svc7.runNow(true, true), (e: { code?: string }) => e.code === 'db_check_failed'); assert.equal(upN, upBefore); assert.equal(removed.length, 2);
 t('quick_check failure: nothing uploaded, nothing deleted');
 live7.close();
 

@@ -20,7 +20,7 @@ describe('shortages report', () => {
   it('html escapes data and is self-contained; empty state works', () => {
     const html = buildShortagesHtml(groups, { name: 'المتخصص', phone: '', address: '' });
     expect(html).toContain('&lt;x&gt;'); expect(html).not.toContain('<x>'); expect(html.toLowerCase()).not.toContain('<script'); expect(html).toContain('FixManager'); expect(html).not.toContain('برنامج المتخصص');
-    expect(buildShortagesHtml([], { name: '', phone: '', address: '' })).toContain('مفيش نواقص');
+    expect(buildShortagesHtml([], { name: '', phone: '', address: '' })).toContain('لا توجد نواقص');
   });
   it('whatsapp text lists each category count', () => { expect(shortagesWhatsAppText(groups, 'المتخصص')).toContain('• شاشة: 2'); });
 });

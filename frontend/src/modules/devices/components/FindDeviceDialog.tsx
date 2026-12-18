@@ -13,6 +13,7 @@ import { warrantyLabel, warrantyState } from '../lib/warranty';
 import { parseDeviceNumber } from '@/lib/deviceCode';
 import { formatEgp } from '@/lib/money';
 import { useRepairActions } from '../hooks/useRepairs';
+import { userErrorText } from '@/lib/userError';
 
 /**
  * F6: type the number written on the sticker («25» = DV-0025), press Enter, and the device is there, from any page.
@@ -54,7 +55,7 @@ export function FindDeviceDialog({ open, onOpenChange, onOpenDetails }: {
       const d = await repairsApi.byCode(parsed.code);
       if (mine === seq.current) setFound(d);
     } catch (e) {
-      if (mine === seq.current) { setFound(null); setError(e instanceof Error ? e.message : 'حدث خطأ غير متوقع'); }
+      if (mine === seq.current) { setFound(null); setError(userErrorText(e, 'حدث خطأ غير متوقع')); }
     } finally {
       if (mine === seq.current) { setBusy(false); focusInput(); }
     }
@@ -149,7 +150,7 @@ function FoundCard({ details, onChange, onDone, onOpenDetails }: {
       </div>
 
       {repair.status === 'in_repair' && (
-        <p className="text-sm text-muted">الجهاز لسه تحت الصيانة. سجّل القطع والأجرة من التفاصيل عشان يبقى جاهز للتسليم.</p>
+        <p className="text-sm text-muted">الجهاز ما يزال قيد الصيانة. سجّل القطع والأجرة من التفاصيل ليصبح جاهزًا للتسليم.</p>
       )}
 
       <div className="flex flex-wrap gap-2">

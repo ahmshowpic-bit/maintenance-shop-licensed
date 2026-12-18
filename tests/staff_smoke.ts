@@ -43,12 +43,12 @@ t('labels and permission tables');
 // ---------- lock OFF: single user, nothing is checked ----------
 ok(await api('GET', '/customers'));
 fail(await api('POST', '/settings/auth/login', { who: 'manager', pin: '1234' }), 401);                 // no PIN set yet → nothing to match
-const tech = ok(await api('POST', '/staff', { name: '  سامي  ', pin: '1111' }), 201);
+const tech = ok(await api('POST', '/settings/staff', { name: '  سامي  ', pin: '1111' }), 201);
 assert.equal(tech.name, 'سامي'); assert.equal(tech.active, true);
-fail(await api('POST', '/staff', { name: 'سامي', pin: '2222' }), 409);                                  // names are unique
-fail(await api('POST', '/staff', { name: 'المدير', pin: '2222' }), 409);                                 // «المدير» is reserved
-fail(await api('POST', '/staff', { name: 'x', pin: '12' }), 422);
-ok(await api('POST', '/staff', { name: 'منى', pin: '3333' }), 201);
+fail(await api('POST', '/settings/staff', { name: 'سامي', pin: '2222' }), 409);                                  // names are unique
+fail(await api('POST', '/settings/staff', { name: 'المدير', pin: '2222' }), 409);                                 // «المدير» is reserved
+fail(await api('POST', '/settings/staff', { name: 'x', pin: '12' }), 422);
+ok(await api('POST', '/settings/staff', { name: 'منى', pin: '3333' }), 201);
 t('lock off: everything open; technicians can be added (unique names, 4-digit PIN)');
 
 // ---------- turn the lock on ----------
@@ -79,9 +79,9 @@ ok(await api('GET', '/dashboard', undefined, tk.token));
 fail(await api('GET', '/reports/summary?period=today', undefined, tk.token), 403);
 fail(await api('POST', '/treasury/capital/deposit', { amount: 100 }, tk.token), 403);
 fail(await api('PUT', '/settings', { shopName: 'x' }, tk.token), 403);
-fail(await api('GET', '/staff', undefined, tk.token), 403);
+fail(await api('GET', '/settings/staff', undefined, tk.token), 403);
 fail(await api('GET', '/settings/backups', undefined, tk.token), 403);
-ok(await api('GET', '/staff', undefined, mgr.token));
+ok(await api('GET', '/settings/staff', undefined, mgr.token));
 ok(await api('GET', '/treasury/summary', undefined, mgr.token));
 t('technician: repairs/stock/customers yes; reports, treasury writes, settings, staff = 403; manager unrestricted');
 
@@ -89,13 +89,13 @@ t('technician: repairs/stock/customers yes; reports, treasury writes, settings, 
 const cust = ok(await api('POST', '/customers', { name: 'عميل تجربة', phone: '01011112222' }, tk.token), 201);
 assert.ok(cust.id || cust.data?.id || cust);
 ok(await api('POST', '/customers', { name: 'عميل المدير', phone: '01033334444' }, mgr.token), 201);
-const log = ok(await api('GET', '/staff/activity?limit=10', undefined, mgr.token));
+const log = ok(await api('GET', '/settings/staff/activity?limit=10', undefined, mgr.token));
 assert.ok(log.some((r: any) => r.actorName === 'سامي' && r.action === 'العملاء · إضافة'), JSON.stringify(log));
 assert.ok(log.some((r: any) => r.actorName === 'المدير'));
-assert.equal(ok(await api('GET', `/staff/activity?actor=${encodeURIComponent('سامي')}`, undefined, mgr.token)).every((r: any) => r.actorName === 'سامي'), true);
-assert.equal(ok(await api('GET', '/staff', undefined, mgr.token)).find((x: any) => x.id === tech.id).opsToday, 1);
+assert.equal(ok(await api('GET', `/settings/staff/activity?actor=${encodeURIComponent('سامي')}`, undefined, mgr.token)).every((r: any) => r.actorName === 'سامي'), true);
+assert.equal(ok(await api('GET', '/settings/staff', undefined, mgr.token)).find((x: any) => x.id === tech.id).opsToday, 1);
 fail(await api('POST', '/customers', { name: '' }, tk.token), 422);                                       // a refused save is not logged
-assert.equal(ok(await api('GET', '/staff/activity?limit=50', undefined, mgr.token)).length, log.length);
+assert.equal(ok(await api('GET', '/settings/staff/activity?limit=50', undefined, mgr.token)).length, log.length);
 t('every saved change is logged with the person\'s name (refused ones are not)');
 
 // ---------- shift summary + lock info ----------
@@ -112,14 +112,14 @@ fail(await api('PUT', '/settings', { autoLockMinutes: 7 }, mgr.token), 422);
 t('shift summary (money only for the manager), lock teaser and auto-lock settings');
 
 // ---------- lockout, new PIN, switching off ----------
-const other = ok(await api('GET', '/staff', undefined, mgr.token)).find((x: any) => x.name === 'منى');
+const other = ok(await api('GET', '/settings/staff', undefined, mgr.token)).find((x: any) => x.name === 'منى');
 for (let i = 0; i < 5; i++) fail(await api('POST', '/settings/auth/login', { who: other.id, pin: '0000' }), 401);
 fail(await api('POST', '/settings/auth/login', { who: other.id, pin: '3333' }), 429);                       // 5 misses pause her for 30 s
 ok(await api('POST', '/settings/auth/login', { who: tech.id, pin: '1111' }));                                // …but not the others
-ok(await api('PUT', `/staff/${tech.id}`, { pin: '5555' }, mgr.token));
+ok(await api('PUT', `/settings/staff/${tech.id}`, { pin: '5555' }, mgr.token));
 fail(await api('GET', '/customers', undefined, tk.token), 401);                                              // a new PIN ends his open session
 const tk2 = ok(await api('POST', '/settings/auth/login', { who: tech.id, pin: '5555' }));
-ok(await api('PUT', `/staff/${tech.id}`, { active: false }, mgr.token));
+ok(await api('PUT', `/settings/staff/${tech.id}`, { active: false }, mgr.token));
 fail(await api('GET', '/customers', undefined, tk2.token), 401);
 fail(await api('POST', '/settings/auth/login', { who: tech.id, pin: '5555' }), 404);
 assert.deepEqual(ok(await api('GET', '/settings/auth/people')).technicians.map((x: any) => x.name), ['منى']);
@@ -127,7 +127,7 @@ t('5 misses pause that person only; new PIN / switching off ends his sessions an
 
 // ---------- guest technician (no PIN) only while nobody is registered ----------
 fail(await api('POST', '/settings/auth/guest', {}), 403);
-ok(await api('PUT', `/staff/${other.id}`, { active: false }, mgr.token));
+ok(await api('PUT', `/settings/staff/${other.id}`, { active: false }, mgr.token));
 const guest = ok(await api('POST', '/settings/auth/guest', {}));
 assert.deepEqual([guest.role, guest.name], ['technician', 'فني']);
 ok(await api('GET', '/customers', undefined, guest.token));

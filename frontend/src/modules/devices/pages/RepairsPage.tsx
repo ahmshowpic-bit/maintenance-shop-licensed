@@ -54,7 +54,7 @@ export function RepairsPage() {
         <h1 className="text-2xl font-extrabold">الصيانة</h1>
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" title="فتح جهاز برقمه (F6)" onClick={openFind}><Hash size={18} />فتح برقم<Kbd>F6</Kbd></Button>
-          <Button variant="outline" className="border-warning/50 text-warning hover:bg-warning-soft" title="شغل سريع على الماشي (F2)" onClick={openQuick}><Zap size={18} />طياري<Kbd>F2</Kbd></Button>
+          <Button variant="outline" className="border-warning/50 text-warning hover:bg-warning-soft" title="عمل سريع (F2)" onClick={openQuick}><Zap size={18} />طياري<Kbd>F2</Kbd></Button>
           <Button title="استلام جهاز جديد (F3)" onClick={openNew}><Plus size={18} />عملية صيانة جديدة<Kbd>F3</Kbd></Button>
         </div>
       </div>

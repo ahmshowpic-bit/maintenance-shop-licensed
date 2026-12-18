@@ -5,7 +5,7 @@ import { SHORTCUT_GROUPS } from '@/lib/hotkeys';
 /** Every keyboard shortcut in one place (F1 or the «الاختصارات» item in the sidebar). The list lives in lib/hotkeys.ts, next to the keys themselves. */
 export function ShortcutsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   return (
-    <DialogShell open={open} onOpenChange={onOpenChange} size="lg" title="اختصارات الكيبورد" description="تشتغل بمكان المفتاح، يعني نفسها لو الكيبورد عربي">
+    <DialogShell open={open} onOpenChange={onOpenChange} size="lg" title="اختصارات لوحة المفاتيح" description="تعمل بحسب موضع المفتاح، وتبقى كما هي مع لوحة المفاتيح العربية.">
       <div className="grid gap-6 md:grid-cols-2">
         {SHORTCUT_GROUPS.map((g) => (
           <section key={g.title} aria-label={g.title} className="space-y-2">

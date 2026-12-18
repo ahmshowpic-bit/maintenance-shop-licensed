@@ -35,10 +35,7 @@ export function createCloudBackupRouter(svc: CloudBackupService): Router {
   }));
   r.delete('/connect', h(async (_req, res) => { await svc.disconnect(); ok(res, svc.status()); }));
 
-  // Android backups in the same hidden Drive folder: listed here, restored through the same staged swap as a local backup.
-  r.get('/android', h(async (_req, res) => {
-    try { ok(res, await svc.listAndroid()); } catch (e) { if (e instanceof CloudError) throw new AppError('CONFLICT', e.message, 502); throw e; }
-  }));
+  // Android backups in the same hidden Drive folder are listed by /backups below and restored through the same staged swap as a local backup.
   r.post('/android/:id/restore', validate(S.androidRestore), h(async (_req, res) => {
     const { params, body } = valid<typeof S.androidRestore>(res);
     try { ok(res, await svc.restoreAndroid(params.id, body.pin)); } catch (e) { if (e instanceof CloudError) throw new AppError('CONFLICT', e.message, 502); throw e; }

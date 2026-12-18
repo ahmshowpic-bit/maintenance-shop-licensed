@@ -8,6 +8,7 @@ import { ShopInfoCard } from '../components/ShopInfoCard';
 import { SyncCard } from '../components/SyncCard';
 import { SignInCard } from '../components/SignInCard';
 import { useSettings } from '../hooks/useSettings';
+import { ErrorState } from '@/components/ErrorState';
 
 /**
  * One screen, two columns, no scrolling at the normal window size:
@@ -16,7 +17,7 @@ import { useSettings } from '../hooks/useSettings';
 export function SettingsPage() {
   const q = useSettings();
   const loading = q.isError
-    ? <p role="alert" className="rounded-xl border border-border bg-card p-6 text-center text-sm text-danger">تعذّر تحميل الإعدادات: {q.error.message}</p>
+    ? <div className="rounded-xl border border-border bg-card"><ErrorState title="تعذّر تحميل الإعدادات." error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} /></div>
     : <p className="rounded-xl border border-border bg-card p-6 text-center text-sm text-muted">جارٍ التحميل…</p>;
   return (
     <div className="space-y-3">

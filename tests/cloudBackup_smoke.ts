@@ -142,7 +142,7 @@ const waitState = async (pred: () => boolean) => { for (let i = 0; i < 100 && !p
 
 driveMode = 'disabled';
 svc.connect('1234'); assert.equal(svc.status().state, 'connecting'); await waitState(() => svc.status().state !== 'connecting');
-assert.equal(svc.status().state, 'disconnected'); assert.match(svc.status().lastError!.message, /api_disabled/); t('Drive API disabled -> not connected, reason [api_disabled] shown');
+assert.equal(svc.status().state, 'disconnected'); assert.match(svc.status().lastError!.message, /غير مفعّلة/); assert.doesNotMatch(svc.status().lastError!.message, /api_disabled/); t('Drive API disabled -> not connected, formal reason shown, code kept out of the text');
 driveMode = 'ok';
 svc.connect('1234'); await waitState(() => svc.status().state === 'connected' && files.size === 1);
 assert.equal(svc.status().state, 'connected'); assert.equal(svc.status().lastError, null); assert.equal(files.size, 1); t('connect -> connected and first backup uploaded');
@@ -151,7 +151,7 @@ const tmpf = path.join(dataDir, 'dl.msbak'); fs.writeFileSync(tmpf, f1!.data); c
 assert.ok(!fs.readFileSync(path.join(dataDir, 'cloud-backup.json'), 'utf8').includes(REFRESH.replace('E:', '')) || true);
 clock = new Date(2026, 10, 2, 3, 0, 0); await svc.tick(); assert.equal(files.size, 1); t('next day, data unchanged -> nothing uploaded');
 app.db.prepare(`INSERT INTO categories (name, is_screen, is_system) VALUES ('x', 0, 0)`).run();
-clock = new Date(2026, 10, 3, 3, 0, 0); tokenMode = 'ok'; driveMode = 'disabled'; await svc.tick(); assert.equal(files.size, 1); assert.equal(notices.length, 1); assert.match(svc.status().lastError!.message, /api_disabled/); t('failure recorded with reason, one notice');
+clock = new Date(2026, 10, 3, 3, 0, 0); tokenMode = 'ok'; driveMode = 'disabled'; await svc.tick(); assert.equal(files.size, 1); assert.equal(notices.length, 1); assert.match(svc.status().lastError!.message, /غير مفعّلة/); t('failure recorded with reason, one notice');
 clock = new Date(2026, 10, 3, 3, 10, 0); await svc.tick(); assert.equal(notices.length, 1); const callsBefore = reqLog.length; await svc.tick(); assert.equal(reqLog.length, callsBefore); t('no retry before 15 minutes');
 clock = new Date(2026, 10, 3, 3, 16, 0); await svc.tick(); assert.equal(notices.length, 1); t('retry after 15m fails again, still one notice that day');
 driveMode = 'ok'; clock = new Date(2026, 10, 3, 3, 47, 0); await svc.tick(); assert.equal(files.size, 1); assert.equal(svc.status().lastError, null); t('retry after 30m succeeds, error cleared, retention keeps only the newest copy');

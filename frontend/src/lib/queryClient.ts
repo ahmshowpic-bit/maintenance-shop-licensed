@@ -1,6 +1,7 @@
 import { MutationCache, QueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ApiError } from '@/api/client';
+import { userErrorText } from '@/lib/userError';
 
 /**
  * The app talks only to its own local server (127.0.0.1), never to the internet, so "no internet" must change nothing.
@@ -19,7 +20,15 @@ export function createQueryClient(): QueryClient {
       },
       mutations: { networkMode: 'always' },
     },
-    // one place shows every failed write (server messages are already Arabic and specific)
-    mutationCache: new MutationCache({ onError: (e) => toast.error(e instanceof Error ? e.message : 'حدث خطأ غير متوقع') }),
+    // One place shows every failed write — except a mutation that reports its own failure
+    // (its onError, or an inline message), which would otherwise toast the same error twice.
+    // The toast id is the message itself, so repeated failures replace one notice, not stack.
+    mutationCache: new MutationCache({
+      onError: (e, _variables, _context, mutation) => {
+        if (mutation.options.onError) return;
+        const text = userErrorText(e);
+        toast.error(text, { id: `mutation-error:${text}` });
+      },
+    }),
   });
 }

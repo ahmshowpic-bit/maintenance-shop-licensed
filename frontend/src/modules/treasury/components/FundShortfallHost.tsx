@@ -34,7 +34,7 @@ export function FundShortfallHost() {
           <button type="button" onClick={() => close('external')} className="flex w-full items-start gap-3 rounded-xl border border-border bg-card p-4 text-start transition-colors hover:border-primary hover:bg-primary-soft/40">
             <Banknote size={22} className="mt-0.5 shrink-0 text-primary" aria-hidden="true" />
             <span>
-              <span className="block font-bold">فلوس من برا الدرج</span>
+              <span className="block font-bold">مبلغ من خارج الدرج</span>
               <span className="block text-sm text-muted">بيتسجل إيداع {formatEgp(short.shortfall)} بعنوان «تمويل من خارج الدرج» وتكمل العملية. (من جيبك أو قرض)</span>
             </span>
           </button>
@@ -47,8 +47,8 @@ export function FundShortfallHost() {
               <span className="block font-bold">من الأرباح</span>
               <span className="block text-sm text-muted">
                 {profitCovers
-                  ? `بيتحوّل ${formatEgp(short.shortfall)} من الأرباح للدرج. متاح في الأرباح ${formatEgp(short.profit)}.`
-                  : `الأرباح (${formatEgp(Math.max(short.profit, 0))}) مش كفاية للفرق.`}
+                  ? `سيُحوّل ${formatEgp(short.shortfall)} من الأرباح إلى الدرج. المتاح في الأرباح ${formatEgp(short.profit)}.`
+                  : `الأرباح (${formatEgp(Math.max(short.profit, 0))}) لا تكفي لتغطية الفرق.`}
               </span>
             </span>
           </button>

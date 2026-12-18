@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { DialogShell } from '@/components/ui/dialog';
 import { formatDateTime } from '@/lib/dates';
+import { userErrorText } from '@/lib/userError';
 import { formatBytes } from '../lib/backupForm';
 import { cloudProgressView, forwardOnly, refreshProgressView } from '../lib/cloudProgress';
 import { cleanPinDigit, pinBoxes, pinComplete, PIN_BOXES } from '../lib/pinInput';
@@ -23,11 +24,11 @@ export function CloudBackupCard() {
   const fetchingList = useRef(false);                                          // the status is polled faster while the Android list refreshes
   const q = useQuery({ queryKey: KEY, queryFn: settingsApi.cloudStatus, refetchInterval: (query) => (query.state.data?.state === 'connecting' ? 2000 : query.state.data?.busy || fetchingList.current ? (fetchingList.current ? 400 : 1000) : 30_000) });
   const [code, setCode] = useState('');
-  const refresh = () => { void qc.invalidateQueries({ queryKey: KEY }); void qc.invalidateQueries({ queryKey: ['settings', 'cloud'] }); };
-  const connect = useSettingsWrite((c: string) => settingsApi.cloudConnect(c), () => { toast.info('كمّل الموافقة في المتصفح'); refresh(); });
-  const setPassword = useSettingsWrite((c: string) => settingsApi.cloudSetPassword(c), () => { toast.success('تم حفظ رمز النسخة، وبدأ رفع أول نسخة على Google Drive'); setCode(''); refresh(); });
-  const run = useSettingsWrite(() => settingsApi.cloudRun(), () => { toast.success('تم رفع نسخة على Google Drive'); refresh(); });
-  const off = useSettingsWrite(() => settingsApi.cloudDisconnect(), () => { toast.success('تم فصل الحساب'); refresh(); });
+  const refresh = () => { void qc.invalidateQueries({ queryKey: KEY }); };
+  const connect = useSettingsWrite((c: string) => settingsApi.cloudConnect(c), () => { toast.info('أكمل الموافقة في المتصفح.'); refresh(); });
+  const setPassword = useSettingsWrite((c: string) => settingsApi.cloudSetPassword(c), () => { toast.success('تم حفظ رمز النسخة، وبدأ رفع أول نسخة إلى Google Drive.'); setCode(''); refresh(); });
+  const run = useSettingsWrite(() => settingsApi.cloudRun(), () => { toast.success('تم رفع نسخة إلى Google Drive.'); refresh(); });
+  const off = useSettingsWrite(() => settingsApi.cloudDisconnect(), () => { toast.success('تم فصل الحساب.'); refresh(); });
 
   const s = q.data;
   const state = s?.state ?? 'disconnected';
@@ -51,11 +52,7 @@ export function CloudBackupCard() {
   useEffect(() => { if (wasFetching.current && !android.isFetching) { manualRefresh.current = false; refreshStatus(); } wasFetching.current = android.isFetching; });
   const [restoring, setRestoring] = useState<{ kind: Kind; backup: AndroidBackupInfo } | null>(null);
 
-  // a failure that happens in the browser step arrives through the status: show its real reason once
-  const shown = useRef<string | null>(null);
-  const err = q.data?.lastError?.message ?? null;
-  // «لسه ما اخترتش الرمز» is explained by the form below, not by an error toast every time Settings opens
-  useEffect(() => { if (err && err !== shown.current && !needsCode) toast.error(err, { duration: 12_000 }); shown.current = err; }, [err, needsCode]);
+  // A stored failure is shown once, in the inline banner below — not also as a toast on every visit to Settings.
 
   const shownPct = useRef(0);                                                  // highest percent drawn in the current operation
   const fwd = forwardOnly(shownPct.current, cloudProgressView(s?.progress?.phase === 'listing' ? null : s?.progress, !!s?.busy || run.isPending));
@@ -69,15 +66,15 @@ export function CloudBackupCard() {
   const listProg = lf.view;
   return (
     <Card className="space-y-2.5 p-4">
-      <h2 className="text-lg font-bold">نسخ احتياطي تلقائي على Google Drive</h2>
-      {q.isError ? <p role="alert" className="text-sm text-danger">{q.error.message}</p> : null}
-      <p className="text-sm">الحالة: {needsCode ? '✅ الحساب مربوط — لسه محتاج رمز النسخة' : state === 'connected' ? '✅ متصل' : state === 'connecting' ? '⏳ جارٍ الربط… كمّل في المتصفح' : state === 'needs_reauth' ? '⚠️ لازم تعيد الربط' : 'غير متصل'}</p>
+      <h2 className="text-lg font-bold">نسخ احتياطي تلقائي إلى Google Drive</h2>
+      {q.isError ? <p role="alert" className="text-sm text-danger">{userErrorText(q.error, 'تعذّرت قراءة حالة النسخ الاحتياطي.')}</p> : null}
+      <p className="text-sm">الحالة: {needsCode ? '✅ الحساب مربوط — يلزم اختيار رمز النسخة' : state === 'connected' ? '✅ متصل' : state === 'connecting' ? '⏳ جارٍ الربط… أكمل في المتصفح' : state === 'needs_reauth' ? '⚠️ يلزم إعادة الربط' : 'غير متصل'}</p>
       {linked && (
         <p className="text-sm text-muted">
-          {s?.lastBackupAt ? `آخر نسخة: ${formatDateTime(s.lastBackupAt)}${s.lastBytes ? ` • ${formatBytes(s.lastBytes)}` : ''}${s.count || s.androidCount ? ` • ${(s.count ?? 0).toLocaleString('ar-EG')} ويندوز / ${(s.androidCount ?? 0).toLocaleString('ar-EG')} أندرويد` : ''}` : 'لم يتم رفع نسخة بعد'}
+          {s?.lastBackupAt ? `آخر نسخة: ${formatDateTime(s.lastBackupAt)}${s.lastBytes ? ` • ${formatBytes(s.lastBytes)}` : ''}${s.count || s.androidCount ? ` • ${(s.count ?? 0).toLocaleString('ar-EG')} للحاسوب / ${(s.androidCount ?? 0).toLocaleString('ar-EG')} للهاتف` : ''}` : 'لم تُرفع نسخة بعد'}
         </p>
       )}
-      {s?.lastError && !needsCode ? <p role="alert" dir="auto" className="rounded-lg bg-warning-soft px-3 py-1.5 text-sm text-warning">⚠️ {s.lastError.message}</p> : null}
+      {s?.lastError && !needsCode ? <p role="alert" className="rounded-lg bg-warning-soft px-3 py-1.5 text-sm text-warning">⚠️ {userErrorText(s.lastError.message, 'تعذّر النسخ الاحتياطي إلى Google Drive.')}</p> : null}
       {prog ? (
         <div role="progressbar" aria-label={prog.label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={prog.percent ?? undefined} className="space-y-1">
           <div className="h-2 w-full overflow-hidden rounded-full bg-border">
@@ -88,7 +85,7 @@ export function CloudBackupCard() {
       ) : null}
       {needsCode ? (
         <div className="space-y-2 rounded-lg border border-dashed border-border p-3">
-          <p className="text-sm leading-6">الحساب مربوط، بس النسخ على Drive مش هيبدأ غير لما تختار رمز النسخة (4 أرقام). الرمز ده بيحمي النسخة اللي على Drive، وهتحتاجه لو جيت تسترجعها. اختاره مرة واحدة، وأول نسخة هتترفع على طول.</p>
+          <p className="text-sm leading-6">الحساب مربوط، لكن النسخ إلى Google Drive لن يبدأ حتى تختار رمز النسخة (4 أرقام). يحمي هذا الرمز النسخة، وستحتاج إليه عند استعادتها. اختره مرة واحدة، وستُرفع أول نسخة فورًا.</p>
           <div className="flex flex-wrap items-center gap-2">
             <input type="password" inputMode="numeric" maxLength={4} value={code} onChange={(e) => setCode(cleanCode(e.target.value))} placeholder="رمز 4 أرقام" aria-label="رمز النسخة (4 أرقام)"
               className="h-9 w-32 rounded-lg border border-border bg-background px-2 text-center" />
@@ -110,7 +107,7 @@ export function CloudBackupCard() {
           {state === 'needs_reauth' && <Button size="sm" variant="outline" disabled={off.isPending} onClick={() => off.mutate(undefined as never)}>فصل الحساب</Button>}
         </div>
       )}
-      <p className="text-xs text-muted">النسخ التلقائي مرة واحدة في اليوم لو البيانات اتغيرت، ولو البرنامج كان مقفول بيتنسخ أول ما يفتح. وتقدر تنسخ يدوي في أي وقت بـ«انسخ الآن». الملفات مخفية في مساحة التطبيق على حسابك ومحمية برمز النسخة (4 أرقام).</p>
+      <p className="text-xs text-muted">يُنسخ تلقائيًا مرة واحدة يوميًا إذا تغيّرت البيانات، وإذا كان البرنامج مغلقًا يُنسخ عند فتحه. ويمكنك النسخ يدويًا في أي وقت بزر «انسخ الآن». الملفات محفوظة في مساحة التطبيق الخاصة على حسابك، ومحمية برمز النسخة (4 أرقام).</p>
 
       <div className="space-y-2 border-t border-border pt-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -133,18 +130,18 @@ export function CloudBackupCard() {
           // No status at all is not "not linked": a read that failed (or has not landed) must not accuse him of never
           // linking the account he linked. Say what actually happened.
           <p className="rounded-lg border border-dashed border-border p-3 text-center text-sm text-muted">
-            {s ? 'اربط حساب Google الأول عشان تشوف النسخ.' : 'تعذّر قراءة حالة الحساب.'}
+            {s ? 'اربط حساب Google أولًا لعرض النسخ.' : 'تعذّر قراءة حالة الحساب.'}
           </p>
         ) : android.isError ? (
-          <p role="alert" className="text-sm text-danger">{android.error.message}</p>
+          <p role="alert" className="text-sm text-danger">{userErrorText(android.error, 'تعذّرت قراءة النسخ على Google Drive.')}</p>
         ) : android.isPending ? (
           <p className="text-sm text-muted">جارٍ التحميل…</p>
         ) : (
           <>
-            <BackupList kind="windows" title="نسخ ويندوز (هذا الجهاز)" total={android.data!.windowsCount} items={android.data!.windows}
-              hint="بنحتفظ بنسخة واحدة بس على Drive: كل يوم بتتاخد نسخة جديدة بتمسح اللي قبلها، وبعد ما نتأكد إنها اترفعت سليمة." empty="لا توجد نسخ ويندوز على Drive" onRestore={(b) => setRestoring({ kind: 'windows', backup: b })} />
-            <BackupList kind="android" title="نسخ الأندرويد (من الموبايل)" total={android.data!.androidCount} items={android.data!.android}
-              hint="النسخ اللي بترفعها من تطبيق الأندرويد على نفس الحساب. بنقرأها من غير ما نمسحها أو نغيّرها أبدًا." empty="لا توجد نسخ أندرويد على Drive" onRestore={(b) => setRestoring({ kind: 'android', backup: b })} />
+            <BackupList kind="windows" title="نسخ الحاسوب (هذا الجهاز)" total={android.data!.windowsCount} items={android.data!.windows}
+              hint="تُحفظ نسخة واحدة فقط على Google Drive: تحل النسخة الجديدة محل السابقة بعد التحقق من رفعها سليمة." empty="لا توجد نسخ للحاسوب على Google Drive" onRestore={(b) => setRestoring({ kind: 'windows', backup: b })} />
+            <BackupList kind="android" title="نسخ الهاتف" total={android.data!.androidCount} items={android.data!.android}
+              hint="النسخ المرفوعة من تطبيق الهاتف على الحساب نفسه. تُقرأ فقط دون حذف أو تعديل." empty="لا توجد نسخ للهاتف على Google Drive" onRestore={(b) => setRestoring({ kind: 'android', backup: b })} />
           </>
         )}
       </div>
@@ -175,7 +172,7 @@ function BackupList({ kind, title, total, items, hint, empty, onRestore }: { kin
                   </div>
                   <div className="ltr truncate text-start text-[11px] text-muted" title={b.name}>{b.name} · <span dir="rtl">{formatBytes(b.bytes)}</span></div>
                 </div>
-                <Button size="sm" variant="outline" disabled={tooNew} title={tooNew ? 'حدّث البرنامج الأول' : kind === 'windows' ? 'استعادة نسخة ويندوز' : 'استعادة نسخة الموبايل'} onClick={() => onRestore(b)}>استعادة</Button>
+                <Button size="sm" variant="outline" disabled={tooNew} title={tooNew ? 'حدّث البرنامج أولًا' : kind === 'windows' ? 'استعادة نسخة الحاسوب' : 'استعادة نسخة الهاتف'} onClick={() => onRestore(b)}>استعادة</Button>
               </li>
             );
           })}
@@ -210,14 +207,14 @@ function DriveRestoreDialog({ kind, backup, onClose }: { kind: Kind; backup: And
   if (restarting) {
     return (
       <DialogShell open onOpenChange={() => undefined} size="md" title="جارٍ إعادة تشغيل البرنامج">
-        <p className="p-2 text-sm leading-7">تم تجهيز الاستعادة بنجاح. سيُغلق البرنامج ويُفتح من جديد خلال ثوانٍ، {win ? 'وستجد بيانات النسخة جاهزة.' : 'وستجد بيانات نسخة الموبايل جاهزة.'} <strong>لا تُغلق الجهاز الآن.</strong></p>
+        <p className="p-2 text-sm leading-7">تم تجهيز الاستعادة بنجاح. سيُغلق البرنامج ويُفتح من جديد خلال ثوانٍ، {win ? 'وستجد بيانات النسخة جاهزة.' : 'وستجد بيانات نسخة الهاتف جاهزة.'} <strong>لا تُغلق الجهاز الآن.</strong></p>
       </DialogShell>
     );
   }
 
   return (
     <DialogShell
-      open onOpenChange={(o) => !o && !restore.isPending && onClose()} size="md" title={win ? 'استعادة نسخة ويندوز' : 'استعادة نسخة من الموبايل'}
+      open onOpenChange={(o) => !o && !restore.isPending && onClose()} size="md" title={win ? 'استعادة نسخة الحاسوب' : 'استعادة نسخة الهاتف'}
       description={`${formatDateTime(backup.createdAt)} • ${formatBytes(backup.bytes)}`}
       footer={<>
         <Button variant="danger" disabled={!ready || restore.isPending} onClick={() => restore.mutate(pin)}>
@@ -229,11 +226,11 @@ function DriveRestoreDialog({ kind, backup, onClose }: { kind: Kind; backup: And
       <div className="space-y-4">
         <div className="ltr truncate text-start text-[11px] text-muted" title={backup.name}>{backup.name}</div>
         <p className="rounded-lg bg-danger-soft p-3 text-sm leading-7 text-danger">
-          <strong>الاستعادة دي هتغيّر كل البيانات: العملاء والمخزون والموردين والصيانة والدرج وكل حاجة، وهتستبدلها ببيانات النسخة اللي على {win ? 'Drive' : 'الموبايل'}</strong>، والبرنامج هيعيد التشغيل. الاستثناء: رمز قفل البرنامج وإعدادات القفل (القفل التلقائي وملخص شاشة القفل) هيفضلوا زي ما هم على الجهاز ده، والفنيين بيتدمجوا بالاسم: الفني الموجود عندك بيحتفظ برمزه، والفني اللي في النسخة بس بيتضاف برمزه. خد نسخة احتياطية من بيانات ويندوز الأول، وبياناتك الحالية هتتحفظ في مجلد النسخ باسم يبدأ بـ pre-restore.
+          <strong>ستغيّر الاستعادة جميع البيانات: العملاء والمخزون والموردين والصيانة والدرج وغيرها، وتستبدلها ببيانات النسخة على {win ? 'Google Drive' : 'الهاتف'}</strong>، وسيُعاد تشغيل البرنامج. الاستثناء: يبقى رمز قفل البرنامج وإعدادات القفل (القفل التلقائي وملخص شاشة القفل) كما هي على هذا الجهاز، ويُدمج الفنيون بالاسم: يحتفظ الفني الموجود برمزه، ويُضاف فني النسخة برمزه. أنشئ نسخة احتياطية من بيانات هذا الجهاز أولًا. وستُحفظ بياناتك الحالية تلقائيًا قبل الاستعادة.
         </p>
-        {restore.isError ? <p role="alert" dir="auto" className="rounded-lg bg-warning-soft px-3 py-1.5 text-sm text-warning">⚠️ {restore.error.message}</p> : null}
+        {restore.isError ? <p role="alert" className="rounded-lg bg-warning-soft px-3 py-1.5 text-sm text-warning">⚠️ {userErrorText(restore.error, 'تعذّرت الاستعادة. تحقق من الرمز وحاول مرة أخرى.')}</p> : null}
         <div>
-          <div className="mb-1 text-sm font-semibold">{win ? 'رمز النسخة (4 أرقام)' : 'الرقم السري اللي على الموبايل'}</div>
+          <div className="mb-1 text-sm font-semibold">{win ? 'رمز النسخة (4 أرقام)' : 'الرمز السري على الهاتف'}</div>
           <div dir="ltr" className="flex justify-end gap-2">
             {Array.from({ length: PIN_BOXES }, (_, i) => (
               <input
@@ -244,7 +241,7 @@ function DriveRestoreDialog({ kind, backup, onClose }: { kind: Kind; backup: And
               />
             ))}
           </div>
-          <p className="mt-1 text-xs text-muted">4 أرقام، وأرقام عربي (٠١٢٣) كمان تنفع.</p>
+          <p className="mt-1 text-xs text-muted">4 أرقام، وتُقبل الأرقام العربية أيضًا (٠١٢٣).</p>
         </div>
       </div>
     </DialogShell>

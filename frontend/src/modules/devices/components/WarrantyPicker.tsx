@@ -20,7 +20,7 @@ export function WarrantyPicker({ value, onChange }: { value: number; onChange: (
           <span className="text-muted">يوم</span>
         </label>
       </div>
-      <p className="text-xs text-muted">الضمان يشمل القطع والشغل اليدوي (لحام، سوكت، ...) ويبدأ من يوم التسليم للعميل.</p>
+      <p className="text-xs text-muted">يشمل الضمان القطع والعمل اليدوي، ويبدأ من يوم التسليم إلى العميل.</p>
     </div>
   );
 }

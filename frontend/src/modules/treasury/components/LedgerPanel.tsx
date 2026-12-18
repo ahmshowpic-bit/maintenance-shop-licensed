@@ -15,6 +15,7 @@ import { useLedger } from '../hooks/useTreasury';
 import { dayLabel, groupByDay, visibleNote } from '../lib/ledger';
 import { kindVisual } from '../lib/ledgerKinds';
 import { cairoDay, dayStartIso, isDay, matchPreset, nextDayStartIso, presetRange, RANGE_PRESET_LABEL, type RangePreset } from '../lib/range';
+import { ErrorState } from '@/components/ErrorState';
 
 const PAGE_SIZE = 30;
 const th = 'whitespace-nowrap px-3 py-2.5 text-start text-xs font-bold text-muted';
@@ -92,9 +93,9 @@ export function LedgerPanel({ side, compact = false }: { side: LedgerSide; compa
         )}
       </div>
 
-      {q.isError ? <p role="alert" className="p-10 text-center text-danger">تعذّر تحميل الحركات: {q.error.message}</p>
+      {q.isError ? <ErrorState title="تعذّر تحميل الحركات." error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />
         : q.isPending ? <p className="p-10 text-center text-muted">جارٍ التحميل…</p>
-        : rows.length === 0 ? <div className="p-12 text-center"><p className="font-semibold">{filtered ? 'لا توجد حركات مطابقة' : 'لا توجد حركات بعد'}</p><p className="mt-1 text-sm text-muted">{filtered ? 'جرّب تغيير الفلاتر' : 'ستظهر هنا كل حركة تدخل أو تخرج'}</p></div>
+        : rows.length === 0 ? <div className="p-12 text-center"><p className="font-semibold">{filtered ? 'لا توجد حركات مطابقة' : 'لا توجد حركات بعد'}</p><p className="mt-1 text-sm text-muted">{filtered ? 'غيّر عوامل التصفية' : 'ستظهر هنا كل حركة واردة أو صادرة'}</p></div>
         : (
           <div className="overflow-x-auto">
             <table className={cn('w-full text-sm', compact ? 'min-w-[520px]' : 'min-w-[720px]')}>

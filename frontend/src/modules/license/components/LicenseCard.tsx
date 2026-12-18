@@ -1,7 +1,6 @@
 import { Copy } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
-import { ApiError } from '@/api/client';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -10,6 +9,7 @@ import { cn } from '@/lib/cn';
 import { copyText } from '@/lib/clipboard';
 import { useActivate, useLicense } from '../hooks/useLicense';
 import { stateLabel } from '../lib/licenseNotice';
+import { userErrorText } from '@/lib/userError';
 
 const TONE = { ok: 'bg-success-soft text-success', warn: 'bg-warning-soft text-warning', bad: 'bg-danger-soft text-danger' } as const;
 
@@ -31,7 +31,7 @@ export function LicenseCard() {
     if (!code.trim()) return setError('الصق كود التفعيل أولًا');
     activate.mutate(code, {
       onSuccess: () => { setCode(''); toast.success('تم تحديث الترخيص'); },
-      onError: (e) => setError(e instanceof ApiError ? e.message : 'تعذّر التفعيل، حاول مرة أخرى'),
+      onError: (e) => setError(userErrorText(e, 'تعذّر التفعيل، حاول مرة أخرى')),
     });
   };
 
@@ -41,7 +41,7 @@ export function LicenseCard() {
         <h2 className="text-lg font-bold">الترخيص</h2>
         {s && <Badge className={cn(TONE[stateLabel[s.state].tone])}>{stateLabel[s.state].text}</Badge>}
       </div>
-      {q.isError ? <p role="alert" className="text-danger">تعذّر تحميل حالة الترخيص: {q.error.message}</p>
+      {q.isError ? <p role="alert" className="text-danger">{userErrorText(q.error, 'تعذّر تحميل حالة الترخيص.')}</p>
         : !s ? <p className="text-muted">جارٍ التحميل…</p>
         : (
           <>

@@ -54,7 +54,7 @@ export function CustomerCard({ c, onOpen, onEdit, onDelete, onPin, onNewDevice }
           <div className="rounded-xl bg-background px-3 py-2.5 text-sm font-semibold text-muted">لا عمليات بعد</div>
         ) : owes ? (
           <div className="flex items-center justify-between rounded-xl bg-warning-soft px-3 py-2.5 font-bold text-warning shadow-[0_6px_14px_-6px_rgba(201,125,0,0.55)]">
-            <span className="flex items-center gap-1.5 text-sm"><AlertCircle size={16} aria-hidden="true" />عليه</span><span className="text-base">{formatEgp(c.remaining)}</span>
+            <span className="flex items-center gap-1.5 text-sm"><AlertCircle size={16} aria-hidden="true" />المتبقي عليه</span><span className="text-base">{formatEgp(c.remaining)}</span>
           </div>
         ) : (
           <div className="flex items-center justify-between rounded-xl bg-success-soft px-3 py-2.5 text-sm font-bold text-success">

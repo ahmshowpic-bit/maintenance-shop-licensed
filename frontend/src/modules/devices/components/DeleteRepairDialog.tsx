@@ -12,9 +12,9 @@ import { useDeleteRepair } from '../hooks/useRepairs';
 export function skippedWarning(hasParts: boolean, restoreStock: boolean, hasMoney: boolean, reverseMoney: boolean): string | null {
   const stock = hasParts && !restoreStock;
   const money = hasMoney && !reverseMoney;
-  if (stock && money) return 'بدون الخيارين يختفي السجل فقط، وتبقى القطع مخصومة من المخزون والمبالغ مسجلة كما هي.';
-  if (stock) return 'من غير إرجاع القطع، تبقى مخصومة من المخزون.';
-  if (money) return 'من غير عكس الأموال، تبقى المبالغ مسجّلة في رأس المال والأرباح كما هي.';
+  if (stock && money) return 'من دون الخيارين يختفي السجل فقط، وتبقى القطع مخصومة من المخزون والمبالغ مسجلة كما هي.';
+  if (stock) return 'دون إرجاع القطع، تبقى مخصومة من المخزون.';
+  if (money) return 'دون عكس الأموال، تبقى المبالغ مسجّلة في رأس المال والأرباح كما هي.';
   return null;
 }
 
@@ -47,14 +47,14 @@ export function DeleteRepairDialog({ details, open, onOpenChange, onDeleted }: {
           <input type="checkbox" className="mt-1 size-4 accent-primary" checked={restoreStock} disabled={!hasParts} onChange={(e) => setRestoreStock(e.target.checked)} />
           <span>
             <strong className="block">إرجاع القطع إلى المخزون</strong>
-            <span className="text-muted">{hasParts ? items.map((i) => `${itemLabel(i.itemName, i.itemBrand)} × ${i.quantity}`).join('، ') : 'مفيش قطع على العملية دي'}</span>
+            <span className="text-muted">{hasParts ? items.map((i) => `${itemLabel(i.itemName, i.itemBrand)} × ${i.quantity}`).join('، ') : 'لا توجد قطع على هذه العملية'}</span>
           </span>
         </label>
         <label className={cn(row, !hasMoney && off)}>
           <input type="checkbox" className="mt-1 size-4 accent-primary" checked={reverseMoney} disabled={!hasMoney} onChange={(e) => setReverseMoney(e.target.checked)} />
           <span>
             <strong className="block">عكس الأموال المحصّلة</strong>
-            <span className="text-muted">{hasMoney ? `سيُخصم ${formatEgp(ledger.capital)} من رأس المال و${formatEgp(ledger.profit)} من الأرباح` : 'مفيش فلوس اتحصّلت على العملية دي، فمفيش حاجة تتعكس'}</span>
+            <span className="text-muted">{hasMoney ? `سيُخصم ${formatEgp(ledger.capital)} من رأس المال و${formatEgp(ledger.profit)} من الأرباح` : 'لم تُحصّل مبالغ على هذه العملية، فلا شيء يُعكس'}</span>
           </span>
         </label>
         {warning && <p className="rounded-lg bg-warning-soft p-3 text-warning">{warning}</p>}

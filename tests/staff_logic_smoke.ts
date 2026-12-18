@@ -41,7 +41,7 @@ console.log('ok pure helpers');
 function call(method: string, base: string, p: string, token?: string, body?: unknown) {
   let err: any; let finish: (() => void) | undefined; const locals: any = {};
   const req: any = { method, body, baseUrl: '/api' + base, path: p, header: (h: string) => (h === 'x-actor' ? token : undefined) };
-  const res: any = { locals, statusCode: 200, once: (_e: string, cb: () => void) => { finish = cb; } };
+  const res: any = { locals, statusCode: 200, once: (_e: string, cb: () => void) => { finish = cb; }, json: () => res };
   staff.guard(req, res, (e?: any) => { err = e; });
   return { err, actor: locals.actor, done: (code = 200) => { res.statusCode = code; finish?.(); } };
 }
@@ -112,13 +112,13 @@ assert.deepEqual(sm.devices, { received: 3, ready: 0, delivered: 0 });
 assert.equal(sm.collected, 0);                                                                  // the shop's payment table is empty in this test
 assert.ok(sm.logins!.length >= 3);
 const row = (n: string) => sm.team!.find((x) => x.name === n)!;
-assert.deepEqual(row('سامي'), { name: 'سامي', received: 1, ready: 1, delivered: 1, collected: 0, ops: 5 });
-assert.deepEqual(row('المدير'), { name: 'المدير', received: 1, ready: 0, delivered: 1, collected: 25000, ops: 3 });
-assert.deepEqual(row('غير مسجّل'), { name: 'غير مسجّل', unrecorded: true, ops: 0, received: 1, ready: 0, delivered: 0, collected: 0 });   // 3 in the shop − 2 attributed
+assert.deepEqual(row('سامي'), { name: 'سامي', jobs: [], received: 1, ready: 1, delivered: 1, collected: 0, ops: 5 });
+assert.deepEqual(row('المدير'), { name: 'المدير', jobs: [], received: 1, ready: 0, delivered: 1, collected: 25000, ops: 3 });
+assert.deepEqual(row('غير مسجّل'), { name: 'غير مسجّل', unrecorded: true, ops: 0, jobs: [], received: 1, ready: 0, delivered: 0, collected: 0 });   // 3 in the shop − 2 attributed
 assert.equal(sm.team![0]!.name, 'سامي'); assert.equal(sm.team![sm.team!.length - 1]!.name, 'غير مسجّل');
 assert.deepEqual(sm.mine, row('المدير'));
 const st = staff.shiftSummary({ role: 'technician', id: t1.id, name: 'سامي' });
-assert.deepEqual(st.mine, { name: 'سامي', received: 1, ready: 1, delivered: 1, collected: null, ops: 5 });
+assert.deepEqual(st.mine, { name: 'سامي', jobs: [], received: 1, ready: 1, delivered: 1, collected: null, ops: 5 });
 assert.deepEqual([st.collected, st.team, st.logins], [null, null, null]);                      // no money, no other people's numbers
 assert.deepEqual(st.devices, sm.devices);
 assert.equal(staff.list().find((x) => x.id === t1.id)!.opsToday, 5);

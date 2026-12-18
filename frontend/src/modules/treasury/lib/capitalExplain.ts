@@ -60,31 +60,31 @@ export function explainCapitalGap(f: CapitalFacts, target: Piastres | null): Cap
       ...f.opening.rows.map((r): ExplainItem => ({ key: `p${r.itemId}`, title: `مخزون افتتاحي: ${r.itemName}`, detail: `${r.quantity} قطعة`, amount: r.value })),
     ];
     lines.push({ id: 'owner', amount: ownerDiff, items: ops, more: f.owner.more + f.opening.more,
-      title: ownerDiff > 0 ? 'فلوس دخلت المحل أكتر من رأس المال المحدد' : 'رأس المال المحدد أكبر من الفلوس المسجلة',
+      title: ownerDiff > 0 ? 'مبالغ دخلت المحل أكثر من رأس المال المحدد' : 'رأس المال المحدد أكبر من المبالغ المسجلة',
       hint: ownerDiff > 0
-        ? `المسجل إنه دخل المحل ${formatEgp(recordedIn)} (العمليات دي)، ورأس المال المحدد ${formatEgp(target)}.`
-        : `المسجل إنه دخل المحل ${formatEgp(recordedIn)} بس (العمليات دي). لو دخلت فلوس ومسجلتهاش سجّلها كإيداع، أو خفّض رأس المال.` });
+        ? `المسجل أنه دخل المحل ${formatEgp(recordedIn)} (هذه العمليات)، ورأس المال المحدد ${formatEgp(target)}.`
+        : `المسجل أنه دخل المحل ${formatEgp(recordedIn)} فقط (هذه العمليات). إذا أدخلت مبلغًا ولم تسجله فسجّله إيداعًا، أو خفّض رأس المال.` });
   }
   if (f.supplier.total > 0) lines.push({ id: 'supplier', amount: f.supplier.total, more: f.supplier.more,
-    title: 'بضاعة أخدتها من الموردين ولسه ما اتسددتش',
-    hint: 'البضاعة في المخزون لكن فلوسها ما خرجتش من الدرج. دي مش فلوسك، هتتخصم لما تسدد للمورد.',
+    title: 'بضاعة من الموردين لم تُسدد بعد',
+    hint: 'البضاعة في المخزون لكن مبلغها لم يخرج من الدرج. ليست من أموالك، وستُخصم عند السداد للمورد.',
     items: f.supplier.rows.map((r): ExplainItem => ({ key: `s${r.purchaseId}`, title: `${r.supplierName} — ${r.itemName} ×${r.quantity}`,
-      detail: `فاتورة ${formatDate(r.purchasedAt)} · قيمتها ${formatEgp(r.total)}${r.paid > 0 ? `، اتدفع ${formatEgp(r.paid)}` : ', ما اتدفعش منها حاجة'}`, amount: r.remaining })) });
+      detail: `فاتورة ${formatDate(r.purchasedAt)} · قيمتها ${formatEgp(r.total)}${r.paid > 0 ? `، دُفع ${formatEgp(r.paid)}` : '، لم يُدفع منها شيء'}`, amount: r.remaining })) });
   if (f.customers.total !== 0 || f.customers.rows.length > 0) {
     if (f.customers.total !== 0) lines.push({ id: 'customers', amount: f.customers.total, more: f.customers.more, items: f.customers.rows.map(repairItem),
-      title: f.customers.total < 0 ? 'أجهزة اتصرفت لها قطع من مخزونك وتكلفتها ما رجعتش للدرج' : 'تحصيل صيانة أكبر من تكلفة قطع المخزون المستخدمة',
-      hint: f.customers.total < 0 ? 'القطع خرجت من المخزون لكن تكلفتها ما رجعتش كلها للدرج. اللي العميل لسه مدفعوش هيرجع لما يسدد.' : 'غالباً أجهزة استخدمت قطع من برّه المخزون، فتكلفتها دخلت الدرج من غير ما تنقص من المخزون.' });
+      title: f.customers.total < 0 ? 'أجهزة استُخدمت لها قطع من المخزون ولم تعد تكلفتها إلى الدرج' : 'تحصيل صيانة أكبر من تكلفة قطع المخزون المستخدمة',
+      hint: f.customers.total < 0 ? 'خرجت القطع من المخزون لكن تكلفتها لم تعد كلها إلى الدرج. ما لم يدفعه العميل بعد سيعود عند السداد.' : 'غالبًا أجهزة استُخدمت لها قطع من خارج المخزون، فدخلت تكلفتها الدرج دون أن تنقص من المخزون.' });
   }
   if (f.stockAdjust.total !== 0) lines.push({ id: 'stockAdjust', amount: f.stockAdjust.total, more: f.stockAdjust.more,
-    title: f.stockAdjust.total > 0 ? 'جرد زوّد كميات في المخزون' : 'جرد نقّص كميات من المخزون',
-    hint: 'كل حركة جرد بتغيّر قيمة المخزون من غير ما تحرّك الدرج. لو النقص فعلاً ضاع أو اتباع من غير تسجيل، ده مكانه.',
+    title: f.stockAdjust.total > 0 ? 'جرد زاد كميات في المخزون' : 'جرد أنقص كميات من المخزون',
+    hint: 'كل حركة جرد تغيّر قيمة المخزون دون أن تحرّك الدرج. إذا كان النقص فقدًا أو بيعًا غير مسجل، فهذا موضعه.',
     items: f.stockAdjust.rows.map((r): ExplainItem => ({ key: `a${r.movementId}`, title: `${r.itemName} ${r.quantity > 0 ? '+' : '−'}${Math.abs(r.quantity)}`, detail: `${formatDate(r.createdAt)}${r.note ? ` · ${r.note}` : ''}`, amount: r.value })) });
   if (f.priceChange.total !== 0) lines.push({ id: 'priceChange', amount: f.priceChange.total, more: f.priceChange.more,
-    title: f.priceChange.total > 0 ? 'أصناف سعر شرائها اتعدّل بالزيادة' : 'أصناف سعر شرائها اتعدّل بالنقص',
-    hint: 'المخزون بيتقيّم بسعر الشراء الحالي، فأي تعديل في السعر بعد الشراء بيغيّر القيمة من غير حركة فلوس.',
+    title: f.priceChange.total > 0 ? 'أصناف عُدّل سعر شرائها بالزيادة' : 'أصناف عُدّل سعر شرائها بالنقص',
+    hint: 'يُقيّم المخزون بسعر الشراء الحالي، فأي تعديل في السعر بعد الشراء يغيّر القيمة دون حركة مالية.',
     items: f.priceChange.rows.map((r): ExplainItem => ({ key: `c${r.itemId}`, title: `${r.itemName} (${r.quantity} قطعة)`, detail: 'سعر الشراء الحالي مختلف عن سعر الحركات المسجلة', amount: r.value })) });
   if (other !== 0) lines.push({ id: 'other', amount: other, items: [], more: 0,
-    title: 'فرق مش مربوط بعملية مسجلة', hint: 'البرنامج ما لقاش عملية تفسّر الفرق ده (مثلاً صنف اتحذف وفيه رصيد، أو شراء نقدي اتسجل بمبلغ مختلف). راجع حركات المخزون وسجل الدرج.' });
+    title: 'فرق غير مرتبط بعملية مسجلة', hint: 'لم يجد البرنامج عملية تفسّر هذا الفرق (مثلًا صنف حُذف وله رصيد، أو شراء نقدي سُجل بمبلغ مختلف). راجع حركات المخزون وسجل الدرج.' });
 
   return { gap: held - target, recordedIn, lines, suggestedCapital: ownerDiff > 0 ? recordedIn : null };
 }

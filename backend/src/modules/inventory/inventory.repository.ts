@@ -126,7 +126,7 @@ export class ItemRepository extends BaseRepository {
     if (withModels) {
       item.compatibleModels = mapRows<DeviceModel>(this.stmt(`
         SELECT m.* FROM item_compatible_models l JOIN device_models m ON m.id = l.device_model_id
-        WHERE l.item_id = ? ORDER BY m.name`).all(id));
+        WHERE l.item_id = ? AND l.deleted_at IS NULL ORDER BY m.name`).all(id));
     }
     return item;
   }
@@ -148,12 +148,12 @@ export class ItemRepository extends BaseRepository {
       { name: string; brand: string | null; internal_code: string | null; category_name: string } | undefined;
     if (!row) return;
     const models = this.stmt(`SELECT m.name FROM item_compatible_models l JOIN device_models m ON m.id = l.device_model_id
-                              WHERE l.item_id = ?`).all(id) as Array<{ name: string }>;
+                              WHERE l.item_id = ? AND l.deleted_at IS NULL`).all(id) as Array<{ name: string }>;
     const text = buildSearchText([row.name, row.brand, row.category_name, row.internal_code, ...models.map((m) => m.name)]);
     this.stmt('UPDATE items SET search_text = ?, name_norm = ? WHERE id = ?').run(text, normalizeSearch(row.name), id);
   }
   refreshSearchTextForModel(modelId: number): void {
-    const ids = this.stmt('SELECT item_id FROM item_compatible_models WHERE device_model_id = ?').all(modelId) as Array<{ item_id: number }>;
+    const ids = this.stmt('SELECT item_id FROM item_compatible_models WHERE device_model_id = ? AND deleted_at IS NULL').all(modelId) as Array<{ item_id: number }>;
     ids.forEach((r) => this.refreshSearchText(r.item_id));
   }
   /** After category rename, normalisation changes, or an import. */
@@ -214,7 +214,7 @@ export class ItemRepository extends BaseRepository {
     const out = new Map<number, DeviceModel[]>();
     if (!ids.length) return out;
     const rows = this.stmt(`SELECT l.item_id AS itemId, m.* FROM item_compatible_models l JOIN device_models m ON m.id = l.device_model_id
-                            WHERE l.item_id IN (${ids.map(() => '?').join(',')}) ORDER BY m.name`).all(...ids) as Array<Record<string, unknown>>;
+                            WHERE l.deleted_at IS NULL AND l.item_id IN (${ids.map(() => '?').join(',')}) ORDER BY m.name`).all(...ids) as Array<Record<string, unknown>>;
     for (const r of rows) {
       const { itemId, ...rest } = r;
       const m = mapRow<DeviceModel>(rest);

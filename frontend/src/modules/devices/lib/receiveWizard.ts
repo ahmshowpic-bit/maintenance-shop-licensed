@@ -21,7 +21,7 @@ export const MSG = {
   clipboardDenied: 'تعذّر قراءة الحافظة، اضغط Ctrl+V',
   searching: 'جارٍ البحث…',
   notRegistered: 'العميل غير مسجَّل بهذا الرقم، اكتب الاسم في الخطوة التالية',
-  searchFailed: 'تعذّر البحث عن الرقم الآن، تقدر تكمل وهيتم التحقق عند الحفظ',
+  searchFailed: 'تعذّر البحث عن الرقم الآن. يمكنك المتابعة، وسيتم التحقق عند الحفظ.',
   waitSearch: 'لحظة، جارٍ البحث عن رقم الهاتف…',
   registeredHint: 'عميل مسجَّل بهذا الرقم، الاسم مُعبّأ تلقائياً',
 } as const;
@@ -140,4 +140,3 @@ export function reviewRows(s: WizardState): Array<{ label: string; value: string
     { label: 'العربون', value: deposit !== null ? formatEgp(deposit) : dash },
   ];
 }
-export const hasInput = (s: WizardState): boolean => !!(s.phone.trim() || s.name.trim() || s.model.trim() || s.problem.trim() || s.deposit || s.notes.trim());

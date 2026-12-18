@@ -84,7 +84,7 @@ function eachChunk(file: string, fn: (buf: Buffer) => void): number {
 
 /** Writes `outPath` atomically (temp file + rename). The caller must have checkpointed the WAL so shop.db is complete. */
 export function writeBackup(a: { dbPath: string; outPath: string; key: Buffer; password: string; now?: Date }): BackupHeader {
-  if (a.key.length !== 32) throw new AppError('KEY_UNAVAILABLE', 'مفتاح قاعدة البيانات غير صالح', 500);
+  if (a.key.length !== 32) throw new AppError('KEY_UNAVAILABLE', 'تعذّر فتح النسخة الاحتياطية.', 500);
   const hash = crypto.createHash('sha256');
   const dbBytes = eachChunk(a.dbPath, (b) => hash.update(b));
 
@@ -105,7 +105,7 @@ export function writeBackup(a: { dbPath: string; outPath: string; key: Buffer; p
   try {
     fs.writeSync(out, Buffer.concat([MAGIC, len, headerBytes]));
     const copied = eachChunk(a.dbPath, (b) => { fs.writeSync(out, b); });
-    if (copied !== dbBytes) throw new AppError('INTERNAL_ERROR', 'تغيّر ملف قاعدة البيانات أثناء النسخ. أعد المحاولة.', 500);
+    if (copied !== dbBytes) throw new AppError('INTERNAL_ERROR', 'تغيّرت البيانات أثناء النسخ. أعد المحاولة.', 500);
     fs.fsyncSync(out);
   } catch (e) { fs.closeSync(out); fs.rmSync(tmp, { force: true }); throw e; }
   fs.closeSync(out);
@@ -119,11 +119,11 @@ export function readBackupHeader(file: string): { header: BackupHeader; dataOffs
     const head = Buffer.alloc(12);
     if (fs.readSync(fd, head, 0, 12, 0) < 12 || !head.subarray(0, 8).equals(MAGIC)) throw new AppError('VALIDATION_ERROR', 'الملف ليس نسخة احتياطية صالحة', 422);
     const hlen = head.readUInt32BE(8);
-    if (hlen < 2 || hlen > 64 * 1024) throw new AppError('VALIDATION_ERROR', 'رأس النسخة الاحتياطية تالف', 422);
+    if (hlen < 2 || hlen > 64 * 1024) throw new AppError('VALIDATION_ERROR', 'النسخة الاحتياطية تالفة.', 422);
     const hb = Buffer.alloc(hlen);
     if (fs.readSync(fd, hb, 0, hlen, 12) < hlen) throw new AppError('VALIDATION_ERROR', 'النسخة الاحتياطية ناقصة', 422);
     let raw: { v?: unknown; kdf?: unknown; wrap?: unknown; dbBytes?: unknown; platform?: unknown };
-    try { raw = JSON.parse(hb.toString('utf8')) as typeof raw; } catch { throw new AppError('VALIDATION_ERROR', 'رأس النسخة الاحتياطية تالف', 422); }
+    try { raw = JSON.parse(hb.toString('utf8')) as typeof raw; } catch { throw new AppError('VALIDATION_ERROR', 'النسخة الاحتياطية تالفة.', 422); }
     const kdf = raw.kdf as BackupKdf | undefined;
     if (!kdf || kdf.name !== 'scrypt' || !Number.isInteger(kdf.N) || !Number.isInteger(kdf.r) || !Number.isInteger(kdf.p)
       || typeof kdf.salt !== 'string' || !Number.isInteger(raw.dbBytes)) {
@@ -149,7 +149,7 @@ export function unwrapKey(header: BackupHeaderV1, password: string): Buffer {
 }
 
 const damaged = (h: BackupHeader): AppError => (h.v === 2
-  ? new AppError('VALIDATION_ERROR', 'الملف تالف أو ناقص. نزّل نسخة الأندرويد من جديد.', 422)
+  ? new AppError('VALIDATION_ERROR', 'الملف تالف أو ناقص. نزّل نسخة الهاتف من جديد.', 422)
   : new AppError('VALIDATION_ERROR', 'النسخة الاحتياطية تالفة أو ناقصة', 422));
 
 /** Checks the password/PIN and the integrity of the database bytes, writes them to `outPath`, and returns the database key. */

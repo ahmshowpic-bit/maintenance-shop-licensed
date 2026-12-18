@@ -88,25 +88,25 @@ const detailOf = (tbl: string): string => rejected.find((c) => c.tbl === tbl)?.d
 check('three are filed as named problems he can answer, none silent', rejected.length === 3,
   JSON.stringify(open_.map((c) => [c.tbl, c.reason])));
 check('the duplicate code is said in his words',
-  /صنف/.test(detailOf('items')) && /صنف الموبايل/.test(detailOf('items')) && /نفس الكود/.test(detailOf('items')),
+  /صنف/.test(detailOf('items')) && /صنف الموبايل/.test(detailOf('items')) && /بالكود نفسه/.test(detailOf('items')),
   detailOf('items'));
 check('the model that normalises onto another is said in his words',
-  /موديل/.test(detailOf('device_models')) && /نفس الاسم/.test(detailOf('device_models')), detailOf('device_models'));
+  /موديل/.test(detailOf('device_models')) && /بالاسم نفسه/.test(detailOf('device_models')), detailOf('device_models'));
 check('the allocation for a pair he already has is said in his words',
-  /توزيع دفعة/.test(detailOf('supplier_payment_allocations')) && /متوزعة/.test(detailOf('supplier_payment_allocations')),
+  /توزيع دفعة/.test(detailOf('supplier_payment_allocations')) && /موزعة/.test(detailOf('supplier_payment_allocations')),
   detailOf('supplier_payment_allocations'));
 check('a count that arrived after the book moved did not overwrite it', (await qty(pc.db, 'بطارية')) === 15,
   `computer=${await qty(pc.db, 'بطارية')}`);
 const reports = await openReports(pc.db);
 const countReport = reports.find((r) => /جرد/.test(r.detail))?.detail ?? '';
 check('and it is reported with the numbers: counted, the book when he counted, the book now',
-  /جرد/.test(countReport) && /بطارية/.test(countReport) && /عدّيت 12/.test(countReport) && /كان 10/.test(countReport) && /دلوقتي 15/.test(countReport),
+  /جرد/.test(countReport) && /بطارية/.test(countReport) && /العدد 12/.test(countReport) && /كان الرصيد 10/.test(countReport) && /الآن 15/.test(countReport),
   countReport);
 const movementReport = reports.find((r) => /حركة مخزون/.test(r.detail))?.detail ?? '';
 check('the movement that lost is a report, not a question',
   rejected.every((c) => c.tbl !== 'stock_movements') && !!movementReport, movementReport);
 check('the report names the movement, the quantity and the balance',
-  /حركة مخزون -4/.test(movementReport) && /شاشة/.test(movementReport) && /الرصيد عندك 3/.test(movementReport),
+  /حركة مخزون -4/.test(movementReport) && /شاشة/.test(movementReport) && /الرصيد هنا 3/.test(movementReport),
   movementReport);
 check('and the balance it could not change is exactly as the first sale left it', (await qty(pc.db, 'شاشة')) === 3);
 check('the item that came with a movement was forced onto this device, without its code',

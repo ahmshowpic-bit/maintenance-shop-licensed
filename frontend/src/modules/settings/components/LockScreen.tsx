@@ -11,6 +11,7 @@ import { MANAGER_ACTOR, type Actor } from '@/modules/auth/role';
 import { setKeys } from '../hooks/useSettings';
 import { PIN_LENGTH } from '../lib/pinForm';
 import { LockBackdrop } from './LockBackdrop';
+import { userErrorText } from '@/lib/userError';
 
 const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'] as const;
 const PER_ROW = 4;                    // technicians per row of the hierarchy; more wrap to the next row
@@ -116,7 +117,7 @@ export function LockScreen({ shopName, onUnlock, allowGuest }: { shopName: strin
       const r = await settingsApi.login(w === 'manager' ? 'manager' : w.id, value);
       onUnlock({ role: r.role, name: r.name, technicianId: r.technicianId }, r.alert);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'تعذّر التحقق من الرمز');
+      setError(userErrorText(e, 'تعذّر التحقق من الرمز'));
       pinRef.current = ''; setPin(''); setShake(true); window.setTimeout(() => setShake(false), 450);
     } finally { busyRef.current = false; setBusy(false); }
   }, [onUnlock]);
@@ -148,14 +149,14 @@ export function LockScreen({ shopName, onUnlock, allowGuest }: { shopName: strin
       await settingsApi.pinRecover(recoveryKey);
       await qc.invalidateQueries({ queryKey: setKeys.settings });       // pinEnabled turns false, the layout opens by itself
       onUnlock(MANAGER_ACTOR, null);
-    } catch (e) { setError(e instanceof Error ? e.message : 'تعذّر الاسترجاع'); }
+    } catch (e) { setError(userErrorText(e, 'تعذّر الاسترجاع')); }
     finally { setBusy(false); }
   };
 
   const enterAsGuest = async (): Promise<void> => {
     setBusy(true); setError('');
     try { const r = await settingsApi.guest(); onUnlock({ role: r.role, name: r.name, technicianId: null }, null); }
-    catch (e) { setError(e instanceof Error ? e.message : 'تعذّر الدخول'); }
+    catch (e) { setError(userErrorText(e, 'تعذّر الدخول')); }
     finally { setBusy(false); }
   };
 

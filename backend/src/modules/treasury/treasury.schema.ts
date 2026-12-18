@@ -5,7 +5,7 @@ const MAX_PIASTRES = 10_000_000_000;
 const piastres = (label: string) =>
   z.number({ error: `${label} يجب أن يكون رقماً` }).int(`${label} يجب أن يكون عدداً صحيحاً بالقروش`).min(0, `${label} لا يمكن أن يكون سالباً`).max(MAX_PIASTRES, `${label} كبير جداً`);
 const optText = (max: number, label: string) =>
-  z.string({ error: `${label} غير صالح` }).trim().max(max, `${label} طويل جداً (الحد ${max} حرفاً)`).transform((v) => (v === '' ? null : v)).nullable().optional();
+  z.string({ error: `${label} غير صالح` }).trim().max(max, `${label} طويل جدًا (الحد ${max} حرفًا)`).transform((v) => (v === '' ? null : v)).nullable().optional();
 const isoDate = z.string({ error: 'تاريخ غير صالح' }).refine(isIso, 'تاريخ غير صالح');
 
 const money = z.strictObject({ amount: piastres('المبلغ').min(1, 'المبلغ يجب أن يكون أكبر من صفر'), note: optText(300, 'الملاحظة') });

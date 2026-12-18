@@ -176,7 +176,7 @@ export class SupplierRepository extends PartyRepository<Supplier> {
   /** Rule 4 helper: services call this before softDelete(). */
   assertDeletable(supplierId: number): void {
     if (this.getBalance(supplierId).outstanding > 0) {
-      throw new AppError('SUPPLIER_HAS_DEBT', 'لا يمكن حذف مورد عليه مديونية', 409);
+      throw new AppError('SUPPLIER_HAS_DEBT', 'لا يمكن حذف مورد لديه مديونية.', 409);
     }
   }
   /** Dashboard: total owed to all suppliers (مستحقات الموردين). */

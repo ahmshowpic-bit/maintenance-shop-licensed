@@ -17,6 +17,7 @@ import { CustomerDetailsDialog } from '../components/CustomerDetailsDialog';
 import { CustomerFormDialog } from '../components/CustomerFormDialog';
 import { DeleteCustomerDialog } from '../components/DeleteCustomerDialog';
 import { useCustomerList, useCustomerSummary, useCustomerWrite } from '../hooks/useCustomers';
+import { ErrorState } from '@/components/ErrorState';
 
 const PAGE_SIZE = 24;      // divides evenly into 2 and 3 columns
 
@@ -84,12 +85,12 @@ export function CustomersPage() {
           {filtered && <Button variant="ghost" onClick={() => { setText(''); setParams({}, { replace: true }); }}>مسح الفلاتر</Button>}
         </div>
 
-        {list.isError ? <p role="alert" className="p-10 text-center text-danger">تعذّر تحميل العملاء: {list.error.message}</p>
+        {list.isError ? <ErrorState title="تعذّر تحميل العملاء." error={list.error} onRetry={() => void list.refetch()} retrying={list.isFetching} />
           : list.isPending ? <p className="p-10 text-center text-muted">جارٍ التحميل…</p>
           : rows.length === 0 ? (
             <div className="p-12 text-center">
               <p className="font-semibold">{filtered ? 'لا يوجد عملاء مطابقون' : 'لا يوجد عملاء بعد'}</p>
-              <p className="mt-1 text-sm text-muted">{filtered ? 'جرّب تغيير البحث أو مسح الفلاتر' : 'العملاء يُضافون تلقائياً مع أول عملية صيانة، أو اضغط «عميل جديد»'}</p>
+              <p className="mt-1 text-sm text-muted">{filtered ? 'غيّر البحث أو امسح عوامل التصفية' : 'العملاء يُضافون تلقائياً مع أول عملية صيانة، أو اضغط «عميل جديد»'}</p>
             </div>
           ) : (
             <div className="space-y-4 bg-background/60 p-5">

@@ -12,13 +12,13 @@ const qty = (label: string) =>
   z.number({ error: `${label} يجب أن تكون رقماً` }).int(`${label} يجب أن تكون عدداً صحيحاً`).min(0, `${label} لا يمكن أن تكون سالبة`).max(MAX_QTY, `${label} كبيرة جداً`);
 const posQty = (label: string) => qty(label).min(1, `${label} يجب أن تكون أكبر من صفر`);
 const optText = (max: number, label: string) =>
-  z.string({ error: `${label} غير صالح` }).trim().max(max, `${label} طويل جداً (الحد ${max} حرفاً)`)
+  z.string({ error: `${label} غير صالح` }).trim().max(max, `${label} طويل جدًا (الحد ${max} حرفًا)`)
     .transform((v) => (v === '' ? null : v)).nullable().optional();
 const nonEmpty = (o: object): boolean => Object.values(o).some((v) => v !== undefined);
 const NOTHING = 'لا توجد حقول للتعديل';
 
-const name = z.string({ error: 'اسم الصنف مطلوب' }).trim().min(1, 'اسم الصنف مطلوب').max(150, 'اسم الصنف طويل جداً');
-const modelNames = z.array(z.string().trim().min(1, 'اسم موديل فارغ').max(80, 'اسم الموديل طويل جداً'), { error: 'قائمة الموديلات غير صالحة' }).max(100, 'عدد الموديلات كبير');
+const name = z.string({ error: 'اسم الصنف مطلوب' }).trim().min(1, 'اسم الصنف مطلوب').max(150, 'اسم الصنف طويل جدًا');
+const modelNames = z.array(z.string().trim().min(1, 'اسم موديل فارغ').max(80, 'اسم الموديل طويل جدًا'), { error: 'قائمة الموديلات غير صالحة' }).max(100, 'عدد الموديلات كبير');
 
 const itemFields = {
   categoryId: z.number({ error: 'التصنيف مطلوب' }).int().positive('التصنيف مطلوب'),
@@ -39,7 +39,7 @@ const itemFields = {
 export const S = {
   search: {
     query: z.strictObject({
-      q: z.string().trim().max(100, 'نص البحث طويل جداً').default(''),
+      q: z.string().trim().max(100, 'نص البحث طويل جدًا').default(''),
       categoryId: z.coerce.number({ error: 'تصنيف غير صالح' }).int().positive().optional(),
       inStockOnly: queryBool.optional(),
       limit: z.coerce.number().int().min(1).max(50).default(20),
@@ -47,7 +47,7 @@ export const S = {
   },
   list: {
     query: z.strictObject({
-      q: z.string().trim().max(100, 'نص البحث طويل جداً').default(''),
+      q: z.string().trim().max(100, 'نص البحث طويل جدًا').default(''),
       categoryId: z.coerce.number({ error: 'تصنيف غير صالح' }).int().positive().optional(),
       status: z.enum(['out', 'low', 'ok'], { error: 'حالة المخزون غير صالحة (out | low | ok)' }).optional(),
       page: z.coerce.number().int().min(1).default(1),

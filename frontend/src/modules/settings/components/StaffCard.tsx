@@ -10,6 +10,7 @@ import { Card } from '@/components/ui/card';
 import { Input, Select } from '@/components/ui/input';
 import { formatDateTime } from '@/lib/dates';
 import { cleanPin, isPin } from '../lib/pinForm';
+import { userErrorText } from '@/lib/userError';
 
 const staffKey = ['settings', 'staff'] as const;
 const pinInput = { type: 'password', inputMode: 'numeric', maxLength: 4, autoComplete: 'off', dir: 'ltr', className: 'w-24 text-center tracking-[0.4em]' } as const;
@@ -17,7 +18,7 @@ const pinInput = { type: 'password', inputMode: 'numeric', maxLength: 4, autoCom
 function Row({ t, onDone }: { t: TechnicianInfo; onDone: () => void }) {
   const [editing, setEditing] = useState(false);
   const [pin, setPin] = useState('');
-  const fail = (e: unknown): void => { toast.error(e instanceof Error ? e.message : 'تعذّر الحفظ'); };
+  const fail = (e: unknown): void => { toast.error(userErrorText(e, 'تعذّر الحفظ')); };
   const save = useMutation({ mutationFn: (b: { pin?: string; active?: boolean }) => settingsApi.staffUpdate(t.id, b), onSuccess: () => { setEditing(false); setPin(''); onDone(); toast.success('تم الحفظ'); }, onError: fail });
   return (
     <li className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5">
@@ -55,7 +56,7 @@ export function StaffCard({ settings }: { settings: SettingsData }) {
   const add = useMutation({
     mutationFn: () => settingsApi.staffCreate({ name: name.trim(), pin }),
     onSuccess: () => { setName(''); setPin(''); refresh(); toast.success('تمت إضافة الفني'); },
-    onError: (e) => { toast.error(e instanceof Error ? e.message : 'تعذّرت الإضافة'); },
+    onError: (e) => { toast.error(userErrorText(e, 'تعذّرت الإضافة')); },
   });
   const canAdd = name.trim().length > 0 && isPin(pin) && !add.isPending;
   const people = ['المدير', ...(staff.data ?? []).map((t) => t.name)];
@@ -77,8 +78,8 @@ export function StaffCard({ settings }: { settings: SettingsData }) {
         <Button type="submit" disabled={!canAdd}><UserPlus size={16} />إضافة</Button>
       </form>
 
-      {staff.isError && <p role="alert" className="text-sm text-danger">تعذّر تحميل الفنيين: {staff.error.message}</p>}
-      {staff.data && staff.data.length === 0 && <p className="rounded-lg bg-background p-3 text-center text-xs text-muted">لا يوجد فنيون بعد. بدون فنيين يبقى زر «دخول كفني» بدون رمز في شاشة القفل.</p>}
+      {staff.isError && <p role="alert" className="text-sm text-danger">{userErrorText(staff.error, 'تعذّر تحميل الفنيين.')}</p>}
+      {staff.data && staff.data.length === 0 && <p className="rounded-lg bg-background p-3 text-center text-xs text-muted">لا يوجد فنيون بعد. من دون فنيين يبقى زر «دخول كفني» دون رمز في شاشة القفل.</p>}
       {staff.data && staff.data.length > 0 && <ul className="divide-y divide-border rounded-lg border border-border">{staff.data.map((t) => <Row key={t.id} t={t} onDone={refresh} />)}</ul>}
 
       <div className="border-t border-border pt-3">

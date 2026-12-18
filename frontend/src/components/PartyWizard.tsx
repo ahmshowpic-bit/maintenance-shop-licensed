@@ -2,12 +2,13 @@ import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent }
 import { WizardShell } from '@/components/ui/wizard';
 import { Input, Textarea } from '@/components/ui/input';
 import { targetInfo, wizardKeyAction } from '@/lib/wizardKeys';
+import { userErrorText } from '@/lib/userError';
 
 export interface PartyBody { name: string; phone: string | null; notes: string | null }
 
 const TEXT = {
-  customer: { title: 'عميل جديد', nameHeading: 'اسم العميل', nameHint: 'اكتب اسم العميل', nameRequired: 'اسم العميل مطلوب', notesHint: 'اختياري: أي حاجة تفيد عن العميل', save: 'إضافة العميل', id: 'cu' },
-  supplier: { title: 'مورد جديد', nameHeading: 'اسم المورد', nameHint: 'اكتب اسم المورد', nameRequired: 'اسم المورد مطلوب', notesHint: 'اختياري: أي حاجة تفيد عن المورد', save: 'إضافة المورد', id: 'su' },
+  customer: { title: 'عميل جديد', nameHeading: 'اسم العميل', nameHint: 'اكتب اسم العميل', nameRequired: 'اسم العميل مطلوب', notesHint: 'اختياري: أي معلومة مفيدة عن العميل', save: 'إضافة العميل', id: 'cu' },
+  supplier: { title: 'مورد جديد', nameHeading: 'اسم المورد', nameHint: 'اكتب اسم المورد', nameRequired: 'اسم المورد مطلوب', notesHint: 'اختياري: أي معلومة مفيدة عن المورد', save: 'إضافة المورد', id: 'su' },
 } as const;
 const STEPS = ['الاسم', 'رقم الهاتف', 'ملاحظات'] as const;
 
@@ -33,7 +34,7 @@ export function PartyWizard({ kind, onOpenChange, onSave, saving, error }: {
   // a refused save (e.g. the phone number is registered for someone else) takes the owner to the field that caused it
   useEffect(() => { if (!saving) busy.current = false; }, [saving]);
   useEffect(() => {
-    if (error && /هاتف|رقم/.test(error.message)) { setStep(1); setPhoneError(error.message); }
+    if (error && /هاتف|رقم/.test(error.message)) { setStep(1); setPhoneError(userErrorText(error, 'رقم الهاتف غير صالح.')); }
   }, [error]);
 
   const next = () => {
@@ -71,7 +72,7 @@ export function PartyWizard({ kind, onOpenChange, onSave, saving, error }: {
       )}
       {step === 1 && (
         <div className="space-y-4">
-          <div><h2 className="text-lg font-bold">رقم الهاتف</h2><p className="mt-0.5 text-sm text-muted">اختياري. اتركه فاضي لو مش متاح</p></div>
+          <div><h2 className="text-lg font-bold">رقم الهاتف</h2><p className="mt-0.5 text-sm text-muted">اختياري. اتركه فارغًا إذا لم يكن متاحًا</p></div>
           <div>
             <Input key="phone" id={`${T.id}-w-phone`} aria-label="رقم الهاتف" autoFocus dir="ltr" className="h-12 text-right text-base" inputMode="tel" value={phone} aria-invalid={!!phoneError}
               onChange={(e) => { setPhone(e.target.value); setPhoneError(''); }} />

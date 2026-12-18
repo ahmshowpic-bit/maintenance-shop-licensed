@@ -33,11 +33,11 @@ export const restoreMarker = (dataDir: string): string => path.join(dataDir, 're
 export const hasRestoreMarker = (dataDir: string): boolean => fs.existsSync(restoreMarker(dataDir));
 
 const damagedDb = (android: boolean): AppError => (android
-  ? new AppError('VALIDATION_ERROR', 'الملف تالف. نزّل نسخة الأندرويد من جديد.', 422)
-  : new AppError('VALIDATION_ERROR', 'قاعدة البيانات داخل النسخة الاحتياطية تالفة', 422));
+  ? new AppError('VALIDATION_ERROR', 'الملف تالف. نزّل نسخة الهاتف مرة أخرى.', 422)
+  : new AppError('VALIDATION_ERROR', 'النسخة الاحتياطية تالفة. استخدم نسخة أخرى.', 422));
 
 const tooNew = (version: number): AppError => new AppError('VALIDATION_ERROR',
-  `النسخة دي من إصدار أحدث من البرنامج (إصدار ${version}). حدّث البرنامج الأول وبعدها استرجعها.`, 422);
+  `هذه النسخة من إصدار أحدث من البرنامج (الإصدار ${version}). حدّث البرنامج أولًا، ثم استعد النسخة.`, 422);
 
 interface AppliedRow { version: number; name: string; checksum: string }
 
@@ -58,7 +58,7 @@ function checkSchema(db: { prepare(sql: string): { all(): unknown } }, migration
       if (!file) throw tooNew(row.version);
       if (file.checksum !== row.checksum) {
         throw new AppError('VALIDATION_ERROR',
-          `النسخة مش متوافقة مع البرنامج الحالي (ملف الترقية ${row.version} مختلف). حدّث البرنامجين وخد نسخة جديدة.`, 422);
+          'النسخة غير متوافقة مع إصدار البرنامج الحالي. حدّث البرنامج على الجهازين ثم خذ نسخة جديدة.', 422);
       }
     }
   }
@@ -93,8 +93,8 @@ export function stageRestore(a: {
       }
     } catch {
       throw android
-        ? new AppError('VALIDATION_ERROR', 'الرقم السري غلط أو الملف تالف. جرّب تاني، ولو نفس المشكلة اتأكد إن النسخة اتنقلت كاملة.', 422)
-        : new AppError('VALIDATION_ERROR', 'تعذّر فتح قاعدة البيانات داخل النسخة الاحتياطية', 422);
+        ? new AppError('VALIDATION_ERROR', 'الرمز السري غير صحيح أو الملف تالف. حاول مرة أخرى، وإذا تكرر الأمر تحقق من اكتمال نقل النسخة.', 422)
+        : new AppError('VALIDATION_ERROR', 'تعذّر فتح النسخة الاحتياطية. تحقق من الرمز وحاول مرة أخرى.', 422);
     }
     try {
       const rows = opened.db.pragma('quick_check') as Array<Record<string, string>>;
@@ -110,7 +110,7 @@ export function stageRestore(a: {
         // only the objects this file's own version should already have: later ones belong to the upgrade that runs next
         const r = ensureSchemaObjects(rw.db, a.migrationsDir, rw.capabilities, undefined, stagedVersion);
         const fatal = r.failed.filter((f) => f.type !== 'index');       // an index that cannot be built (e.g. duplicate rows) only slows things down; a missing view or trigger breaks screens or money rules
-        if (fatal.length) throw new AppError('VALIDATION_ERROR', `تعذّر تجهيز بنية الملف (${fatal.map((f) => f.name).join('، ')}). الملف لم يُسترجع.`, 422);
+        if (fatal.length) throw new AppError('VALIDATION_ERROR', 'تعذّر تجهيز ملف الاستعادة. لم تُسترجع النسخة ولم تتغير البيانات.', 422);
         const q = rw.db.pragma('quick_check') as Array<Record<string, string>>;
         if (!q.every((x) => Object.values(x)[0] === 'ok')) throw damagedDb(android);
         rw.db.pragma('journal_mode = DELETE');

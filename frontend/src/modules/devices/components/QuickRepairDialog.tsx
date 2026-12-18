@@ -32,7 +32,7 @@ export function QuickRepairDialog({ open, onOpenChange }: { open: boolean; onOpe
 
   const reset = () => { setF(emptyQuick()); setAutoName(null); setShowErrors(false); };
   const create = useCreateQuick((d) => {
-    toast.success(`تم تسجيل طياري ${d.repair.deviceCode} · ${formatEgp(d.repair.total)}`);
+    toast.success(`تم تسجيل عملية طياري ${d.repair.deviceCode} · ${formatEgp(d.repair.total)}.`);
     onOpenChange(false);
   });
   // a dialog closed without saving leaves nothing behind for the next customer
@@ -70,7 +70,7 @@ export function QuickRepairDialog({ open, onOpenChange }: { open: boolean; onOpe
     setShowErrors(true);
     const first = Object.values(errors)[0];
     if (first) { toast.error(first); return; }
-    if (digits.length >= 8 && (digits !== debouncedDigits || lookup.isFetching)) { toast.info('لحظة، جارٍ البحث عن رقم الهاتف…'); return; }
+    if (digits.length >= 8 && (digits !== debouncedDigits || lookup.isFetching)) { toast.info('جارٍ البحث عن رقم الهاتف…'); return; }
     create.mutate(toQuickPayload(f, match?.id ?? null));
   };
 
@@ -78,7 +78,7 @@ export function QuickRepairDialog({ open, onOpenChange }: { open: boolean; onOpe
     <DialogShell
       open={open} onOpenChange={onOpenChange} size="md"
       title={<span className="flex items-center gap-2"><Zap size={20} className="text-warning" aria-hidden="true" />طياري</span>}
-      description="شغل سريع: بيتسجل ويتسلّم فوراً، وكله اختياري ما عدا السعر"
+      description="عمل سريع: يُسجل ويُسلّم فورًا، وكل شيء اختياري عدا السعر"
       footer={<>
         <Button onClick={submit} disabled={create.isPending}>{create.isPending ? 'جارٍ الحفظ…' : 'حفظ'}<Kbd>Ctrl+Enter</Kbd></Button>
         <Button variant="outline" onClick={() => onOpenChange(false)}>إلغاء<Kbd>Esc</Kbd></Button>
@@ -100,26 +100,26 @@ export function QuickRepairDialog({ open, onOpenChange }: { open: boolean; onOpe
               </div>
               <Input type="number" min={1} max={f.part.quantity} aria-label="الكمية" title="الكمية" className="h-8 w-16 text-center" value={f.quantity}
                 onChange={(e) => setF((p) => setQuantity(p, Math.floor(Number(e.target.value)) || 0))} />
-              <button type="button" aria-label="شيل القطعة" title="شيل القطعة (شغل يد بس)" onClick={() => setF((p) => clearPart(p))} className="rounded-md p-1.5 text-muted hover:bg-danger-soft hover:text-danger"><Trash2 size={16} /></button>
+              <button type="button" aria-label="إزالة القطعة" title="إزالة القطعة (أجرة يد فقط)" onClick={() => setF((p) => clearPart(p))} className="rounded-md p-1.5 text-muted hover:bg-danger-soft hover:text-danger"><Trash2 size={16} /></button>
             </div>
           ) : (
             <PartPicker autoFocus openOnFocus={false} compact onPick={(item) => setF((p) => pickPart(p, item))} placeholder="القطعة (اختياري): اكتب الموديل أو النوع… مثال: a14 شاشة" />
           )}
         </section>
 
-        <section className="grid gap-3 sm:grid-cols-2" aria-label="الجهاز والشغل">
+        <section className="grid gap-3 sm:grid-cols-2" aria-label="الجهاز والعمل">
           <Field label="اسم الجهاز" htmlFor="qk-model">
             <Input id="qk-model" placeholder={f.part ? '' : 'مثال: SAM A14'} value={f.deviceModel} onChange={(e) => set({ deviceModel: e.target.value, modelEdited: e.target.value.trim() !== '' })} />
           </Field>
-          <Field label="وصف الشغل" htmlFor="qk-work">
-            <Input id="qk-work" placeholder="مثال: تغيير سوكت" value={f.work} onChange={(e) => set({ work: e.target.value, workEdited: e.target.value.trim() !== '' })} />
+          <Field label="وصف العمل" htmlFor="qk-work">
+            <Input id="qk-work" placeholder="مثال: تغيير منفذ الشحن" value={f.work} onChange={(e) => set({ work: e.target.value, workEdited: e.target.value.trim() !== '' })} />
           </Field>
           <Field label="رقم التليفون" htmlFor="qk-phone" required={owing} error={shown('customerPhone')}>
             <Input id="qk-phone" dir="ltr" inputMode="tel" className="text-right" aria-invalid={!!shown('customerPhone')} value={f.customerPhone} onChange={(e) => set({ customerPhone: e.target.value })} />
-            {match && <p role="status" className="text-xs font-semibold text-success">✓ عميل مسجَّل — هيتربط بيه</p>}
+            {match && <p role="status" className="text-xs font-semibold text-success">✓ عميل مسجَّل — ستُربط العملية به</p>}
           </Field>
           <Field label="اسم العميل" htmlFor="qk-name" required={owing} error={shown('customerName')}>
-            <Input id="qk-name" placeholder={owing ? '' : 'لو فاضي: عميل طياري'} aria-invalid={!!shown('customerName')} readOnly={!!match} value={f.customerName} onChange={(e) => set({ customerName: e.target.value })} />
+            <Input id="qk-name" placeholder={owing ? '' : 'إذا تُرك فارغًا: عميل طياري'} aria-invalid={!!shown('customerName')} readOnly={!!match} value={f.customerName} onChange={(e) => set({ customerName: e.target.value })} />
           </Field>
         </section>
 
@@ -151,10 +151,10 @@ export function QuickRepairDialog({ open, onOpenChange }: { open: boolean; onOpe
               {isManager && f.price !== null && (
                 <p className={t.profit < 0 ? 'font-bold text-danger' : 'font-semibold text-success'}>
                   {t.profit < 0 ? `⚠ السعر أقل من التكلفة — خسارة ${formatEgp(-t.profit)}` : `الربح: ${formatEgp(t.profit)}`}
-                  {owing && t.profit >= 0 && <span className="font-normal text-muted"> (بيدخل الأرباح كل ما تحصّل)</span>}
+                  {owing && t.profit >= 0 && <span className="font-normal text-muted"> (يدخل في الأرباح كلما حُصّل)</span>}
                 </p>
               )}
-              {owing && <p className="text-muted">الاسم والرقم مطلوبين عشان تقدر تحصّل المتبقي (الرقم {MIN_PHONE_DIGITS} أرقام على الأقل).</p>}
+              {owing && <p className="text-muted">الاسم والرقم مطلوبان لتحصيل المتبقي (الرقم {MIN_PHONE_DIGITS} أرقام على الأقل).</p>}
             </div>
           )}
         </section>

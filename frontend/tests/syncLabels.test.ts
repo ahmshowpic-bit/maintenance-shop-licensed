@@ -8,40 +8,40 @@ describe('what the last exchange did', () => {
   it('says what left and what arrived when it worked, so «أعرف إزاي إنه رفع» has an answer', () => {
     const line = lastRunLine({ last, problem: null });
     expect(line?.tone).toBe('muted');
-    expect(line?.text).toContain('اتبعت 7 للموبايل');
-    expect(line?.text).toContain('وصل 2 من الموبايل');
+    expect(line?.text).toContain('أُرسل 7 إلى الهاتف');
+    expect(line?.text).toContain('وصل 2 منه');
   });
   it('still says why when it did not, and that it is retrying', () => {
-    const line = lastRunLine({ last: null, problem: { at: last.at, kind: 'error', message: 'النت قطع. اللي عملته محفوظ.' } });
+    const line = lastRunLine({ last: null, problem: { at: last.at, kind: 'error', message: 'انقطع الاتصال بالإنترنت. عملك محفوظ.' } });
     expect(line?.tone).toBe('warning');
-    expect(line?.text).toContain('النت قطع');
-    expect(line?.text).toContain('بنجرب تاني لوحدنا');
+    expect(line?.text).toContain('انقطع الاتصال بالإنترنت');
+    expect(line?.text).toContain('ستُعاد المحاولة تلقائيًا');
   });
   it('keeps the last time sync really worked, so a failure is not a dead end', () => {
-    const line = lastRunLine({ last, problem: { at: '2026-12-17T11:25:00.000Z', kind: 'error', message: 'النت قطع.' } });
-    expect(line?.text).toContain('بنجرب تاني لوحدنا');
-    expect(line?.text).toContain('آخر مرة نجحت');
+    const line = lastRunLine({ last, problem: { at: '2026-12-17T11:25:00.000Z', kind: 'error', message: 'انقطع الاتصال بالإنترنت.' } });
+    expect(line?.text).toContain('ستُعاد المحاولة تلقائيًا');
+    expect(line?.text).toContain('آخر مزامنة ناجحة');
   });
   it('drops a failure that a later exchange already beat, so a stale warning never sits on a working queue', () => {
-    const line = lastRunLine({ last, problem: { at: '2026-12-17T11:10:00.000Z', kind: 'error', message: 'النت قطع.' } });
+    const line = lastRunLine({ last, problem: { at: '2026-12-17T11:10:00.000Z', kind: 'error', message: 'انقطع الاتصال بالإنترنت.' } });
     expect(line?.tone).toBe('muted');
-    expect(line?.text).toContain('اتبعت 7 للموبايل');
+    expect(line?.text).toContain('أُرسل 7 إلى الهاتف');
   });
   it('says nothing before the first exchange', () => {
     expect(lastRunLine({ last: null, problem: null })).toBeNull();
     expect(lastRunLine(undefined)).toBeNull();
   });
   it('names the direction as a finished move, so it cannot be read backwards', () => {
-    expect(RECENT_DIRECTION.in).toBe('وصل من الموبايل');
-    expect(RECENT_DIRECTION.out).toBe('راح للموبايل');
+    expect(RECENT_DIRECTION.in).toBe('وصل من الهاتف');
+    expect(RECENT_DIRECTION.out).toBe('أُرسل إلى الهاتف');
   });
 });
 
 describe('the sync card wording', () => {
   it('counts in his words, not «1 حاجات»', () => {
-    expect(changed(1)).toBe('فيه حاجة واحدة اتغيرت على الجهازين');
-    expect(changed(2)).toBe('فيه حاجتين اتغيروا على الجهازين');
-    expect(changed(5)).toBe('فيه 5 حاجات اتغيروا على الجهازين');
+    expect(changed(1)).toBe('تغيّر سجل واحد على الجهازين');
+    expect(changed(2)).toBe('تغيّر سجلان على الجهازين');
+    expect(changed(5)).toBe('تغيّرت 5 سجلات على الجهازين');
   });
 
   it('names the row and the table the way he knows them', () => {
@@ -52,16 +52,16 @@ describe('the sync card wording', () => {
   });
 
   it('says in his words why a row could not be applied', () => {
-    const refused = conflict({ reason: 'rejected', tbl: 'items', label: 'صنف الموبايل', peer: 'phone', detail: 'صنف «صنف الموبايل» جاي من الموبايل ومقدرتش يتطبق: فيه صنف تاني بنفس الكود' });
-    expect(rejectedLine(refused)).toBe('صنف «صنف الموبايل» جاي من الموبايل ومقدرتش يتطبق: فيه صنف تاني بنفس الكود');
+    const refused = conflict({ reason: 'rejected', tbl: 'items', label: 'صنف الهاتف', peer: 'phone', detail: 'صنف «صنف الهاتف» وارد من الهاتف وتعذّر تطبيقه: يوجد صنف آخر بالكود نفسه.' });
+    expect(rejectedLine(refused)).toBe('صنف «صنف الهاتف» وارد من الهاتف وتعذّر تطبيقه: يوجد صنف آخر بالكود نفسه.');
     expect(rejectedLine(conflict())).toBe('عميل: محمد');
   });
 
-  it('shows money as money, a status as its label, and nothing as «فاضي»', () => {
+  it('shows money as money, a status as its label, and nothing as «فارغ»', () => {
     expect(shownValue('amount', 20000)).toMatch(/200/);
-    expect(shownValue('notes', 'من الموبايل')).toBe('من الموبايل');
-    expect(shownValue('notes', null)).toBe('فاضي');
-    expect(shownValue('notes', '')).toBe('فاضي');
+    expect(shownValue('notes', 'من الهاتف')).toBe('من الهاتف');
+    expect(shownValue('notes', null)).toBe('فارغ');
+    expect(shownValue('notes', '')).toBe('فارغ');
     expect(shownValue('status', 'in_repair')).not.toBe('in_repair');
   });
 
@@ -73,31 +73,31 @@ describe('the sync card wording', () => {
   it('says there was nothing new when the exchange moved nothing', () => {
     const line = lastRunLine({ last: { at: '2026-12-15T18:00:00.000Z', sent: 0, received: 0, updated: 0, questions: 0, pending: 0 }, problem: null });
     expect(line?.tone).toBe('muted');
-    expect(line?.text).toContain('اتبعت 0 للموبايل');
-    expect(line?.text).toContain('وصل 0 من الموبايل');
+    expect(line?.text).toContain('أُرسل 0 إلى الهاتف');
+    expect(line?.text).toContain('وصل 0 منه');
   });
 
   it('counts what left and what arrived', () => {
     const line = lastRunLine({ last: { at: '2026-12-15T18:00:00.000Z', sent: 3, received: 1, updated: 2, questions: 0, pending: 0 }, problem: null });
-    expect(line?.text).toContain('اتبعت 3 للموبايل');
-    expect(line?.text).toContain('وصل 1 من الموبايل');
+    expect(line?.text).toContain('أُرسل 3 إلى الهاتف');
+    expect(line?.text).toContain('وصل 1 منه');
   });
 
   it('says it as a warning when the start was skipped or the exchange failed', () => {
-    expect(lastRunLine({ last: null, problem: { at: '2026-12-15T18:00:00.000Z', kind: 'skipped', message: 'المزامنة ماتعملتش: حساب Google مش مقروء.' } }))
-      .toEqual({ tone: 'warning', text: 'آخر مزامنة ما كملتش: المزامنة ماتعملتش: حساب Google مش مقروء.' });
+    expect(lastRunLine({ last: null, problem: { at: '2026-12-15T18:00:00.000Z', kind: 'skipped', message: 'تعذّرت المزامنة: تعذّرت قراءة حساب Google.' } }))
+      .toEqual({ tone: 'warning', text: 'لم تكتمل آخر مزامنة: تعذّرت المزامنة: تعذّرت قراءة حساب Google.' });
     expect(lastRunLine({ last: { at: '2026-12-15T18:00:00.000Z', sent: 5, received: 0, updated: 0, questions: 0, pending: 5 }, problem: { at: '2026-12-15T18:05:00.000Z', kind: 'error', message: 'تعذّر الاتصال بـ Google Drive' } }))
-      .toEqual({ tone: 'warning', text: 'تعذّر الاتصال بـ Google Drive بنجرب تاني لوحدنا. آخر مرة نجحت: 15‏/12‏/2026، 8:00 م' });
+      .toEqual({ tone: 'warning', text: 'تعذّر الاتصال بـ Google Drive ستُعاد المحاولة تلقائيًا. آخر مزامنة ناجحة: 15‏/12‏/2026، 8:00 م.' });
   });
 
   it('never puts a column name or a stored timestamp in front of him', () => {
     expect(columnLabel('notes')).toBe('ملاحظات');
     expect(columnLabel('some_internal_column')).toBe('قيمة');
     expect(columnLabel('deleted_at')).not.toBe('deleted_at');
-    expect(shownValue('deleted_at', '2026-12-15T19:17:00.210Z')).toBe('اتشال');
+    expect(shownValue('deleted_at', '2026-12-15T19:17:00.210Z')).toBe('محذوف');
     expect(shownValue('deleted_at', null)).toBe('موجود');
     expect(shownValue('received_at', '2026-12-15T19:17:00.210Z')).not.toContain('T19:17');
-    expect(shownValue('is_quick', true)).toBe('آه');
+    expect(shownValue('is_quick', true)).toBe('نعم');
   });
 
   it('names a change that moved between the devices, and which way it went', () => {
@@ -105,8 +105,8 @@ describe('the sync card wording', () => {
     expect(recentLine({ key: 'k', tbl: 'customers', label: 'محمد', op: 'insert', at: '2026-12-15T19:00:00.000Z', direction: 'in' })).toBe('عميل: محمد');
     expect(recentLine({ key: 'k', tbl: 'customers', label: '', op: 'insert', at: '2026-12-15T19:00:00.000Z', direction: 'in' })).toBe('عميل');
     expect(recentLine({ key: 'k', tbl: 'unknown_table', label: '', op: 'update', at: '2026-12-15T19:00:00.000Z', direction: 'in' })).toBe('بيانات');
-    expect(RECENT_DIRECTION.in).toBe('وصل من الموبايل');
-    expect(RECENT_DIRECTION.out).toBe('راح للموبايل');
+    expect(RECENT_DIRECTION.in).toBe('وصل من الهاتف');
+    expect(RECENT_DIRECTION.out).toBe('أُرسل إلى الهاتف');
   });
 
   it('labels the columns he will read', () => {
@@ -130,17 +130,17 @@ describe('linking a phone, in his words', () => {
       expect(line?.title).toBeTruthy();
       expect(`${line?.title} ${line?.text}`).not.toContain('not-authorised');
     }
-    expect(bootstrapLine(boot({ state: 'unpaired' }))?.title).toContain('مش مربوط');
+    expect(bootstrapLine(boot({ state: 'unpaired' }))?.title).toContain('غير مربوط');
     expect(bootstrapLine(boot({ state: 'fenced' }))?.text).toContain('كود الاسترجاع');
     expect(bootstrapLine(null)).toBeNull();
     expect(bootstrapLine(undefined)).toBeNull();
   });
   it('says the phone cannot edit until the transfer is verified', () => {
-    expect(bootstrapLine(boot({ state: 'pairing' }))?.text).toContain('مش هيقدر يعدّل');
-    expect(bootstrapLine(boot({ state: 'verifying' }))?.text).toContain('مش هيقدر يعدّل');
+    expect(bootstrapLine(boot({ state: 'pairing' }))?.text).toContain('لا يمكن التعديل على الهاتف');
+    expect(bootstrapLine(boot({ state: 'verifying' }))?.text).toContain('لا يمكن التعديل على الهاتف');
   });
-  it('uses the part count the backend gives, and invents none when it gives none', () => {
-    expect(bootstrapLine(boot({ state: 'bootstrapping', chunksTotal: 3 }))?.text).toContain('3 أجزاء');
+  it('never shows transfer internals, whatever the backend counts', () => {
+    expect(bootstrapLine(boot({ state: 'bootstrapping', chunksTotal: 3 }))?.text).not.toContain('أجزاء');
     expect(bootstrapLine(boot({ state: 'bootstrapping', chunksTotal: 0 }))?.text).not.toMatch(/\d/);
   });
   it('explains an expired or locked pairing code instead of claiming all is well', () => {
@@ -150,9 +150,9 @@ describe('linking a phone, in his words', () => {
   });
   it('counts the pairing code down and says when it has ended', () => {
     const now = new Date('2026-12-17T18:00:00.000Z');
-    expect(pairingExpiryLine('2026-12-17T18:07:00.000Z', now)).toContain('فاضل 7 دقايق');
+    expect(pairingExpiryLine('2026-12-17T18:07:00.000Z', now)).toContain('تبقّت 7 دقائق');
     expect(pairingExpiryLine('2026-12-17T18:01:00.000Z', now)).toContain('دقيقة واحدة');
-    expect(pairingExpiryLine('2026-12-17T17:59:00.000Z', now)).toContain('خلص وقته');
+    expect(pairingExpiryLine('2026-12-17T17:59:00.000Z', now)).toContain('انتهت صلاحية هذا الكود');
     expect(pairingExpiryLine(null, now)).toBeNull();
     expect(pairingExpiryLine('not-a-date', now)).toBeNull();
   });
@@ -165,10 +165,10 @@ describe('the review log, in his words', () => {
   });
   it('says what stayed, what did not, and which device each came from', () => {
     const r = reviewLine(entry());
-    expect(r.title).toBe('عميل — التليفون');
-    expect(r.kept).toContain('اللي فضل (من الموبايل): 01000000000');
-    expect(r.lost).toContain('اللي ما اتطبقش (من الكومبيوتر): 01111111111');
-    expect(r.why).toContain('اللي وصل الأول');
+    expect(r.title).toBe('عميل — الهاتف');
+    expect(r.kept).toContain('القيمة الباقية (من الهاتف): 01000000000');
+    expect(r.lost).toContain('القيمة غير المطبقة (من الحاسوب): 01111111111');
+    expect(r.why).toContain('التي وصلت أولًا');
   });
   it('never shows an internal author id or a raw reason word', () => {
     const r = reviewLine(entry({ reason: 'some-new-reason', keptAuthor: 'uid-abc-123', lostAuthor: null }));
@@ -176,8 +176,8 @@ describe('the review log, in his words', () => {
     expect(r.why).not.toContain('some-new-reason');
   });
   it('reads a deleted row and several fields at once, with money as money', () => {
-    expect(reviewValue(null, '(deleted)')).toBe('اتشال');
-    expect(reviewValue(null, null)).toBe('فاضي');
+    expect(reviewValue(null, '(deleted)')).toBe('محذوف');
+    expect(reviewValue(null, null)).toBe('فارغ');
     expect(reviewValue(null, JSON.stringify({ name: 'محمد', amount: 20000 }))).toContain('الاسم: محمد');
     expect(reviewValue(null, JSON.stringify({ amount: 20000 }))).toMatch(/200/);
     expect(reviewValue('amount', '20000')).toMatch(/200/);

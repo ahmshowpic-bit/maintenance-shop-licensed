@@ -125,10 +125,24 @@ export class CloudBackupService {
   private now(): Date { return this.o.now?.() ?? new Date(); }
   private log(level: string, m: string, e?: Record<string, string | number>): void { try { this.o.log?.(level, m, e); } catch { /* ignore */ } }
 
-  private load(): State { try { return JSON.parse(fs.readFileSync(this.o.stateFile, 'utf8')) as State; } catch { return {}; } }
+  private stateCache: { mtimeMs: number; size: number; state: State } | null = null;
+  /** The card polls status() as fast as every 400ms while listing; re-reading and re-parsing
+   *  the state file each time is wasted disk work. The cache is validated by mtime+size, so
+   *  an external write is still picked up, and save() refreshes it directly. */
+  private load(): State {
+    try {
+      const st = fs.statSync(this.o.stateFile);
+      if (this.stateCache && this.stateCache.mtimeMs === st.mtimeMs && this.stateCache.size === st.size) return this.stateCache.state;
+      const state = JSON.parse(fs.readFileSync(this.o.stateFile, 'utf8')) as State;
+      this.stateCache = { mtimeMs: st.mtimeMs, size: st.size, state };
+      return state;
+    } catch { this.stateCache = null; return {}; }
+  }
   private save(s: State): void {
     fs.mkdirSync(path.dirname(this.o.stateFile), { recursive: true });
     const tmp = `${this.o.stateFile}.tmp`; fs.writeFileSync(tmp, JSON.stringify(s)); fs.renameSync(tmp, this.o.stateFile);
+    try { const st = fs.statSync(this.o.stateFile); this.stateCache = { mtimeMs: st.mtimeMs, size: st.size, state: s }; }
+    catch { this.stateCache = null; }
   }
   private patch(p: Partial<State>): State { const s = { ...this.load(), ...p }; this.save(s); return s; }
   private token(s: State): string { return this.o.seal.dec(s.refreshTokenEnc as string); }
@@ -191,7 +205,7 @@ export class CloudBackupService {
 
   /** Starts linking (returns at once; the owner finishes in the browser; the card polls status()). The 4-digit code protects the files on Drive. */
   connect(rawPassword: string): void {
-    if (this.connecting) throw new AppError('CONFLICT', 'الربط شغّال الآن، كمّل في المتصفح', 409);
+    if (this.connecting) throw new AppError('CONFLICT', 'الربط جارٍ الآن. أكمل الموافقة في المتصفح.', 409);
     const password = normalizeCode(rawPassword);
     if (!/^\d{4}$/.test(password)) throw new AppError('VALIDATION_ERROR', 'الرمز يجب أن يكون 4 أرقام', 422);
     if (!this.o.seal.available()) throw new AppError('VALIDATION_ERROR', cloudText('seal_unavailable'), 422);
@@ -227,7 +241,7 @@ export class CloudBackupService {
    * instead of showing «متصل» with a button that only fails.
    */
   link(): void {
-    if (this.connecting) throw new AppError('CONFLICT', 'الربط شغّال الآن، كمّل في المتصفح', 409);
+    if (this.connecting) throw new AppError('CONFLICT', 'الربط جارٍ الآن. أكمل الموافقة في المتصفح.', 409);
     this.connecting = true;
     const generation = this.linkGeneration;
     this.patch({ lastError: undefined });
@@ -261,9 +275,9 @@ export class CloudBackupService {
   setPassword(rawPassword: string): void {
     const password = normalizeCode(rawPassword);
     if (!/^\d{4}$/.test(password)) throw new AppError('VALIDATION_ERROR', 'الرمز يجب أن يكون 4 أرقام', 422);
-    if (this.connecting) throw new AppError('CONFLICT', 'الربط شغّال الآن، كمّل في المتصفح', 409);
+    if (this.connecting) throw new AppError('CONFLICT', 'الربط جارٍ الآن. أكمل الموافقة في المتصفح.', 409);
     const s = this.load();
-    if (!s.refreshTokenEnc) throw new AppError('CONFLICT', 'اربط حساب Google الأول، وبعدين اختار رمز النسخة', 409);
+    if (!s.refreshTokenEnc) throw new AppError('CONFLICT', 'اربط حساب Google أولًا، ثم اختر رمز النسخة.', 409);
     if (s.passwordEnc) throw new AppError('CONFLICT', 'رمز النسخة مضبوط بالفعل', 409);
     if (!this.o.seal.available()) throw new AppError('VALIDATION_ERROR', cloudText('seal_unavailable'), 422);
     this.patch({ passwordEnc: this.o.seal.enc(password), lastError: undefined, failures: 0, nextAttemptAt: undefined });
@@ -316,7 +330,7 @@ export class CloudBackupService {
   async runNow(force: boolean, manual = false): Promise<void> {
     const s0 = this.load();
     if (!s0.refreshTokenEnc) throw new AppError('CONFLICT', 'حساب Google غير مربوط', 409);
-    if (!s0.passwordEnc) throw new AppError('CONFLICT', 'الحساب مربوط، بس لسه ما اخترتش رمز النسخة (4 أرقام). اختاره من كارت النسخ الاحتياطي وبعدين انسخ.', 409);
+    if (!s0.passwordEnc) throw new AppError('CONFLICT', 'الحساب مربوط، لكن لم يُختر رمز النسخة (4 أرقام) بعد. اختره من بطاقة النسخ الاحتياطي ثم انسخ.', 409);
     if (this.running) return;
     this.running = true;
     this.progress = { phase: 'packing', percent: 0, sent: 0, total: 0 };
@@ -367,7 +381,7 @@ export class CloudBackupService {
       }
       this.progress = { phase: 'cleanup', percent: 100, sent: bytes, total: bytes };
       this.patch({ lastBackupAt: now.toISOString(), lastBytes: bytes, lastDbSha: header.dbSha256, lastDataSig: dataSig, lastCheckAt: now.toISOString(), lastSuccessDay: dayOf(now), failures: 0, nextAttemptAt: undefined, lastError: undefined, needsReauth: false });
-      if (manual) this.notice({ kind: 'success', message: `تم رفع نسخة احتياطية على Google Drive (${kb(bytes)})` });
+      if (manual) this.notice({ kind: 'success', message: `تم رفع نسخة احتياطية إلى Google Drive (${kb(bytes)}).` });
       try {
         const doomed = filesToDelete(after, now, bad, up.id);                    // every Windows file except this verified one; never an Android file
         for (const f of doomed) await this.o.drive.remove(refresh, f.id);
@@ -393,7 +407,7 @@ export class CloudBackupService {
       const today = dayOf(this.now());
       if (s.lastNoticeDay !== today) { patch.lastNoticeDay = today; try { this.o.onFailureNotice?.(ce.message); } catch { /* ignore */ } }
       this.patch(patch);
-      if (manual) this.notice({ kind: 'failure', message: `فشل النسخ الاحتياطي على Google Drive: ${ce.message}` });
+      if (manual) this.notice({ kind: 'failure', message: `تعذّر رفع النسخة الاحتياطية إلى Google Drive: ${ce.message}` });
       throw ce;
     } finally { this.running = false; this.progress = null; fs.rmSync(dir, { recursive: true, force: true }); }
   }
@@ -421,7 +435,7 @@ export class CloudBackupService {
       // once, not rewritten (or re-logged) every minute.
       if (s.lastError?.code !== 'no_password') {
         skip('no backup code chosen yet');
-        this.patch({ lastError: { code: 'no_password', message: 'الحساب مربوط، بس لسه ما اخترتش رمز النسخة (4 أرقام). اختاره من كارت النسخ الاحتياطي عشان النسخ على Drive يبدأ.', at: this.now().toISOString() } });
+        this.patch({ lastError: { code: 'no_password', message: 'الحساب مربوط، لكن لم يُختر رمز النسخة (4 أرقام) بعد. اختره من بطاقة النسخ الاحتياطي ليبدأ النسخ إلى Google Drive.', at: this.now().toISOString() } });
       }
       return;
     }
@@ -502,7 +516,7 @@ export class CloudBackupService {
   async restoreFromDrive(kind: 'windows' | 'android', id: string, pin: string): Promise<{ staged: true; name: string }> {
     const s = this.load();
     if (!s.refreshTokenEnc) throw new AppError('CONFLICT', 'حساب Google غير مربوط', 409);
-    if (this.running) throw new AppError('CONFLICT', 'في نسخة شغّالة على Drive الآن. استنى تخلص وجرّب تاني.', 409);
+    if (this.running) throw new AppError('CONFLICT', 'يوجد نسخ جارٍ إلى Google Drive الآن. انتظر حتى ينتهي ثم حاول مرة أخرى.', 409);
     if (!this.o.sealKey || !this.o.onRestoreStaged) throw new AppError('INTERNAL_ERROR', 'الاسترجاع غير متاح في هذا الوضع', 503);
     const download = this.o.drive.download?.bind(this.o.drive);
     if (!download) throw new AppError('INTERNAL_ERROR', cloudText('no_download'), 503);
@@ -512,7 +526,7 @@ export class CloudBackupService {
     const file = files.find((f) => f.id === id);
     const isWindows = !!file && pcFiles([file], new Set(s.badIds ?? [])).length === 1;
     const isAndroid = !!file && file.appProperties.platform === ANDROID_PROPS.platform && ANDROID_BACKUP_NAME.test(file.name);
-    if (!file || (kind === 'windows' ? !isWindows : !isAndroid)) throw new AppError('NOT_FOUND', 'النسخة غير موجودة على Drive', 404);
+    if (!file || (kind === 'windows' ? !isWindows : !isAndroid)) throw new AppError('NOT_FOUND', 'النسخة غير موجودة على Google Drive.', 404);
     const password = kind === 'windows' ? pin.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660)) : pin;   // Arabic digits are accepted for both
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fm-drive-'));
     const tmp = path.join(dir, file.name);

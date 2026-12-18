@@ -100,12 +100,12 @@ export function CapitalPicture({ ov, target, explain, onSet, onDeposit, onWithdr
       <div className="flex items-center gap-2.5">
         <span className="flex size-9 items-center justify-center rounded-xl bg-info-soft text-info" aria-hidden="true"><Landmark size={18} /></span>
         <span className="text-sm font-bold text-muted">رأس المال</span>
-        <InfoTip label="ما هو رأس المال؟">رأس المال رقم ثابت أنت اللي بتحدده، ومش بيتغير من البيع والشراء. المقارنة بتكون مع اللي موجود فعلاً: الدرج + تمن شراء البضاعة. لو الموجود أقل يظهر عجز، وتحله بإيداع أو بتخفيض رأس المال.</InfoTip>
+        <InfoTip label="ما هو رأس المال؟">رأس المال رقم ثابت تحدده أنت، ولا يتغير بالبيع والشراء. تكون المقارنة مع الموجود فعليًا: الدرج + ثمن شراء البضاعة. إذا كان الموجود أقل ظهر عجز، وتحله بإيداع أو بتخفيض رأس المال.</InfoTip>
         <Button variant="ghost" size="sm" className="ms-auto" onClick={onSet}><Pencil size={14} />{target === null ? 'تحديد' : 'تعديل'}</Button>
       </div>
 
       <div className="my-2 text-4xl font-extrabold text-primary">{target === null ? (ov ? formatEgp(ov.total) : '—') : formatEgp(target)}</div>
-      {target === null && <p className="-mt-1 mb-1 text-xs font-semibold text-warning">لسه ما حددتش رأس المال: دلوقتي بيظهر مجموع الموجود</p>}
+      {target === null && <p className="-mt-1 mb-1 text-xs font-semibold text-warning">لم يُحدد رأس المال بعد: يظهر الآن مجموع الموجود</p>}
 
       <div className="flex h-3 overflow-hidden rounded-full bg-background" role="img" aria-label={`نقدي ${formatEgp(cash)}، بضاعة ${formatEgp(goods)}${shortAmount ? `، عجز ${formatEgp(shortAmount)}` : ''}`}>
         <div className="h-full bg-primary transition-[width]" style={{ width: w(cash) }} />
@@ -121,7 +121,7 @@ export function CapitalPicture({ ov, target, explain, onSet, onDeposit, onWithdr
       {gap?.state === 'short' && (
         <div role="alert" className="mt-4 rounded-xl border border-danger/30 bg-danger-soft p-3">
           <div className="flex items-center gap-2 text-sm font-extrabold text-danger"><TriangleAlert size={16} aria-hidden="true" />عجز {formatEgp(gap.amount)} عن رأس المال</div>
-          {explain && <GapExplanation explain={explain} heading="العجز ده راح في:" />}
+          {explain && <GapExplanation explain={explain} heading="أين ذهب هذا العجز؟" />}
           <div className="mt-3 flex flex-wrap gap-2">
             <Button size="sm" onClick={() => onDeposit(gap.amount)}><ArrowDownToLine size={15} />أودع {formatEgp(gap.amount)} في الدرج</Button>
             <Button size="sm" variant="outline" onClick={onSet}>أو خفّض رأس المال إلى {formatEgp(gap.held)}</Button>
@@ -131,12 +131,12 @@ export function CapitalPicture({ ov, target, explain, onSet, onDeposit, onWithdr
       {gap?.state === 'over' && (
         <div className="mt-4 rounded-xl border border-success/30 bg-success-soft p-3">
           <div className="flex items-center gap-2 text-sm font-extrabold text-success"><CheckCircle2 size={16} aria-hidden="true" />زيادة {formatEgp(gap.amount)} عن رأس المال</div>
-          {explain && <GapExplanation explain={explain} heading="الزيادة دي جاية من:" />}
+          {explain && <GapExplanation explain={explain} heading="من أين جاءت هذه الزيادة؟" />}
           <div className="mt-3 flex flex-wrap items-center gap-2">
             {explain?.suggestedCapital != null && <Button size="sm" onClick={onSet}>ارفع رأس المال إلى {formatEgp(explain.suggestedCapital)}</Button>}
             {ov && ov.drawer >= gap.amount && <Button size="sm" variant="outline" onClick={() => onWithdraw(gap.amount)}><ArrowUpFromLine size={15} />أو اسحب {formatEgp(gap.amount)} من الدرج</Button>}
           </div>
-          {explain?.suggestedCapital != null && <p className="mt-2 text-xs leading-6 text-muted">الفلوس المسجلة اللي دخلت المحل أكتر من رأس المال، فرفعه لها بيخلي الأرقام تتطابق.</p>}
+          {explain?.suggestedCapital != null && <p className="mt-2 text-xs leading-6 text-muted">المبالغ المسجلة التي دخلت المحل أكثر من رأس المال، فرفعه إليها يجعل الأرقام متطابقة.</p>}
         </div>
       )}
       {gap?.state === 'balanced' && (

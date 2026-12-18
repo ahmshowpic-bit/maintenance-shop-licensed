@@ -65,7 +65,7 @@ svc.connect('1234');
 assert.equal(svc.status().progress, null, 'no progress before the backup starts');
 await waitState(() => svc.status().state === 'connected' && uploads.length === 1 && !svc.status().busy);
 assert.deepEqual(phases, ['start:0', 'uploading:25', 'uploading:99'], 'the bar goes 0 -> real bytes -> just under 100');
-assert.equal(notices.length, 1); assert.equal(notices[0]!.kind, 'success'); assert.match(notices[0]!.message, /تم رفع نسخة احتياطية على Google Drive/); assert.match(notices[0]!.message, /ك\.ب/);
+assert.equal(notices.length, 1); assert.equal(notices[0]!.kind, 'success'); assert.match(notices[0]!.message, /تم رفع نسخة احتياطية إلى Google Drive/); assert.match(notices[0]!.message, /ك\.ب/);
 t('manual backup: progress 0 -> 25 -> 99 and one success notification');
 
 await waitState(() => !svc.status().busy);
@@ -79,20 +79,23 @@ clock = new Date(2026, 10, 3, 3, 0, 0); await svc.tick();
 assert.equal(uploads.length, 2); assert.equal(notices.length, 1); assert.equal(failures.length, 0);
 t('automatic success uploads without a notification');
 
-// ---- an automatic failure keeps its once-a-day notice and adds no success/failure toast
+// ---- a first automatic network failure is retried quietly; a repeated one keeps its once-a-day notice
 failUpload = true;
 app.db.prepare(`INSERT INTO categories (name, is_screen, is_system) VALUES ('prog-test-2', 0, 0)`).run();
 clock = new Date(2026, 10, 4, 3, 0, 0); await svc.tick();
+assert.equal(failures.length, 0); assert.equal(notices.length, 1); assert.equal(svc.status().lastError, null);
+t('first automatic network failure: quiet retry, no stale error or notice');
+clock = new Date(2026, 10, 4, 3, 3, 0); await svc.tick();
 assert.equal(failures.length, 1); assert.equal(notices.length, 1);
-assert.match(svc.status().lastError!.message, /network/);
-t('automatic failure: the once-a-day failure notice, no manual notification');
+assert.match(svc.status().lastError!.message, /تعذّر الاتصال بـ Google/); assert.doesNotMatch(svc.status().lastError!.message, /network|ENOTFOUND/);
+t('repeated automatic failure: the once-a-day failure notice, no manual notification');
 
 // ---- a manual failure tells the owner right away, with the real reason
 const before = notices.length;
 await assert.rejects(svc.runNow(true, true), (e: { code: string }) => e.code === 'network');
 assert.equal(notices.length, before + 1);
 assert.equal(notices[notices.length - 1]!.kind, 'failure');
-assert.match(notices[notices.length - 1]!.message, /فشل النسخ الاحتياطي على Google Drive: .*network/);
+assert.match(notices[notices.length - 1]!.message, /تعذّر رفع النسخة الاحتياطية إلى Google Drive: تعذّر الاتصال بـ Google/);
 t('manual failure: one failure notification with the reason');
 
 // ---- a manual backup that works again reports success (the owner pressed the button)

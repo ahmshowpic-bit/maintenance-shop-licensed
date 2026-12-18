@@ -18,6 +18,8 @@ import { SendReportDialog } from '../components/SendReportDialog';
 import { useReport } from '../hooks/useReport';
 import { buildReportCsv, downloadCsv } from '../lib/reportCsv';
 import { saveReportPdf } from '../lib/reportPdf';
+import { ErrorState } from '@/components/ErrorState';
+import { userErrorText } from '@/lib/userError';
 
 const isDay = (s: string | null): s is string => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s));
 const th = 'whitespace-nowrap px-3 py-2 text-start text-xs font-bold text-muted';
@@ -72,8 +74,8 @@ export function ReportsPage() {
     setExporting(true);
     try {
       const saved = await saveReportPdf(s, shop);
-      if (saved) toast.success(`اتحفظ التقرير: ${saved}`, { duration: 8000 });
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'تعذّر إنشاء ملف PDF'); }
+      if (saved) toast.success(`تم حفظ التقرير: ${saved}`, { duration: 8000 });
+    } catch (e) { toast.error(userErrorText(e, 'تعذّر إنشاء ملف PDF')); }
     finally { setExporting(false); }
   };
 
@@ -114,30 +116,30 @@ export function ReportsPage() {
         )}
       </Card>
 
-      {q.isError ? <p role="alert" className="p-10 text-center text-danger">تعذّر تحميل التقرير: {q.error.message}</p>
+      {q.isError ? <ErrorState title="تعذّر تحميل التقرير." error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />
         : !s ? <p className="p-10 text-center text-muted">{customIncomplete ? 'اختر الفترة لعرض التقرير' : 'جارٍ التحميل…'}</p>
         : (
           <>
             <p className="hidden text-sm text-muted print:block">{PERIOD_LABEL[s.period.kind]}</p>
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
-              <Stat title="عمليات مستلمة" value={String(s.repairs.received)} hint="اتفتحت في الفترة دي" />
-              <Stat title="عمليات مسلّمة" value={String(s.repairs.delivered)} hint="اتسلّمت للعملاء في الفترة دي" />
+              <Stat title="عمليات مستلمة" value={String(s.repairs.received)} hint="فُتحت في هذه الفترة" />
+              <Stat title="عمليات مسلّمة" value={String(s.repairs.delivered)} hint="سُلّمت إلى العملاء في هذه الفترة" />
               <Stat title="قيمة الفواتير" value={formatEgp(s.repairs.sales)} hint="إجمالي فواتير العمليات المستلمة في الفترة" />
-              <Stat title="الربح المتوقع من الفواتير" value={formatEgp(s.repairs.operationProfit)} hint="الفاتورة ناقص تكلفة القطع، حتى لو لسه ما اتحصّلتش" tone="text-success" />
-              <Stat title="اتحصّل فعلاً" value={formatEgp(s.repairs.collected)} hint="كل الفلوس اللي دخلت في الفترة، حتى من عمليات قديمة" />
-              <Stat title="الربح اللي دخل الأرباح" value={formatEgp(s.treasury.profit.earned)} hint="اللي زاد عن تكلفة القطع من الفلوس المحصّلة فعلاً" tone="text-success" />
+              <Stat title="الربح المتوقع من الفواتير" value={formatEgp(s.repairs.operationProfit)} hint="الفاتورة ناقص تكلفة القطع، حتى لو لم تُحصّل بعد" tone="text-success" />
+              <Stat title="المحصّل فعليًا" value={formatEgp(s.repairs.collected)} hint="كل المبالغ التي دخلت في الفترة، حتى من عمليات قديمة" />
+              <Stat title="الربح الداخل في الأرباح" value={formatEgp(s.treasury.profit.earned)} hint="ما زاد عن تكلفة القطع من المبالغ المحصّلة فعليًا" tone="text-success" />
             </div>
             <details className="rounded-xl border border-border bg-card px-4 py-3 text-sm print:hidden">
-              <summary className="cursor-pointer font-bold text-primary">ليه «الربح المتوقع» غير «الربح اللي دخل الأرباح»؟</summary>
+              <summary className="cursor-pointer font-bold text-primary">لماذا يختلف «الربح المتوقع» عن «الربح الداخل في الأرباح»؟</summary>
               <div className="mt-2 space-y-2 leading-relaxed text-muted">
-                <p><b className="text-foreground">الربح المتوقع</b> بيتحسب على الفاتورة كلها أول ما العملية تتفتح: سعر الفاتورة ناقص تكلفة القطع.</p>
-                <p><b className="text-foreground">الربح اللي دخل الأرباح</b> بيدخل بس لما العميل يدفع. أول فلوس بتتدفع بترجّع تمن القطعة، وبعدها كل جنيه ربح.</p>
-                <p>مثال: فاتورة 500 والقطعة بـ 200. الربح المتوقع 300. لو العميل دفع 150 بس، الربح اللي دخل صفر، ولو دفع 350 يبقى الربح 150، ولو دفع الـ 500 كلهم يبقى الربح 300.</p>
-                <p>عشان كده الرقمين بيختلفوا لو في فواتير لسه ما اتحصّلتش، أو لو اتحصّلت فلوس من عمليات قديمة في الفترة دي.</p>
+                <p><b className="text-foreground">الربح المتوقع</b> يُحسب على الفاتورة كلها عند فتح العملية: سعر الفاتورة ناقص تكلفة القطع.</p>
+                <p><b className="text-foreground">الربح الداخل في الأرباح</b> يدخل فقط عندما يدفع العميل. أول مبلغ يُدفع يغطي ثمن القطعة، وبعده كل جنيه ربح.</p>
+                <p>مثال: فاتورة 500 والقطعة بـ 200. الربح المتوقع 300. إذا دفع العميل 150 فقط فالربح الداخل صفر، وإذا دفع 350 فالربح 150، وإذا دفع الـ 500 كاملة فالربح 300.</p>
+                <p>لذلك يختلف الرقمان إذا وُجدت فواتير لم تُحصّل بعد، أو حُصّلت مبالغ من عمليات قديمة في هذه الفترة.</p>
               </div>
             </details>
 
-            <Panel title="يوم بيوم">{s.daily.length === 0 ? <Empty text="لا توجد أيام" /> : <div className="p-4"><DailyChart daily={s.daily} /></div>}</Panel>
+            <Panel title="يومًا بيوم">{s.daily.length === 0 ? <Empty text="لا توجد أيام" /> : <div className="p-4"><DailyChart daily={s.daily} /></div>}</Panel>
 
             <div className="grid gap-5 lg:grid-cols-2">
               <Panel title="حركة الدرج">

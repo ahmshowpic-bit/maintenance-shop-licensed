@@ -226,7 +226,7 @@ export interface OpenReport { id: number; tbl: string; remoteId: number; peer: s
  */
 export async function openReports(db: ADb, limit = 50): Promise<OpenReport[]> {
   return await db.all<OpenReport>(
-    'SELECT id, tbl, remote_id AS remoteId, peer, detail, at FROM sync_report ORDER BY id DESC LIMIT ?', limit);
+    'SELECT id, tbl, remote_id AS remoteId, peer, detail, at FROM sync_report WHERE seen_at IS NULL ORDER BY id DESC LIMIT ?', limit);
 }
 
 export const openReportCount = async (db: ADb): Promise<number> =>

@@ -120,7 +120,7 @@ export class SyncService {
       // so on the card. Nothing restarts either until the owner reconnects the account.
       void this.watch?.stop(); this.watch = null;
       this.stopAutoRun();
-      this.problem = { at: new Date().toISOString(), kind: 'skipped', message: 'الحساب مفصول، فالمزامنة واقفة ومش هتتحرك لوحدها. اربط حساب Google تاني عشان تكمل.' };
+      this.problem = { at: new Date().toISOString(), kind: 'skipped', message: 'الحساب مفصول، فالمزامنة متوقفة ولن تعمل تلقائيًا. أعد ربط حساب Google لاستئنافها.' };
     }
   }
 
@@ -154,13 +154,23 @@ export class SyncService {
 
   private adb(): NodeADb { return new NodeADb(this.o.db); }
 
+  private cfgCache: FirestoreConfig | null = null;
+  /** The injected/loaded config. A found config is cached: the 5s exchange and the status
+   *  poll used to re-read and re-parse the file from disk on every tick. A missing config is
+   *  re-checked each time, so a config dropped in later is picked up without a restart. */
+  private config(): FirestoreConfig | null {
+    if (this.o.firebase) return this.o.firebase();
+    this.cfgCache ??= loadFirestoreConfig();
+    return this.cfgCache;
+  }
+
   /**
    * Why the feed is not running, worked out from the state itself and not only from a failed attempt: the card asks for it
    * before any exchange has tried to watch, and "not started yet" is not an answer he can act on.
    */
   private whyNoListener(): 'no-config' | 'no-session' | 'sdk' | null {
     if (this.watch?.running()) return null;
-    const cfg = this.o.firebase?.() ?? loadFirestoreConfig();
+    const cfg = this.config();
     if (!cfg) return 'no-config';
     if (!this.session) return 'no-session';
     return this.watchWhy;
@@ -251,7 +261,7 @@ export class SyncService {
    * does today: the switch is a config, not a flag in the code, so the same build can be tested both ways.
    */
   private async viaFirestore(): Promise<SyncRunResult | null> {
-    const cfg = this.o.firebase?.() ?? loadFirestoreConfig();
+    const cfg = this.config();
     if (!this.session || !cfg) return null;
     await this.ensureClaimed(cfg);
     const db = this.adb();
@@ -307,13 +317,13 @@ export class SyncService {
     const queued = await this.viaFirestore();
     if (queued) return queued;
     // Drive is backup only: without the Google link there is no exchange, and the card says so plainly.
-    throw new AppError('CONFLICT', 'الجهاز مش مربوط بحساب Google، اربطه من كارت النسخ الاحتياطي', 409);
+    throw new AppError('CONFLICT', 'الجهاز غير مربوط بحساب Google. اربطه من بطاقة النسخ الاحتياطي.', 409);
   }
 
   /** Show a pairing code for a new phone. The old phone is fenced the moment the code appears. */
   async startPairing(): Promise<{ code: string; expiresAt: string }> {
-    const cfg = this.o.firebase?.() ?? loadFirestoreConfig();
-    if (!this.session || !cfg) throw new AppError('CONFLICT', 'اربط حساب Google الأول', 409);
+    const cfg = this.config();
+    if (!this.session || !cfg) throw new AppError('CONFLICT', 'اربط حساب Google أولًا.', 409);
     await this.ensureClaimed(cfg);
     const db = this.adb();
     return await withDeviceClient(db, cfg, this.session.shopId(), (client) => startPairing(db, client));
@@ -321,8 +331,8 @@ export class SyncService {
 
   /** Recovery after a format: shop account + the offline code rotates authority to this computer. */
   async recover(code: string): Promise<{ generation: number }> {
-    const cfg = this.o.firebase?.() ?? loadFirestoreConfig();
-    if (!this.session || !cfg) throw new AppError('CONFLICT', 'اربط حساب Google الأول', 409);
+    const cfg = this.config();
+    if (!this.session || !cfg) throw new AppError('CONFLICT', 'اربط حساب Google أولًا.', 409);
     const db = this.adb();
     await linkShop(db, this.session.shopId());
     const identity = await deviceIdentity(db, cfg);
@@ -465,7 +475,7 @@ export class SyncService {
   /** «دي كانت دفعة تانية»: recorded again as its own payment, through the same path a typed payment takes. */
   async restoreDropped(id: number): Promise<{ createdId: number }> {
     const add = this.o.addPayment;
-    if (!add) throw new AppError('CONFLICT', 'مش متاح على النسخة دي', 409);
+    if (!add) throw new AppError('CONFLICT', 'هذا الإجراء غير متاح في هذا الإصدار.', 409);
     return await restoreDropped(this.adb(), id, async (a) => {
       if (a.tbl !== 'repair_payments') return null;      // a supplier payment goes through its own screen
       const id2 = await add(a.repairId, { amount: a.amount, note: a.note, paidAt: new Date().toISOString() });

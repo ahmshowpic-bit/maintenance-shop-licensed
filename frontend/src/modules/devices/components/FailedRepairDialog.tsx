@@ -44,7 +44,7 @@ export function FailedRepairDialog({ details, open, onOpenChange }: { details: R
 
   const confirm = async () => {
     setShowErrors(true);
-    if (Object.keys(errors).length) { toast.error('راجع الحقول المظلّلة بالأحمر'); return; }
+    if (Object.keys(errors).length) { toast.error('راجع الحقول المميزة بالأحمر.'); return; }
     setBusy(true);
     try {
       if (f !== repair.laborCost || discountAfter !== repair.discount) await updatePricing.mutateAsync({ laborCost: f, discount: discountAfter });
@@ -59,7 +59,7 @@ export function FailedRepairDialog({ details, open, onOpenChange }: { details: R
   return (
     <DialogShell
       open={open} onOpenChange={(o) => { if (!busy) onOpenChange(o); }} size="md" title={`تعذّر إصلاح ${repair.deviceCode}`}
-      description="الجهاز هيرجع للعميل من غير إصلاح، والسبب هيتسجّل في سجل الحالات"
+      description="سيُعاد الجهاز إلى العميل دون إصلاح، وسيُسجل السبب في سجل الحالات"
       footer={<>
         <Button onClick={() => void confirm()} disabled={busy}>{busy ? 'جارٍ الحفظ…' : 'تسليم الجهاز للعميل من غير إصلاح'}</Button>
         <Button variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>إلغاء</Button>
@@ -83,12 +83,12 @@ export function FailedRepairDialog({ details, open, onOpenChange }: { details: R
             <input type="checkbox" className="mt-0.5 size-4" checked={restore} onChange={(e) => setRestore(e.target.checked)} />
             <span>
               <span className="font-semibold">رجّع القطع المسجّلة للمخزن ({items.length})</span>
-              <span className="block text-xs text-muted">لأنها ما استُخدمتش فعلاً. لو شلت العلامة، القطع تفضل محسوبة على العميل بقيمة {formatEgp(repair.partsTotal)}.</span>
+              <span className="block text-xs text-muted">لأنها لم تُستخدم فعلًا. إذا أزلت العلامة، تبقى القطع محسوبة على العميل بقيمة {formatEgp(repair.partsTotal)}.</span>
             </span>
           </label>
         )}
 
-        <Field label="أجرة كشف (اختياري، ج.م)" htmlFor="fr-fee" error={showErrors ? errors.fee : undefined} hint="سيبها فاضية لو مفيش أجرة">
+        <Field label="أجرة كشف (اختياري، ج.م)" htmlFor="fr-fee" error={showErrors ? errors.fee : undefined} hint="اتركها فارغة إذا لم توجد أجرة">
           <MoneyInput id="fr-fee" value={fee} onChange={setFee} />
         </Field>
 

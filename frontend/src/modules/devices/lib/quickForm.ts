@@ -71,7 +71,6 @@ export const phoneDigits = (s: string): string => s.replace(/[٠-٩]/g, (d) => S
 export const MIN_PHONE_DIGITS = 7;
 
 /** A balance needs somebody to collect it from. */
-export const needsCustomer = (f: QuickFormState): boolean => quickTotals(f).remaining > 0;
 
 /** Same rules the API enforces, shown next to the field. The balance rule only complains once there IS a balance. */
 export function validateQuick(f: QuickFormState): Record<string, string> {
@@ -84,8 +83,8 @@ export function validateQuick(f: QuickFormState): Record<string, string> {
   else if (t.paid > t.total) e.paidNow = 'المدفوع أكبر من السعر بعد الخصم';
   if (t.remaining > 0) {
     const name = f.customerName.trim();
-    if (!name || name === QUICK_CUSTOMER_NAME) e.customerName = 'اسم العميل مطلوب لأن عليه متبقي';
-    if (phoneDigits(f.customerPhone).length < MIN_PHONE_DIGITS) e.customerPhone = 'رقم التليفون مطلوب لأن عليه متبقي';
+    if (!name || name === QUICK_CUSTOMER_NAME) e.customerName = 'اسم العميل مطلوب لأن عليه مبلغًا متبقيًا';
+    if (phoneDigits(f.customerPhone).length < MIN_PHONE_DIGITS) e.customerPhone = 'رقم الهاتف مطلوب لأن عليه مبلغًا متبقيًا';
   }
   return e;
 }

@@ -115,7 +115,7 @@ export class StaffService {
       const session = token ? this.sessions.get(token) : undefined;
       let actor: Actor | undefined = session;
       if (!this.pin.enabled) actor = session ?? MANAGER;
-      else if (!actor && !isOpenPath(method, full)) throw new AppError('UNAUTHORIZED', 'انتهت الجلسة. افتح البرنامج بالرمز', 401, { reason: 'session' });
+      else if (!actor && !isOpenPath(method, full)) throw new AppError('UNAUTHORIZED', 'انتهت الجلسة. أدخل الرمز لفتح البرنامج.', 401, { reason: 'session' });
       if (actor?.role === 'technician' && technicianBlocked(method, full)) throw new AppError('UNAUTHORIZED', 'هذا الإجراء للمدير فقط', 403);
       res.locals.actor = actor;
       if (actor && this.pin.enabled && !READ.has(method) && isTracked(full)) {

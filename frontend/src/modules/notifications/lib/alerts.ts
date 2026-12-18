@@ -79,8 +79,8 @@ export function buildAlerts({ inRepair, ready, readyAllLoaded, debtors, stock, s
     out.push({
       id: 'stock', tone: 'warning', count: n, to: `/inventory?status=${outOfStock ? 'out' : 'low'}`,
       title: outOfStock ? `${pick(n, 'صنف واحد نافد', 'صنفان نافدان', '# أصناف نافدة', '# صنفًا نافدًا')}` : `${pick(n, 'صنف واحد قارب على النفاد', 'صنفان قاربا على النفاد', '# أصناف قاربت على النفاد', '# صنفًا قارب على النفاد')}`,
-      label: outOfStock ? (n === 1 ? 'صنف نافد' : 'أصناف نافدة') : (n === 1 ? 'صنف قارب ينفد' : 'أصناف قاربت تنفد'),
-      detail: outOfStock && stock.low > 0 ? `و${stock.low} قاربت على النفاد` : 'المخزون محتاج تعبئة',
+      label: outOfStock ? (n === 1 ? 'صنف نافد' : 'أصناف نافدة') : (n === 1 ? 'صنف قارب على النفاد' : 'أصناف قاربت على النفاد'),
+      detail: outOfStock && stock.low > 0 ? `و${stock.low} قاربت على النفاد` : 'يلزم إعادة تعبئة المخزون',
     });
   }
 
@@ -88,8 +88,8 @@ export function buildAlerts({ inRepair, ready, readyAllLoaded, debtors, stock, s
     const n = suppliers.count;
     out.push({
       id: 'suppliers', tone: 'warning', count: n, to: '/suppliers?owing=1',
-      title: pick(n, 'مورد واحد له مبلغ', 'موردان لهما مبالغ', '# موردين لهم مبالغ', '# موردًا لهم مبالغ'),
-      label: n === 1 ? 'مورد له مبلغ' : 'موردين لهم مبالغ',
+      title: pick(n, 'مورد واحد له مبلغ مستحق', 'موردان لهما مبالغ مستحقة', '# موردين لهم مبالغ مستحقة', '# موردًا لهم مبالغ مستحقة'),
+      label: n === 1 ? 'مورد له مبلغ مستحق' : 'موردون لهم مبالغ مستحقة',
       detail: `الإجمالي ${formatEgp(suppliers.total)}`,
     });
   }
@@ -98,8 +98,8 @@ export function buildAlerts({ inRepair, ready, readyAllLoaded, debtors, stock, s
     const n = debtors.count;
     out.push({
       id: 'debtors', tone: 'warning', count: n, to: '/customers?owing=1',
-      title: pick(n, 'عميل واحد عليه مبلغ', 'عميلان عليهما مبالغ', '# عملاء عليهم مبالغ', '# عميلًا عليهم مبالغ'),
-      label: n === 1 ? 'عميل عليه مبلغ' : 'عملاء عليهم مبالغ',
+      title: pick(n, 'عميل واحد لديه مبلغ متبقٍ', 'عميلان لديهما مبالغ متبقية', '# عملاء لديهم مبالغ متبقية', '# عميلًا لديهم مبالغ متبقية'),
+      label: n === 1 ? 'عميل لديه مبلغ متبقٍ' : 'عملاء لديهم مبالغ متبقية',
       detail: `الإجمالي ${formatEgp(debtors.total)}`,
     });
   }

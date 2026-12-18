@@ -57,7 +57,7 @@ export class CustomerService {
       const c = this.customers.getWithStats(id);
       if (!c) throw new AppError('NOT_FOUND', 'العميل غير موجود', 404);
       if (pinned && c.pinnedAt === null && this.customers.pinnedCount() >= PIN_LIMIT) {
-        throw new AppError('CONFLICT', `أقصى عدد للعملاء المثبّتين ${PIN_LIMIT}: شيل تثبيت عميل الأول`, 409, { max: PIN_LIMIT });
+        throw new AppError('CONFLICT', `الحد الأقصى للعملاء المثبّتين ${PIN_LIMIT}: ألغِ تثبيت عميل أولًا.`, 409, { max: PIN_LIMIT });
       }
       this.customers.setPinned(id, pinned);
     });
@@ -86,7 +86,7 @@ export class CustomerService {
     this.run(() => {
       const c = this.customers.getWithStats(id);
       if (!c) throw new AppError('NOT_FOUND', 'العميل غير موجود', 404);
-      if (c.remaining > 0) throw new AppError('CONFLICT', 'لا يمكن حذف عميل عليه مبالغ متبقية', 409);
+      if (c.remaining > 0) throw new AppError('CONFLICT', 'لا يمكن حذف عميل لديه مبالغ متبقية.', 409);
       this.customers.softDelete(id);
     });
   }

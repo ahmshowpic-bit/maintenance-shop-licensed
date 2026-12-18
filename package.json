@@ -15,7 +15,8 @@
     "typecheck:electron": "tsc -p electron/tsconfig.json",
     "build": "npm run build:ui && npm run build:main",
     "start": "npm run build && electron .",
-    "dist": "npm run build && electron-builder --win --x64 --publish never"
+    "dist": "npm run build && electron-builder --win --x64 --publish never",
+    "gen:voice": "node -e \"console.log('voice feature removed')\""
   },
   "dependencies": {
     "better-sqlite3-multiple-ciphers": "^13.0.3",

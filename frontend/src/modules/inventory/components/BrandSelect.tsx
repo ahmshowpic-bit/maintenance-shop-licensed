@@ -33,7 +33,7 @@ export function BrandSelect({ id, value, onChange, stored }: { id: string; value
         }}>
           <option value="">بدون شركة</option>
           <optgroup label="الشركات الكبرى">{MAJOR_BRANDS.map((b) => <option key={b.name} value={b.name}>{b.name}</option>)}</optgroup>
-          {extras.length > 0 && <optgroup label="شركات سجّلتها قبل كده">{extras.map((b) => <option key={b} value={b}>{b}</option>)}</optgroup>}
+          {extras.length > 0 && <optgroup label="شركات سجلتها من قبل">{extras.map((b) => <option key={b} value={b}>{b}</option>)}</optgroup>}
           <option value={OTHER}>شركة أخرى…</option>
         </Select>
         <BrandBadge brand={value} />

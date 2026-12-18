@@ -6,7 +6,7 @@ import { toValidationError } from '../middleware/validate';
 export interface ErrorLogger { error(obj: unknown, msg?: string): void }
 
 export const notFoundHandler: RequestHandler = (req, res) => {
-  res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: `المسار غير موجود: ${req.method} ${req.path}` } });
+  res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'الطلب غير موجود. حدّث البرنامج وحاول مرة أخرى.' } });
 };
 
 const isBodyParseError = (e: unknown): boolean =>
@@ -22,9 +22,9 @@ export function createErrorHandler(logger?: ErrorLogger): ErrorRequestHandler {
     let e: AppError;
     if (err instanceof AppError) e = err;
     else if (err instanceof ZodError) e = toValidationError(err);
-    else if (isBodyParseError(err)) e = new AppError('VALIDATION_ERROR', 'صيغة JSON غير صالحة', 400);
+    else if (isBodyParseError(err)) e = new AppError('VALIDATION_ERROR', 'تعذّرت قراءة البيانات المرسلة. حاول مرة أخرى.', 400);
     else if (isSqliteError(err)) e = mapSqliteError(err);
-    else e = new AppError('INTERNAL_ERROR', 'حدث خطأ غير متوقع', 500);
+    else e = new AppError('INTERNAL_ERROR', 'حدث خطأ غير متوقع. حاول مرة أخرى، وإذا تكرر الخطأ أعد تشغيل البرنامج.', 500);
 
     if (e.status >= 500) logger?.error({ err, method: req.method, url: req.originalUrl }, 'request failed');
     if (res.headersSent) return;

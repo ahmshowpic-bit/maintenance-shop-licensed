@@ -34,7 +34,7 @@ describe('card text', () => {
     expect(a?.detail).not.toContain('OPPO A54');
   });
   it('uses the singular label for one item', () => {
-    expect(buildAlerts({ inRepair: [], ready: [], readyAllLoaded: true, debtors: { count: 1, total: 100 } })[0]?.label).toBe('عميل عليه مبلغ');
+    expect(buildAlerts({ inRepair: [], ready: [], readyAllLoaded: true, debtors: { count: 1, total: 100 } })[0]?.label).toBe('عميل لديه مبلغ متبقٍ');
   });
 });
 
@@ -52,7 +52,7 @@ describe('stock and suppliers cards', () => {
   });
   it('shows suppliers we owe, opening the owing filter', () => {
     const [a] = buildAlerts({ inRepair: [], ready: [], readyAllLoaded: true, debtors: none, suppliers: { count: 1, total: 364300 } });
-    expect(a).toMatchObject({ id: 'suppliers', count: 1, label: 'مورد له مبلغ', to: '/suppliers?owing=1' });
+    expect(a).toMatchObject({ id: 'suppliers', count: 1, label: 'مورد له مبلغ مستحق', to: '/suppliers?owing=1' });
   });
 });
 

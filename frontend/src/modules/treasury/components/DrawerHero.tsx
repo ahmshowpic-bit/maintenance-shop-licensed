@@ -25,7 +25,7 @@ export function DrawerHero({ balance, deposits, withdrawals, stockSpend, loading
       <div className="flex items-center gap-2.5">
         <span className="flex size-9 items-center justify-center rounded-xl bg-primary-soft text-primary" aria-hidden="true"><Wallet size={18} /></span>
         <span className="text-sm font-bold text-muted">في الدرج الآن</span>
-        <InfoTip label="ما هو الدرج؟">الدرج هو الفلوس السايلة اللي بتشتري بيها وبتسدد الموردين. تمن القطعة بيرجع هنا لما تتباع، وربحها بيروح لصفحة الأرباح لوحده.</InfoTip>
+        <InfoTip label="ما هو الدرج؟">الدرج هو النقد المتاح للشراء وسداد الموردين. يعود ثمن القطعة إليه عند بيعها، ويذهب ربحها إلى صفحة الأرباح.</InfoTip>
       </div>
       <div className={cn('my-2 text-4xl font-extrabold', negative && 'text-danger')}>{ready ? formatEgp(balance) : '—'}</div>
 

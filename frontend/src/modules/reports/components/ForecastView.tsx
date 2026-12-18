@@ -6,6 +6,7 @@ import { cn } from '@/lib/cn';
 import { formatEgp } from '@/lib/money';
 import { monthLabel } from '@/modules/home/lib/months';
 import { useForecast } from '../hooks/useReport';
+import { ErrorState } from '@/components/ErrorState';
 
 const CONFIDENCE = { low: { text: 'تقريبي جداً', cls: 'bg-danger-soft text-danger' }, medium: { text: 'متوسطة الدقة', cls: 'bg-warning-soft text-warning' }, high: { text: 'دقة جيدة', cls: 'bg-success-soft text-success' } } as const;
 const th = 'whitespace-nowrap px-3 py-2 text-start text-xs font-bold text-muted';
@@ -75,7 +76,7 @@ function ProfitChart({ months, next, projected, low, high }: { months: MonthStat
 export function ForecastView() {
   const q = useForecast(12);
   const d: ForecastData | undefined = q.data;
-  if (q.isError) return <p role="alert" className="p-10 text-center text-danger">تعذّر تحميل التوقعات: {q.error.message}</p>;
+  if (q.isError) return <ErrorState title="تعذّر تحميل التوقعات." error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />;
   if (!d) return <p className="p-10 text-center text-muted">جارٍ التحميل…</p>;
 
   const c = d.current;
@@ -89,13 +90,13 @@ export function ForecastView() {
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat title={`متوقع نهاية ${monthLabel(c.key)}`} value={formatEgp(c.projected)} tone="text-success" badge={<span className={cn('rounded px-1.5 py-0.5 text-[10px] font-bold', conf.cls)}>{conf.text}</span>}
           hint={`المدى المحتمل من ${formatEgp(c.projectedLow)} إلى ${formatEgp(c.projectedHigh)}`} />
-        <Stat title="ربح الشهر لحد دلوقتي" value={formatEgp(c.profitSoFar)} hint={`يوم ${c.day} من ${c.daysInMonth}`} />
-        <Stat title="مقارنة بنفس الوقت من الشهر اللي فات" value={prevPct === null ? '—' : `${prevPct >= 0 ? '+' : '−'}${Math.abs(prevPct)}%`} tone={prevPct === null ? undefined : prevPct >= 0 ? 'text-success' : 'text-danger'}
-          hint={c.vsPrevious ? `الشهر اللي فات في نفس اليوم كان ${formatEgp(c.vsPrevious.profitPrevSamePoint)}` : 'مفيش شهر سابق للمقارنة'} />
-        <Stat title="متوسط الشهور الكاملة" value={c.vsAverage ? formatEgp(c.vsAverage.average) : '—'} hint={d.completeMonths ? `من ${d.completeMonths} ${d.completeMonths === 1 ? 'شهر' : 'شهور'}` : 'لسه ما فيش شهر كامل'} />
+        <Stat title="ربح الشهر حتى الآن" value={formatEgp(c.profitSoFar)} hint={`يوم ${c.day} من ${c.daysInMonth}`} />
+        <Stat title="المقارنة بالوقت نفسه من الشهر الماضي" value={prevPct === null ? '—' : `${prevPct >= 0 ? '+' : '−'}${Math.abs(prevPct)}%`} tone={prevPct === null ? undefined : prevPct >= 0 ? 'text-success' : 'text-danger'}
+          hint={c.vsPrevious ? `كان في اليوم نفسه من الشهر الماضي ${formatEgp(c.vsPrevious.profitPrevSamePoint)}` : 'لا يوجد شهر سابق للمقارنة'} />
+        <Stat title="متوسط الشهور الكاملة" value={c.vsAverage ? formatEgp(c.vsAverage.average) : '—'} hint={d.completeMonths ? `من ${d.completeMonths} ${d.completeMonths === 1 ? 'شهر' : 'شهور'}` : 'لا يوجد شهر كامل بعد'} />
       </div>
 
-      <Panel title="نصايح من أرقامك">
+      <Panel title="نصائح من أرقامك">
         <ul className="space-y-2 p-4">
           {d.advice.map((a) => (
             <li key={a.id} className={cn('flex items-start gap-3 rounded-lg border px-3 py-2.5 text-sm leading-relaxed', ADVICE_STYLE[a.level].cls)}>{ADVICE_STYLE[a.level].icon}<span>{a.text}</span></li>
@@ -104,7 +105,7 @@ export function ForecastView() {
       </Panel>
 
       <Panel title="الربح الشهري والتوقعات">
-        {noData ? <p className="p-6 text-center text-sm text-muted">لسه ما فيش عمليات كفاية للرسم</p> : (
+        {noData ? <p className="p-6 text-center text-sm text-muted">لا توجد عمليات كافية للرسم بعد</p> : (
           <div className="space-y-4 p-4">
             <ProfitChart months={d.months} next={d.next} projected={c.projected} low={c.projectedLow} high={c.projectedHigh} />
             <div className="grid gap-3 sm:grid-cols-3">
@@ -125,7 +126,7 @@ export function ForecastView() {
           <div className="overflow-x-auto">
             <table className="w-full min-w-[720px] text-sm">
               <thead className="border-b border-border bg-surface"><tr>
-                <th className={th}>الشهر</th><th className={th}>استلمت</th><th className={th}>سلّمت</th><th className={th}>المحصَّل</th><th className={th}>قيمة الفواتير</th><th className={th}>هامش الربح</th><th className={th}>الربح</th><th className={th}>التغيّر</th>
+                <th className={th}>الشهر</th><th className={th}>المستلمة</th><th className={th}>المسلّمة</th><th className={th}>المحصَّل</th><th className={th}>قيمة الفواتير</th><th className={th}>هامش الربح</th><th className={th}>الربح</th><th className={th}>التغيّر</th>
               </tr></thead>
               <tbody className="divide-y divide-border">
                 {rows.map((m, i) => {
@@ -150,7 +151,7 @@ export function ForecastView() {
       </Panel>
 
       <p className="rounded-xl border border-border bg-card px-4 py-3 text-xs leading-relaxed text-muted">
-        إزاي بتتحسب التوقعات؟ حساب إحصائي بسيط مش «ذكاء اصطناعي»: بياخد متوسط آخر 3 شهور (الأحدث أهم) ويضيف نص الاتجاه الأخير، وللشهر الجاري بيجمع سرعة ربحك لحد دلوقتي مع مستوى شهورك. المدى المحتمل بيعكس تذبذب شهورك، وبيتسع كل ما الشهر بعد. الأرباح محسوبة بتاريخ الدفع، فالجهاز المستلم في شهر والمسلّم في اللي بعده ربحه في شهر التسليم. والتوقع مش ضمان، وبيتحسّن كل ما بياناتك تزيد.
+        كيف تُحسب التوقعات؟ حساب إحصائي بسيط: متوسط آخر 3 شهور (الأحدث بوزن أكبر) مضافًا إليه نصف الاتجاه الأخير، وللشهر الجاري تُجمع سرعة الربح حتى الآن مع مستوى الشهور السابقة. يعكس المدى المحتمل تذبذب الشهور، ويتسع كلما ابتعد الشهر. تُحسب الأرباح بتاريخ الدفع، فالجهاز المستلم في شهر والمسلّم في الشهر التالي يُحسب ربحه في شهر التسليم. التوقع ليس ضمانًا، ويتحسن كلما زادت البيانات.
       </p>
     </div>
   );

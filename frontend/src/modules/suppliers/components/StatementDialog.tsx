@@ -9,6 +9,7 @@ import { DialogShell } from '@/components/ui/dialog';
 import { formatDate } from '@/lib/dates';
 import { formatEgp } from '@/lib/money';
 import { useStatement, useSupplierWrite } from '../hooks/useSuppliers';
+import { userErrorText } from '@/lib/userError';
 
 const th = 'whitespace-nowrap px-3 py-2 text-start text-xs font-bold text-muted';
 const td = 'px-3 py-2.5';
@@ -29,7 +30,7 @@ export function StatementDialog({ supplier, onClose }: { supplier: SupplierRow |
             <div className="rounded-lg border border-border p-3"><div className="text-xs text-muted">المدفوع</div><div className="font-extrabold text-success">{formatEgp(s.totalPaid)}</div></div>
             <div className="rounded-lg border border-border p-3"><div className="text-xs text-muted">المتبقي</div><div className={`font-extrabold ${s.outstanding > 0 ? 'text-warning' : ''}`}>{formatEgp(s.outstanding)}</div></div>
           </div>
-          {q.isPending ? <p className="p-6 text-center text-muted">جارٍ التحميل…</p> : q.isError ? <p role="alert" className="p-6 text-center text-danger">{q.error.message}</p> : (
+          {q.isPending ? <p className="p-6 text-center text-muted">جارٍ التحميل…</p> : q.isError ? <p role="alert" className="p-6 text-center text-danger">{userErrorText(q.error, 'تعذّر تحميل كشف الحساب.')}</p> : (
             <>
               <section>
                 <h3 className="mb-2 font-bold">الفواتير ({q.data.purchases.length})</h3>

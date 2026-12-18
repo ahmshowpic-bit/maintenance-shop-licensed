@@ -18,7 +18,7 @@ export function DeleteSupplierDialog({ supplier, onClose }: { supplier: Supplier
       </>}
     >
       {supplier && (owed
-        ? <p className="rounded-lg bg-warning-soft p-3 text-sm text-warning">لا يمكن حذف <strong>{supplier.name}</strong> لأن عليه مديونية {formatEgp(supplier.outstanding)}. سدّدها أولاً.</p>
+        ? <p className="rounded-lg bg-warning-soft p-3 text-sm text-warning">لا يمكن حذف <strong>{supplier.name}</strong> لأن لديه مديونية قدرها {formatEgp(supplier.outstanding)}. سدّدها أولًا.</p>
         : <p className="text-sm">هل تريد حذف <strong>{supplier.name}</strong>؟</p>)}
     </DialogShell>
   );

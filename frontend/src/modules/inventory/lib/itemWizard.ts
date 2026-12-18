@@ -9,7 +9,7 @@ export const IS_CATEGORY = 0, IS_NAME = 1, IS_PRICES = 2, IS_EXTRA = 3, IS_REVIE
 
 export const ITEM_MSG = {
   chooseCategory: 'اختر التصنيف للمتابعة', nameRequired: 'اكتب اسم الصنف للمتابعة', costRequired: 'اكتب سعر الجملة للمتابعة', sellRequired: 'اكتب سعر البيع للمتابعة',
-  openingInt: 'الكمية الموجودة لازم تكون عدد صحيح', minInt: 'الحد الأدنى لازم يكون عدد صحيح',
+  openingInt: 'الكمية الموجودة يجب أن تكون عددًا صحيحًا', minInt: 'الحد الأدنى يجب أن يكون عددًا صحيحًا',
 } as const;
 
 /** Why «التالي» is disabled on this step (null = it can move on). Android's blockedNote. */

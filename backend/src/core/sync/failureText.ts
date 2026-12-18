@@ -34,12 +34,12 @@ export const failureDetail = (e: unknown): string =>
 export const failureText = (e: unknown): string => {
   switch (failureKind(e)) {
     case 'offline':
-      return 'النت قطع. اللي عملته محفوظ وهيوصل لوحده أول ما النت يرجع.';
+      return 'انقطع الاتصال بالإنترنت. عملك محفوظ، وستتم المزامنة تلقائيًا عند عودة الاتصال.';
     case 'session':
-      return 'الحساب محتاج تسجيل دخول تاني. اربط حساب Google من كارت النسخ الاحتياطي.';
+      return 'يلزم تسجيل الدخول مجددًا. اربط حساب Google من بطاقة النسخ الاحتياطي.';
     default: {
       const raw = String((e as Error)?.message ?? e ?? '').trim();
-      return raw && ARABIC.test(raw) ? raw : 'حصلت مشكلة والمزامنة ما كملتش. اللي عملته محفوظ وهنحاول تاني لوحدنا.';
+      return raw && ARABIC.test(raw) && !/[a-z]+_[a-z_]+|\[|sqlite|constraint/i.test(raw) ? raw : 'تعذّرت إتمام المزامنة. عملك محفوظ، وستُعاد المحاولة تلقائيًا.';
     }
   }
 };

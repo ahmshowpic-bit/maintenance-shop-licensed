@@ -7,7 +7,7 @@ export interface LicenseNotice { level: 'danger' | 'warning'; text: string }
 export function licenseNotice(s: LicenseStatus | undefined): LicenseNotice | null {
   if (!s) return null;
   if (s.state === 'expired') return { level: 'danger', text: 'انتهى ترخيص البرنامج: البرنامج في وضع العرض فقط. أدخل كود التجديد من الإعدادات.' };
-  if (s.state === 'clock') return { level: 'danger', text: 'تاريخ الجهاز غير صحيح: صحّح التاريخ والوقت في ويندوز. البرنامج في وضع العرض فقط.' };
+  if (s.state === 'clock') return { level: 'danger', text: 'تاريخ الجهاز غير صحيح: صحّح التاريخ والوقت في إعدادات الجهاز. البرنامج في وضع العرض فقط.' };
   if (s.state === 'active' && s.daysLeft !== null && s.daysLeft <= EXPIRY_WARNING_DAYS) {
     return { level: 'warning', text: s.daysLeft <= 1 ? 'ينتهي ترخيص البرنامج غدًا. تواصل معنا للتجديد.' : `ينتهي ترخيص البرنامج خلال ${s.daysLeft} يوم. تواصل معنا للتجديد.` };
   }

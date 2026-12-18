@@ -21,37 +21,37 @@ export interface CloudDrive {
 
 /**
  * A failure with a SHORT machine code and a safe Arabic sentence. Neither ever contains a token, the client secret or a response
- * body: only fixed text and Google's own error codes (invalid_grant, accessNotConfigured ...). Safe for the toast and the log.
+ * body: only fixed text; the machine code travels separately for the log and never reaches the screen.
  */
 export class CloudError extends Error {
   constructor(readonly code: string, message: string) { super(message); this.name = 'CloudError'; }
 }
 
 const TEXT: Record<string, string> = {
-  no_secret: 'نسخة البرنامج دي اتبنت من غير GOOGLE_OAUTH_CLIENT_SECRET. أضفه في GitHub Actions (وفي الـworkflow) وابنِ نسخة جديدة',
-  secret_is_client_id: 'النسخة دي اتبنت بالـClient ID مكان الـClient Secret (قيمة GOOGLE_OAUTH_CLIENT_SECRET في GitHub غلط). حط الـSecret اللي بيبدأ بـ GOCSPX- وابنِ نسخة جديدة',
-  invalid_client: 'Google رفض بيانات التطبيق (Client ID أو Client Secret غير صحيح أو لا يخص نفس العميل)',
-  invalid_grant: 'Google رفض الكود أو انتهت صلاحية الربط. اربط الحساب من جديد',
-  redirect_uri_mismatch: 'عنوان الرجوع المحلي مرفوض من Google (لازم العميل يكون من نوع Desktop app)',
-  access_denied: 'تم رفض الإذن أو إلغاؤه في صفحة Google',
-  state_mismatch: 'رد غير متوقع في صفحة الربط (state). جرّب مرة تانية',
-  timeout: 'انتهت مهلة الربط (5 دقائق) من غير رد من المتصفح',
-  network: 'تعذّر الاتصال بـ Google. افحص الإنترنت وجرّب تاني',
-  seal_unavailable: 'تشفير ويندوز (DPAPI) غير متاح، فمقدرناش نحفظ الربط بأمان',
-  api_disabled: 'Google Drive API غير مفعّل في مشروع Google Cloud',
-  insufficient_scope: 'لم يتم منح إذن drive.appdata. اربط تاني ووافق على كل الصلاحيات المطلوبة',
-  no_refresh_token: 'Google لم يرسل توكن دائم. شيل صلاحية التطبيق من حساب Google وجرّب تاني',
-  quota: 'مساحة Google Drive ممتلئة',
-  loopback: 'تعذّر تشغيل المستقبل المحلي لرد Google (127.0.0.1)',
-  upload_no_session: 'Google لم يفتح جلسة رفع للنسخة. جرّب مرة تانية',
-  db_check_failed: 'قاعدة البيانات فيها مشكلة، فمارفعناش نسخة ومامسحنا حاجة من Drive. اتأكد من سلامة البيانات الأول',
-  verify_missing: 'النسخة اترفعت لكن مش ظاهرة على Drive، فمامسحنا أي نسخة قديمة. هنجرّب تاني تلقائي',
-  verify_size: 'النسخة اللي على Drive حجمها مختلف عن الأصل، فمامسحنا أي نسخة قديمة. هنجرّب تاني تلقائي',
-  verify_header: 'النسخة اللي على Drive مش مطابقة للأصل، فمامسحنا أي نسخة قديمة. هنجرّب تاني تلقائي',
-  no_download: 'قراءة نسخ الأندرويد من Drive غير متاحة في هذا الإصدار',
+  no_secret: 'هذا الإصدار غير مهيأ لربط حساب Google. حدّث البرنامج وحاول مرة أخرى.',
+  secret_is_client_id: 'هذا الإصدار غير مهيأ لربط حساب Google. حدّث البرنامج وحاول مرة أخرى.',
+  invalid_client: 'رفضت Google بيانات التطبيق. حدّث البرنامج وحاول مرة أخرى.',
+  invalid_grant: 'انتهت صلاحية الربط أو رفضته Google. اربط الحساب من جديد.',
+  redirect_uri_mismatch: 'رفضت Google إتمام الربط. حدّث البرنامج وحاول مرة أخرى.',
+  access_denied: 'تم رفض الإذن أو إلغاؤه في صفحة Google.',
+  state_mismatch: 'وصل رد غير متوقع من صفحة الربط. حاول مرة أخرى.',
+  timeout: 'انتهت مهلة الربط دون رد من المتصفح. حاول مرة أخرى.',
+  network: 'تعذّر الاتصال بـ Google. تحقق من الإنترنت وحاول مرة أخرى.',
+  seal_unavailable: 'تعذّر حفظ الربط بأمان على هذا الجهاز.',
+  api_disabled: 'خدمة Google Drive غير مفعّلة لهذا التطبيق. تواصل مع الدعم.',
+  insufficient_scope: 'لم يتم منح الإذن المطلوب. اربط الحساب من جديد ووافق على الأذونات المطلوبة.',
+  no_refresh_token: 'لم تُكمل Google الربط. ألغِ إذن التطبيق من حساب Google ثم حاول مرة أخرى.',
+  quota: 'مساحة Google Drive ممتلئة. حرّر مساحة ثم حاول مرة أخرى.',
+  loopback: 'تعذّر إتمام الربط على هذا الجهاز. حاول مرة أخرى.',
+  upload_no_session: 'تعذّر بدء رفع النسخة إلى Google Drive. حاول مرة أخرى.',
+  db_check_failed: 'تعذّر التحقق من سلامة البيانات، فلم تُرفع نسخة ولم يُحذف شيء من Google Drive.',
+  verify_missing: 'لم تظهر النسخة المرفوعة على Google Drive، فلم تُحذف أي نسخة سابقة. ستُعاد المحاولة تلقائيًا.',
+  verify_size: 'حجم النسخة على Google Drive مختلف عن الأصل، فلم تُحذف أي نسخة سابقة. ستُعاد المحاولة تلقائيًا.',
+  verify_header: 'النسخة على Google Drive غير مطابقة للأصل، فلم تُحذف أي نسخة سابقة. ستُعاد المحاولة تلقائيًا.',
+  no_download: 'قراءة نسخ الهاتف من Google Drive غير متاحة في هذا الإصدار.',
 };
-export function cloudText(code: string, extra?: string): string {
-  const base = TEXT[code] ?? 'تعذّر الاتصال بـ Google Drive';
-  return `${base} [${code}${extra ? ` | ${extra}` : ''}]`;     // the bracket is for the support chat: our code, then HTTP status / Google's error name
+export function cloudText(code: string, _extra?: string): string {
+  // The code and any provider detail stay in the log (CloudError.code); the customer reads one plain sentence.
+  return TEXT[code] ?? 'تعذّر الاتصال بـ Google Drive. تحقق من الإنترنت وحاول مرة أخرى.';
 }
 export const cloudError = (code: string, extra?: string): CloudError => new CloudError(code, cloudText(code, extra));

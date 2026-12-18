@@ -11,6 +11,7 @@ import { useBackups, useSettingsWrite, setKeys } from '../hooks/useSettings';
 import { backupIsStale, daysSince, formatBytes } from '../lib/backupForm';
 import { useQueryClient } from '@tanstack/react-query';
 import { BackupActionDialog, type BackupAction } from './BackupActionDialog';
+import { userErrorText } from '@/lib/userError';
 
 const VISIBLE = 2;
 
@@ -50,16 +51,16 @@ export function BackupCard({ settings }: { settings: SettingsData }) {
       </div>
 
       <p className={`rounded-lg px-3 py-1.5 text-sm ${stale ? 'bg-warning-soft text-warning' : 'bg-success-soft text-success'}`}>
-        {lastBackupAt === null ? 'لم تأخذ نسخة احتياطية بعد. خد واحدة الآن.' : days === 0 ? `آخر نسخة: اليوم (${formatDateTime(lastBackupAt)})` : `آخر نسخة منذ ${days} يوم (${formatDateTime(lastBackupAt)})`}
+        {lastBackupAt === null ? 'لم تُنشئ نسخة احتياطية بعد. أنشئ واحدة الآن.' : days === 0 ? `آخر نسخة: اليوم (${formatDateTime(lastBackupAt)})` : `آخر نسخة منذ ${days} يوم (${formatDateTime(lastBackupAt)})`}
       </p>
 
       <details className="group rounded-lg bg-background px-3 py-1.5 text-xs leading-6 text-muted">
-        <summary className="cursor-pointer text-sm font-semibold text-foreground">ليه كلمة مرور؟ وفين أحفظ النسخة؟</summary>
-        <p className="mt-1"><strong className="text-foreground">ليه كلمة مرور؟</strong> قاعدة بياناتك مشفّرة بمفتاح مربوط بحساب ويندوز على هذا الجهاز. لو الجهاز اتعطل أو اتعمل له تثبيت جديد، نسخة من الملف وحدها لا تُفتح. النسخة الاحتياطية هنا تحمل المفتاح معاها محمياً بكلمة المرور، فتقدر تسترجعها على أي جهاز.</p>
-        <p><strong className="text-foreground">انسخ الملف بعيداً عن الجهاز</strong> (فلاشة أو سحابة) باستخدام زر التنزيل.</p>
+        <summary className="cursor-pointer text-sm font-semibold text-foreground">لماذا كلمة المرور؟ وأين تُحفظ النسخة؟</summary>
+        <p className="mt-1"><strong className="text-foreground">لماذا كلمة مرور؟</strong> بياناتك محمية على هذا الجهاز. إذا تعطّل الجهاز أو أُعيد تثبيته، لا يمكن فتح ملف النسخة وحده. تحمل النسخة الاحتياطية وسيلة فتحها محمية بكلمة المرور، فيمكن استعادتها على أي جهاز.</p>
+        <p><strong className="text-foreground">احفظ الملف خارج الجهاز</strong> (وحدة تخزين خارجية أو خدمة سحابية) باستخدام زر التنزيل.</p>
       </details>
 
-      {backups.isPending ? <p className="text-sm text-muted">جارٍ التحميل…</p> : backups.isError ? <p role="alert" className="text-sm text-danger">{backups.error.message}</p>
+      {backups.isPending ? <p className="text-sm text-muted">جارٍ التحميل…</p> : backups.isError ? <p role="alert" className="text-sm text-danger">{userErrorText(backups.error, 'تعذّر تحميل النسخ الاحتياطية.')}</p>
         : all.length === 0 ? <p className="rounded-lg border border-dashed border-border p-4 text-center text-sm text-muted">لا توجد نسخ محفوظة</p>
         : (
           <>

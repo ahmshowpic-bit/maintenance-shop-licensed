@@ -73,7 +73,7 @@ export function buildShortagesHtml(groups: ShortageGroup[], shop: ReportShop, no
   const kpis = [
     kpi('أصناف نافدة', String(out), 'الكمية صفر', '#d6403a'),
     kpi('أصناف منخفضة', String(low), 'أقل من أو تساوي الحد الأدنى', '#c97d00'),
-    kpi('تكلفة تقريبية للتكملة', formatEgp(cost), 'بسعر الجملة، لحد الوصول للحد الأدنى', '#2f55d4'),
+    kpi('تكلفة تقريبية للإكمال', formatEgp(cost), 'بسعر الجملة حتى الوصول إلى الحد الأدنى', '#2f55d4'),
   ].join('');
 
   const heads = ['الصنف', 'الحالة', 'الكمية', 'الحد الأدنى', 'المطلوب', 'سعر الجملة', 'الإجمالي'];
@@ -87,7 +87,7 @@ export function buildShortagesHtml(groups: ShortageGroup[], shop: ReportShop, no
     return `<div class="grp"><h2><span class="t">${esc(g.name)}</span><span class="c">${esc(g.out)} نافد · ${esc(g.low)} منخفض</span></h2><table><thead><tr>${th}</tr></thead><tbody>${rows}</tbody><tfoot><tr><td colspan="6">إجمالي تكلفة ${esc(g.name)}</td><td class="n">${esc(formatEgp(groupCost))}</td></tr></tfoot></table></div>`;
   };
 
-  const body = groups.length === 0 ? '<div class="empty" style="margin-top:14px">المخزون كله فوق الحد الأدنى، مفيش نواقص 🎉</div>' : groups.map(section).join('');
+  const body = groups.length === 0 ? '<div class="empty" style="margin-top:14px">المخزون كله فوق الحد الأدنى، لا توجد نواقص</div>' : groups.map(section).join('');
 
   return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:">

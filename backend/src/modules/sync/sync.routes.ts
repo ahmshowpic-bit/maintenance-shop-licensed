@@ -4,6 +4,7 @@ import { ok } from '../../core/http/response';
 import { asyncHandler as h } from '../../core/middleware/asyncHandler';
 import { valid, validate } from '../../core/middleware/validate';
 import { AppError } from '../../core/errors';
+import { failureText } from '../../core/sync/failureText';
 import { SyncService } from './sync.service';
 
 const S = {
@@ -25,7 +26,7 @@ export function createSyncRouter(svc: SyncService): Router {
   r.post('/run', h(async (_req, res) => {
     try { ok(res, await svc.run()); } catch (e) {
       if (e instanceof AppError) throw e;
-      throw new AppError('CONFLICT', (e as Error).message || 'تعذّرت المزامنة', 502);
+      throw new AppError('CONFLICT', failureText(e), 502);
     }
   }));
   r.get('/recent', h(async (_req, res) => ok(res, await svc.recent())));
@@ -37,7 +38,7 @@ export function createSyncRouter(svc: SyncService): Router {
   r.get('/dropped', h(async (_req, res) => ok(res, await svc.dropped())));
   r.post('/dropped/dismiss', validate(S.dropped), h(async (_req, res) => {
     try { ok(res, await svc.dismissSuspect(valid<typeof S.dropped>(res).body.id)); }
-    catch { throw new AppError('VALIDATION_ERROR', 'التنبيه ده اتقفل قبل كده', 422); }
+    catch { throw new AppError('VALIDATION_ERROR', 'أُغلق هذا التنبيه من قبل.', 422); }
   }));
   r.post('/dropped/restore', validate(S.dropped), h(async (_req, res) => ok(res, await svc.restoreDropped(valid<typeof S.dropped>(res).body.id))));
   r.post('/conflicts/resolve', validate(S.conflict), h(async (_req, res) => ok(res, await svc.resolveConflict(valid<typeof S.conflict>(res).body.id, valid<typeof S.conflict>(res).body.choice))));

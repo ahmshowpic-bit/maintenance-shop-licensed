@@ -64,13 +64,13 @@ function Inner({ action, onClose }: { action: BackupAction; onClose: () => void 
       <div className="space-y-4">
         {action.kind === 'create' && (
           <p className="rounded-lg bg-warning-soft p-3 text-sm leading-7 text-warning">
-            <strong>احفظ كلمة المرور في مكان آمن.</strong> لو نسيتها لا يمكن فتح النسخة بأي طريقة، ولا يمكن لأحد استرجاعها لك.
+            <strong>احفظ كلمة المرور في مكان آمن.</strong> إذا نسيتها تعذّر فتح النسخة بأي طريقة، ولا يمكن لأحد استرجاعها لك.
           </p>
         )}
         {action.kind === 'restore' && (
           <div className="space-y-3">
             <p className="rounded-lg bg-danger-soft p-3 text-sm leading-7 text-danger">
-              <strong>سيتم استبدال كل بيانات البرنامج الحالية</strong> ببيانات هذه النسخة، ويُعاد تشغيل البرنامج. بياناتك الحالية تُحفظ تلقائياً في مجلد النسخ باسم يبدأ بـ pre-restore فيمكن الرجوع لها.
+              <strong>سيتم استبدال كل بيانات البرنامج الحالية</strong> ببيانات هذه النسخة، ويُعاد تشغيل البرنامج. تُحفظ بياناتك الحالية تلقائيًا قبل الاستعادة، فيمكن الرجوع إليها.
             </p>
             <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1 size-4 accent-primary" checked={understood} onChange={(e) => setUnderstood(e.target.checked)} />أفهم أن البيانات الحالية ستُستبدل ببيانات النسخة</label>
           </div>

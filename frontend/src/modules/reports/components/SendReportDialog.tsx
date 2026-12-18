@@ -7,6 +7,7 @@ import { DialogShell } from '@/components/ui/dialog';
 import { Field, Input } from '@/components/ui/input';
 import { waNumber } from '@/lib/whatsapp';
 import { buildReportHtml, reportFileName, reportWhatsAppText, type ReportShop } from '../lib/reportHtml';
+import { userErrorText } from '@/lib/userError';
 
 const PHONE_KEY = 'ms.reportWhatsAppPhone';
 const remembered = (): string => { try { return window.localStorage.getItem(PHONE_KEY) ?? ''; } catch { return ''; } };
@@ -27,15 +28,15 @@ export function SendReportDialog({ open, onOpenChange, report, shop }: { open: b
   const send = async () => {
     if (busy) return;
     if (invalid) { setShowError(true); return; }
-    if (!window.shopShell) { toast.error('الإرسال على واتساب متاح في نسخة سطح المكتب بس'); return; }
+    if (!window.shopShell) { toast.error('الإرسال عبر واتساب متاح في نسخة سطح المكتب فقط.'); return; }
     setBusy(true);
     try {
       const r = await window.shopShell.sendReportWhatsApp(buildReportHtml(report, shop), reportFileName(report), number, reportWhatsAppText(report, shop.name));
       try { if (typed) window.localStorage.setItem(PHONE_KEY, phone.trim()); } catch { /* remembering the number is a convenience only */ }
-      toast.success(r.copied ? 'الملف اتنسخ: افتح المحادثة واضغط Ctrl+V ثم إرسال' : 'اتحفظ الملف وفتحنا مكانه: اسحبه لمحادثة واتساب', { duration: 9000 });
+      toast.success(r.copied ? 'نُسخ الملف: افتح المحادثة واضغط Ctrl+V ثم إرسال.' : 'حُفظ الملف وفُتح موقعه: اسحبه إلى محادثة واتساب.', { duration: 9000 });
       onOpenChange(false);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'تعذّر إرسال التقرير');
+      toast.error(userErrorText(e, 'تعذّر إرسال التقرير'));
     } finally { setBusy(false); }
   };
 
@@ -43,20 +44,20 @@ export function SendReportDialog({ open, onOpenChange, report, shop }: { open: b
     <DialogShell
       open={open} onOpenChange={onOpenChange} size="md"
       title={<span className="flex items-center gap-2"><MessageCircle size={18} aria-hidden="true" />إرسال التقرير على واتساب</span>}
-      description="هيتجهّز ملف PDF ويتفتح واتساب والرسالة مكتوبة"
+      description="سيُجهّز ملف PDF ويُفتح واتساب والرسالة مكتوبة"
       footer={<>
         <Button onClick={() => void send()} disabled={busy}>{busy ? 'جارٍ تجهيز التقرير…' : 'تجهيز وإرسال'}</Button>
         <Button variant="outline" onClick={() => onOpenChange(false)}>إلغاء</Button>
       </>}
     >
       <form className="space-y-4" noValidate onSubmit={(e) => { e.preventDefault(); void send(); }}>
-        <Field label="رقم واتساب (اختياري)" htmlFor="rp-phone" error={showError && invalid ? 'الرقم غير صالح' : undefined} hint="سيبه فاضي لو عايز تختار المحادثة بنفسك">
+        <Field label="رقم واتساب (اختياري)" htmlFor="rp-phone" error={showError && invalid ? 'الرقم غير صالح' : undefined} hint="اتركه فارغًا إذا أردت اختيار المحادثة بنفسك">
           <Input id="rp-phone" autoFocus dir="ltr" inputMode="tel" className="text-right" placeholder="01xxxxxxxxx" aria-invalid={showError && invalid} value={phone} onChange={(e) => setPhone(e.target.value)} />
         </Field>
         <ol className="list-decimal space-y-1 rounded-lg bg-info-soft px-6 py-3 text-sm text-info">
           <li>بنحفظ التقرير PDF في «المستندات ← تقارير FixManager».</li>
           <li>بنفتح واتساب والرسالة جاهزة.</li>
-          <li>اضغط <b dir="ltr">Ctrl+V</b> في المحادثة عشان الملف يتضاف، وبعدين إرسال.</li>
+          <li>اضغط <b dir="ltr">Ctrl+V</b> في المحادثة لإضافة الملف، ثم إرسال.</li>
         </ol>
       </form>
     </DialogShell>

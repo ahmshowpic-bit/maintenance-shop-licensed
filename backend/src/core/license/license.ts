@@ -70,7 +70,7 @@ export function evaluateLicense(i: EvalInput): LicenseStatus {
   }
   const daysLeft = daysBetween(localDate(i.now), p.e);
   if (i.lastSeenMs !== null && i.now.getTime() < i.lastSeenMs - CLOCK_TOLERANCE_MS) {
-    return { ...known, daysLeft: Math.max(0, daysLeft), state: 'clock', message: 'تاريخ الجهاز أقدم من آخر استخدام للبرنامج. صحّح التاريخ والوقت في ويندوز. البرنامج في وضع العرض فقط.' };
+    return { ...known, daysLeft: Math.max(0, daysLeft), state: 'clock', message: 'تاريخ الجهاز أقدم من آخر استخدام للبرنامج. صحّح التاريخ والوقت في إعدادات الجهاز. البرنامج في وضع العرض فقط.' };
   }
   if (daysLeft <= 0) {
     return { ...known, daysLeft: 0, state: 'expired', message: `انتهى الترخيص بتاريخ ${p.e}. البرنامج في وضع العرض فقط، أدخل كود التجديد من الإعدادات.` };
