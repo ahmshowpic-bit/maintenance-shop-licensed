@@ -18,8 +18,8 @@ import {
 import type { ADb } from '../database/adb';
 import type { FirestoreConfig } from './firestoreConfig';
 import type { ChangeDocument } from './firestoreClient';
-import { changeName } from './firestoreClient';
-import { applyDocuments, readCursor } from './firestore';
+import { changeName, expandChangeDocument } from './firestoreClient';
+import { applyDocuments, queueAckOutbox, readCursor } from './firestore';
 import { isRowRejection } from './merge';
 import { localBootstrap, recordLastExchange } from './protocol';
 import { failureDetail, failureText } from './failureText';
@@ -68,6 +68,8 @@ function toChange(id: string, data: Record<string, unknown>): ChangeDocument {
     row: asString(data.row) || null, uid: asString(data.uid) || null, agreed: data.agreed === true,
     parents: asString(data.parents) || '[]', base: asString(data.base), changed: asString(data.changed) || '[]',
     tombstone: data.tombstone === true,
+    batch: asString(data.batch) || undefined, seqStart: asNumber(data.seqStart),
+    partial: data.partial === true,
     acceptedAt: typeof accepted === 'string' ? accepted : accepted?.toDate ? accepted.toDate().toISOString() : '',
   };
 }
@@ -106,9 +108,11 @@ export async function listenQueue(a: {
       // Presence/owing digest changes are changes too: push-nudge an exchange
       // (which force-reads the peer heartbeat) instead of waiting out a poll.
       // Idle costs nothing; the listener fires only when the peer writes.
+      // Presence heartbeat delivery is NOT a change to exchange: no full
+      // exchange (and no REST re-read) per heartbeat. Owing/reconcile state
+      // is picked up by the next real change or supervisor tick locally.
       unsubs.push(onSnapshot(doc(fs, 'shops', shop, 'devices', peer), () => {
         health.state = 'live'; health.reason = null;
-        if (a.onApplied) a.onApplied(0);
       }, () => undefined));
       const q = query(
         collection(fs, 'shops', shop, 'changes'),
@@ -120,7 +124,7 @@ export async function listenQueue(a: {
         health.state = 'live'; health.reason = null;
         const all = snap.docChanges()
           .filter((c: DocumentChange) => c.type === 'added' || c.type === 'modified')
-          .map((c: DocumentChange) => toChange(c.doc.id, c.doc.data() as Record<string, unknown>));
+          .flatMap((c: DocumentChange) => expandChangeDocument(toChange(c.doc.id, c.doc.data() as Record<string, unknown>)));
         if (!all.length) return;
         // only the authorised generation is applied; anything else in the collection is fenced history.
         // one apply at a time, in arrival order: the merge is a transaction and the cursor moves with it
@@ -129,11 +133,15 @@ export async function listenQueue(a: {
           const docs = local && listenerMayApply(local.state)
             ? all.filter((d) => d.protocol === 2 && d.generation <= local.generation && (!local.peer_uid || d.authorUid === local.peer_uid))
             : [];
-          return applyDocuments(a.db, peer as 'pc' | 'android', docs).then((o) => o.result);
+          const outcome = await applyDocuments(a.db, peer as 'pc' | 'android', docs);
+          await queueAckOutbox(a.db, peer, outcome.throughSeq, outcome.ackRows).catch(() => undefined);
+          return outcome;
         })
-          .then((r) => {
+          .then((o) => {
+            const r = o.result;
             const n = Object.values(r.inserted).reduce((s, x) => s + x, 0) + Object.values(r.updated).reduce((s, x) => s + x, 0);
-            if (n) { health.delivered += n; health.lastAt = new Date().toISOString(); void recordLastExchange(a.db, health.lastAt).catch(() => undefined); if (a.onApplied) a.onApplied(n); }
+            if (n) { health.delivered += n; health.lastAt = new Date().toISOString(); void recordLastExchange(a.db, health.lastAt).catch(() => undefined); }
+            if (n || o.ackRows.length || o.throughSeq) { if (a.onApplied) a.onApplied(n); }
           })
           .catch((e: unknown) => {
             // One change the database refuses (a balance guard on partial state, say) is

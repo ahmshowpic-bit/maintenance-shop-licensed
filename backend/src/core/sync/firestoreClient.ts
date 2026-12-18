@@ -46,6 +46,32 @@ export interface ChangeDocument {
   tombstone: boolean;
   /** Firestore's acceptance time (server timestamp in the document), ISO string; '' until known */
   acceptedAt: string;
+  /** Quota batch: JSON array of entries (each a full change minus repeated envelope fields).
+   *  The outer document's seq is the LAST entry seq, so a cursor inside the batch still finds it. */
+  batch?: string;
+  seqStart?: number;
+  /** row carries changed fields only (peer already holds the agreed row) */
+  partial?: boolean;
+}
+
+/** Expand a batch document into its entries; a plain change expands to itself. */
+export function expandChangeDocument(doc: ChangeDocument): ChangeDocument[] {
+  if (!doc.batch) return [doc];
+  let entries: Array<Partial<ChangeDocument>> = [];
+  try { entries = JSON.parse(doc.batch) as Array<Partial<ChangeDocument>>; } catch { return []; }
+  return entries
+    .filter((e) => Number.isInteger(e.seq))
+    .map((e) => ({
+      id: e.id || changeName(doc.device, doc.instance, Number(e.seq)),
+      protocol: doc.protocol, generation: doc.generation, authorUid: doc.authorUid,
+      instance: doc.instance, seq: Number(e.seq), device: doc.device,
+      tbl: String(e.tbl ?? ''), rowId: Number(e.rowId ?? 0), op: String(e.op ?? ''),
+      at: String(e.at ?? ''), row: e.row ?? null, uid: e.uid ?? null,
+      agreed: e.agreed === true, parents: e.parents || '[]', base: e.base || '',
+      changed: e.changed || '[]', tombstone: e.tombstone === true,
+      acceptedAt: doc.acceptedAt, partial: e.partial === true,
+    }))
+    .sort((a, b) => a.seq - b.seq);
 }
 
 export interface FsDoc {
@@ -68,8 +94,8 @@ export interface FirestoreClient {
   /** The peer's changes in one journal after `after` (a sequence number), oldest first. */
   changes(device: string, instance: string, after: number | null, limit?: number): Promise<ChangeDocument[]>;
   devices(): Promise<string[]>;
-  publishDevice(device: string, body: { name: string; at: string; instance?: string | null; backupClaimDay?: string; backupClaimAt?: string; backupDoneDay?: string; backupDoneAt?: string; owingDigest?: string; owingCount?: number; owingTotal?: number; pending?: number; reconcileState?: string }): Promise<void>;
-  deviceInfo(device: string): Promise<{ name: string; at: string; instance: string | null; updateTime: string; backupClaimDay: string; backupClaimAt: string; backupDoneDay: string; backupDoneAt: string; owingDigest: string; owingCount: number; owingTotal: number; pending: number; reconcileState: string } | null>;
+  publishDevice(device: string, body: { name: string; at: string; instance?: string | null; backupClaimDay?: string; backupClaimAt?: string; backupDoneDay?: string; backupDoneAt?: string; owingDigest?: string; owingCount?: number; owingTotal?: number; pending?: number; reconcileState?: string; syncVersion?: number }): Promise<void>;
+  deviceInfo(device: string): Promise<{ name: string; at: string; instance: string | null; updateTime: string; backupClaimDay: string; backupClaimAt: string; backupDoneDay: string; backupDoneAt: string; owingDigest: string; owingCount: number; owingTotal: number; pending: number; reconcileState: string; syncVersion: number } | null>;
   /** Generic document access under shops/{shopId}/ — control, pairing, bootstrap, acks. Path is relative to the shop. */
   getDoc(path: string): Promise<FsDoc | null>;
   patchDoc(path: string, fields: Record<string, string | number | boolean | null>): Promise<FsDoc>;
@@ -176,6 +202,7 @@ export function createFirestoreClient(target: FirestoreTarget, opts: { fetchImpl
         seq: doc.seq, device: doc.device, tbl: doc.tbl, rowId: doc.rowId, op: doc.op, at: doc.at,
         row: doc.row ?? '', uid: doc.uid ?? '', agreed: doc.agreed, parents: doc.parents,
         instance: doc.instance, base: doc.base, changed: doc.changed, tombstone: doc.tombstone,
+        batch: doc.batch ?? '', seqStart: doc.seqStart ?? doc.seq, partial: doc.partial === true,
       });
       try {
         const res = await call(`${base}:commit`, 'POST', {
@@ -192,7 +219,7 @@ export function createFirestoreClient(target: FirestoreTarget, opts: { fetchImpl
         // there with its original acceptance time. Verify it is the same change, then report that time.
         const existing = await client.getDoc(`changes/${changeName(doc.device, doc.instance, doc.seq)}`);
         if (!existing) throw e;
-        if (String(existing.fields.row ?? '') !== (doc.row ?? '') || Number(existing.fields.seq ?? 0) !== doc.seq) {
+        if (String(existing.fields.row ?? '') !== (doc.row ?? '') || String(existing.fields.batch ?? '') !== (doc.batch ?? '') || Number(existing.fields.seq ?? 0) !== doc.seq) {
           throw new Error(`change document ${doc.id} already exists with different content`);
         }
         return { acceptedAt: String(existing.fields.acceptedAt ?? existing.createTime ?? ''), alreadyExisted: true };
@@ -226,17 +253,22 @@ export function createFirestoreClient(target: FirestoreTarget, opts: { fetchImpl
           parents: (f.parents as string) || '[]', base: (f.base as string) || '', changed: (f.changed as string) || '[]',
           tombstone: f.tombstone === true,
           acceptedAt: String(f.acceptedAt ?? r.document!.createTime ?? ''),
+          batch: String(f.batch ?? '') || undefined,
+          seqStart: Number(f.seqStart ?? f.seq ?? 0),
+          partial: f.partial === true,
         };
-      });
+      }).flatMap((d) => expandChangeDocument(d))
+        .filter((d) => after === null || d.seq > after)
+        .sort((a, b) => a.seq - b.seq);
     },
 
-    async publishDevice(device: string, body: { name: string; at: string; instance?: string | null; backupClaimDay?: string; backupClaimAt?: string; backupDoneDay?: string; backupDoneAt?: string; owingDigest?: string; owingCount?: number; owingTotal?: number; pending?: number; reconcileState?: string }): Promise<void> {
-      await client.patchDoc(`devices/${device}`, { name: body.name, at: body.at, instance: body.instance ?? '', backupClaimDay: body.backupClaimDay ?? '', backupClaimAt: body.backupClaimAt ?? '', backupDoneDay: body.backupDoneDay ?? '', backupDoneAt: body.backupDoneAt ?? '', owingDigest: body.owingDigest ?? '', owingCount: body.owingCount ?? 0, owingTotal: body.owingTotal ?? 0, pending: body.pending ?? 0, reconcileState: body.reconcileState ?? '' });
+    async publishDevice(device: string, body: { name: string; at: string; instance?: string | null; backupClaimDay?: string; backupClaimAt?: string; backupDoneDay?: string; backupDoneAt?: string; owingDigest?: string; owingCount?: number; owingTotal?: number; pending?: number; reconcileState?: string; syncVersion?: number }): Promise<void> {
+      await client.patchDoc(`devices/${device}`, { name: body.name, at: body.at, instance: body.instance ?? '', backupClaimDay: body.backupClaimDay ?? '', backupClaimAt: body.backupClaimAt ?? '', backupDoneDay: body.backupDoneDay ?? '', backupDoneAt: body.backupDoneAt ?? '', owingDigest: body.owingDigest ?? '', owingCount: body.owingCount ?? 0, owingTotal: body.owingTotal ?? 0, pending: body.pending ?? 0, reconcileState: body.reconcileState ?? '', syncVersion: body.syncVersion ?? 0 });
     },
-    async deviceInfo(device: string): Promise<{ name: string; at: string; instance: string | null; updateTime: string; backupClaimDay: string; backupClaimAt: string; backupDoneDay: string; backupDoneAt: string; owingDigest: string; owingCount: number; owingTotal: number; pending: number; reconcileState: string } | null> {
+    async deviceInfo(device: string): Promise<{ name: string; at: string; instance: string | null; updateTime: string; backupClaimDay: string; backupClaimAt: string; backupDoneDay: string; backupDoneAt: string; owingDigest: string; owingCount: number; owingTotal: number; pending: number; reconcileState: string; syncVersion: number } | null> {
       const doc = await client.getDoc(`devices/${device}`).catch(() => null);
       if (!doc) return null;
-      return { name: String(doc.fields.name ?? device), at: String(doc.fields.at ?? ''), instance: (doc.fields.instance as string) || null, updateTime: doc.updateTime ?? '', backupClaimDay: String(doc.fields.backupClaimDay ?? ''), backupClaimAt: String(doc.fields.backupClaimAt ?? ''), backupDoneDay: String(doc.fields.backupDoneDay ?? ''), backupDoneAt: String(doc.fields.backupDoneAt ?? ''), owingDigest: String(doc.fields.owingDigest ?? ''), owingCount: Number(doc.fields.owingCount ?? 0), owingTotal: Number(doc.fields.owingTotal ?? 0), pending: Number(doc.fields.pending ?? 0), reconcileState: String(doc.fields.reconcileState ?? '') };
+      return { name: String(doc.fields.name ?? device), at: String(doc.fields.at ?? ''), instance: (doc.fields.instance as string) || null, updateTime: doc.updateTime ?? '', backupClaimDay: String(doc.fields.backupClaimDay ?? ''), backupClaimAt: String(doc.fields.backupClaimAt ?? ''), backupDoneDay: String(doc.fields.backupDoneDay ?? ''), backupDoneAt: String(doc.fields.backupDoneAt ?? ''), owingDigest: String(doc.fields.owingDigest ?? ''), owingCount: Number(doc.fields.owingCount ?? 0), owingTotal: Number(doc.fields.owingTotal ?? 0), pending: Number(doc.fields.pending ?? 0), reconcileState: String(doc.fields.reconcileState ?? ''), syncVersion: Number(doc.fields.syncVersion ?? 0) };
     },
     async devices(): Promise<string[]> {
       const docs = await client.listDocs('devices').catch(() => [] as FsDoc[]);

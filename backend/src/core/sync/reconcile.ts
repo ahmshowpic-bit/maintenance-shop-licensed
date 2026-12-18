@@ -24,7 +24,7 @@ import { publishBootstrap, writeControl, type ControlState } from './protocol';
 import type { FirestoreClient } from './firestoreClient';
 import { setReconcileState } from './presence';
 
-export const RECONCILE_COOLDOWN_MS = 60_000;
+export const RECONCILE_COOLDOWN_MS = 3_600_000;
 const LAST_KEY = 'sync_owing_reconcile_at';
 const PAIR_KEY = 'sync_owing_reconcile_pair';
 

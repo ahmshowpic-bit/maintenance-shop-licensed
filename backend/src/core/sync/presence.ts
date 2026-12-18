@@ -17,7 +17,8 @@
  * shown as last-seen — never as connected.
  *
  * Spark economy: the old announce wrote every 5s tick (~17k writes/day open);
- * 45s is ~1.9k/day, and bounded reads are ~5.8k/day worst case, both far
+ * 60s is ~1.4k/day worst case open, changed-state writes coalesce at 15s,
+ * and bounded reads are ~2.9k/day worst case, both far
  * inside the free plan alongside ordinary sync.
  */
 import type { ADb } from '../database/adb';
@@ -26,13 +27,16 @@ import type { FirestoreClient } from './firestoreClient';
 import type { DeviceRole } from './protocol';
 import { emptyBackupCoordination, type BackupCoordinationState } from './backupCoordination';
 import { owingCustomers, owingDigest, ownPendingCount, PEER_OWING_KEYS } from './compare';
+import { SYNC_WIRE_VERSION } from './quota';
 
-export const HEARTBEAT_INTERVAL_MS = 30_000;
+export const HEARTBEAT_INTERVAL_MS = 60_000;
 // Hysteresis: six heartbeats of grace. Normal jitter (a busy tick, a slow
 // network, the phone's 15s safety tick) must never flip «متصل» to «غير متصل»
 // and back; only a truly closed peer expires.
 export const PRESENCE_EXPIRY_MS = 180_000;
-export const PRESENCE_READ_INTERVAL_MS = 15_000;
+export const PRESENCE_READ_INTERVAL_MS = 60_000;
+/** Digest/pending changes coalesce: at most one changed-presence write per this window. */
+export const PRESENCE_CHANGE_FLOOR_MS = 15_000;
 
 const OWN_AT_KEY = 'sync_presence_own_at';
 const PEER_AT_KEY = 'sync_presence_peer_at';
@@ -41,6 +45,8 @@ const OWN_DIGEST_KEY = 'sync_presence_own_digest';
 const OWN_PENDING_KEY = 'sync_presence_own_pending';
 const OWN_RECONCILE_PUBLISHED_KEY = 'sync_presence_own_reconcile';
 const PEER_RECONCILE_KEY = 'sync_peer_reconcile_state';
+const OWN_BACKUP_SIG_KEY = 'sync_presence_own_backup_sig';
+const PEER_SYNC_VERSION_KEY = 'sync_peer_sync_version';
 export const RECONCILE_STATE_KEY = 'sync_reconcile_state';
 /** shared with protocol.ts stall detection: peer return grants a fresh stall window */
 const PROGRESS_AT_KEY = 'sync_bootstrap_progress_at';
@@ -101,6 +107,11 @@ export async function storedPeerPresence(db: ADb, nowMs: number = Date.now()): P
   return peerPresence(await setting(db, PEER_AT_KEY), nowMs);
 }
 
+/** Wire version the peer announced in its presence doc (0 = older build: plain singles/chunks). */
+export async function peerSyncVersion(db: ADb): Promise<number> {
+  return Number(await setting(db, PEER_SYNC_VERSION_KEY) ?? 0) || 0;
+}
+
 export async function setReconcileState(db: ADb, state: string | null): Promise<void> {
   await putSetting(db, RECONCILE_STATE_KEY, state ?? '');
 }
@@ -133,25 +144,30 @@ export async function recordHeartbeat(
   // A changed owing fingerprint (or a queue that just drained, or reconcile
   // starting/finishing) must not wait out the 45s heartbeat: publish within
   // one presence-read cycle. The 15s floor keeps a refused write bounded.
+  const backup = await storedBackupCoordination(db).catch(() => emptyBackupCoordination());
+  const backupSig = [backup.ownClaimDay, backup.ownClaimAt, backup.ownDoneDay, backup.ownDoneAt].join('|');
   const reconcileChanged = role === 'pc' && (await setting(db, OWN_RECONCILE_PUBLISHED_KEY)) !== reconcileState;
+  const backupChanged = (await setting(db, OWN_BACKUP_SIG_KEY)) !== backupSig;
   const changed = (await setting(db, OWN_DIGEST_KEY)) !== digest
     || (await setting(db, OWN_PENDING_KEY)) !== String(pending)
-    || reconcileChanged;
-  // Change-only: a real digest/pending/reconcile change publishes at once;
-  // idle heartbeats remain bounded by HEARTBEAT_INTERVAL_MS.
-  if (!due && !changed) return false;
+    || reconcileChanged || backupChanged;
+  // Change-only with a floor: digest/pending churn coalesces for
+  // PRESENCE_CHANGE_FLOOR_MS; reconcile/backup decisions publish at once;
+  // idle presence refreshes only on HEARTBEAT_INTERVAL_MS.
+  const urgent = changed; // fingerprint/queue/backup/reconcile are change-only signals: publish at once, never coalesce
+  if (!due && !(changed && (urgent || presenceDue(ownAt, nowMs, PRESENCE_CHANGE_FLOOR_MS)))) return false;
   await putSetting(db, OWN_AT_KEY, new Date(nowMs).toISOString());
-  const backup = await storedBackupCoordination(db).catch(() => emptyBackupCoordination());
   const ok = await client.publishDevice(role, {
     name: role, at: new Date(nowMs).toISOString(), instance: await ensureInstance(db),
     backupClaimDay: backup.ownClaimDay ?? '', backupClaimAt: backup.ownClaimAt ?? '',
     backupDoneDay: backup.ownDoneDay ?? '', backupDoneAt: backup.ownDoneAt ?? '',
     owingDigest: digest, owingCount: owing.length,
-    owingTotal: owing.reduce((sum, r) => sum + r.owed, 0), pending, reconcileState,
+    owingTotal: owing.reduce((sum, r) => sum + r.owed, 0), pending, reconcileState, syncVersion: SYNC_WIRE_VERSION,
   }).then(() => true).catch(() => false); // presence must never break the exchange; next cycle retries
   if (ok) {
     await putSetting(db, OWN_DIGEST_KEY, digest);
     await putSetting(db, OWN_PENDING_KEY, String(pending));
+    await putSetting(db, OWN_BACKUP_SIG_KEY, backupSig);
     if (role === 'pc') await putSetting(db, OWN_RECONCILE_PUBLISHED_KEY, reconcileState);
   }
   return true;
@@ -188,6 +204,7 @@ export async function refreshPeerPresence(
   await putSetting(db, PEER_OWING_KEYS.total, String(info.owingTotal ?? 0));
   await putSetting(db, PEER_OWING_KEYS.pending, String(info.pending ?? 0));
   await putSetting(db, PEER_RECONCILE_KEY, info.reconcileState ?? '');
+  await putSetting(db, PEER_SYNC_VERSION_KEY, String(info.syncVersion ?? 0));
   const after = peerPresence(seenAt, nowMs);
   if (before.peerOnline === false && after.peerOnline === true) {
     await putSetting(db, PROGRESS_AT_KEY, new Date(nowMs).toISOString());

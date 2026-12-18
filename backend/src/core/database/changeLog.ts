@@ -5,7 +5,7 @@
  */
 import type { ADb } from './adb';
 
-export interface ChangeEntry { seq: number; at: string; tbl: string; rowId: number; op: 'insert' | 'update' | 'delete'; actor: string | null }
+export interface ChangeEntry { seq: number; at: string; tbl: string; rowId: number; op: 'insert' | 'update' | 'delete'; actor: string | null; docId?: string | null; rowJson?: string | null; baseJson?: string | null }
 
 /** Runs `work` with the journal paused: rows written from another device must not be logged as local changes. */
 export async function withJournalPaused<T>(db: ADb, work: () => Promise<T>): Promise<T> {
@@ -15,9 +15,9 @@ export async function withJournalPaused<T>(db: ADb, work: () => Promise<T>): Pro
 }
 
 export async function pendingChanges(db: ADb, limit = 500): Promise<ChangeEntry[]> {
-  const rows = await db.all<{ seq: number; at: string; tbl: string; row_id: number; op: ChangeEntry['op']; actor: string | null }>(
-    'SELECT seq, at, tbl, row_id, op, actor FROM change_log WHERE sent_at IS NULL AND superseded_at IS NULL ORDER BY seq LIMIT ?', limit);
-  return rows.map((r) => ({ seq: r.seq, at: r.at, tbl: r.tbl, rowId: r.row_id, op: r.op, actor: r.actor }));
+  const rows = await db.all<{ seq: number; at: string; tbl: string; row_id: number; op: ChangeEntry['op']; actor: string | null; doc_id: string | null; row_json: string | null; base_json: string | null }>(
+    'SELECT seq, at, tbl, row_id, op, actor, doc_id, row_json, base_json FROM change_log WHERE sent_at IS NULL AND superseded_at IS NULL ORDER BY seq LIMIT ?', limit);
+  return rows.map((r) => ({ seq: r.seq, at: r.at, tbl: r.tbl, rowId: r.row_id, op: r.op, actor: r.actor, docId: r.doc_id, rowJson: r.row_json, baseJson: r.base_json }));
 }
 
 /** How many changes are still waiting to reach the other device. */

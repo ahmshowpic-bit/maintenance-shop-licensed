@@ -7,11 +7,13 @@
  * itself never "listens" — listening is the open app's job; a closed app
  * simply catches up from its cursor on open/reconnect.
  */
-export const INSTANT_DEBOUNCE_MS = 200;
+export const INSTANT_DEBOUNCE_MS = 800;
 
 export interface InstantSync {
   /** Call after every successful local mutation / listener apply. Coalesces bursts. */
   nudge(): void;
+  /** Supervisor flush: close/financial/stuck batch leaves now, skipping the batching window. */
+  flush(): void;
   stop(): void;
   /** For proofs/diagnostics: exchanges actually started. */
   runs(): number;
@@ -51,6 +53,11 @@ export function createInstantSync(o: {
       if (handle !== null) cancel(handle);
       handle = schedule(fire, debounce);
     },
+    flush(): void {
+      if (stopped) return;
+      if (handle !== null) { cancel(handle); handle = null; }
+      fire();
+    },
     stop(): void { stopped = true; queued = false; if (handle !== null) { cancel(handle); handle = null; } },
     runs: () => runs,
   };
@@ -59,7 +66,14 @@ export function createInstantSync(o: {
 /** Process-wide registry: mutation paths nudge without knowing the sync service. */
 let current: InstantSync | null = null;
 export function registerInstantSync(s: InstantSync | null): void { current?.stop(); current = s; }
-export function nudgeInstantSync(): void { current?.nudge(); }
+export function nudgeInstantSync(urgent = false): void { if (urgent) current?.flush(); else current?.nudge(); }
+export function flushInstantSync(): void { current?.flush(); }
+
+/** Money-moving mutations flush the batch at once; ordinary edits coalesce. */
+export function isFinancialMutation(method: string, path: string): boolean {
+  if (!isSyncWorthyMutation(method, path)) return false;
+  return /(payments|\/quick|\/status|treasury|drawer|profit|capital|purchase|invoice|merge-duplicate)/.test(path);
+}
 
 /** Mutations that can carry shop data (never sync's own routes: no feedback loop). */
 export function isSyncWorthyMutation(method: string, path: string): boolean {

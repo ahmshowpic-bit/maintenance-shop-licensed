@@ -24,7 +24,7 @@ import { createSyncSupervisor, shouldTouchFirebase, type SyncSupervisor } from '
 import { failureDetail, failureKind, failureText } from '../../core/sync/failureText';
 import { owingCustomers, tableCounts, type ComparePayload } from '../../core/sync/compare';
 import { pruneQueue } from '../../core/sync/prune';
-import { firestoreExchange } from '../../core/sync/firestore';
+import { firestoreExchange, quotaSupervisorState } from '../../core/sync/firestore';
 import { pruneRecent, recentChanges, type RecentChange } from '../../core/sync/recent';
 import { detectDuplicates, openDuplicates, type DuplicatePair } from '../../core/sync/duplicates';
 import {
@@ -308,6 +308,7 @@ export class SyncService {
           duplicates: (await openDuplicates(db).catch(() => [])).length,
           reconcileNeeded: !!boot?.reconciling,
           peerPending: Number((await db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'sync_peer_pending'").catch(() => null))?.value ?? 0),
+          ...(await quotaSupervisorState(db, 'android').catch(() => ({ ackOutboxPending: false, frozenBatchPending: 0 }))),
         };
       },
       heal: async (actions) => {
@@ -318,6 +319,7 @@ export class SyncService {
     void this.supervisor.tick().catch(() => undefined);
   }
   stopAutoRun(): void {
+    this.instant.flush(); // supervisor close-flush: batch leaves before shutdown
     if (this.autoRun) { clearInterval(this.autoRun); this.autoRun = null; }
     this.supervisor?.stop(); this.supervisor = null;
   }
@@ -371,7 +373,7 @@ export class SyncService {
     const db = this.adb();
     const shopId = this.session.shopId();
     const summary = await withDeviceClient(db, cfg, shopId, (client, identity) =>
-      firestoreExchange(db, { role: 'pc', client, deviceUid: identity.uid }));
+      firestoreExchange(db, { role: 'pc', client, deviceUid: identity.uid, listenerLive: this.watch?.health().state === 'live' }));
     // pruning is housekeeping, not sync: every 5 minutes is plenty, not every 5s tick
     if (Date.now() - this.lastPruneAt > 300_000) {
       this.lastPruneAt = Date.now();

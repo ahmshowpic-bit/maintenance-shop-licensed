@@ -73,6 +73,8 @@ export interface ChangeMeta {
   /** the values the author saw for the fields they changed, and whether the row was deleted in their base */
   __base?: { fields: Record<string, unknown>; deleted: boolean } | null;
   __changed?: string[];
+  /** row carries changed fields only; never insert it as a new row */
+  __partial?: boolean;
   __author?: string;
   __seq?: number;
   /** when Firestore accepted the change (its createTime): the only order a same-field conflict is judged by */
@@ -562,6 +564,17 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
                   }
                 }
 
+                if (known === undefined && meta.__partial) {
+                  // Changed-fields only for a row this device does not hold:
+                  // wait for a full copy/reconcile instead of inserting a shell.
+                  await db.run(
+                    `INSERT INTO sync_waiting (tbl, remote_id, column_name, peer, row) VALUES (?, ?, ?, ?, ?)
+                     ON CONFLICT(tbl, remote_id) DO UPDATE SET column_name = excluded.column_name, peer = excluded.peer,
+                       row = excluded.row, tries = sync_waiting.tries + 1`,
+                    tbl, remoteId, 'partial', bundle.from ?? null, JSON.stringify(remote));
+                  (result.waiting ??= []).push({ tbl, remoteId, column: 'partial' });
+                  continue;
+                }
                 if (known === undefined) {
                   // A new row. Ledger rows are identified by uid alone: an identical amount at the same minute is a
                   // second real movement and lands as its own row.
@@ -773,7 +786,7 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
                     const agreedRow: Row = { ...(baseline ?? current), id: known };
                     for (const k of keptCols) agreedRow[k] = current[k];
                     await setBaseline(db, tbl, known, agreedRow);
-                  } else if (visibleDifference(current, values, tbl).length === 0) await setBaseline(db, tbl, known, current);
+                  } else if (!meta.__partial && visibleDifference(current, values, tbl).length === 0) await setBaseline(db, tbl, known, current);
                   result.unchanged++;
                   continue;
                 }

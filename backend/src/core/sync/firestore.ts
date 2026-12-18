@@ -24,12 +24,13 @@ import {
   type MergeResult, type MergeTable, type Row,
 } from './merge';
 import {
-  MERGE_ORDER, POLYMORPHIC, columnsOf, foreignKeys, isContentColumn, sameValue,
+  LEDGER_TABLES, MERGE_ORDER, POLYMORPHIC, TOMBSTONE_ONLY_TABLES, columnsOf, foreignKeys, isContentColumn, sameValue,
 } from './canonical';
 import type { ChangeDocument, FirestoreClient } from './firestoreClient';
 import { changeName } from './firestoreClient';
 import { retryRejected } from './conflicts';
-import { recordHeartbeat, refreshPeerPresence, setReconcileState, storedPeerPresence } from './presence';
+import { peerSyncVersion, recordHeartbeat, refreshPeerPresence, setReconcileState, storedPeerPresence } from './presence';
+import { BATCH_MAX_BYTES, BATCH_MAX_CHANGES, SYNC_WIRE_VERSION, utf8Bytes } from './quota';
 import { maybeReconcileOwing } from './reconcile';
 import { owingCustomers, owingDigest, PEER_OWING_KEYS } from './compare';
 import {
@@ -54,6 +55,8 @@ export interface FirestoreRunSummary {
 
 export interface ExchangeContext {
   role: DeviceRole;
+  /** listener is live: peer changes arrive by push, no REST drain query */
+  listenerLive?: boolean;
   /** client speaking as this device's identity, addressed at the linked shop */
   client: FirestoreClient;
   deviceUid: string;
@@ -140,48 +143,148 @@ export async function publishPending(
   const entries = (await pendingChanges(db, 200)).filter((e) => isSynced(e.tbl));
   if (!entries.length) return 0;
   const instance = await ensureInstance(db);
+  // Batch/partial wire forms only to a peer that announced it understands
+  // them; an older peer keeps receiving one plain document per change.
+  const canBatch = (await peerSyncVersion(db).catch(() => 0)) >= SYNC_WIRE_VERSION;
+  const pendingKeys = new Set(entries.map((e) => `${e.tbl}:${e.rowId}`));
+  const ackedBefore = async (tbl: string, rowId: number, beforeSeq: number): Promise<boolean> =>
+    !!(await db.get<{ x: number }>(
+      'SELECT 1 AS x FROM change_log WHERE tbl = ? AND row_id = ? AND seq < ? AND acked_at IS NOT NULL LIMIT 1',
+      tbl, rowId, beforeSeq).catch(() => null));
+
+  interface Built { e: (typeof entries)[number]; doc: ChangeDocument; fullRow: Row | null; fullBase: string }
+  const build = async (e: (typeof entries)[number]): Promise<Built> => {
+    const uid = (await db.get<{ uid: string }>('SELECT uid FROM sync_uid WHERE tbl = ? AND local_id = ?', e.tbl, e.rowId))?.uid ?? null;
+    let row: Row | null;
+    let base: { fields: Record<string, unknown>; deleted: boolean };
+    let changed: string[];
+    if (e.docId && e.baseJson) {
+      // A retry republishes exactly what was frozen before the first attempt,
+      // never a newer edit wearing an older seq.
+      row = e.rowJson ? JSON.parse(e.rowJson) as Row : null;
+      base = JSON.parse(e.baseJson) as { fields: Record<string, unknown>; deleted: boolean };
+      const cols = await columnsOf(db, e.tbl);
+      changed = row
+        ? [...cols].filter((k) => isContentColumn(e.tbl, k)
+          && (!(k in base.fields) || !sameValue(row![k], base.fields[k])))
+        : ['deleted_at'];
+      if (row && !!row.deleted_at !== base.deleted) changed.push('deleted_at');
+    } else {
+      row = await db.get<Row>(`SELECT * FROM ${quote(e.tbl)} WHERE id = ?`, e.rowId) ?? null;
+      ({ base, changed } = await baseAndChanged(db, e.tbl as MergeTable, e.rowId, row));
+    }
+    if (row) await attachRefUids(db, e.tbl, row);
+    // Parents are reference context. A parent the peer already acked, or whose
+    // own change travels in this same journal prefix, needs no second copy.
+    const parents = row ? await parentsFor(db, e.tbl, row) : [];
+    const keptParents: typeof parents = [];
+    for (const p of parents) {
+      const pid = Number(p.row.id);
+      if (pendingKeys.has(`${p.tbl}:${pid}`)) continue;
+      if (await ackedBefore(p.tbl, pid, e.seq)) continue;
+      keptParents.push(p);
+    }
+    // Changed-fields only where safe: an update to a row the peer already
+    // acked once, never a ledger/tombstone row, never an insert/delete.
+    const partial = canBatch && !!row && !!uid && e.op === 'update'
+      && !LEDGER_TABLES.has(e.tbl as MergeTable) && !TOMBSTONE_ONLY_TABLES.has(e.tbl as MergeTable)
+      && Object.keys(base.fields).length > 0
+      && await ackedBefore(e.tbl, e.rowId, e.seq);
+    let wireRow: Row | null = row;
+    let wireBase = base;
+    if (partial && row) {
+      const fks = await foreignKeys(db, e.tbl);
+      const keep = new Set(['id', 'deleted_at', '__refs', ...changed, ...fks.map((f) => f.column)]);
+      const poly = POLYMORPHIC[e.tbl];
+      if (poly) { keep.add(poly.typeColumn); keep.add('ref_id'); }
+      wireRow = Object.fromEntries(Object.entries(row).filter(([k]) => keep.has(k)));
+      wireBase = {
+        deleted: base.deleted,
+        fields: Object.fromEntries(Object.entries(base.fields).filter(([k]) => keep.has(k))),
+      };
+    }
+    const doc: ChangeDocument = {
+      id: changeName(ctx.role, instance, e.seq), protocol: 2, generation, authorUid: ctx.deviceUid,
+      instance, seq: e.seq, device: ctx.role, tbl: e.tbl, rowId: e.rowId,
+      op: row ? e.op : 'delete', at: e.at,
+      row: wireRow ? JSON.stringify(wireRow) : null, uid, agreed: false,
+      parents: JSON.stringify(keptParents),
+      base: JSON.stringify(wireBase), changed: JSON.stringify(changed),
+      tombstone: !row || !!row.deleted_at, acceptedAt: '', partial,
+    };
+    return { e, doc, fullRow: row, fullBase: JSON.stringify(base) };
+  };
+
   const done: number[] = [];
   const until = Date.now() + budgetMs;
-  for (const e of entries) {
-    let doc: ChangeDocument;
-    let row: Row | null;
-    try {
-      row = await db.get<Row>(`SELECT * FROM ${quote(e.tbl)} WHERE id = ?`, e.rowId) ?? null;
-      const uid = (await db.get<{ uid: string }>('SELECT uid FROM sync_uid WHERE tbl = ? AND local_id = ?', e.tbl, e.rowId))?.uid ?? null;
-      const { base, changed } = await baseAndChanged(db, e.tbl as MergeTable, e.rowId, row);
-      if (row) await attachRefUids(db, e.tbl, row);
-      const parents = row ? await parentsFor(db, e.tbl, row) : [];
-      doc = {
-        id: changeName(ctx.role, instance, e.seq), protocol: 2, generation, authorUid: ctx.deviceUid,
-        instance, seq: e.seq, device: ctx.role, tbl: e.tbl, rowId: e.rowId,
-        op: row ? e.op : 'delete', at: e.at,
-        row: row ? JSON.stringify(row) : null, uid, agreed: false, parents: JSON.stringify(parents),
-        base: JSON.stringify(base), changed: JSON.stringify(changed),
-        tombstone: !row || !!row.deleted_at, acceptedAt: '',
-      };
-      await db.run('UPDATE change_log SET doc_id = ?, row_json = ?, base_json = ? WHERE seq = ?',
-        doc.id, doc.row, doc.base, e.seq);
-    } catch (err) {
-      failed.push({ tbl: e.tbl, rowId: e.rowId, why: err instanceof Error ? err.message : String(err) });
-      break; // never publish past a hole: the peer cursor would jump it and the retry would land behind it
-    }
-    if (Date.now() > until && done.length) break;
-    try {
-      const { acceptedAt } = await ctx.client.publish(doc);
-      await db.run('UPDATE change_log SET accepted_at = ? WHERE seq = ?', acceptedAt, e.seq);
-      const changedCols = JSON.parse(doc.changed) as string[];
-      if (row && changedCols.length) {
-        await setFieldState(db, e.tbl, e.rowId, changedCols, ctx.role, e.seq, acceptedAt || null);
+  let index = 0;
+  while (index < entries.length) {
+    const group: Built[] = [];
+    let groupBytes = 2;
+    let buildFailure: PublishFailure | null = null;
+    // A frozen batch (doc_id already assigned) retries as exactly that batch.
+    const frozenId = canBatch ? entries[index]!.docId : null;
+    while (index + group.length < entries.length && group.length < (canBatch ? BATCH_MAX_CHANGES : 1)) {
+      const e = entries[index + group.length]!;
+      if (frozenId && e.docId !== frozenId) break;
+      if (!frozenId && group.length && e.docId) break;
+      let built: Built;
+      try { built = await build(e); } catch (err) {
+        buildFailure = { tbl: e.tbl, rowId: e.rowId, why: err instanceof Error ? err.message : String(err) };
+        break; // never publish past a hole: the peer cursor would jump it
       }
-      if (row) {
-        await db.run('INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO NOTHING',
-          e.tbl, e.rowId, snapshotOf(row, e.tbl));
+      const size = utf8Bytes(JSON.stringify(built.doc)) + 1;
+      if (!frozenId && group.length && groupBytes + size > BATCH_MAX_BYTES) break;
+      group.push(built);
+      groupBytes += size;
+      if (!canBatch) break;
+    }
+    if (!group.length) {
+      if (buildFailure) failed.push(buildFailure);
+      break;
+    }
+    const first = group[0]!.doc;
+    const last = group[group.length - 1]!.doc;
+    const outer: ChangeDocument = group.length === 1 ? first : {
+      id: changeName(ctx.role, instance, last.seq), protocol: 2, generation, authorUid: ctx.deviceUid,
+      instance, seq: last.seq, seqStart: first.seq, device: ctx.role, tbl: '__batch__', rowId: 0,
+      op: 'batch', at: last.at, row: null, uid: null, agreed: false, parents: '[]', base: '',
+      changed: '[]', tombstone: false, acceptedAt: '',
+      batch: JSON.stringify(group.map(({ doc }) => ({
+        id: doc.id, seq: doc.seq, tbl: doc.tbl, rowId: doc.rowId, op: doc.op, at: doc.at,
+        row: doc.row, uid: doc.uid, parents: doc.parents, base: doc.base,
+        changed: doc.changed, tombstone: doc.tombstone, partial: doc.partial === true,
+      }))),
+    };
+    // Freeze the batch locally before it leaves: a cut after Firestore accepts
+    // retries the identical document and finds it already accepted.
+    await txFor(db).run(async () => {
+      for (const { e, fullRow, fullBase } of group) {
+        await db.run('UPDATE change_log SET doc_id = ?, row_json = ?, base_json = ? WHERE seq = ?',
+          outer.id, fullRow ? JSON.stringify(fullRow) : null, fullBase, e.seq);
+      }
+    });
+    try {
+      const { acceptedAt } = await ctx.client.publish(outer);
+      for (const { e, doc, fullRow } of group) {
+        await db.run('UPDATE change_log SET accepted_at = ? WHERE seq = ?', acceptedAt, e.seq);
+        const changedCols = JSON.parse(doc.changed) as string[];
+        if (fullRow && changedCols.length) {
+          await setFieldState(db, e.tbl, e.rowId, changedCols, ctx.role, e.seq, acceptedAt || null);
+        }
+        if (fullRow) {
+          await db.run('INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO NOTHING',
+            e.tbl, e.rowId, snapshotOf(fullRow, e.tbl));
+        }
+        done.push(e.seq);
       }
     } catch (err) {
-      failed.push({ tbl: e.tbl, rowId: e.rowId, why: err instanceof Error ? err.message : String(err) });
-      break; // head-of-line: later seqs wait, so no edit is ever stranded behind the peer cursor
+      failed.push({ tbl: first.tbl, rowId: first.rowId, why: err instanceof Error ? err.message : String(err) });
+      break; // head-of-line: later seqs wait, so no edit is stranded behind the peer cursor
     }
-    done.push(e.seq);
+    index += group.length;
+    if (buildFailure) { failed.push(buildFailure); break; }
+    if (Date.now() > until) break;
   }
   await markSent(db, done);
   return done.length;
@@ -284,7 +387,7 @@ export async function applyDocuments(
                 ...row, __uid: d.uid, __author: peer, __seq: d.seq, __acceptedAt: d.acceptedAt || null,
                 __base: d.base ? JSON.parse(d.base) : null,
                 __changed: d.changed ? JSON.parse(d.changed) as string[] : undefined,
-                __changeId: d.id,
+                __changeId: d.id, __partial: d.partial === true,
               }],
             },
           } as Parameters<typeof applyMergeBundle>[1];
@@ -335,6 +438,40 @@ export async function applyRemote(
   return { read: docs.length, applied: docs.length ? result : null, ackRows, throughSeq: Math.max(throughSeq, cursor ?? 0) };
 }
 
+
+/** Ack outbox: listener-applied rows wait here for the next exchange to write
+ *  ONE ack document, instead of re-reading the peer journal to ack it. */
+const ackOutboxKey = (peer: string): string => `sync_ack_outbox:${peer}`;
+export async function queueAckOutbox(db: ADb, peer: string, throughSeq: number, rows: AckRow[]): Promise<void> {
+  if (!throughSeq && !rows.length) return;
+  const prev = await readAckOutbox(db, peer);
+  const bySeq = new Map(prev.rows.map((r) => [r.seq, r]));
+  for (const r of rows) bySeq.set(r.seq, r);
+  const merged = [...bySeq.values()].sort((a, b) => a.seq - b.seq).slice(-1000);
+  await db.run(`INSERT INTO settings (key, value) VALUES (?, ?)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
+    ackOutboxKey(peer), JSON.stringify({ throughSeq: Math.max(prev.throughSeq, throughSeq), rows: merged }));
+}
+export async function readAckOutbox(db: ADb, peer: string): Promise<{ throughSeq: number; rows: AckRow[] }> {
+  const raw = (await db.get<{ value: string }>('SELECT value FROM settings WHERE key = ?', ackOutboxKey(peer)).catch(() => null))?.value;
+  if (!raw) return { throughSeq: 0, rows: [] };
+  try {
+    const parsed = JSON.parse(raw) as { throughSeq?: number; rows?: AckRow[] };
+    return { throughSeq: Number(parsed.throughSeq ?? 0), rows: Array.isArray(parsed.rows) ? parsed.rows : [] };
+  } catch { return { throughSeq: 0, rows: [] }; }
+}
+export async function quotaSupervisorState(db: ADb, peer: string): Promise<{ ackOutboxPending: boolean; frozenBatchPending: number }> {
+  const ack = await readAckOutbox(db, peer).catch(() => ({ throughSeq: 0, rows: [] as AckRow[] }));
+  const frozen = (await db.get<{ n: number }>(
+    "SELECT COUNT(*) AS n FROM change_log WHERE doc_id IS NOT NULL AND sent_at IS NULL AND superseded_at IS NULL").catch(() => null))?.n ?? 0;
+  return { ackOutboxPending: ack.throughSeq > 0 || ack.rows.length > 0, frozenBatchPending: frozen };
+}
+export async function clearAckOutbox(db: ADb, peer: string, throughSeq: number): Promise<void> {
+  const prev = await readAckOutbox(db, peer);
+  if (prev.throughSeq > throughSeq) return; // newer rows queued while the ack wrote
+  await db.run('DELETE FROM settings WHERE key = ?', ackOutboxKey(peer)).catch(() => undefined);
+}
+
 /**
  * One exchange tick. Drives pairing/bootstrap when they are in flight; otherwise publishes ours, applies the
  * authorised peer's, acks, advances baselines and prunes. Safe to run as often as the apps like.
@@ -351,7 +488,7 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
     state: local.state, detail: local.detail, ...partial,
   });
 
-  // Presence, both ways, bounded (45s write / 15s read): this device is open,
+  // Presence, both ways, change-driven (60s refresh / 30s read): this device is open,
   // and the peer's heartbeat says whether it is. Runs before the bootstrap
   // early returns below — a phone mid-transfer must still heartbeat, and must
   // learn the computer closed instead of spinning «جارٍ الاستلام» at a shut PC.
@@ -361,7 +498,7 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
       || (local.state === 'unpaired' && !!local.device_uid);
   if (presenceEligible) {
     await recordHeartbeat(db, ctx.client, ctx.role).catch(() => undefined);
-    await refreshPeerPresence(db, ctx.client, ctx.role, local.peer_instance).catch(() => undefined);
+    await refreshPeerPresence(db, ctx.client, ctx.role, local.peer_instance, Date.now(), local.state === 'verified').catch(() => undefined); // verified exchange is change-driven: one fresh fingerprint read
   }
 
   if (ctx.role === 'android') {
@@ -405,6 +542,9 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
     return summary({ state: 'fenced', detail: 'not-authorised' });
   }
   await db.run('UPDATE sync_bootstrap SET generation = ? WHERE id = 1', control.generation);
+  if (ctx.role === 'android' && (control.phoneState === 'pairing' || control.phoneState === 'none')) {
+    return summary({ state: 'pairing', detail: 'awaiting-approval' });
+  }
 
   // A rotated journal instance (restore/reinstall on the same identity) is a new epoch: sequence numbers restart,
   // so the generation increments and the phone pairs again instead of reading a journal that no longer means
@@ -509,21 +649,35 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
   let ackedPeer = 0;
   let applied: MergeResult | null = null;
   if (peerReady && peerInstance) {
-    const ackRows: AckRow[] = [];
-    let throughSeq = (await readCursor(db, peer, peerInstance)) ?? 0;
-    for (;;) {
-      const one = await applyRemote(db, ctx, peer, peerInstance, control.generation, peerUid);
-      read += one.read;
-      ackRows.push(...one.ackRows); ackedPeer += one.ackRows.length;
-      throughSeq = Math.max(throughSeq, one.throughSeq);
-      if (one.applied) {
-        if (!applied) applied = one.applied;
-        else mergeInto(applied, one.applied);
+    const outbox = await readAckOutbox(db, peer);
+    const ackRows: AckRow[] = [...outbox.rows];
+    let throughSeq = Math.max((await readCursor(db, peer, peerInstance)) ?? 0, outbox.throughSeq);
+    // Listener live = peer changes arrive by push and ack via the outbox.
+    // A REST drain query (minimum one billed read, even empty) runs only as
+    // a rare safety net, or whenever the listener is not live.
+    const lastDrainAt = Number((await db.get<{ value: string }>(
+      "SELECT value FROM settings WHERE key = 'sync_last_rest_drain_at'").catch(() => null))?.value ?? 0) || 0;
+    const drainDue = !ctx.listenerLive || Date.now() - lastDrainAt > 600_000;
+    if (drainDue) {
+      await db.run(`INSERT INTO settings (key, value) VALUES ('sync_last_rest_drain_at', ?)
+                    ON CONFLICT(key) DO UPDATE SET value = excluded.value`, String(Date.now())).catch(() => undefined);
+      for (;;) {
+        const one = await applyRemote(db, ctx, peer, peerInstance, control.generation, peerUid);
+        read += one.read;
+        ackRows.push(...one.ackRows);
+        throughSeq = Math.max(throughSeq, one.throughSeq);
+        if (one.applied) {
+          if (!applied) applied = one.applied;
+          else mergeInto(applied, one.applied);
+        }
+        if (one.read === 0 || Date.now() > budget) break;
       }
-      if (one.read === 0 || Date.now() > budget) break;
     }
-    if (read > 0 || ackRows.length) {
-      await writeAck(ctx.client, ctx.role, control.generation, peerInstance, throughSeq, ackRows).catch(() => undefined);
+    ackedPeer = ackRows.length;
+    if (read > 0 || ackRows.length || outbox.throughSeq > 0) {
+      const acked = await writeAck(ctx.client, ctx.role, control.generation, peerInstance, throughSeq, ackRows)
+        .then(() => true).catch(() => false);
+      if (acked) await clearAckOutbox(db, peer, outbox.throughSeq);
     }
   }
 
@@ -542,7 +696,7 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
       .then((row) => row?.value ?? null).catch(() => null);
     const mine = owingDigest(await owingCustomers(db).catch(() => []));
     let presence = await storedPeerPresence(db).catch(() => null);
-    if (!peerDigest || peerPending === null || peerPending === '' || Number(peerPending) > 0 || peerDigest !== mine || read > 0 || sent > 0 || ackAdvanced > 0) {
+    if (!peerDigest || peerPending === null || peerPending === '' || Number(peerPending) > 0 || peerDigest !== mine) {
       presence = await refreshPeerPresence(db, ctx.client, ctx.role, control.phoneInstance, Date.now(), true)
         .catch(() => presence);
     }

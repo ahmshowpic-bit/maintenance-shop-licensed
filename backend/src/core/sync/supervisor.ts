@@ -19,10 +19,15 @@ export interface SupervisorSnapshot {
   conflicts: number;
   duplicates: number;
   reconcileNeeded: boolean;
+  /** quota supervision (owner): ack waiting to leave, frozen batch, flush due, acked-but-unpruned */
+  ackOutboxPending?: boolean;
+  frozenBatchPending?: number;
+  flushDue?: boolean;
+  pruneDue?: boolean;
 }
 export type SupervisorAction =
   | 'start-watch' | 'restore-session' | 'run-exchange' | 'trigger-reconcile'
-  | 'show-conflict' | 'show-duplicate' | 'none';
+  | 'show-conflict' | 'show-duplicate' | 'flush-queue' | 'flush-ack' | 'recover-batch' | 'prune-acked' | 'none';
 export interface SupervisorVerdict { actions: SupervisorAction[]; log: string[]; healthy: boolean }
 
 export const STUCK_QUEUE_MS = 60_000;
@@ -35,6 +40,12 @@ export function supervise(s: SupervisorSnapshot, attempt = 0): SupervisorVerdict
   }
   if (!s.sessionAlive) { actions.push('restore-session'); log.push('جارٍ استعادة جلسة الحساب تلقائيًا.'); }
   if (!s.watchRunning) { actions.push('start-watch'); log.push('جارٍ إعادة تشغيل مراقبة المزامنة.'); }
+  if (s.flushDue && s.pending > 0) { actions.push('flush-queue'); log.push('جارٍ إرسال العمليات المعلقة الآن.'); }
+  if (s.ackOutboxPending) { actions.push('flush-ack'); log.push('جارٍ تأكيد استلام التغييرات.'); }
+  if ((s.frozenBatchPending ?? 0) > 0 && s.pendingStuckMs >= STUCK_QUEUE_MS) {
+    actions.push('recover-batch'); log.push('جارٍ استكمال إرسال دفعة متوقفة كما هي دون تكرار.');
+  }
+  if (s.pruneDue) { actions.push('prune-acked'); log.push('جارٍ تنظيف التغييرات المؤكد استلامها.'); }
   if (s.pending > 0 && s.pendingStuckMs >= STUCK_QUEUE_MS) {
     actions.push('run-exchange');
     log.push(`توجد ${s.pending} عملية معلقة؛ جارٍ إعادة المحاولة تلقائيًا (المحاولة ${attempt + 1}).`);
@@ -102,10 +113,11 @@ export function createSyncSupervisor(o: {
  * applies + acks, backup/reconcile run on change or day boundary. Presence
  * is the listener connection plus last activity/ack, never constant writes.
  */
-export interface IdleGate { verified: boolean; listenerLive: boolean; pending: number; conflicts: number; duplicates: number; reconcileNeeded: boolean; backupDue: boolean; pairingOrTransfer: boolean }
+export interface IdleGate { verified: boolean; listenerLive: boolean; pending: number; conflicts: number; duplicates: number; reconcileNeeded: boolean; backupDue: boolean; pairingOrTransfer: boolean; ackOutboxPending?: boolean; frozenBatchPending?: number; flushDue?: boolean }
 export function shouldTouchFirebase(g: IdleGate): boolean {
   if (g.pairingOrTransfer || !g.verified) return true;
   if (g.pending > 0 || g.conflicts > 0 || g.duplicates > 0) return true;
+  if (g.ackOutboxPending || (g.frozenBatchPending ?? 0) > 0 || g.flushDue) return true;
   if (g.reconcileNeeded || g.backupDue) return true;
   return !g.listenerLive; // listener dead: one catch-up read to heal, then idle again
 }

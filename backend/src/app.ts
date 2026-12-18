@@ -1,7 +1,7 @@
 import express, { type Express, type RequestHandler, type Router } from 'express';
 import { createErrorHandler, notFoundHandler, type ErrorLogger } from './core/errors/errorHandler';
 import { localCors } from './core/middleware/cors';
-import { isSyncWorthyMutation, nudgeInstantSync } from './core/sync/instantSync';
+import { isFinancialMutation, isSyncWorthyMutation, nudgeInstantSync } from './core/sync/instantSync';
 
 export interface AppOptions {
   routers: Record<string, Router>;
@@ -24,7 +24,7 @@ export function createApp(opts: AppOptions): Express {
   // not on the next 5-second tick.
   api.use((req, res, next) => {
     res.on('finish', () => {
-      if (res.statusCode < 400 && isSyncWorthyMutation(req.method, req.path)) nudgeInstantSync();
+      if (res.statusCode < 400 && isSyncWorthyMutation(req.method, req.path)) nudgeInstantSync(isFinancialMutation(req.method, req.path));
     });
     next();
   });

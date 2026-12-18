@@ -35,7 +35,8 @@ import { attachRefUids } from './refUids';
 import { ensureInstance } from './instance';
 import { sha256Hex } from './sha256';
 import type { FirestoreClient } from './firestoreClient';
-import { storedBackupCoordination, storedPeerPresence, storedReconcileStatus } from './presence';
+import { peerSyncVersion, storedBackupCoordination, storedPeerPresence, storedReconcileStatus } from './presence';
+import { CHUNK_MAX_STORED_BYTES, CHUNK_PLAIN_TARGET_BYTES, CHUNK_RAW_TARGET_BYTES, SYNC_WIRE_VERSION, decodeChunkBody, encodeChunkBody, utf8Bytes } from './quota';
 import type { BackupCoordinationState } from './backupCoordination';
 
 export type DeviceRole = 'pc' | 'android';
@@ -425,7 +426,6 @@ export async function approvePairingIfAny(
   return 'rejected';
 }
 
-const CHUNK_MAX_BYTES = 600_000;
 
 export interface BootstrapManifest {
   generation: number;
@@ -434,7 +434,7 @@ export interface BootstrapManifest {
   phoneInstance: string;
   ready: boolean;
   createdAt: string;
-  chunks: Array<{ id: string; digest: string; rows: number; sections?: string[] }>;
+  chunks: Array<{ id: string; digest: string; rows: number; sections?: string[]; encoding?: string }>;
   tables: Record<string, TableDigest>;
 }
 
@@ -530,25 +530,30 @@ export async function publishBootstrap(
   // limit; every chunk names its sections so the phone applies in section order and both
   // cards can say what is arriving and what remains, by name
   const ordered = [...staged].sort((a, b) => (SECTION_OF.get(a.tbl) ?? 99) - (SECTION_OF.get(b.tbl) ?? 99));
-  const chunks: Array<{ id: string; body: string; digest: string; rows: number; sections: string[] }> = [];
-  let current: Array<{ tbl: string; row: Row }> = [];
-  let currentBytes = 2;
-  const flush = (): void => {
-    if (!current.length) return;
-    const body = JSON.stringify(current);
-    const sections = [...new Set(current.map((e) => BOOTSTRAP_SECTIONS[SECTION_OF.get(e.tbl as MergeTable) ?? 0]!.key))];
-    chunks.push({ id: `c${String(chunks.length).padStart(4, '0')}`, body, digest: sha256Hex(body), rows: current.length, sections });
-    current = [];
-    currentBytes = 2;
+  const compress = (await peerSyncVersion(db).catch(() => 0)) >= SYNC_WIRE_VERSION;
+  const rawTarget = compress ? CHUNK_RAW_TARGET_BYTES : CHUNK_PLAIN_TARGET_BYTES;
+  type Packed = { id: string; body: string; digest: string; rows: number; sections: string[]; encoding: string };
+  const chunks: Packed[] = [];
+  const pack = async (entries: Array<{ tbl: string; row: Row }>): Promise<void> => {
+    if (!entries.length) return;
+    const raw = JSON.stringify(entries);
+    const enc = await encodeChunkBody(raw, compress);
+    if (utf8Bytes(enc.body) > CHUNK_MAX_STORED_BYTES && entries.length > 1) {
+      const half = Math.ceil(entries.length / 2);
+      await pack(entries.slice(0, half)); await pack(entries.slice(half)); return;
+    }
+    const sections = [...new Set(entries.map((e) => BOOTSTRAP_SECTIONS[SECTION_OF.get(e.tbl as MergeTable) ?? 0]!.key))];
+    chunks.push({ id: `c${String(chunks.length).padStart(4, '0')}`, body: enc.body,
+      digest: sha256Hex(enc.body), rows: entries.length, sections, encoding: enc.encoding });
   };
+  let current: Array<{ tbl: string; row: Row }> = []; let currentBytes = 2;
   for (const entry of ordered) {
-    const size = JSON.stringify(entry).length + 1;
-    if (current.length && currentBytes + size > CHUNK_MAX_BYTES) flush();
-    current.push(entry);
-    currentBytes += size;
+    const size = utf8Bytes(JSON.stringify(entry)) + 1;
+    if (current.length && currentBytes + size > rawTarget) { await pack(current); current = []; currentBytes = 2; }
+    current.push(entry); currentBytes += size;
   }
-  flush();
-  if (!chunks.length) chunks.push({ id: 'c0000', body: '[]', digest: sha256Hex('[]'), rows: 0, sections: [] });
+  await pack(current);
+  if (!chunks.length) chunks.push({ id: 'c0000', body: '[]', digest: sha256Hex('[]'), rows: 0, sections: [], encoding: '' });
 
   await putSetting(db, 'sync_bootstrap_chunks_total', String(chunks.length));
   // The bar shows phone-confirmed receipt only; until the phone writes meta/progress
@@ -556,15 +561,16 @@ export async function publishBootstrap(
   await putSetting(db, CHUNKS_DONE_KEY, '0');
   await dropSetting(db, SECTIONS_KEY);
   for (const chunk of chunks) {
-    const existing = await pcClient.getDoc(`bootstrap/${generation}/chunks/${chunk.id}`).catch(() => null);
-    if (existing && String(existing.fields.digest ?? '') === chunk.digest) continue;
+    const sentKey = `sync_chunk_sent:${generation}:${chunk.id}`;
+    if (await setting(db, sentKey).catch(() => null) === chunk.digest) continue;
     await pcClient.patchDoc(`bootstrap/${generation}/chunks/${chunk.id}`, {
-      generation, index: Number(chunk.id.slice(1)), body: chunk.body, digest: chunk.digest, rows: chunk.rows,
+      generation, index: Number(chunk.id.slice(1)), body: chunk.body, digest: chunk.digest, rows: chunk.rows, encoding: chunk.encoding,
     });
+    await putSetting(db, sentKey, chunk.digest).catch(() => undefined);
   }
   const manifest: BootstrapManifest = {
     generation, cutoffSeq, pcInstance, phoneInstance, ready: true, createdAt: nowIso(),
-    chunks: chunks.map(({ id, digest, rows, sections }) => ({ id, digest, rows, sections })), tables,
+    chunks: chunks.map(({ id, digest, rows, sections, encoding }) => ({ id, digest, rows, sections, encoding })), tables,
   };
   // the manifest goes last, ready: a phone that sees it can rely on every chunk already being there
   await pcClient.patchDoc(`bootstrap/${generation}`, {
@@ -718,7 +724,7 @@ export async function downloadBootstrap(
       await setLocal(db, { state: 'verify-failed', detail: `chunk-digest:${chunk.id}` });
       return { state: 'verify-failed', detail: `chunk-digest:${chunk.id}`, chunksDone: applied.size, chunksTotal: manifest.chunks.length };
     }
-    const entries = JSON.parse(body) as Array<{ tbl: MergeTable; row: Row }>;
+    const entries = JSON.parse(await decodeChunkBody(body, String(doc.fields.encoding ?? chunk.encoding ?? ''))) as Array<{ tbl: MergeTable; row: Row }>;
     const rows: Partial<Record<MergeTable, Row[]>> = {};
     for (const entry of entries) {
       (rows[entry.tbl] ??= []).push({
@@ -837,12 +843,9 @@ export async function refreshPhoneProgress(db: ADb, pcClient: FirestoreClient, g
 export async function cleanupBootstrapGeneration(pcClient: FirestoreClient, generation: number): Promise<number> {
   let deleted = 0;
   const del = async (path: string) => { await pcClient.deleteDoc(path).then(() => { deleted += 1; }).catch(() => undefined); };
-  for (const chunk of await pcClient.listDocs(`bootstrap/${generation}/chunks`).catch(() => [])) {
-    await del(`bootstrap/${generation}/chunks/${chunk.id}`);
-  }
-  for (const meta of await pcClient.listDocs(`bootstrap/${generation}/meta`).catch(() => [])) {
-    await del(`bootstrap/${generation}/meta/${meta.id}`);
-  }
+  const manifest = await readManifest(pcClient, generation).catch(() => null);
+  for (const chunk of manifest?.chunks ?? []) await del(`bootstrap/${generation}/chunks/${chunk.id}`);
+  for (const meta of ['progress', 'ack', 'retry-request']) await del(`bootstrap/${generation}/meta/${meta}`);
   await del(`bootstrap/${generation}`);
   return deleted;
 }
@@ -914,6 +917,10 @@ export async function advanceBaselinesFromAck(db: ADb, client: FirestoreClient, 
     await db.run(`UPDATE change_log SET acked_at = COALESCE(acked_at, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
                   WHERE superseded_at IS NULL AND seq <= COALESCE((SELECT cutoff_seq FROM sync_bootstrap WHERE id = 1), 0)`).catch(() => undefined);
   }
+  const unacked = (await db.get<{ n: number }>(
+    "SELECT COUNT(*) AS n FROM change_log WHERE acked_at IS NULL AND superseded_at IS NULL AND sent_at IS NOT NULL").catch(() => null))?.n ?? 1;
+  const seenEarly = Number(await setting(db, `sync_ack_seen:${peer}`) ?? 0) || 0;
+  if (unacked === 0 && seenEarly > 0) return 0;
   const ack = await readAck(client, peer);
   if (!ack) return 0;
   const seenKey = `sync_ack_seen:${peer}`;
@@ -953,16 +960,23 @@ export async function advanceBaselinesFromAck(db: ADb, client: FirestoreClient, 
  */
 export async function pruneQueue(db: ADb, pcClient: FirestoreClient, control: ControlState): Promise<number> {
   if (control.phoneState !== 'verified') return 0;
+  const lastPrune = Date.parse(await setting(db, 'sync_prune_last_at') ?? '');
+  if (Number.isFinite(lastPrune) && Date.now() - lastPrune < 300_000) return 0;
+  await putSetting(db, 'sync_prune_last_at', nowIso()).catch(() => undefined);
   const myAck = await readAck(pcClient, 'pc');          // how far the computer got in the phone's journal
   const phoneAck = await readAck(pcClient, 'android');  // how far the phone got in the computer's journal
   let deleted = 0;
   const pruneJournal = async (device: DeviceRole, instance: string, ackedThrough: number): Promise<void> => {
     const upto = ackedThrough; // acked = received+applied on the peer: delete, keep nothing
     if (upto <= 0 || !instance) return;
-    const names = await pcClient.changeNames(device, instance, 0, upto, 200).catch(() => [] as string[]);
+    const wmKey = `sync_pruned_through:${device}:${instance}`;
+    const from = Number(await setting(db, wmKey) ?? 0) || 0;
+    if (upto <= from) return;
+    const names = await pcClient.changeNames(device, instance, from, upto, 200).catch(() => [] as string[]);
     for (const name of names) {
       await pcClient.deleteDoc(`changes/${name}`).then(() => { deleted += 1; }).catch(() => undefined);
     }
+    if (names.length < 200) await putSetting(db, wmKey, String(upto)).catch(() => undefined);
   };
   await pruneJournal('pc', control.pcInstance, phoneAck?.throughSeq ?? 0);
   await pruneJournal('android', control.phoneInstance, myAck?.throughSeq ?? 0);
@@ -970,7 +984,7 @@ export async function pruneQueue(db: ADb, pcClient: FirestoreClient, control: Co
   // ack path above already cleaned the moment verification landed.
   const sweepKey = `sync_bootstrap_swept:${control.generation}`;
   const sweptAt = await setting(db, sweepKey).catch(() => null);
-  if (!sweptAt || Date.now() - Date.parse(sweptAt) > 86_400_000) {
+  if (!sweptAt) {
     deleted += await sweepBootstrapGenerations(pcClient, control.generation).catch(() => 0);
     await putSetting(db, sweepKey, nowIso()).catch(() => undefined);
   }
