@@ -227,9 +227,6 @@ export function SyncCard() {
   return (
     <Card className="p-4">
       <h2 className="flex items-center gap-2 text-lg font-bold"><CloudDownload size={18} aria-hidden="true" />المزامنة مع الهاتف</h2>
-      <p className="mt-1 text-xs leading-6 text-muted">
-        تنتقل التغييرات بين الحاسوب والهاتف تلقائيًا أثناء فتح البرنامج على الجهازين. إذا تغيّر الحقل نفسه على الجهازين، تظهر نافذة في الرئيسية لتختار القيمة الباقية.
-      </p>
 
       {/* Where linking stands, and the one action that belongs to it: a pairing code, or recovery when this
           computer is not the authorised one. The one-time recovery code sits above everything until he confirms
@@ -237,8 +234,7 @@ export function SyncCard() {
       {status.data?.signedIn === false && bootstrap?.state === 'verified' && bootstrap.peerOnline === true ? (
         <div className="mt-3 rounded-xl border border-border p-3">
           <p className="flex items-center gap-2 text-sm font-bold"><Loader2 size={16} className="animate-spin" aria-hidden="true" />جارٍ استعادة جلسة الحساب تلقائيًا…</p>
-          <p className="mt-1 text-xs leading-6 text-muted">الهاتف متصل والمزامنة موثقة؛ لا حاجة إلى إعادة ربط الحساب.</p>
-        </div>
+                  </div>
       ) : status.data?.signedIn === false ? (
         <div className="mt-3 rounded-xl border border-warning/50 p-3">
           <p className="text-sm font-bold text-warning">انتهت جلسة حساب Google — المزامنة متوقفة</p>
@@ -380,8 +376,7 @@ export function SyncCard() {
             {compare.isError ? <p className="text-warning">تعذّرت قراءة أرقام الجهاز. حاول مرة أخرى بعد قليل.</p> : null}
             {compare.data && (
               <>
-                <p className="text-muted">أرقام هذا الجهاز فقط. افتح الشاشة نفسها على الهاتف وقارن سطرًا بسطر.</p>
-                <table className="mt-2 w-full text-start">
+                                <table className="mt-2 w-full text-start">
                   <tbody>
                     {[['الأرباح', compare.data.money.profit], ['الدرج', compare.data.money.drawer], ['قيمة المخزون', compare.data.money.stockValue], ['المتبقي عند العملاء', compare.data.money.customerRemaining], ['مستحقات الموردين', compare.data.money.supplierDue]].map(([label, value]) => (
                       <tr key={String(label)}><td className="py-0.5 text-muted">{label}</td><td className="py-0.5 font-semibold">{formatEgp(Number(value))}</td></tr>
@@ -410,9 +405,7 @@ export function SyncCard() {
                     </tbody>
                   </table>
                 ) : null}
-                <p className="mt-2 text-muted">إذا اختلفت قائمة العملاء المدينين بين الجهازين، تُصحح تلقائيًا من الكمبيوتر عند استقرار المزامنة.</p>
-                <p className="mt-2 text-muted">المكرر هو سجلات تكرر المعلومة نفسها. إذا لم يكن هذا الرقم صفرًا على جهاز، فالمشكلة ليست سجلًا ناقصًا.</p>
-              </>
+                                              </>
             )}
           </div>
         )}
@@ -532,7 +525,7 @@ export function SyncCard() {
         <div className="mt-4">
           <h3 className="flex items-center gap-2 text-sm font-bold"><TriangleAlert size={16} aria-hidden="true" />حركات لم تُطبق</h3>
           <ul className="mt-2 space-y-1">
-            {(reports.data ?? []).slice(0, 8).map((r) => (
+            {(reports.data ?? []).slice(0, 5).map((r) => (
               <li key={r.id} className="text-xs leading-6">
                 <span className="block">{r.detail}</span>
                 <span className="block text-[11px] text-muted">{formatDateTime(r.at)}</span>
@@ -550,8 +543,7 @@ export function SyncCard() {
       {(review.data ?? []).length ? (
         <div className="mt-4">
           <h3 className="flex items-center gap-2 text-sm font-bold"><History size={16} aria-hidden="true" />سجل القيم غير المطبقة{(reviewCount ?? 0) > 0 ? ` (${reviewCount})` : ''}</h3>
-          <p className="mt-1 text-xs leading-6 text-muted">عند تغيير الحقل نفسه على الجهازين تبقى القيمة التي وصلت أولًا، وتُحفظ الأخرى هنا للاطلاع. لا يلزم أي رد منك.</p>
-          <ul className="mt-2 space-y-3">
+                    <ul className="mt-2 space-y-3">
             {(review.data ?? []).slice(0, 20).map((e) => {
               const r = reviewLine(e);
               return (
@@ -581,7 +573,7 @@ export function SyncCard() {
         <div className="mt-4">
           <h3 className="flex items-center gap-2 text-sm font-bold"><History size={16} aria-hidden="true" />أحدث التغييرات بين الجهازين</h3>
           <ul className="mt-2 space-y-1">
-            {(recent.data ?? []).slice(0, 8).map((r) => (
+            {(recent.data ?? []).slice(0, 5).map((r) => (
               <li key={r.key} className="text-xs leading-6">
                 <span className="block">{recentLine(r)}</span>
                 <span className="block text-[11px] text-muted">{RECENT_DIRECTION[r.direction]} · {formatDateTime(r.at)}</span>

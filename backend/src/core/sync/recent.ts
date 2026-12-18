@@ -32,7 +32,21 @@ export async function labelFor(db: ADb, tbl: string, localId: number): Promise<s
   try { row = (await db.get<Record<string, unknown>>(`SELECT * FROM ${quote(tbl)} WHERE id = ?`, localId)) ?? null; } catch { row = null; }
   if (!row) return '';
   if (tbl === 'repairs' && typeof row.device_code === 'string') {
-    return displayDeviceCode(row.device_code, (row.code_prefix as string | null) ?? null, (row.code_number as number | null) ?? null);
+    const code = displayDeviceCode(row.device_code, (row.code_prefix as string | null) ?? null, (row.code_number as number | null) ?? null);
+    const customer = typeof row.customer_id === 'number'
+      ? (await db.get<{ name?: string }>('SELECT name FROM customers WHERE id = ?', row.customer_id))?.name : '';
+    return customer ? `${customer} — ${code}` : code;
+  }
+  // Name the person/item behind a movement, so the line reads «دفعة على جهاز: محمد» not just the type.
+  const related: Record<string, [string, string]> = {
+    repair_payments: ['repairs', 'repair_id'], repair_items: ['items', 'item_id'],
+    repair_status_history: ['repairs', 'repair_id'], stock_movements: ['items', 'item_id'],
+    supplier_purchases: ['suppliers', 'supplier_id'], supplier_payments: ['suppliers', 'supplier_id'],
+  };
+  const rel = related[tbl];
+  if (rel && typeof row[rel[1]] === 'number') {
+    const label = await labelFor(db, rel[0], row[rel[1]] as number);
+    if (label) return label;
   }
   for (const k of ['name', 'device_model', 'code']) {
     const v = row[k];

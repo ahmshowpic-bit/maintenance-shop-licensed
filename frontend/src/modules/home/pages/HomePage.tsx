@@ -4,6 +4,7 @@ import { useState, type ReactNode } from 'react';
 import { AppLink as Link } from '@/components/AppLink';
 import { monthQuery } from '@/modules/devices/lib/highlight';
 import { StatusBadge } from '@/components/StatusBadge';
+import { SyncActivityDot } from '@/components/SyncActivityDot';
 import { Card } from '@/components/ui/card';
 import { cn } from '@/lib/cn';
 import { formatDate } from '@/lib/dates';
@@ -69,7 +70,7 @@ export function HomePage() {
   return (
     <div className={cn('space-y-5', q.isPlaceholderData && 'opacity-60 transition-opacity')}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h1 className="text-2xl font-extrabold">الرئيسية</h1>
+        <h1 className="flex items-center gap-2 text-2xl font-extrabold">الرئيسية<SyncActivityDot peer="الهاتف" /></h1>
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-1 rounded-lg border border-border bg-card px-1 py-1" role="group" aria-label="اختيار الشهر">
             <button type="button" onClick={goBack} disabled={!canGoBack} aria-label="الشهر السابق" className="rounded-md p-1.5 hover:bg-primary-soft/60 disabled:opacity-30"><ChevronRight size={16} /></button>
