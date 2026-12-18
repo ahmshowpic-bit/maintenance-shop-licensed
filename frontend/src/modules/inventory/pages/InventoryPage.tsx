@@ -47,7 +47,7 @@ export function InventoryPage() {
     }, { replace: true });
 
   const [text, setText] = useState(q);
-  const debounced = useDebounced(text, 300);
+  const debounced = useDebounced(text, 150);
   useEffect(() => { if (debounced.trim() !== q) patch({ q: debounced.trim() || null }); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [debounced]);
 
   const cats = useCategories();
@@ -56,19 +56,20 @@ export function InventoryPage() {
   const total = list.data?.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const filtered = !!(q || categoryId || status);
+  const searching = text.trim().length > 0;
 
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-extrabold">المخزون</h1>
-        <div className="flex gap-2">
+        {!searching && <div className="flex gap-2">
           <Button variant="outline" onClick={() => setShortagesOpen(true)}><MessageCircle size={18} />تقرير النواقص</Button>
           <Button variant="outline" onClick={() => setCatsOpen(true)}><Tags size={18} />التصنيفات</Button>
           <Button title="صنف جديد (F4)" onClick={openNewItem}><Plus size={18} />صنف جديد<Kbd>F4</Kbd></Button>
-        </div>
+        </div>}
       </div>
 
-      <StockSummary status={status} onStatus={(s) => patch({ status: s ?? null })} />
+      {!searching && <StockSummary status={status} onStatus={(s) => patch({ status: s ?? null })} />}
 
       <Card className="overflow-hidden">
         <div className="flex flex-wrap items-center gap-3 border-b border-border p-3">
@@ -76,13 +77,13 @@ export function InventoryPage() {
             <Search size={18} className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-primary" />
             <Input aria-label="بحث في المخزون" className="h-11 search-field border-2 border-primary bg-search ps-10 font-medium text-search-text placeholder:text-search-text/70 focus:bg-card focus:outline-none" placeholder="بحث: اسم الصنف، الشركة، الكود، الموديل المتوافق" value={text} onChange={(e) => setText(e.target.value)} />
           </div>
-          <Select aria-label="تصفية بالتصنيف" className="w-44" value={categoryId ?? ''} onChange={(e) => patch({ category: e.target.value || null })}>
+          {!searching && <><Select aria-label="تصفية بالتصنيف" className="w-44" value={categoryId ?? ''} onChange={(e) => patch({ category: e.target.value || null })}>
             <option value="">كل التصنيفات</option>
             {(cats.data ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </Select>
           <Select aria-label="تصفية بحالة المخزون" className="w-40" value={status ?? ''} onChange={(e) => patch({ status: e.target.value || null })}>
             <option value="">كل الحالات</option><option value="ok">متوفر</option><option value="low">منخفض</option><option value="out">نافد</option>
-          </Select>
+          </Select></>}
           {filtered && <Button variant="ghost" onClick={() => { setText(''); setParams({}, { replace: true }); }}>مسح الفلاتر</Button>}
         </div>
 

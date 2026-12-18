@@ -224,7 +224,7 @@ export function RepairDetailsDialog({ repairId, onClose }: { repairId: number | 
                   many there are, so this record does not look as if none were taken. No line when there are none. */}
               {d.repair.photoCount > 0 && (
                 <p data-photos-on-phone className="rounded-lg border border-dashed border-border p-3 text-xs leading-6 text-muted">
-                  {d.repair.photoCount === 1 ? 'توجد صورة واحدة' : d.repair.photoCount === 2 ? 'توجد صورتان' : `توجد ${d.repair.photoCount.toLocaleString('ar-EG')} صور`} لهذا الجهاز على الهاتف. تبقى الصور على الهاتف ولا تُرفع، وتُحذف بعد 30 يومًا من التسليم.
+                  {d.repair.photoCount === 1 ? 'توجد صورة واحدة' : d.repair.photoCount === 2 ? 'توجد صورتان' : `توجد ${d.repair.photoCount.toLocaleString('en-US')} صور`} لهذا الجهاز على الهاتف. تبقى الصور على الهاتف ولا تُرفع، وتُحذف بعد 30 يومًا من التسليم.
                 </p>
               )}
               <div className="overflow-hidden rounded-lg border border-border">

@@ -40,7 +40,7 @@ export function SuppliersPage() {
     }, { replace: true });
 
   const [text, setText] = useState(q);
-  const debounced = useDebounced(text, 300);
+  const debounced = useDebounced(text, 150);
   useEffect(() => { if (debounced.trim() !== q) patch({ q: debounced.trim() || null }); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [debounced]);
 
   const summary = useSupplierSummary();
@@ -51,6 +51,7 @@ export function SuppliersPage() {
     [list.data],
   );
   const filtered = !!(q || owing);
+  const searching = text.trim().length > 0;
   const s = summary.data;
   const card = 'flex flex-col gap-1 rounded-xl border bg-card px-4 py-3 text-start shadow-[0_1px_2px_rgba(16,24,40,0.04)]';
 
@@ -61,17 +62,17 @@ export function SuppliersPage() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-extrabold">الموردين</h1>
-        <Button onClick={() => setForm(null)}><Plus size={18} />مورد جديد</Button>
+        {!searching && <Button onClick={() => setForm(null)}><Plus size={18} />مورد جديد</Button>}
       </div>
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      {!searching && <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <div className={cn(card, 'border-border')}><span className="text-xs text-muted">عدد الموردين</span><span className="text-2xl font-extrabold">{s ? s.count : '—'}</span></div>
         <div className={cn(card, 'border-border')}><span className="text-xs text-muted">إجمالي المشتريات</span><span className="text-xl font-extrabold">{s ? formatEgp(s.totalPurchases) : '—'}</span></div>
         <div className={cn(card, 'border-border')}><span className="text-xs text-muted">المدفوع</span><span className="text-xl font-extrabold text-success">{s ? formatEgp(s.totalPaid) : '—'}</span></div>
         <button type="button" aria-pressed={owing} onClick={() => patch({ owing: owing ? null : '1' })} className={cn(card, owing ? 'border-warning ring-1 ring-warning' : 'border-border hover:border-warning/60')}>
           <span className="text-xs text-muted">مستحقات الموردين ({s ? s.owingCount : '—'})</span><span className="text-xl font-extrabold text-warning">{s ? formatEgp(s.outstanding) : '—'}</span>
         </button>
-      </div>
+      </div>}
 
       <Card className="overflow-hidden">
         <div className="flex flex-wrap items-center gap-3 border-b border-border p-3">

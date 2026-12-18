@@ -77,7 +77,7 @@ export function CloudBackupCard() {
       <p className="text-sm">الحالة: {needsCode ? '✅ الحساب مربوط — يلزم اختيار رمز النسخة' : state === 'connected' ? '✅ متصل' : state === 'connecting' ? '⏳ جارٍ الربط… أكمل في المتصفح' : state === 'needs_reauth' ? '⚠️ يلزم إعادة الربط' : 'غير متصل'}</p>
       {linked && (
         <p className="text-sm text-muted">
-          {s?.lastBackupAt ? `آخر نسخة: ${formatDateTime(s.lastBackupAt)}${s.lastBytes ? ` • ${formatBytes(s.lastBytes)}` : ''}${s.count || s.androidCount ? ` • ${(s.count ?? 0).toLocaleString('ar-EG')} للحاسوب / ${(s.androidCount ?? 0).toLocaleString('ar-EG')} للهاتف` : ''}` : 'لم تُرفع نسخة بعد'}
+          {s?.lastBackupAt ? `آخر نسخة: ${formatDateTime(s.lastBackupAt)}${s.lastBytes ? ` • ${formatBytes(s.lastBytes)}` : ''}${s.count || s.androidCount ? ` • ${(s.count ?? 0).toLocaleString('en-US')} للحاسوب / ${(s.androidCount ?? 0).toLocaleString('en-US')} للهاتف` : ''}` : 'لم تُرفع نسخة بعد'}
         </p>
       )}
       {linked && s?.backupCoordination ? <p className="text-sm text-muted">{s.backupCoordination.peerDoneAt && (!s.backupCoordination.ownDoneAt || s.backupCoordination.peerDoneAt > s.backupCoordination.ownDoneAt)
@@ -162,7 +162,7 @@ export function CloudBackupCard() {
 function BackupList({ kind, title, total, items, empty, onRestore }: { kind: Kind; title: string; total: number; items: AndroidBackupInfo[]; empty: string; onRestore: (b: AndroidBackupInfo) => void }) {
   return (
     <section className="space-y-1" data-testid={`${kind}-list`}>
-      <h4 className="text-sm font-semibold">{title} <span className="text-xs font-normal text-muted">({total.toLocaleString('ar-EG')})</span></h4>
+      <h4 className="text-sm font-semibold">{title} <span className="text-xs font-normal text-muted">({total.toLocaleString('en-US')})</span></h4>
       {items.length === 0 ? (
         <p className="rounded-lg border border-dashed border-border p-3 text-center text-sm text-muted">{empty}</p>
       ) : (

@@ -42,7 +42,7 @@ export function CustomersPage() {
     }, { replace: true });
 
   const [text, setText] = useState(q);
-  const debounced = useDebounced(text, 300);
+  const debounced = useDebounced(text, 150);
   useEffect(() => { if (debounced.trim() !== q) patch({ q: debounced.trim() || null }); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [debounced]);
 
   const pinMut = useCustomerWrite((v: { id: number; pinned: boolean }) => customersApi.pin(v.id, v.pinned), (r) => toast.success(r.pinnedAt ? `تم تثبيت ${r.name}` : `تم إلغاء تثبيت ${r.name}`));
@@ -52,6 +52,7 @@ export function CustomersPage() {
   const total = list.data?.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const filtered = !!(q || owing);
+  const searching = text.trim().length > 0;
   const s = summary.data;
   // pinned customers get their own row at the top of the unfiltered first page; a search or filter shows just its matches (pinned ones still first)
   const pinnedRows = rows.filter((c) => c.pinnedAt);
@@ -64,10 +65,10 @@ export function CustomersPage() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-extrabold">العملاء</h1>
-        <Button title="عميل جديد (F5)" onClick={openNewCustomer}><Plus size={18} />عميل جديد<Kbd>F5</Kbd></Button>
+        {!searching && <Button title="عميل جديد (F5)" onClick={openNewCustomer}><Plus size={18} />عميل جديد<Kbd>F5</Kbd></Button>}
       </div>
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      {!searching && <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <button type="button" aria-pressed={!filtered} onClick={() => { setText(''); setParams({}, { replace: true }); }} className={cn(card, !filtered ? 'border-primary ring-1 ring-primary' : 'border-border hover:border-primary/60')}>
           <span className="text-xs text-muted">عدد العملاء</span><span className="text-2xl font-extrabold">{s ? s.count : '—'}</span>
         </button>
@@ -77,7 +78,7 @@ export function CustomersPage() {
         <button type="button" aria-pressed={owing} onClick={() => patch({ owing: owing ? null : '1' })} className={cn(card, owing ? 'border-warning ring-1 ring-warning' : 'border-border hover:border-warning/60')}>
           <span className="text-xs text-muted">إجمالي المتبقي عند العملاء</span><span className="text-xl font-extrabold">{s ? formatEgp(s.totalRemaining) : '—'}</span>
         </button>
-      </div>
+      </div>}
 
       <Card className="overflow-hidden">
         <div className="flex flex-wrap items-center gap-3 border-b border-border p-3">

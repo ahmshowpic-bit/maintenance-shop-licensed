@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { syncApi } from '@/api/sync';
+import { formatDateTime } from '@/lib/dates';
 
 const deviceName = (a: string | null): string => a === 'pc' ? 'الكمبيوتر' : a === 'android' ? 'الهاتف' : 'الجهاز الآخر';
 const show = (v: string | null): string => {
@@ -32,7 +33,7 @@ export function ConflictChoicePopup() {
             <span className="block text-lg font-bold">{show(entry.kept)}</span>
           </button>
           <button type="button" onClick={() => void choose('lost')} className="rounded-xl border border-border p-4 text-start hover:border-primary">
-            <span className="block text-xs text-muted">{deviceName(entry.lostAuthor)} — {new Date(entry.at).toLocaleString('ar-EG')}</span>
+            <span className="block text-xs text-muted">{deviceName(entry.lostAuthor)} — {formatDateTime(entry.at)}</span>
             <span className="block text-lg font-bold">{show(entry.lost)}</span>
           </button>
         </div>

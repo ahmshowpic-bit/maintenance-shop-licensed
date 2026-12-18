@@ -3,7 +3,7 @@ import type { CloudProgress } from '@shared/types/settings';
 /** What the Drive card shows while a backup runs: a short Arabic label and a 0-100 bar width (null = indeterminate). */
 export interface CloudProgressView { label: string; percent: number | null }
 
-const mb = (n: number): string => `${(n / 1048576).toLocaleString('ar-EG', { maximumFractionDigits: 1 })} م.ب`;
+const mb = (n: number): string => `${(n / 1048576).toLocaleString('en-US', { maximumFractionDigits: 1 })} م.ب`;
 const clamp = (n: number): number => Math.max(0, Math.min(100, Math.round(Number.isFinite(n) ? n : 0)));
 
 /** `busy` is true while the server is packing/uploading, even before the first progress number arrives. */
@@ -18,7 +18,7 @@ export function cloudProgressView(p: CloudProgress | null | undefined, busy: boo
   }
   if (p.phase === 'listing') {
     const percent = clamp(p.percent);
-    return { label: `جارٍ تحديث القائمة… ${percent}%${p.total > 1 ? ` (${(p.sent).toLocaleString('ar-EG')} من ${p.total.toLocaleString('ar-EG')})` : ''}`, percent };
+    return { label: `جارٍ تحديث القائمة… ${percent}%${p.total > 1 ? ` (${(p.sent).toLocaleString('en-US')} من ${p.total.toLocaleString('en-US')})` : ''}`, percent };
   }
   if (p.phase === 'checking') return { label: 'جارٍ التأكد من النسخة على Drive قبل مسح أي قديم…', percent: 100 };
   if (p.phase === 'verifying') return { label: 'جارٍ فحص النسخة وتجهيز الاسترجاع…', percent: 100 };

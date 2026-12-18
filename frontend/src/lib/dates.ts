@@ -1,8 +1,8 @@
 const TZ = 'Africa/Cairo';
-const dateTime = new Intl.DateTimeFormat('ar-EG-u-nu-latn', { timeZone: TZ, dateStyle: 'medium', timeStyle: 'short' });
-const dateOnly = new Intl.DateTimeFormat('ar-EG-u-nu-latn', { timeZone: TZ, dateStyle: 'medium' });
+const dateTime = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, day: '2-digit', month: '2-digit', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true });
+const dateOnly = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, day: '2-digit', month: '2-digit', year: 'numeric' });
 
-const timeOnly = new Intl.DateTimeFormat('ar-EG-u-nu-latn', { timeZone: TZ, timeStyle: 'short' });
+const timeOnly = new Intl.DateTimeFormat('en-US', { timeZone: TZ, hour: 'numeric', minute: '2-digit', hour12: true });
 
 export const formatTime = (iso: string): string => timeOnly.format(new Date(iso));
 export const formatDateTime = (iso: string): string => dateTime.format(new Date(iso));
