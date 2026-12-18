@@ -505,6 +505,7 @@ function createWindow(profile: Profile): void {
     width: 1280, height: 800, minWidth: 1024, minHeight: 640, show: false, title,
     backgroundColor: '#f4f6fb', autoHideMenuBar: true, icon: WINDOW_ICON(),
     webPreferences: {
+        backgroundThrottling: false, // sync continues while minimized
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true,
       devTools: !app.isPackaged, spellcheck: false,

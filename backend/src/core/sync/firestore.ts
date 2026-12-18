@@ -33,6 +33,7 @@ import {
   advanceBaselinesFromAck, approvePairingIfAny, checkBootstrapAck, downloadBootstrap, localBootstrap,
   pollPairingApproval, pruneQueue, publishBootstrap, readControl, readManifest, refreshPhoneProgress, writeAck,
   type AckRow, type BootstrapState, type ControlState, type DeviceRole,
+  withSyncOperationLock,
 } from './protocol';
 
 export interface PublishFailure { tbl: string; rowId: number; why: string }
@@ -338,6 +339,10 @@ export async function announce(db: ADb, client: FirestoreClient, device: string,
  * authorised peer's, acks, advances baselines and prunes. Safe to run as often as the apps like.
  */
 export async function firestoreExchange(db: ADb, ctx: ExchangeContext): Promise<FirestoreRunSummary> {
+  return withSyncOperationLock(() => firestoreExchangeLocked(db, ctx));
+}
+
+async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<FirestoreRunSummary> {
   const failed: PublishFailure[] = [];
   const local = await localBootstrap(db);
   const summary = (partial: Partial<FirestoreRunSummary>): FirestoreRunSummary => ({

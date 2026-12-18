@@ -131,6 +131,15 @@ async function storedSectionProgress(db: ADb): Promise<BootstrapSectionProgress[
   } catch { return []; }
 }
 
+/** One sync operation at a time on this device (shared with the Android copy): an exchange
+ * tick must never interleave with a state-changing sync operation. */
+let syncOperation: Promise<unknown> = Promise.resolve();
+export function withSyncOperationLock<T>(fn: () => Promise<T>): Promise<T> {
+  const run = syncOperation.then(fn, fn);
+  syncOperation = run.catch(() => undefined);
+  return run;
+}
+
 export async function bootstrapStatus(db: ADb, role: DeviceRole): Promise<BootstrapStatus> {
   const local = await localBootstrap(db);
   const appliedChunks = local.generation
