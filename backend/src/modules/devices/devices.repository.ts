@@ -191,6 +191,19 @@ export class RepairItemRepository extends BaseRepository {
   }
 }
 
+
+/** Local idempotency for «طياري» submit (migration 054, never synced). */
+export class QuickRequestRepository extends BaseRepository {
+  findRepairId(requestId: string): number | undefined {
+    const r = this.stmt('SELECT repair_id FROM quick_request WHERE request_id = ?').get(requestId) as { repair_id: number } | undefined;
+    return r?.repair_id;
+  }
+  remember(requestId: string, repairId: number): void {
+    this.requireTx('quickRequest.remember');
+    this.stmt('INSERT INTO quick_request (request_id, repair_id) VALUES (?, ?) ON CONFLICT(request_id) DO NOTHING').run(requestId, repairId);
+  }
+}
+
 export class RepairPaymentRepository extends BaseRepository {
   add(repairId: number, amount: number, note: string | null = null, paidAt: string = nowIso()): number {
     this.requireTx('repairPayments.add');

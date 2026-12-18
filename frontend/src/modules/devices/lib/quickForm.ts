@@ -1,6 +1,6 @@
 import type { ItemSearchResult } from '@shared/types/inventory';
 import type { QuickRepairInput } from '@shared/types/repairs';
-import type { Piastres } from '@/lib/money';
+import { formatEgp, type Piastres } from '@/lib/money';
 import { modelFromPart, problemFromPart } from './repairForm';
 
 /** The customer a «طياري» is booked on when the owner gives no name (must match the server's default). */
@@ -67,6 +67,22 @@ export function quickTotals(f: QuickFormState): QuickTotals {
   };
 }
 
+
+/** One id per quick form; retries reuse it so the job registers exactly once. */
+export function newQuickRequestId(): string {
+  return globalThis.crypto?.randomUUID?.() ?? `quick-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+/** Banner lines for the payment summary: paid and remaining are always labelled separately,
+ *  so a fully-paid job never reads as «مدفوع بالكامل 0». */
+export function quickPaymentSummary(t: Pick<QuickTotals, 'paid' | 'remaining'>): { status: string; paidText: string; remainingText: string } {
+  return {
+    status: t.remaining > 0 ? 'المتبقي على العميل (آجل)' : 'مدفوع بالكامل',
+    paidText: `المدفوع ${formatEgp(t.paid)}`,
+    remainingText: `المتبقي ${formatEgp(t.remaining)}`,
+  };
+}
+
 export const phoneDigits = (s: string): string => s.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/\D/g, '');
 export const MIN_PHONE_DIGITS = 7;
 
@@ -90,7 +106,7 @@ export function validateQuick(f: QuickFormState): Record<string, string> {
 }
 
 /** `matchedCustomerId` = the phone belongs to a customer we already know: link to him instead of creating another. */
-export function toQuickPayload(f: QuickFormState, matchedCustomerId: number | null): QuickRepairInput {
+export function toQuickPayload(f: QuickFormState, matchedCustomerId: number | null, clientRequestId?: string): QuickRepairInput {
   const t = quickTotals(f);
   const name = f.customerName.trim(), phone = f.customerPhone.trim() ? phoneDigits(f.customerPhone) || f.customerPhone.trim() : '';
   const customer: QuickRepairInput['customer'] = matchedCustomerId !== null ? { id: matchedCustomerId }
@@ -102,5 +118,6 @@ export function toQuickPayload(f: QuickFormState, matchedCustomerId: number | nu
     deviceModel: f.deviceModel.trim() || null,
     work: f.work.trim() || null,
     price: t.price, discount: t.extraDiscount, paidNow: t.paid,
+    ...(clientRequestId ? { clientRequestId } : {}),
   };
 }

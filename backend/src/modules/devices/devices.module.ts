@@ -6,7 +6,7 @@ import type { TransactionManager } from '../../core/database/transaction';
 import { DevicesController } from './devices.controller';
 import type { CustomerPort, InventoryPort, TreasuryPort } from './devices.ports';
 import {
-  RepairItemRepository, RepairPaymentRepository, RepairRepository, RepairStatusHistoryRepository,
+  QuickRequestRepository, RepairItemRepository, RepairPaymentRepository, RepairRepository, RepairStatusHistoryRepository,
 } from './devices.repository';
 import { createDevicesRouter } from './devices.routes';
 import { DevicesService } from './devices.service';
@@ -29,6 +29,7 @@ export function createDevicesModule(deps: DevicesModuleDeps): DevicesModule {
     repairItems: new RepairItemRepository(deps.db),
     payments: new RepairPaymentRepository(deps.db),
     history: new RepairStatusHistoryRepository(deps.db),
+    quickRequests: new QuickRequestRepository(deps.db),
     inventory: deps.inventory, treasury: deps.treasury, customers: deps.customers,
   });
   return { service, router: createDevicesRouter(new DevicesController(service)) };

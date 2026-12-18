@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ItemSearchResult } from '@shared/types/inventory';
-import { clearPart, emptyQuick, pickPart, quickTotals, setQuantity, toQuickPayload, validateQuick, type QuickFormState } from '../src/modules/devices/lib/quickForm';
+import { clearPart, emptyQuick, pickPart, quickPaymentSummary, quickTotals, setQuantity, toQuickPayload, validateQuick, type QuickFormState } from '../src/modules/devices/lib/quickForm';
 import { KEYS, isSaveKey, matchesCombo, navCombo } from '../src/lib/hotkeys';
 
 const screen: ItemSearchResult = {
@@ -111,5 +111,21 @@ describe('shortcuts', () => {
     expect(isSaveKey(ev('Enter', { ctrlKey: true, shiftKey: true }))).toBe(false);
     expect(isSaveKey(ev('Enter'))).toBe(false);
     expect(isSaveKey(ev('KeyA', { ctrlKey: true }))).toBe(false);
+  });
+});
+
+describe('payment banner labels paid and remaining separately', () => {
+  it('fully paid 50 shows paid 50 and remaining 0, never a bare 0', () => {
+    expect(quickPaymentSummary({ paid: 5000, remaining: 0 })).toEqual({
+      status: 'مدفوع بالكامل', paidText: 'المدفوع 50 ج.م', remainingText: 'المتبقي 0 ج.م',
+    });
+  });
+  it('partial and unpaid keep both amounts labelled', () => {
+    expect(quickPaymentSummary({ paid: 2000, remaining: 3000 })).toEqual({
+      status: 'المتبقي على العميل (آجل)', paidText: 'المدفوع 20 ج.م', remainingText: 'المتبقي 30 ج.م',
+    });
+    expect(quickPaymentSummary({ paid: 0, remaining: 5000 })).toEqual({
+      status: 'المتبقي على العميل (آجل)', paidText: 'المدفوع 0 ج.م', remainingText: 'المتبقي 50 ج.م',
+    });
   });
 });

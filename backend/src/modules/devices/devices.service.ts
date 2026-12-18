@@ -9,7 +9,7 @@ import type {
   MergeDuplicateResult, RemoveRepairResult, RepairDetails, RepairItem, RepairItemLine, RepairListParams, RepairListRow, RepairSummary, Result, Warning,
 } from './types';
 import type {
-  RepairItemRepository, RepairPaymentRepository, RepairRepository, RepairStatusHistoryRepository,
+  QuickRequestRepository, RepairItemRepository, RepairPaymentRepository, RepairRepository, RepairStatusHistoryRepository,
 } from './devices.repository';
 import type { DuplicateRepository } from './duplicate.repository';
 
@@ -17,7 +17,7 @@ export interface DevicesDeps {
   tx: TransactionManager;
   duplicates: DuplicateRepository;
   repairs: RepairRepository; repairItems: RepairItemRepository;
-  payments: RepairPaymentRepository; history: RepairStatusHistoryRepository;
+  payments: RepairPaymentRepository; history: RepairStatusHistoryRepository; quickRequests: QuickRequestRepository;
   inventory: InventoryPort; treasury: TreasuryPort; customers: CustomerPort;
 }
 
@@ -115,6 +115,11 @@ export class DevicesService {
   createQuick(input: QuickRepairBody): Result<RepairDetails> {
     return this.d.tx.run(() => {
       const warnings: Warning[] = [];
+      // Retry / double-submit of the same form returns the job already registered.
+      if (input.clientRequestId) {
+        const existingId = this.d.quickRequests.findRepairId(input.clientRequestId);
+        if (existingId) return { data: this.loadDetails(existingId), warnings };
+      }
       if (input.discount > input.price) throw new AppError('VALIDATION_ERROR', 'الخصم أكبر من السعر', 422, { max: input.price });
       const total = input.price - input.discount;
       if (input.paidNow > total) throw new AppError('OVERPAYMENT', 'المدفوع الآن أكبر من السعر بعد الخصم', 409, { total, paidNow: input.paidNow });
@@ -146,6 +151,7 @@ export class DevicesService {
       if (remaining > 0) {
         warnings.push({ code: 'DELIVERED_WITH_BALANCE', message: `تم التسليم ويتبقى على العميل ${formatEgp(remaining)}`, amount: remaining });
       }
+      if (input.clientRequestId) this.d.quickRequests.remember(input.clientRequestId, id);
       return { data: this.loadDetails(id), warnings };
     });
   }

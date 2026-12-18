@@ -15,7 +15,7 @@ import { useIsManager } from '@/modules/auth/role';
 import { useDebounced } from '../hooks/useDebounced';
 import { useCreateQuick } from '../hooks/useRepairs';
 import {
-  clearPart, emptyQuick, MIN_PHONE_DIGITS, phoneDigits, pickPart, quickTotals, setQuantity, toQuickPayload, validateQuick, type QuickFormState,
+  clearPart, emptyQuick, MIN_PHONE_DIGITS, phoneDigits, pickPart, newQuickRequestId, quickPaymentSummary, quickTotals, setQuantity, toQuickPayload, validateQuick, type QuickFormState,
 } from '../lib/quickForm';
 import { PartPicker } from './PartPicker';
 
@@ -29,8 +29,10 @@ export function QuickRepairDialog({ open, onOpenChange }: { open: boolean; onOpe
   const [showErrors, setShowErrors] = useState(false);
   /** the name in the box was filled by the phone lookup (so it may be taken back when the phone changes) */
   const [autoName, setAutoName] = useState<string | null>(null);
+  /** One id per form: retry/double-submit returns the same registered job. */
+  const [requestId, setRequestId] = useState(() => newQuickRequestId());
 
-  const reset = () => { setF(emptyQuick()); setAutoName(null); setShowErrors(false); };
+  const reset = () => { setF(emptyQuick()); setAutoName(null); setShowErrors(false); setRequestId(newQuickRequestId()); };
   const create = useCreateQuick((d) => {
     toast.success(`تم تسجيل عملية طياري ${d.repair.deviceCode} · ${formatEgp(d.repair.total)}.`);
     onOpenChange(false);
@@ -71,7 +73,7 @@ export function QuickRepairDialog({ open, onOpenChange }: { open: boolean; onOpe
     const first = Object.values(errors)[0];
     if (first) { toast.error(first); return; }
     if (digits.length >= 8 && (digits !== debouncedDigits || lookup.isFetching)) { toast.info('جارٍ البحث عن رقم الهاتف…'); return; }
-    create.mutate(toQuickPayload(f, match?.id ?? null));
+    create.mutate(toQuickPayload(f, match?.id ?? null, requestId));
   };
 
   return (
@@ -136,11 +138,12 @@ export function QuickRepairDialog({ open, onOpenChange }: { open: boolean; onOpe
             </Field>
           </div>
 
-          <div className={`flex items-center justify-between rounded-lg px-3 py-1.5 ${owing ? 'bg-warning-soft text-warning' : 'bg-success-soft text-success'}`} role="status">
-            <span className="text-sm font-bold">{owing ? 'المتبقي على العميل (آجل)' : 'مدفوع بالكامل'}</span>
-            <span className="flex items-center gap-3">
+          <div className={`flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-lg px-3 py-1.5 ${owing ? 'bg-warning-soft text-warning' : 'bg-success-soft text-success'}`} role="status">
+            <span className="text-sm font-bold">{quickPaymentSummary(t).status}</span>
+            <span className="flex flex-wrap items-center gap-x-3 text-sm font-bold">
               {f.paidEdited && <button type="button" onClick={() => set({ paidEdited: false, paidNow: null })} className="text-xs font-semibold underline">دفع كامل</button>}
-              <span className="text-base font-extrabold">{formatEgp(t.remaining)}</span>
+              <span>{quickPaymentSummary(t).paidText}</span>
+              <span>{quickPaymentSummary(t).remainingText}</span>
             </span>
           </div>
 

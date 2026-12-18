@@ -79,6 +79,7 @@ export const quickRepairBody = z.strictObject({
   paidNow: piastres('المدفوع الآن').default(0),
   notes: optText(2000, 'الملاحظات'),
   receivedAt: isoDate.optional(),
+  clientRequestId: z.string().trim().min(8).max(64).optional(),
 });
 export const convertQuickBody = z.strictObject({
   customer: customerRef.optional(),

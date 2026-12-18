@@ -45,11 +45,19 @@ export class SettingsRepository extends BaseRepository {
 }
 
 export class SequenceRepository extends BaseRepository {
-  /** Atomically takes the next number. Numbers are never reused, even if the owning row is deleted. */
+  /** Atomically takes the next number. Numbers are never reused, even if the owning row is deleted.
+   *  Self-healing: synced rows can leave the counter behind numbers already in repairs
+   *  (sequences are outside sync scope), so taken values are skipped instead of colliding. */
   next(name: 'repair_number' | 'device_code'): number {
     this.requireTx(`sequence.${name}`);
-    const row = this.stmt('UPDATE sequences SET value = value + 1 WHERE name = ? RETURNING value').get(name) as { value: number } | undefined;
-    if (!row) throw new AppError('INTERNAL_ERROR', `Unknown sequence ${name}`, 500);
-    return row.value;
+    for (let attempt = 0; attempt < 100000; attempt++) {
+      const row = this.stmt('UPDATE sequences SET value = value + 1 WHERE name = ? RETURNING value').get(name) as { value: number } | undefined;
+      if (!row) throw new AppError('INTERNAL_ERROR', `Unknown sequence ${name}`, 500);
+      const taken = name === 'repair_number'
+        ? this.stmt('SELECT 1 AS x FROM repairs WHERE repair_number = ?').get(row.value)
+        : this.stmt('SELECT 1 AS x FROM repairs WHERE device_code = ?').get(`DV-${String(row.value).padStart(4, '0')}`);
+      if (!taken) return row.value;
+    }
+    throw new AppError('INTERNAL_ERROR', `No free ${name}`, 500);
   }
 }

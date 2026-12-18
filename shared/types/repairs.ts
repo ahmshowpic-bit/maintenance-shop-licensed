@@ -99,6 +99,8 @@ export interface QuickRepairInput {
   deviceType?: string; deviceModel?: string | null; work?: string | null;
   price: Piastres; discount?: Piastres; paidNow?: Piastres;
   notes?: string | null; receivedAt?: IsoDateTime;
+  /** Same id on a retry/double-submit returns the already-registered job instead of a duplicate. */
+  clientRequestId?: string;
 }
 /** Turn a «طياري» into a regular repair (back to «تحت الصيانة», same DV code; nothing is deducted or charged again). */
 export interface ConvertQuickInput { customer?: CustomerRefInput; deviceModel?: string | null; problem?: string | null; note?: string | null }
