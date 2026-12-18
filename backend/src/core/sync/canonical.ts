@@ -110,12 +110,16 @@ export function digestCanonical(rows: Row[]): string {
 }
 
 /** Every row of one table in canonical form, read from this device's database. */
-export async function canonicalTable(db: ADb, tbl: MergeTable): Promise<{ rows: Row[]; derived: Row[] }> {
+export async function canonicalTable(db: ADb, tbl: MergeTable, sharedUidOf?: Map<string, string>): Promise<{ rows: Row[]; derived: Row[] }> {
   const fks = await foreignKeys(db, tbl);
   const fkColumns = new Set(fks.map((f) => f.column));
-  const uidOf = new Map<string, string>();
-  for (const u of await db.all<{ tbl: string; local_id: number; uid: string }>('SELECT tbl, local_id, uid FROM sync_uid')) {
-    uidOf.set(`${u.tbl}:${u.local_id}`, u.uid);
+  // digestDatabase passes one shared map: reloading every uid per table (17x the whole
+  // shop) was a visible slice of the minutes-long verify on the phone.
+  const uidOf = sharedUidOf ?? new Map<string, string>();
+  if (!sharedUidOf) {
+    for (const u of await db.all<{ tbl: string; local_id: number; uid: string }>('SELECT tbl, local_id, uid FROM sync_uid')) {
+      uidOf.set(`${u.tbl}:${u.local_id}`, u.uid);
+    }
   }
   const rows: Row[] = [];
   const derived: Row[] = [];
@@ -144,8 +148,12 @@ export async function canonicalTable(db: ADb, tbl: MergeTable): Promise<{ rows: 
 /** Per-table count + digest + derived digest over this device's whole synced state. The manifest's shape. */
 export async function digestDatabase(db: ADb): Promise<Record<string, TableDigest>> {
   const out: Record<string, TableDigest> = {};
+  const uidOf = new Map<string, string>();
+  for (const u of await db.all<{ tbl: string; local_id: number; uid: string }>('SELECT tbl, local_id, uid FROM sync_uid')) {
+    uidOf.set(`${u.tbl}:${u.local_id}`, u.uid);
+  }
   for (const tbl of MERGE_ORDER) {
-    const { rows, derived } = await canonicalTable(db, tbl);
+    const { rows, derived } = await canonicalTable(db, tbl, uidOf);
     out[tbl] = { count: rows.length, digest: digestCanonical(rows), derivedDigest: digestCanonical(derived) };
   }
   return out;
