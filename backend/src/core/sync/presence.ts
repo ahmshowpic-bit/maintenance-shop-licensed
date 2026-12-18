@@ -27,8 +27,11 @@ import type { DeviceRole } from './protocol';
 import { emptyBackupCoordination, type BackupCoordinationState } from './backupCoordination';
 import { owingCustomers, owingDigest, ownPendingCount, PEER_OWING_KEYS } from './compare';
 
-export const HEARTBEAT_INTERVAL_MS = 45_000;
-export const PRESENCE_EXPIRY_MS = 120_000;
+export const HEARTBEAT_INTERVAL_MS = 30_000;
+// Hysteresis: six heartbeats of grace. Normal jitter (a busy tick, a slow
+// network, the phone's 15s safety tick) must never flip «متصل» to «غير متصل»
+// and back; only a truly closed peer expires.
+export const PRESENCE_EXPIRY_MS = 180_000;
 export const PRESENCE_READ_INTERVAL_MS = 15_000;
 
 const OWN_AT_KEY = 'sync_presence_own_at';

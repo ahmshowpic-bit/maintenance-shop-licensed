@@ -340,7 +340,8 @@ export class DevicesService {
       if (pair.decided_at) throw new AppError('CONFLICT', 'اتُخذ قرار في هذا التكرار من قبل.', 409);
       const a = this.mustGet(pair.a_id);
       const b = this.mustGet(pair.b_id);
-      const [survivor, other] = a.receivedAt < b.receivedAt || (a.receivedAt === b.receivedAt && a.id < b.id) ? [a, b] : [b, a];
+      // the old copy keeps its number: DV-0009 survives, the newer duplicate (DV-0172) is removed and reversed
+      const [survivor, other] = a.repairNumber < b.repairNumber || (a.repairNumber === b.repairNumber && a.id < b.id) ? [a, b] : [b, a];
 
       // 1. the phone number (and notes) he typed must not disappear with the duplicate
       const copied = survivor.customerId && other.customerId && survivor.customerId !== other.customerId
@@ -370,7 +371,7 @@ export class DevicesService {
 
       const movedParts = this.d.duplicates.moveParts(partIds, survivor.id);
       const movedPayments = this.d.duplicates.movePayments(payIds, survivor.id);
-      const movedHistory = this.d.duplicates.moveHistory(histIds, survivor.id);
+      const movedHistory = this.d.duplicates.copyHistory(histIds, survivor.id);
 
       // 3. the survivor's price follows its own parts lines, and the ledger takes only the difference
       const sums = this.d.repairItems.sumTotals(survivor.id);

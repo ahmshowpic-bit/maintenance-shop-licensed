@@ -19,6 +19,7 @@ import {
 import { markReviewSeen, openReview, resolveReviewChoice, reviewCount, type ReviewEntry } from '../../core/sync/merge';
 import { listenQueue, type QueueListener } from '../../core/sync/firestoreListen';
 import { createInstantSync, registerInstantSync } from '../../core/sync/instantSync';
+import { createSyncSupervisor, shouldTouchFirebase, type SyncSupervisor } from '../../core/sync/supervisor';
 import { failureDetail, failureKind, failureText } from '../../core/sync/failureText';
 import { owingCustomers, tableCounts, type ComparePayload } from '../../core/sync/compare';
 import { pruneQueue } from '../../core/sync/prune';
@@ -259,13 +260,58 @@ export class SyncService {
   private instant = createInstantSync({ run: async () => { await this.run(); } });
   nudge(): void { this.instant.nudge(); }
 
+  private supervisor: SyncSupervisor | null = null;
   startAutoRun(intervalMs = 5_000): void {
     registerInstantSync(this.instant);
     if (this.autoRun || this.explicitDisconnect || (!this.session && !this.o.restoreSession)) return; // explicit disconnect/no grant: never arm; a dead session restores on tick
-    this.autoRun = setInterval(() => { void this.run().catch(() => undefined); }, intervalMs);
+    this.autoRun = setInterval(() => {
+      // Event-driven: idle + listener live + verified + empty queue = zero
+      // Firebase reads/writes. A local change nudges instantly; a peer change
+      // arrives by listener push; only then is Firebase touched.
+      void (async () => {
+        const db = this.adb();
+        const boot = await bootstrapStatus(db, 'pc').catch(() => null);
+        const gate = shouldTouchFirebase({
+          verified: boot?.state === 'verified', listenerLive: this.watch?.health().state === 'live',
+          pending: await pendingCount(db).catch(() => 1),
+          conflicts: await openConflictCount(db).catch(() => 0),
+          duplicates: 0, reconcileNeeded: !!boot?.reconciling, backupDue: false,
+          pairingOrTransfer: boot?.state !== 'verified',
+        });
+        if (gate) await this.run();
+      })().catch(() => undefined);
+    }, intervalMs);
+    // In-app supervisor from launch: connection/session/queue/presence health,
+    // self-heal with backoff; visible only when action/problem needs him.
+    let pendingSince = 0; let lastPending = 0;
+    this.supervisor ??= createSyncSupervisor({
+      intervalMs: 15_000,
+      probe: async () => {
+        const db = this.adb();
+        const pending = await pendingCount(db).catch(() => 0);
+        if (pending > 0 && pending === lastPending) { if (!pendingSince) pendingSince = Date.now(); }
+        else { pendingSince = pending > 0 ? Date.now() : 0; lastPending = pending; }
+        const boot = await bootstrapStatus(db, 'pc').catch(() => null);
+        return {
+          watchRunning: !!this.watch?.running(), sessionAlive: !!this.session,
+          explicitlyDisconnected: this.explicitDisconnect, pending,
+          pendingStuckMs: pendingSince ? Date.now() - pendingSince : 0,
+          peerOnline: boot?.peerOnline ?? null,
+          conflicts: await openConflictCount(db).catch(() => 0),
+          duplicates: (await openDuplicates(db).catch(() => [])).length,
+          reconcileNeeded: false,
+        };
+      },
+      heal: async (actions) => {
+        if (actions.includes('restore-session')) await this.ensureSession(true);
+        if (actions.length) await this.run();
+      },
+    });
+    void this.supervisor.tick().catch(() => undefined);
   }
   stopAutoRun(): void {
     if (this.autoRun) { clearInterval(this.autoRun); this.autoRun = null; }
+    this.supervisor?.stop(); this.supervisor = null;
   }
   autoRunning(): boolean { return this.autoRun !== null; }
 

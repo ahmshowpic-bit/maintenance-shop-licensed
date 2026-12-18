@@ -12,7 +12,7 @@ export const COLUMN_LABEL: Record<string, string> = {
   labor_cost: 'المصنعية', parts_total: 'قيمة القطع', discount: 'الخصم', total: 'الإجمالي',
   amount: 'المبلغ', quantity: 'الكمية', min_quantity: 'أقل كمية', price: 'السعر',
   cost_price: 'سعر الشراء', sale_price: 'سعر البيع', reason: 'السبب', kind: 'النوع',
-  code_prefix: 'بادئة الكود', code_number: 'رقم الكود',
+  code_prefix: 'بادئة الكود', code_number: 'رقم الكود', repair_number: 'رقم العملية', received_at: 'وقت الاستلام', delivered_at: 'وقت التسليم', created_at: 'وقت التسجيل', updated_at: 'آخر تعديل', is_quick: 'عملية طياري', warranty_days: 'الضمان بالأيام',
 };
 export const TABLE_LABEL: Record<string, string> = {
   repairs: 'جهاز في الإصلاح', customers: 'عميل', items: 'صنف', suppliers: 'مورد', categories: 'قسم', device_models: 'موديل',
@@ -63,7 +63,7 @@ export const lastRunLine = (s: { last: SyncLastRun | null; problem: SyncProblem 
   let problem = s?.problem ?? null;
   // Linked + verified + phone connected: a transient session failure is
   // recovering by itself in the background; it must never read as re-link.
-  if (problem && s?.signedIn && s.bootstrap?.state === 'verified' && s.bootstrap.peerOnline === true
+  if (problem && s?.bootstrap?.state === 'verified' && s.bootstrap.peerOnline === true
     && /تسجيل الدخول|ربط حساب|انتهت جلسة|إعادة الربط/.test(problem.message)) problem = null;
   const last = s?.last ?? null;
   // Only a failure that is still the newest thing that happened speaks. Once an exchange has succeeded, the card shows
@@ -162,7 +162,9 @@ export const reviewValue = (column: string | null, raw: string | null): string =
   if (raw.startsWith('{')) {
     try {
       const obj = JSON.parse(raw) as Record<string, unknown>;
-      const parts = Object.entries(obj).map(([k, v]) => `${columnLabel(k)}: ${shownValue(k, v)}`);
+      const parts = Object.entries(obj)
+        .filter(([k, v]) => k !== 'id' && !k.endsWith('_id') && k !== 'code_prefix' && v !== null && v !== '')
+        .map(([k, v]) => `${columnLabel(k)}: ${shownValue(k, v)}`);
       if (parts.length) return parts.join('، ');
     } catch { /* not JSON after all: fall through and show it as text */ }
   }
@@ -201,6 +203,6 @@ export const reviewLine = (e: SyncReviewEntry): { title: string; why: string; ke
 export const peerPresenceLine = (b: BootstrapStatus | null | undefined): string | null => {
   if (!b) return null;
   if (b.peerOnline === true) return 'الهاتف متصل الآن.';
-  if (b.peerOnline === false && b.peerLastSeenAt) return `الهاتف غير متصل — آخر ظهور: ${formatDateTime(b.peerLastSeenAt)}.`;
+  if (b.peerOnline === false && b.peerLastSeenAt) return `آخر نشاط للهاتف: ${formatDateTime(b.peerLastSeenAt)}.`;
   return null;
 };

@@ -228,7 +228,7 @@ export function SyncCard() {
     <Card className="p-4">
       <h2 className="flex items-center gap-2 text-lg font-bold"><CloudDownload size={18} aria-hidden="true" />المزامنة مع الهاتف</h2>
       <p className="mt-1 text-xs leading-6 text-muted">
-        تنتقل التغييرات بين الحاسوب والهاتف تلقائيًا أثناء فتح البرنامج على الجهازين. إذا تغيّر الحقل نفسه على الجهازين، تبقى القيمة التي وصلت أولًا وتُحفظ الأخرى في السجل أدناه.
+        تنتقل التغييرات بين الحاسوب والهاتف تلقائيًا أثناء فتح البرنامج على الجهازين. إذا تغيّر الحقل نفسه على الجهازين، تظهر نافذة في الرئيسية لتختار القيمة الباقية.
       </p>
 
       {/* Where linking stands, and the one action that belongs to it: a pairing code, or recovery when this

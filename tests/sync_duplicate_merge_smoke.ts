@@ -34,7 +34,7 @@ phDb.db.prepare("INSERT INTO customers (name, phone) VALUES ('جوزيف','')").
 phDb.db.prepare("INSERT INTO repairs (repair_number, device_code, code_number, customer_id, device_model, problem, labor_cost, total, status, received_at) VALUES (9,'DV-0009',9,1,'x689','شاشة',80000,80000,'ready','2026-10-17T09:00:00.000Z')").run();
 phDb.db.prepare("INSERT INTO repair_payments (repair_id, amount, paid_at) VALUES (1, 20000, '2026-10-17T09:30:00.000Z')").run();
 pcDb.db.prepare("INSERT INTO customers (name, phone) VALUES ('جوزيف','01226442435')").run();
-pcDb.db.prepare("INSERT INTO repairs (repair_number, device_code, code_number, customer_id, device_model, problem, labor_cost, total, status, received_at) VALUES (173,'DV-0173',173,1,'X689','شاشة ',80000,80000,'ready','2026-10-17T11:00:00.000Z')").run();
+pcDb.db.prepare("INSERT INTO repairs (repair_number, device_code, code_number, customer_id, device_model, problem, labor_cost, total, status, received_at) VALUES (173,'DV-0173',173,1,'X689','شاشة ',80000,80000,'ready','2026-10-17T08:00:00.000Z')").run();
 pcDb.db.prepare("INSERT INTO repair_payments (repair_id, amount, paid_at) VALUES (1, 20000, '2026-10-17T09:30:00.000Z')").run();
 await phone(); await computer(); await phone();
 
@@ -54,23 +54,43 @@ const itemId = Number(phDb.db.prepare("INSERT INTO items (name, name_norm, categ
 const survivorId = Number((phDb.db.prepare("SELECT id FROM repairs WHERE device_code = 'DV-0009'").get() as { id: number }).id);
 const loserId = Number((phDb.db.prepare("SELECT id FROM repairs WHERE device_code = 'DV-0173'").get() as { id: number }).id);
 phDb.db.prepare("INSERT INTO repair_items (repair_id, item_id, item_name, quantity, price_at_time, cost_at_time) VALUES (?, ?, 'شاشة x689', 1, 50000, 40000)").run(loserId, itemId);
+// live shape: both copies carry status history (append-only), the same part on both, a part and a payment only the
+// duplicate has, and stock movements behind the parts. Re-pointing history rows used to abort the whole merge with
+// LEDGER_IMMUTABLE («لا يمكن تعديل السجل المالي أو المخزني أو حذفه»).
+const item2Id = Number(phDb.db.prepare("INSERT INTO items (name, name_norm, category_id, purchase_price, sell_price) VALUES ('فلاتة x689','فلاتة x689',?,10000,15000)").run(catId).lastInsertRowid);
+phDb.db.prepare("INSERT INTO repair_items (repair_id, item_id, item_name, quantity, price_at_time, cost_at_time) VALUES (?, ?, 'شاشة x689', 1, 50000, 40000)").run(survivorId, itemId);
+phDb.db.prepare("INSERT INTO repair_items (repair_id, item_id, item_name, quantity, price_at_time, cost_at_time) VALUES (?, ?, 'فلاتة x689', 1, 15000, 10000)").run(loserId, item2Id);
+for (const [item, qty, reason, ref] of [[itemId, 5, 'opening_balance', null], [itemId, -1, 'repair_usage', survivorId], [itemId, -1, 'repair_usage', loserId], [item2Id, 2, 'opening_balance', null], [item2Id, -1, 'repair_usage', loserId]] as const) {
+  phDb.db.prepare("INSERT INTO stock_movements (item_id, change_qty, reason, ref_type, ref_id) VALUES (?, ?, ?, ?, ?)").run(item, qty, reason, ref ? 'repair' : null, ref);
+}
+phDb.db.prepare("INSERT INTO repair_payments (repair_id, amount, paid_at) VALUES (?, 5000, '2026-10-17T12:00:00.000Z')").run(loserId);
+phDb.db.prepare("INSERT INTO repair_status_history (repair_id, from_status, to_status, note, changed_at) VALUES (?, NULL, 'in_repair', 'استلام الجهاز', '2026-10-17T09:00:00.000Z')").run(survivorId);
+phDb.db.prepare("INSERT INTO repair_status_history (repair_id, from_status, to_status, note, changed_at) VALUES (?, NULL, 'in_repair', 'استلام الجهاز', '2026-10-17T09:00:00.000Z')").run(loserId);
+phDb.db.prepare("INSERT INTO repair_status_history (repair_id, from_status, to_status, note, changed_at) VALUES (?, 'in_repair', 'ready', 'جاهز', '2026-10-17T13:00:00.000Z')").run(loserId);
 const stockBefore = Number((phDb.db.prepare('SELECT quantity FROM items WHERE id = ?').get(itemId) as { quantity: number }).quantity);
 
 const merged = devices.mergeDuplicate(pair.id);
 const r = merged.data;
-check('the copy he made first survives', r.survivorCode === 'DV-0009' && r.removedCode === 'DV-0173', `${r.survivorCode} keeps, ${r.removedCode} goes`);
+check('the old copy DV-0009 survives even if duplicate timestamp is earlier', r.survivorCode === 'DV-0009' && r.removedCode === 'DV-0173', `${r.survivorCode} keeps, ${r.removedCode} goes`);
 check('the phone number is on the surviving customer', r.copied.includes('phone') && (phDb.db.prepare('SELECT phone FROM customers WHERE id = (SELECT customer_id FROM repairs WHERE id = ?)').get(survivorId) as { phone: string }).phone === '01226442435', JSON.stringify(r.copied));
-check('the part only the duplicate had moved to the survivor', r.movedParts === 1 && (phDb.db.prepare('SELECT COUNT(*) AS n FROM repair_items WHERE repair_id = ?').get(survivorId) as { n: number }).n === 1, `moved ${r.movedParts}`);
-check('the identical payment was counted once, not twice', r.droppedPayments === 1 && r.movedPayments === 0, `dropped ${r.droppedPayments}, moved ${r.movedPayments}`);
-check('the survivor has one payment', (phDb.db.prepare('SELECT COUNT(*) AS n FROM repair_payments WHERE repair_id = ? AND deleted_at IS NULL').get(survivorId) as { n: number }).n === 1);
+check('the part only the duplicate had moved, the identical part counted once', r.movedParts === 1 && r.droppedParts === 1 && (phDb.db.prepare('SELECT COUNT(*) AS n FROM repair_items WHERE repair_id = ?').get(survivorId) as { n: number }).n === 2, `moved ${r.movedParts}, dropped ${r.droppedParts}`);
+check('the identical payment counted once, the unique payment moved', r.droppedPayments === 1 && r.movedPayments === 1, `dropped ${r.droppedPayments}, moved ${r.movedPayments}`);
+check('the survivor has both payments', (phDb.db.prepare('SELECT COUNT(*) AS n FROM repair_payments WHERE repair_id = ? AND deleted_at IS NULL').get(survivorId) as { n: number }).n === 2);
+check('unique history appended to survivor, loser history untouched', r.movedHistory === 1 && (phDb.db.prepare('SELECT COUNT(*) AS n FROM repair_status_history WHERE repair_id = ?').get(survivorId) as { n: number }).n === 2 && (phDb.db.prepare('SELECT COUNT(*) AS n FROM repair_status_history WHERE repair_id = ?').get(loserId) as { n: number }).n === 2, `movedHistory ${r.movedHistory}`);
 check('the duplicate is gone from the lists', (phDb.db.prepare('SELECT deleted_at FROM repairs WHERE id = ?').get(loserId) as { deleted_at: string | null }).deleted_at !== null);
-check('its part went back to stock', Number((phDb.db.prepare('SELECT quantity FROM items WHERE id = ?').get(itemId) as { quantity: number }).quantity) === stockBefore, `stock ${stockBefore} -> ${(phDb.db.prepare('SELECT quantity FROM items WHERE id = ?').get(itemId) as { quantity: number }).quantity}`);
+check('the identical part went back to stock, the unique part stayed consumed', Number((phDb.db.prepare('SELECT quantity FROM items WHERE id = ?').get(itemId) as { quantity: number }).quantity) === stockBefore + 1 && Number((phDb.db.prepare('SELECT quantity FROM items WHERE id = ?').get(item2Id) as { quantity: number }).quantity) === 1, `stock ${stockBefore} -> ${(phDb.db.prepare('SELECT quantity FROM items WHERE id = ?').get(itemId) as { quantity: number }).quantity}`);
 
 // the money: one of everything, and the duplicate's own posting reversed to nothing
 const posted = c.services.treasury.postedForRepair(survivorId);
 const postedLoser = c.services.treasury.postedForRepair(loserId);
-check('the cash he took is in the book once, not once per copy', posted.capital + postedLoser.capital === 20000, `survivor ${posted.capital} + duplicate ${postedLoser.capital}`);
+check('the cash he took is in the book once, not once per copy', posted.capital + postedLoser.capital === 25000, `survivor ${posted.capital} + duplicate ${postedLoser.capital}`);
 check('and the duplicate carries nothing after the reversal', postedLoser.capital === 0 && postedLoser.profit === 0, JSON.stringify(postedLoser));
+
+await phone(); await computer(); await phone();
+check('merge synced to the other device: loser tombstoned there', (pcDb.db.prepare("SELECT deleted_at FROM repairs WHERE device_code = 'DV-0173'").get() as { deleted_at: string | null }).deleted_at !== null);
+check('survivor live on the other device with both payments', (pcDb.db.prepare("SELECT COUNT(*) AS n FROM repair_payments p JOIN repairs r ON r.id = p.repair_id WHERE r.device_code = 'DV-0009' AND p.deleted_at IS NULL").get() as { n: number }).n === 2);
+await phone(); await computer();
+check('re-sync does not duplicate the merge', (pcDb.db.prepare("SELECT COUNT(*) AS n FROM repair_payments p JOIN repairs r ON r.id = p.repair_id WHERE r.device_code = 'DV-0009' AND p.deleted_at IS NULL").get() as { n: number }).n === 2);
 
 check('the pair is answered as merged', (await openDuplicates(ph)).length === 0, `${(await openDuplicates(ph)).length} open`);
 const again = await detectDuplicates(ph);

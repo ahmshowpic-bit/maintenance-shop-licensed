@@ -126,9 +126,10 @@ export async function planDuplicate(db: ADb, id: number): Promise<DuplicatePlan>
   const pair = await db.get<{ a_id: number; b_id: number; decided_at: string | null }>('SELECT a_id, b_id, decided_at FROM sync_duplicate WHERE id = ? AND tbl = ?', id, 'repairs');
   if (!pair) throw new Error('DUPLICATE_NOT_FOUND');
   if (pair.decided_at) throw new Error('DUPLICATE_ALREADY_ANSWERED');
-  const both = await db.all<Row & { received_at: string }>('SELECT id, customer_id, device_code, code_prefix, code_number, received_at FROM repairs WHERE id IN (?, ?) AND deleted_at IS NULL', pair.a_id, pair.b_id);
+  const both = await db.all<Row & { received_at: string; repair_number: number }>('SELECT id, customer_id, device_code, code_prefix, code_number, received_at, repair_number FROM repairs WHERE id IN (?, ?) AND deleted_at IS NULL', pair.a_id, pair.b_id);
   if (both.length !== 2) throw new Error('DUPLICATE_ROWS_GONE');
-  const [first, second] = both.sort((x, y) => (day(x.received_at) < day(y.received_at) ? -1 : day(x.received_at) > day(y.received_at) ? 1 : x.id - y.id));
+  // the old copy keeps its number (DV-0009 survives); the newer duplicate is removed and reversed
+  const [first, second] = both.sort((x, y) => (x.repair_number - y.repair_number) || (x.id - y.id));
   const survivor = first!, other = second!;
 
   const sParts = await db.all<PartRow>('SELECT id, repair_id, item_id, quantity FROM repair_items WHERE repair_id = ?', survivor.id);
