@@ -568,6 +568,36 @@ async function wipeSyncedTables(db: ADb): Promise<void> {
   });
 }
 
+const APPLIED_ROWS_KEY = 'sync_bootstrap_applied_rows';
+async function snapshotDerivedOnly(db: ADb): Promise<boolean> {
+  const markers = (await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM sync_bootstrap_chunk'))?.n ?? 0;
+  return markers > 0;
+}
+
+/**
+ * Verification failed on snapshot-derived data (count may match while values/references do
+ * not — e.g. chunks mixed across generations): never present it as done and never ask the
+ * owner to fix it. Wipe the partial snapshot and restart THIS generation cleanly, bounded
+ * to two automatic restarts so a genuinely broken snapshot still surfaces as verify-failed.
+ */
+async function autoRestartSnapshot(db: ADb, generation: number, detail: string): Promise<boolean> {
+  if (!(await snapshotDerivedOnly(db))) return false;
+  const key = `sync_bootstrap_auto_restarts_${generation}`;
+  const count = Number(await setting(db, key) ?? 0) || 0;
+  if (count >= 2) return false;
+  await putSetting(db, key, String(count + 1));
+  await txFor(db).run(async () => {
+    await wipeSyncedTables(db);
+    await db.run('DELETE FROM sync_bootstrap_chunk WHERE generation = ?', generation);
+    await db.run('DELETE FROM sync_waiting');
+    await db.run('DELETE FROM sync_deferred');
+  });
+  await dropSetting(db, APPLIED_ROWS_KEY);
+  await dropSetting(db, SECTIONS_KEY);
+  await setLocal(db, { state: 'bootstrapping', detail: `auto-restart:${detail}` });
+  return true;
+}
+
 export interface BootstrapProgress { state: BootstrapState; detail: string | null; chunksDone: number; chunksTotal: number }
 
 /**
@@ -582,6 +612,11 @@ export async function downloadBootstrap(
   const local = await localBootstrap(db);
   const generation = local.generation;
   const manifest = generation ? await readManifest(phoneClient, generation) : null;
+  // A stale/other generation's manifest must never apply: identity must match exactly.
+  if (manifest && (manifest.generation !== generation || !manifest.ready)) {
+    await setLocal(db, { state: 'bootstrapping', detail: 'waiting-manifest' });
+    return { state: 'bootstrapping', detail: 'waiting-manifest', chunksDone: 0, chunksTotal: 0 };
+  }
   if (!manifest) {
     return { state: 'bootstrapping', detail: 'waiting-manifest', chunksDone: 0, chunksTotal: 0 };
   }
@@ -640,6 +675,8 @@ export async function downloadBootstrap(
     const got = mine[tbl]!;
     if (!want || want.count !== got.count || want.digest !== got.digest || want.derivedDigest !== got.derivedDigest) {
       const detail = `digest:${tbl}`;
+      const restarted = await autoRestartSnapshot(db, generation, detail);
+      if (restarted) return { state: 'bootstrapping', detail: 'auto-restart', chunksDone: 0, chunksTotal: manifest.chunks.length };
       await setLocal(db, { state: 'verify-failed', detail });
       return { state: 'verify-failed', detail, chunksDone: applied.size, chunksTotal: manifest.chunks.length };
     }
@@ -651,6 +688,8 @@ export async function downloadBootstrap(
     "SELECT COUNT(*) AS n FROM sync_conflict WHERE resolved_at IS NULL AND reason = 'rejected'"))?.n ?? 0;
   if (refs.length || waiting || deferred || rejected) {
     const detail = refs.length ? `references:${refs[0]}` : `held:waiting=${waiting},deferred=${deferred},rejected=${rejected}`;
+    const restarted = await autoRestartSnapshot(db, generation, detail);
+    if (restarted) return { state: 'bootstrapping', detail: 'auto-restart', chunksDone: 0, chunksTotal: manifest.chunks.length };
     await setLocal(db, { state: 'verify-failed', detail });
     return { state: 'verify-failed', detail, chunksDone: applied.size, chunksTotal: manifest.chunks.length };
   }

@@ -110,18 +110,52 @@ export class SyncService {
   private session: FirestoreClient | null = null;
   private sessionToken: string | null = null;
   private claimed = false;
+  /** True only after the owner himself pressed «فصل الحساب». A dead/expired session is NOT this:
+   *  it is restored from the stored Google grant automatically, with no owner action. */
+  private explicitDisconnect = false;
+  private restoring: Promise<boolean> | null = null;
+  private lastRestoreAt = 0;
 
-  setQueueSession(client: FirestoreClient | null, idToken: string | null = null): void {
+  setQueueSession(client: FirestoreClient | null, idToken: string | null = null, opts?: { explicitDisconnect?: boolean }): void {
     this.session = client;
     this.sessionToken = idToken;
     this.claimed = false;
-    if (!client) {
-      // Explicit disconnect («فصل الحساب»): stop the feed AND the 5s exchange, and say
-      // so on the card. Nothing restarts either until the owner reconnects the account.
-      void this.watch?.stop(); this.watch = null;
+    if (client) { this.explicitDisconnect = false; return; }
+    void this.watch?.stop(); this.watch = null;
+    if (opts?.explicitDisconnect) {
+      this.explicitDisconnect = true;
       this.stopAutoRun();
       this.problem = { at: new Date().toISOString(), kind: 'skipped', message: 'الحساب مفصول، فالمزامنة متوقفة ولن تعمل تلقائيًا. أعد ربط حساب Google لاستئنافها.' };
     }
+  }
+
+  /** Firebase reported the session dead (expired/revoked grant). Not an owner disconnect:
+   *  drop it and immediately try to restore from the stored Google grant. */
+  sessionDied(): void {
+    this.setQueueSession(null);
+    void this.ensureSession(true).catch(() => undefined);
+  }
+
+  /**
+   * One account session, restored by itself. Drive and sync share the same stored Google
+   * grant; an expired access/Firebase token must never need a manual disconnect/re-link
+   * cycle. Attempts are deduped and throttled; pairing forces one. Explicit disconnect
+   * is the only state that blocks restore.
+   */
+  async ensureSession(force = false): Promise<boolean> {
+    if (this.session) return true;
+    if (this.explicitDisconnect || !this.o.restoreSession) return false;
+    if (this.restoring) return this.restoring;
+    if (!force && Date.now() - this.lastRestoreAt < 30_000) return false;
+    this.lastRestoreAt = Date.now();
+    this.restoring = (async () => {
+      try { return await this.o.restoreSession!(); }
+      catch { return false; }
+      finally { this.restoring = null; }
+    })();
+    const ok = await this.restoring;
+    if (ok && this.session) this.startAutoRun(5_000);
+    return ok && this.session !== null;
   }
 
   /** Link the shop and claim it for this computer identity (or recognise ourselves / report fenced). */
@@ -150,6 +184,8 @@ export class SyncService {
     listen?: (a: Parameters<typeof listenQueue>[0]) => Promise<QueueListener>;
     /** The home screen's own figures, so «مقارنة الجهازين» cannot disagree with the card it sits under. */
     dashboard?: (month?: string) => Promise<{ treasury: { monthProfit: number; capital: number }; stock: { inventoryValue: number }; repairs: { outstanding: number }; suppliers: { outstanding: number } }>;
+    /** Restore the sync session from the stored Google grant (same grant Drive uses). True when live. */
+    restoreSession?: () => Promise<boolean>;
   }) {}
 
   private adb(): NodeADb { return new NodeADb(this.o.db); }
@@ -177,6 +213,7 @@ export class SyncService {
   }
 
   async status(): Promise<SyncStatus> {
+    await this.ensureSession().catch(() => false); // a dead token heals before the card judges it
     const db = this.adb();
     const [bootstrap, review, pending, conflicts, notices, waiting, dropped, suspects] = await Promise.all([
       bootstrapStatus(db, 'pc'), reviewCount(db), pendingCount(db), openConflictCount(db),
@@ -211,7 +248,7 @@ export class SyncService {
    * retried by the next tick rather than by a new mechanism.
    */
   startAutoRun(intervalMs = 5_000): void {
-    if (this.autoRun || !this.session) return; // disconnected: never arm the timer
+    if (this.autoRun || this.explicitDisconnect || (!this.session && !this.o.restoreSession)) return; // explicit disconnect/no grant: never arm; a dead session restores on tick
     this.autoRun = setInterval(() => { void this.run().catch(() => undefined); }, intervalMs);
   }
   stopAutoRun(): void {
@@ -314,16 +351,17 @@ export class SyncService {
   }
 
   private async exchange(): Promise<SyncRunResult> {
+    await this.ensureSession().catch(() => false);
     const queued = await this.viaFirestore();
     if (queued) return queued;
-    // Drive is backup only: without the Google link there is no exchange, and the card says so plainly.
-    throw new AppError('CONFLICT', 'الجهاز غير مربوط بحساب Google. اربطه من بطاقة النسخ الاحتياطي.', 409);
+    throw new AppError('CONFLICT', 'انتهت جلسة حساب Google على هذا الحاسوب، فتوقفت المزامنة. أعد ربط الحساب من بطاقة المزامنة لتستكمل من حيث توقفت.', 409);
   }
 
   /** Show a pairing code for a new phone. The old phone is fenced the moment the code appears. */
   async startPairing(): Promise<{ code: string; expiresAt: string }> {
     const cfg = this.config();
-    if (!this.session || !cfg) throw new AppError('CONFLICT', 'اربط حساب Google أولًا.', 409);
+    await this.ensureSession(true).catch(() => false); // never show a code approval can never honour
+    if (!this.session || !cfg) throw new AppError('CONFLICT', 'انتهت جلسة حساب Google على هذا الحاسوب. أعد ربط الحساب من بطاقة المزامنة، ثم اعرض كود الربط.', 409);
     await this.ensureClaimed(cfg);
     const db = this.adb();
     return await withDeviceClient(db, cfg, this.session.shopId(), (client) => startPairing(db, client));
@@ -332,7 +370,8 @@ export class SyncService {
   /** Recovery after a format: shop account + the offline code rotates authority to this computer. */
   async recover(code: string): Promise<{ generation: number }> {
     const cfg = this.config();
-    if (!this.session || !cfg) throw new AppError('CONFLICT', 'اربط حساب Google أولًا.', 409);
+    await this.ensureSession(true).catch(() => false);
+    if (!this.session || !cfg) throw new AppError('CONFLICT', 'انتهت جلسة حساب Google على هذا الحاسوب. أعد ربط الحساب من بطاقة المزامنة، ثم حاول الاسترجاع مرة أخرى.', 409);
     const db = this.adb();
     await linkShop(db, this.session.shopId());
     const identity = await deviceIdentity(db, cfg);

@@ -175,14 +175,14 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
       const cfg = loadFirestoreConfig();
       if (!cfg) throw new Error('no firebase config in this build');
       const { signInQueueWithIdToken } = await import('../backend/src/core/sync/firebaseSession');
-      const session = await signInQueueWithIdToken(cfg, idToken, () => { sync.setQueueSession(null); sync.stopAutoRun(); });
-      sync.setQueueSession(session.client, idToken);
+      const session = await signInQueueWithIdToken(cfg, idToken, () => { sync.sessionDied(); });
+      sync.setQueueSession(session.client, session.idToken);
       sync.startAutoRun(5_000); // reconnecting resumes the exchange; disconnect stopped it
       log('INFO', 'queue: signed in with the Google consent', { uid: session.uid.slice(0, 6) });
     },
     // Dropping the Google link drops the queue session it created: otherwise the sync card keeps saying «المستمع شغال»
     // after he pressed «فصل الحساب», and the program keeps exchanging with an account he disconnected.
-    onDisconnected: () => { sync.setQueueSession(null); try { syncRef?.stopAutoRun(); } catch { /* ignore */ } },
+    onDisconnected: () => { sync.setQueueSession(null, null, { explicitDisconnect: true }); },
     dbPath, key, stateFile: path.join(dataDir, 'cloud-backup.json'),
     seal: {
       available: () => safeStorage.isEncryptionAvailable(),
@@ -208,8 +208,42 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
   // Drive is backup only; the exchange with the phone is Firestore, fenced per device identity
   // a dropped payment he says was real is recorded through the same path a typed payment takes, so the ledger follows it
   let devices: { addPayment(id: number, a: { amount: number; note?: string | null; paidAt?: string }): unknown } | null = null;
+  /**
+   * The one account session, restored from the stored Google grant — the same grant Drive
+   * backup uses, so the two can never diverge into «Drive connected, sync unlinked».
+   * Called at startup, on every exchange tick while dead, and forced before pairing.
+   * A truly dead grant marks the link needs-reauth so every card agrees on one re-link.
+   */
+  let restoreInFlight: Promise<boolean> | null = null;
+  const restoreQueueSession = (): Promise<boolean> => {
+    restoreInFlight ??= (async (): Promise<boolean> => {
+      try {
+        const refresh = cloud.storedRefreshToken();
+        if (!refresh) return false;
+        const cfg = loadFirestoreConfig();
+        if (!cfg) return false;
+        const idToken = await gdrive.idTokenFromRefresh(refresh);
+        if (!idToken) { cloud.markNeedsReauth(); return false; }
+        if (!cloud.storedRefreshToken()) return false; // disconnected mid-restore
+        const { signInQueueWithIdToken } = await import('../backend/src/core/sync/firebaseSession');
+        const session = await signInQueueWithIdToken(cfg, idToken, () => { sync.sessionDied(); });
+        if (!cloud.storedRefreshToken()) return false;
+        sync.setQueueSession(session.client, session.idToken);
+        sync.startAutoRun(5_000);
+        log('INFO', 'queue: session restored from the stored Google grant, with no prompt', { uid: session.uid.slice(0, 6) });
+        return true;
+      } catch (e) {
+        const detail = String((e as { code?: unknown })?.code ?? (e as Error)?.message ?? e);
+        if (/invalid_grant|invalid_client/.test(detail)) cloud.markNeedsReauth();
+        log('WARN', 'queue: session restore failed; will retry automatically', { detail: detail.slice(0, 120) });
+        return false;
+      } finally { restoreInFlight = null; }
+    })();
+    return restoreInFlight;
+  };
   const sync = new SyncService({
     db: db.db, device: 'pc', peer: 'android',
+    restoreSession: restoreQueueSession,
     addPayment: (repairId, a) => {
       if (!devices) return null;
       devices.addPayment(repairId, { amount: a.amount, note: a.note, paidAt: a.paidAt });
@@ -236,25 +270,7 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
    * refresh grant mints a fresh id_token with no browser and no prompt. Before this, the queue session lived only in memory
    * and was created only when he pressed the link, so every later launch ran with the queue silently off.
    */
-  void (async () => {
-    try {
-      const refresh = cloud.storedRefreshToken();
-      if (!refresh) { log('INFO', 'queue: no Google link on this PC, so the queue stays off'); return; }
-      const cfg = loadFirestoreConfig();
-      if (!cfg) { log('WARN', 'queue: this build has no firebase config, so the queue stays off'); return; }
-      const idToken = await gdrive.idTokenFromRefresh(refresh);
-      if (!idToken) { log('WARN', 'queue: the stored Google grant returned no identity token; linking once more fixes it'); return; }
-      // He may have pressed «فصل الحساب» while this restore was in flight: a session
-      // restored after an explicit disconnect would restart sync on its own.
-      if (!cloud.storedRefreshToken()) { log('INFO', 'queue: account was disconnected during restore; staying off'); return; }
-      const { signInQueueWithIdToken } = await import('../backend/src/core/sync/firebaseSession');
-      const session = await signInQueueWithIdToken(cfg, idToken, () => { sync.setQueueSession(null); sync.stopAutoRun(); });
-      sync.setQueueSession(session.client, idToken);
-      log('INFO', 'queue: signed in from the stored Google link, with no prompt', { uid: session.uid.slice(0, 6) });
-    } catch (e) {
-      log('WARN', 'queue: could not restore the Google session', { detail: String((e as Error)?.message ?? e).slice(0, 120) });
-    }
-  })();
+  void restoreQueueSession();
   if (profile === 'demo' && (db.db.prepare('SELECT COUNT(*) n FROM items').get() as { n: number }).n === 0) {
     seedItems(c, db.db, db.capabilities);
     seedRepairs(c);
@@ -272,7 +288,7 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
       log('INFO', `sync: ${journalState(db.db)}`);
       // Ahmed's rule: the exchange happens when the program opens — nothing after a save, no button, no timer.
       // A short delay so it never competes with the window's first paint and first queries.
-      if (cloud.tokenForSync()) {
+      {
         setTimeout(() => {
           void sync.run()
             .then((r) => log('INFO', `sync: sent ${r.sent}, acked ${r.acknowledged}, received ${r.received}, questions ${r.questions}, pending ${r.pending}`))
@@ -282,10 +298,6 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
           // retries a dropped connection by itself.
           sync.startAutoRun(5_000);
         }, 1500);
-      } else {
-        // a start that cannot exchange must say so: silence here is what would make him stop trusting the feature
-        log('WARN', 'sync: skipped — the Google link could not be read, so nothing was exchanged; relink from the backup card');
-        sync.noteSkipped('تعذّرت المزامنة: تعذّرت قراءة حساب Google. اربط الحساب من بطاقة النسخ الاحتياطي.');
       }
     });
     s.on('error', reject);

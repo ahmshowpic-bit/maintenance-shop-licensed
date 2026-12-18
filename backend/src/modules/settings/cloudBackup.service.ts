@@ -158,6 +158,13 @@ export class CloudBackupService {
   }
   /** The stored Google link, for the launch path that signs the queue back in with no prompt. Null when not linked. */
   storedRefreshToken(): string | null { return this.tokenForSync(); }
+  /** The stored grant itself is dead (revoked/expired refresh): every card must agree it
+   *  needs one re-link, instead of Drive saying connected while sync says unlinked. */
+  markNeedsReauth(): void {
+    const s = this.load();
+    if (s.refreshTokenEnc && !s.needsReauth) this.patch({ needsReauth: true });
+  }
+  needsReauth(): boolean { return this.load().needsReauth === true; }
   private progress: CloudStatus['progress'] = null;
   private progressAt = 0;
   private listing = false;                      // refreshing the Android list (a backup run keeps the progress for itself)

@@ -3,6 +3,7 @@ import { CloudDownload, History, Loader2, TriangleAlert } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { syncApi, type SyncConflict, type SyncStatus } from '@/api/sync';
+import { settingsApi } from '@/api/settings';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -71,7 +72,20 @@ export function SyncCard() {
 
   const expiryLine = pairingCode ? pairingExpiryLine(bootstrap?.pairingExpiresAt, now) : null;
   const codeExpired = Boolean(pairingCode && bootstrap?.pairingExpiresAt && new Date(bootstrap.pairingExpiresAt).getTime() <= now.getTime());
-  const canPair = bootstrap != null && ['unpaired', 'pairing', 'verified', 'verify-failed'].includes(bootstrap.state);
+  const signedIn = status.data?.signedIn !== false;
+  const canPair = signedIn && bootstrap != null && ['unpaired', 'pairing', 'verified', 'verify-failed'].includes(bootstrap.state);
+  const [relinkBusy, setRelinkBusy] = useState(false);
+  const relink = async (): Promise<void> => {
+    setRelinkBusy(true);
+    try {
+      await settingsApi.cloudLink();
+      toast.success('أكمل الموافقة في المتصفح لإتمام إعادة الربط.');
+      await qc.invalidateQueries({ queryKey: ['sync', 'status'] });
+      await qc.invalidateQueries({ queryKey: ['settings', 'cloud-backup'] });
+    } catch (e) {
+      toast.error(userErrorText(e, 'تعذّرت إعادة ربط حساب Google. حاول مرة أخرى.'));
+    } finally { setRelinkBusy(false); }
+  };
 
   const startPairing = async (): Promise<void> => {
     setLinkBusy('pairing');
@@ -214,8 +228,9 @@ export function SyncCard() {
           he wrote it down — it is the only way back after a format. */}
       {status.data?.signedIn === false ? (
         <div className="mt-3 rounded-xl border border-warning/50 p-3">
-          <p className="text-sm font-bold text-warning">الحساب مفصول — المزامنة متوقفة</p>
-          <p className="mt-1 text-xs leading-6 text-muted">لن يُرسل أو يصل أي تغيير، ولن يكتمل النقل الأول تلقائيًا، حتى تعيد ربط حساب Google من بطاقة النسخ الاحتياطي.</p>
+          <p className="text-sm font-bold text-warning">انتهت جلسة حساب Google — المزامنة متوقفة</p>
+          <p className="mt-1 text-xs leading-6 text-muted">لن يُرسل أو يصل أي تغيير، ولن يظهر كود ربط، حتى تعيد ربط الحساب. بيانات المحل كما هي، وستستكمل المزامنة من حيث توقفت.</p>
+          <Button size="sm" className="mt-2" disabled={relinkBusy} onClick={() => void relink()}>{relinkBusy ? 'جارٍ إعادة الربط…' : 'إعادة ربط حساب Google'}</Button>
         </div>
       ) : null}
       {boot && bootstrap ? (
@@ -254,7 +269,7 @@ export function SyncCard() {
             </div>
           ) : null}
 
-          {pairingCode && !codeExpired ? (
+          {signedIn && pairingCode && !codeExpired ? (
             <div className="mt-3 text-center">
               <p className="text-xs text-muted">أدخل هذا الكود على الهاتف الجديد:</p>
               <p dir="ltr" className="mt-1 text-4xl font-bold tracking-[0.35em]">{pairingCode}</p>
@@ -284,9 +299,11 @@ export function SyncCard() {
             <div className="mt-3">
               <Button size="sm" variant="outline" disabled>ربط هاتف جديد</Button>
               <p className="mt-1 text-[11px] leading-6 text-muted">
-                {bootstrap.state === 'fenced'
-                  ? 'الربط مقفل هنا لأن المحل مربوط بحاسوب آخر. استعد الربط بالكود أدناه أولًا.'
-                  : 'الربط مقفل حتى يكتمل نقل الهاتف الحالي ويتم التحقق منه، حتى لا ينقطع النقل في المنتصف.'}
+                {!signedIn
+                  ? 'الربط مقفل حتى تعيد ربط حساب Google أعلاه، حتى لا يظهر كود لا يمكن اعتماده.'
+                  : bootstrap.state === 'fenced'
+                    ? 'الربط مقفل هنا لأن المحل مربوط بحاسوب آخر. استعد الربط بالكود أدناه أولًا.'
+                    : 'الربط مقفل حتى يكتمل نقل الهاتف الحالي ويتم التحقق منه، حتى لا ينقطع النقل في المنتصف.'}
               </p>
             </div>
           )}

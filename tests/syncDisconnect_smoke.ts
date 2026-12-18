@@ -41,7 +41,7 @@ assert.equal(status.signedIn, true);
 t('reconnect arms the exchange again');
 
 // disconnect: timer stops, card says stopped, run refuses
-svc.setQueueSession(null);
+svc.setQueueSession(null, null, { explicitDisconnect: true }); // owner pressed «فصل الحساب»
 assert.equal(svc.autoRunning(), false);
 status = await svc.status();
 assert.equal(status.signedIn, false);

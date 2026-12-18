@@ -63,6 +63,7 @@ export class GoogleDrive implements CloudDrive {
    */
   async idTokenFromRefresh(refresh: string): Promise<string | null> {
     const t = await this.tokenRequest({ refresh_token: refresh, grant_type: 'refresh_token' }, 'identity-refresh');
+    this.access = { token: t.access_token, until: Date.now() + (t.expires_in - 60) * 1000, refresh };
     this.identity = t.id_token ?? null;
     this.log('identity-refresh', { got: t.id_token ? 'id_token' : 'no_id_token' });
     return this.identity;
