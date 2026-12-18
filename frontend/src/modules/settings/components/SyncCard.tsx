@@ -10,7 +10,7 @@ import { Input } from '@/components/ui/input';
 import { formatDateTime } from '@/lib/dates';
 import { formatEgp } from '@/lib/money';
 import { userErrorText } from '@/lib/userError';
-import { bootstrapLine, changed, columnLabel, lastRunLine, pairingExpiryLine, recentLine, RECENT_DIRECTION, rejectedLine, reviewLine, subject, shownValue, TABLE_LABEL } from '../lib/syncLabels';
+import { bootstrapLine, changed, columnLabel, lastRunLine, pairingExpiryLine, peerPresenceLine, recentLine, RECENT_DIRECTION, rejectedLine, reviewLine, subject, shownValue, TABLE_LABEL } from '../lib/syncLabels';
 import { DuplicateNotice } from '@/modules/sync/components/DuplicateBanner';
 
 const key = ['sync', 'conflicts'] as const;
@@ -242,17 +242,22 @@ export function SyncCard() {
         <div className={`mt-3 rounded-xl border p-3 ${boot.tone === 'warn' ? 'border-warning/50' : 'border-border'}`}>
           <p className={`text-sm font-bold ${boot.tone === 'warn' ? 'text-warning' : ''}`}>{boot.title}</p>
           <p className="mt-1 text-xs leading-6 text-muted">{boot.text}</p>
+          {peerPresenceLine(bootstrap) ? <p className={`mt-1 text-xs leading-6 ${bootstrap.peerOnline === false ? 'text-warning' : 'text-muted'}`}>{peerPresenceLine(bootstrap)}</p> : null}
           {status.data?.signedIn !== false && ['pairing', 'bootstrapping', 'verifying'].includes(bootstrap.state) ? (
             <div className="mt-3">
               <p className="flex items-center gap-2 text-xs font-bold">
-                <Loader2 size={14} className="animate-spin" aria-hidden="true" />
-                {bootstrap.state === 'pairing'
-                  ? 'بانتظار إدخال الكود على الهاتف…'
-                  : bootstrap.state === 'verifying'
-                    ? 'جارٍ التحقق مما وصل إلى الهاتف سجلًا بسجل…'
-                    : bootstrap.chunksTotal > 0
-                      ? `جارٍ الإرسال إلى الهاتف… ${Math.min(100, Math.round((bootstrap.chunksDone / bootstrap.chunksTotal) * 100))}%`
-                      : 'جارٍ تجهيز بيانات المحل للإرسال…'}
+                {bootstrap.transferPaused
+                  ? <span className="inline-block h-3.5 w-3.5 rounded-full border border-border" aria-hidden="true" />
+                  : <Loader2 size={14} className="animate-spin" aria-hidden="true" />}
+                {bootstrap.transferPaused
+                  ? `النقل في الانتظار حتى يفتح الهاتف${bootstrap.chunksTotal > 0 ? ` — اكتمل ${Math.min(100, Math.round((bootstrap.chunksDone / bootstrap.chunksTotal) * 100))}%` : ''}`
+                  : bootstrap.state === 'pairing'
+                    ? 'بانتظار إدخال الكود على الهاتف…'
+                    : bootstrap.state === 'verifying'
+                      ? 'جارٍ التحقق مما وصل إلى الهاتف سجلًا بسجل…'
+                      : bootstrap.chunksTotal > 0
+                        ? `جارٍ الإرسال إلى الهاتف… ${Math.min(100, Math.round((bootstrap.chunksDone / bootstrap.chunksTotal) * 100))}%`
+                        : 'جارٍ تجهيز بيانات المحل للإرسال…'}
               </p>
               <div className="mt-2 h-2 overflow-hidden rounded-full bg-background" role="progressbar"
                 aria-valuemin={0} aria-valuemax={Math.max(bootstrap.chunksTotal, 1)}
@@ -264,9 +269,9 @@ export function SyncCard() {
                 <ul className="mt-2 space-y-1 text-xs leading-6">
                   {bootstrap.sections.map((sec) => (
                     <li key={sec.key} className={sec.state === 'current' ? 'font-bold' : 'text-muted'}>
-                      {sec.state === 'done' ? '✓ ' : sec.state === 'current' ? '⏳ ' : '• '}
+                      {sec.state === 'done' ? '✓ ' : sec.state === 'current' && !bootstrap.transferPaused ? '⏳ ' : '• '}
                       {sec.label}
-                      {sec.state === 'done' ? ' — اكتمل' : sec.state === 'current' ? ' — جارٍ الآن' : ' — بانتظار دوره'}
+                      {sec.state === 'done' ? ' — اكتمل' : sec.state === 'current' && !bootstrap.transferPaused ? ' — جارٍ الآن' : ' — بانتظار دوره'}
                     </li>
                   ))}
                 </ul>

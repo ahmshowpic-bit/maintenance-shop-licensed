@@ -35,6 +35,7 @@ import { attachRefUids } from './refUids';
 import { ensureInstance } from './instance';
 import { sha256Hex } from './sha256';
 import type { FirestoreClient } from './firestoreClient';
+import { storedPeerPresence } from './presence';
 
 export type DeviceRole = 'pc' | 'android';
 export type PhoneState = 'none' | 'pairing' | 'bootstrapping' | 'verified';
@@ -60,8 +61,12 @@ export interface BootstrapStatus {
   detail: string | null;
   chunksDone: number;
   chunksTotal: number;
-  /** last confirmed peer activity (progress/heartbeat), for presence display */
+  /** peer heartbeat last seen (server-stamped); progress activity is NOT presence */
   peerLastSeenAt?: string | null;
+  /** true = peer heartbeat fresh, false = expired (peer closed/offline), null = never seen */
+  peerOnline?: boolean | null;
+  /** transfer waiting on an offline peer: paused, not sending; resumes by itself on return */
+  transferPaused?: boolean;
   /** computer only: the pairing code currently on screen, while it is valid */
   pairingCode: string | null;
   pairingExpiresAt: string | null;
@@ -155,15 +160,26 @@ export async function bootstrapStatus(db: ADb, role: DeviceRole): Promise<Bootst
     ? Number(await setting(db, CHUNKS_DONE_KEY) ?? 0) || 0
     : appliedChunks;
   const progressAt = await setting(db, 'sync_bootstrap_progress_at');
-  const stalled = (local.state === 'bootstrapping' || local.state === 'verifying')
-    && !!progressAt && Date.now() - Date.parse(progressAt) > 90_000;
   const chunksTotal = Number(await setting(db, 'sync_bootstrap_chunks_total') ?? 0) || 0;
+  const presence = await storedPeerPresence(db).catch(() => ({ peerOnline: null, peerLastSeenAt: null }));
+  // Phone heartbeat expired mid-transfer: the send is paused waiting for the
+  // phone, not running. It resumes by itself when the phone reopens.
+  const transferPaused = presence.peerOnline === false && (
+    local.state === 'pairing'
+    || (role === 'pc' && local.state === 'bootstrapping')
+    || (local.state === 'bootstrapping' && (chunksTotal === 0
+      || ['waiting-manifest', 'waiting-chunk', 'retry-requested', 'awaiting-approval'].includes(local.detail ?? '')))
+    || local.state === 'verify-failed');
+  const stalled = !transferPaused && presence.peerOnline !== false
+    && (local.state === 'bootstrapping' || local.state === 'verifying')
+    && !!progressAt && Date.now() - Date.parse(progressAt) > 90_000;
   const pairingCode = role === 'pc' ? await setting(db, 'sync_pairing_code') : null;
   const pairingExpiresAt = role === 'pc' ? await setting(db, 'sync_pairing_expires') : null;
   const valid = pairingCode && pairingExpiresAt && pairingExpiresAt > nowIso();
   return {
     state: local.state, generation: local.generation, detail: local.detail,
-    chunksDone, chunksTotal, stalled, peerLastSeenAt: progressAt ?? null,
+    chunksDone, chunksTotal, stalled, peerLastSeenAt: presence.peerLastSeenAt,
+    peerOnline: presence.peerOnline, transferPaused,
     pairingCode: valid ? pairingCode : null,
     pairingExpiresAt: valid ? pairingExpiresAt : null,
     recoveryCodeOnce: await setting(db, 'sync_recovery_once'),

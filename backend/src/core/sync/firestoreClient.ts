@@ -69,7 +69,7 @@ export interface FirestoreClient {
   changes(device: string, instance: string, after: number | null, limit?: number): Promise<ChangeDocument[]>;
   devices(): Promise<string[]>;
   publishDevice(device: string, body: { name: string; at: string; instance?: string | null }): Promise<void>;
-  deviceInfo(device: string): Promise<{ name: string; at: string; instance: string | null } | null>;
+  deviceInfo(device: string): Promise<{ name: string; at: string; instance: string | null; updateTime: string } | null>;
   /** Generic document access under shops/{shopId}/ — control, pairing, bootstrap, acks. Path is relative to the shop. */
   getDoc(path: string): Promise<FsDoc | null>;
   patchDoc(path: string, fields: Record<string, string | number | boolean | null>): Promise<FsDoc>;
@@ -233,10 +233,10 @@ export function createFirestoreClient(target: FirestoreTarget, opts: { fetchImpl
     async publishDevice(device: string, body: { name: string; at: string; instance?: string | null }): Promise<void> {
       await client.patchDoc(`devices/${device}`, { name: body.name, at: body.at, instance: body.instance ?? '' });
     },
-    async deviceInfo(device: string): Promise<{ name: string; at: string; instance: string | null } | null> {
+    async deviceInfo(device: string): Promise<{ name: string; at: string; instance: string | null; updateTime: string } | null> {
       const doc = await client.getDoc(`devices/${device}`).catch(() => null);
       if (!doc) return null;
-      return { name: String(doc.fields.name ?? device), at: String(doc.fields.at ?? ''), instance: (doc.fields.instance as string) || null };
+      return { name: String(doc.fields.name ?? device), at: String(doc.fields.at ?? ''), instance: (doc.fields.instance as string) || null, updateTime: doc.updateTime ?? '' };
     },
     async devices(): Promise<string[]> {
       const docs = await client.listDocs('devices').catch(() => [] as FsDoc[]);

@@ -29,6 +29,7 @@ import {
 import type { ChangeDocument, FirestoreClient } from './firestoreClient';
 import { changeName } from './firestoreClient';
 import { retryRejected } from './conflicts';
+import { recordHeartbeat, refreshPeerPresence } from './presence';
 import {
   advanceBaselinesFromAck, approvePairingIfAny, checkBootstrapAck, downloadBootstrap, localBootstrap,
   pollPairingApproval, pruneQueue, publishBootstrap, readControl, readManifest, refreshPhoneProgress, writeAck, handleBootstrapRetryRequest,
@@ -330,10 +331,6 @@ export async function applyRemote(
   return { read: docs.length, applied: docs.length ? result : null, ackRows, throughSeq: Math.max(throughSeq, cursor ?? 0) };
 }
 
-export async function announce(db: ADb, client: FirestoreClient, device: string, name: string): Promise<void> {
-  await client.publishDevice(device, { name, at: new Date().toISOString(), instance: await ensureInstance(db) });
-}
-
 /**
  * One exchange tick. Drives pairing/bootstrap when they are in flight; otherwise publishes ours, applies the
  * authorised peer's, acks, advances baselines and prunes. Safe to run as often as the apps like.
@@ -349,6 +346,19 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
     sent: 0, received: 0, applied: null, read: 0, failed,
     state: local.state, detail: local.detail, ...partial,
   });
+
+  // Presence, both ways, bounded (45s write / 15s read): this device is open,
+  // and the peer's heartbeat says whether it is. Runs before the bootstrap
+  // early returns below — a phone mid-transfer must still heartbeat, and must
+  // learn the computer closed instead of spinning «جارٍ الاستلام» at a shut PC.
+  const presenceEligible = ctx.role === 'pc'
+    ? !['unpaired', 'fenced'].includes(local.state)
+    : ['pairing', 'bootstrapping', 'verifying', 'verified', 'verify-failed'].includes(local.state)
+      || (local.state === 'unpaired' && !!local.device_uid);
+  if (presenceEligible) {
+    await recordHeartbeat(db, ctx.client, ctx.role).catch(() => undefined);
+    await refreshPeerPresence(db, ctx.client, ctx.role, local.peer_instance).catch(() => undefined);
+  }
 
   if (ctx.role === 'android') {
     if (local.state === 'unpaired' || local.state === 'fenced') return summary({});
@@ -423,7 +433,6 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
   const peerUid = ctx.role === 'pc' ? control.phoneUid : control.pcUid;
   const peerReady = ctx.role === 'android' || control.phoneState === 'verified';
 
-  await announce(db, ctx.client, ctx.role, ctx.role).catch(() => undefined);
   await advanceBaselinesFromAck(db, ctx.client, ctx.role).catch(() => 0);
 
   let sent = 0;

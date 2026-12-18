@@ -105,6 +105,12 @@ export const bootstrapLine = (b: BootstrapStatus | null | undefined): { tone: 'o
     case 'pairing':
       return { tone: 'muted', title: 'بانتظار الهاتف', text: 'أدخل الكود الظاهر هنا على الهاتف الجديد. عند وصوله تُرسل بيانات المحل تلقائيًا، ولا يمكن التعديل على الهاتف حتى يكتمل الاستلام والتحقق.' };
     case 'bootstrapping':
+      // Phone closed mid-transfer: paused and waiting, never a sending spinner
+      // aimed at a shut phone. Resumes by itself when the phone reopens.
+      if (b.transferPaused) return {
+        tone: 'warn', title: 'النقل في الانتظار — الهاتف غير متصل',
+        text: 'النقل الأول متوقف مؤقتًا لأن الهاتف غير متصل. افتح التطبيق على الهاتف وسيستكمل النقل تلقائيًا من حيث توقف، دون أي خطوة أخرى.',
+      };
       return {
         tone: 'muted', title: 'جارٍ إرسال بيانات المحل إلى الهاتف الجديد',
         text: 'جارٍ إرسال البيانات إلى الهاتف. أبقِ الجهازين متصلين بالإنترنت حتى يكتمل النقل والتحقق.',
@@ -181,4 +187,12 @@ export const reviewLine = (e: SyncReviewEntry): { title: string; why: string; ke
     kept: `القيمة الباقية${keptFrom ? ` (${keptFrom})` : ''}: ${reviewValue(e.column, e.kept)}`,
     lost: `القيمة غير المطبقة${lostFrom ? ` (${lostFrom})` : ''}: ${reviewValue(e.column, e.lost)}`,
   };
+};
+
+/** Phone presence, from its heartbeat only: connected now, or offline with last seen. Never guessed from progress. */
+export const peerPresenceLine = (b: BootstrapStatus | null | undefined): string | null => {
+  if (!b) return null;
+  if (b.peerOnline === true) return 'الهاتف متصل الآن.';
+  if (b.peerOnline === false && b.peerLastSeenAt) return `الهاتف غير متصل — آخر ظهور: ${formatDateTime(b.peerLastSeenAt)}.`;
+  return null;
 };

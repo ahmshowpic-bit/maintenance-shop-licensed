@@ -39,6 +39,13 @@ export interface BootstrapStatus {
   recoveryCodeOnce: string | null;
   /** visible-first transfer sections; optional so an older backend answer still renders */
   sections?: Array<{ key: string; label: string; state: 'done' | 'current' | 'pending' }>;
+  /** phone heartbeat last seen (server-stamped) */
+  peerLastSeenAt?: string | null;
+  /** true = phone heartbeat fresh, false = expired (closed/offline), null = never seen */
+  peerOnline?: boolean | null;
+  /** transfer waiting on the offline phone: paused, resumes by itself when it reopens */
+  transferPaused?: boolean;
+  stalled?: boolean;
 }
 /** A value that lost when both devices changed the same thing: kept in the clear, never silently dropped. */
 export interface SyncReviewEntry {
