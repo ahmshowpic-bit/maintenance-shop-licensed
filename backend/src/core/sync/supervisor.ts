@@ -12,6 +12,7 @@ export interface SupervisorSnapshot {
   sessionAlive: boolean;
   explicitlyDisconnected: boolean;
   pending: number;
+  peerPending?: number;
   /** ms since the oldest pending change stopped moving; 0 when queue empty */
   pendingStuckMs: number;
   peerOnline: boolean | null;
@@ -38,7 +39,10 @@ export function supervise(s: SupervisorSnapshot, attempt = 0): SupervisorVerdict
     actions.push('run-exchange');
     log.push(`توجد ${s.pending} عملية معلقة؛ جارٍ إعادة المحاولة تلقائيًا (المحاولة ${attempt + 1}).`);
   }
-  if (s.reconcileNeeded && s.peerOnline === true && s.pending === 0) {
+  if (s.reconcileNeeded && (s.pending > 0 || (s.peerPending ?? 0) > 0)) {
+    if (!actions.includes('run-exchange')) actions.push('run-exchange');
+    log.push('جارٍ إرسال تغييرات الجهاز الآخر قبل مطابقة البيانات.');
+  } else if (s.reconcileNeeded && s.peerOnline === true && s.pending === 0) {
     actions.push('trigger-reconcile'); log.push('جارٍ مطابقة البيانات بين الجهازين.');
   }
   if (s.conflicts > 0) { actions.push('show-conflict'); log.push('يوجد تعديل متشابه يحتاج اختيارك.'); }

@@ -18,6 +18,7 @@ import {
 } from '../../core/sync/protocol';
 import { markReviewSeen, openReview, resolveReviewChoice, reviewCount, type ReviewEntry } from '../../core/sync/merge';
 import { listenQueue, type QueueListener } from '../../core/sync/firestoreListen';
+import { sessionActionNeeded, visibleSessionProblem } from '../../core/sync/sessionState';
 import { createInstantSync, registerInstantSync } from '../../core/sync/instantSync';
 import { createSyncSupervisor, shouldTouchFirebase, type SyncSupervisor } from '../../core/sync/supervisor';
 import { failureDetail, failureKind, failureText } from '../../core/sync/failureText';
@@ -68,6 +69,7 @@ export interface SyncStatus {
   problem: SyncProblem | null;
   /** a live Google session exists on this computer; false = disconnected, sync stopped until he reconnects */
   signedIn: boolean;
+  sessionActionNeeded: boolean;
 }
 export interface SyncConflictDto {
   id: number; tbl: string; remoteId: number; localId: number; reason: 'changed-here' | 'missing-reference' | 'rejected'; at: string;
@@ -232,13 +234,18 @@ export class SyncService {
       // over a queue that is empty and a sync that is working.
       problem: (() => {
         const p = this.problem && (!this.last || this.problem.at >= this.last.at) ? this.problem : null;
-        // Linked + verified + phone connected: a transient session problem is
-        // auto-recovering and must never surface as a re-link warning.
-        if (p && this.session && bootstrap.state === 'verified' && bootstrap.peerOnline === true
-          && /تسجيل الدخول|ربط حساب|انتهت جلسة|إعادة الربط/.test(p.message)) { this.problem = null; return null; }
-        return p;
+        const visible = visibleSessionProblem(p, {
+          signedIn: this.session !== null, bootstrapState: bootstrap.state,
+          peerOnline: bootstrap.peerOnline, reconciling: bootstrap.reconciling,
+        });
+        if (!visible && p) this.problem = null;
+        return visible;
       })(),
       signedIn: this.session !== null,
+      sessionActionNeeded: sessionActionNeeded({
+        signedIn: this.session !== null, bootstrapState: bootstrap.state,
+        peerOnline: bootstrap.peerOnline, reconciling: bootstrap.reconciling,
+      }),
     };
   }
 
@@ -299,7 +306,8 @@ export class SyncService {
           peerOnline: boot?.peerOnline ?? null,
           conflicts: await openConflictCount(db).catch(() => 0),
           duplicates: (await openDuplicates(db).catch(() => [])).length,
-          reconcileNeeded: false,
+          reconcileNeeded: !!boot?.reconciling,
+          peerPending: Number((await db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'sync_peer_pending'").catch(() => null))?.value ?? 0),
         };
       },
       heal: async (actions) => {

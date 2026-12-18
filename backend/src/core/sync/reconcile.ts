@@ -72,7 +72,11 @@ export async function maybeReconcileOwing(
   if (control.phoneState !== 'verified' || !control.phoneUid) return false;
   const mine = owingDigest(await owingCustomers(db));
   const peer = await setting(db, PEER_OWING_KEYS.digest);
-  if (peer && peer === mine) { await setReconcileState(db, null); return false; }
+  if (peer && peer === mine) {
+    await setReconcileState(db, null);
+    await db.run('DELETE FROM settings WHERE key IN (?, ?)', LAST_KEY, PAIR_KEY).catch(() => undefined);
+    return false;
+  }
   const peerPendingRaw = await setting(db, PEER_OWING_KEYS.pending);
   const openConflicts = (await db.get<{ n: number }>(
     'SELECT COUNT(*) AS n FROM sync_conflict WHERE resolved_at IS NULL').catch(() => null))?.n ?? 0;

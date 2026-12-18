@@ -22,7 +22,7 @@ export async function pendingChanges(db: ADb, limit = 500): Promise<ChangeEntry[
 
 /** How many changes are still waiting to reach the other device. */
 export async function pendingCount(db: ADb): Promise<number> {
-  return (await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM change_log WHERE sent_at IS NULL AND superseded_at IS NULL'))?.n ?? 0;
+  return (await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM change_log WHERE acked_at IS NULL AND superseded_at IS NULL'))?.n ?? 0;
 }
 
 /** Marks entries as delivered (another device has them now). */

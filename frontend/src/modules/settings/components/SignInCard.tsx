@@ -24,7 +24,7 @@ export function SignInCard() {
   const linked = cloud.data?.state === 'connected';
   // The stored Google link and the live sync session are one truth: if the session died, this card must not
   // keep saying «الحساب مربوط» while the sync card and pairing ask him to link. Offer the re-link here.
-  const sessionDead = linked && status.data?.signedIn === false;
+  const sessionDead = linked && status.data?.sessionActionNeeded === true;
   // Linked, but the 4-digit backup code was never chosen: Drive backup cannot start until he picks it on the backup card.
   const needsCode = linked && cloud.data?.hasBackupPassword === false;
   const queueOn = linked && !status.data?.problem;

@@ -34,7 +34,7 @@ import { maybeReconcileOwing } from './reconcile';
 import { owingCustomers, owingDigest, PEER_OWING_KEYS } from './compare';
 import {
   advanceBaselinesFromAck, approvePairingIfAny, checkBootstrapAck, downloadBootstrap, localBootstrap,
-  pollPairingApproval, pruneQueue, publishBootstrap, readControl, readManifest, refreshPhoneProgress, writeAck, handleBootstrapRetryRequest,
+  pollPairingApproval, pruneQueue, publishBootstrap, readControl, readManifest, refreshPhoneProgress, writeAck, writeControl, handleBootstrapRetryRequest,
   type AckRow, type BootstrapState, type ControlState, type DeviceRole,
   withSyncOperationLock,
 } from './protocol';
@@ -328,7 +328,7 @@ export async function applyRemote(
   if (!peerInstance) return { read: 0, applied: null, ackRows: [], throughSeq: 0 };
   const cursor = await readCursor(db, peer, peerInstance);
   const docs = (await ctx.client.changes(peer, peerInstance, cursor, limit))
-    .filter((d) => d.protocol === 2 && d.generation === generation && (!peerUid || d.authorUid === peerUid));
+    .filter((d) => d.protocol === 2 && d.generation <= generation && (!peerUid || d.authorUid === peerUid));
   const { result, ackRows, throughSeq } = await applyDocuments(db, peer, docs);
   await retryRejected(db, peer);
   return { read: docs.length, applied: docs.length ? result : null, ackRows, throughSeq: Math.max(throughSeq, cursor ?? 0) };
@@ -364,7 +364,16 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
   }
 
   if (ctx.role === 'android') {
+    await advanceBaselinesFromAck(db, ctx.client, ctx.role).catch(() => 0);
+    await recordHeartbeat(db, ctx.client, ctx.role).catch(() => undefined);
     if (local.state === 'unpaired' || local.state === 'fenced') return summary({});
+    const controlNow = await readControl(ctx.client).catch(() => null);
+    if (controlNow?.phoneState === 'verified' && controlNow.phoneUid === ctx.deviceUid
+        && (local.state !== 'verified' || local.generation !== controlNow.generation)
+        && Number((await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM change_log WHERE acked_at IS NULL AND superseded_at IS NULL').catch(() => null))?.n ?? 0) > 0) {
+      await db.run(`UPDATE sync_bootstrap SET state = 'verified', generation = ?, detail = NULL,
+        peer_uid = ?, peer_instance = ? WHERE id = 1`, controlNow.generation, controlNow.pcUid, controlNow.pcInstance);
+    }
     if (local.state === 'pairing') {
       const approved = await pollPairingApproval(db, ctx.client, ctx.deviceUid);
       if (!approved) return summary({ state: 'pairing' });
@@ -422,12 +431,61 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
         const fresh = await readControl(ctx.client);
         if (fresh) control = fresh;
       }
+      // Reconcile must never overtake phone-origin steady-state work. Drain
+      // the authorised phone journal first (including documents published
+      // under the previous generation), ack what landed, and only then let
+      // a snapshot stand. If anything landed after this snapshot was made,
+      // publish a fresh generation containing it; the phone defers applying
+      // until its own changes are acknowledged, so nothing is silently lost.
+      const reconciling = (await localBootstrap(db)).detail === 'owing-reconcile';
+      let drained = 0; let held = false;
+      if (reconciling && control.phoneUid && control.phoneInstance) {
+        const ackRows: AckRow[] = [];
+        let throughSeq = (await readCursor(db, 'android', control.phoneInstance)) ?? 0;
+        for (;;) {
+          const one = await applyRemote(db, ctx, 'android', control.phoneInstance, control.generation, control.phoneUid);
+          drained += one.read; ackRows.push(...one.ackRows);
+          throughSeq = Math.max(throughSeq, one.throughSeq);
+          const a = one.applied;
+          if (a && ((a.waiting?.length ?? 0) || (a.rejected?.length ?? 0) || a.deferred.length || a.conflicts.length)) held = true;
+          if (one.read === 0 || held) break;
+        }
+        if (drained > 0 || throughSeq > 0) {
+          await writeAck(ctx.client, 'pc', control.generation, control.phoneInstance, throughSeq, ackRows).catch(() => undefined);
+        }
+      }
       const manifest = await readManifest(ctx.client, control.generation);
       if (!manifest) await publishBootstrap(db, ctx.client, control.generation, control.phoneInstance);
       else await checkBootstrapAck(db, ctx.client);
       await refreshPhoneProgress(db, ctx.client, control.generation);
       const fresh = await readControl(ctx.client);
       if (fresh) control = fresh;
+      if (reconciling && drained > 0 && !held) {
+        const generation = control.generation + 1;
+        control = { ...control, generation, phoneState: 'bootstrapping' };
+        await writeControl(ctx.client, control);
+        await db.run("UPDATE sync_bootstrap SET state = 'bootstrapping', generation = ?, detail = 'owing-reconcile' WHERE id = 1", generation);
+        await setReconcileState(db, 'running');
+        await publishBootstrap(db, ctx.client, generation, control.phoneInstance);
+      } else if (reconciling && held) {
+        await setReconcileState(db, 'waiting');
+      } else if (reconciling && drained === 0) {
+        // Published work is drained. Anything the phone still reports pending
+        // is unsent, and the rules rightly refuse phone writes while
+        // bootstrapping: reopen verified sync (same generation) so it can
+        // publish, then reconcile again once acknowledged. Visible waiting,
+        // never a snapshot over unsent work.
+        await refreshPeerPresence(db, ctx.client, ctx.role, control.phoneInstance, Date.now(), true).catch(() => null);
+        const peerPending = Number((await db.get<{ value: string }>(
+          'SELECT value FROM settings WHERE key = ?', PEER_OWING_KEYS.pending).catch(() => null))?.value ?? 0);
+        if (peerPending > 0 && control.phoneState === 'bootstrapping') {
+          control = { ...control, phoneState: 'verified' };
+          await writeControl(ctx.client, control);
+          await db.run("UPDATE sync_bootstrap SET state = 'verified', detail = 'owing-reconcile' WHERE id = 1");
+          await setReconcileState(db, 'waiting');
+          await db.run("DELETE FROM settings WHERE key IN ('sync_owing_reconcile_at','sync_owing_reconcile_pair')").catch(() => undefined);
+        }
+      }
     }
   }
 
@@ -436,7 +494,7 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
   const peerUid = ctx.role === 'pc' ? control.phoneUid : control.pcUid;
   const peerReady = ctx.role === 'android' || control.phoneState === 'verified';
 
-  await advanceBaselinesFromAck(db, ctx.client, ctx.role).catch(() => 0);
+  const ackAdvanced = await advanceBaselinesFromAck(db, ctx.client, ctx.role).catch(() => 0);
 
   let sent = 0;
   const budget = Date.now() + 15_000;
@@ -482,7 +540,7 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
       .then((row) => row?.value ?? null).catch(() => null);
     const mine = owingDigest(await owingCustomers(db).catch(() => []));
     let presence = await storedPeerPresence(db).catch(() => null);
-    if (!peerDigest || peerPending === null || peerPending === '' || Number(peerPending) > 0 || peerDigest !== mine) {
+    if (!peerDigest || peerPending === null || peerPending === '' || Number(peerPending) > 0 || peerDigest !== mine || read > 0 || sent > 0 || ackAdvanced > 0) {
       presence = await refreshPeerPresence(db, ctx.client, ctx.role, control.phoneInstance, Date.now(), true)
         .catch(() => presence);
     }

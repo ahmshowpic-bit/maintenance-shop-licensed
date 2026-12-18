@@ -1,6 +1,7 @@
 import { formatEgp } from '@/lib/money';
 import { formatDateTime, formatTime } from '@/lib/dates';
 import { REPAIR_STATUS_LABEL } from '@/lib/labels';
+import { visibleSessionProblem } from './sessionState';
 import type { BootstrapStatus, SyncConflict, SyncLastRun, SyncProblem, SyncRecent, SyncReviewEntry } from '@/api/sync';
 
 /** The wording of the sync card: which row, which column, and how a value is shown. Kept out of the card so it can be
@@ -63,8 +64,10 @@ export const lastRunLine = (s: { last: SyncLastRun | null; problem: SyncProblem 
   let problem = s?.problem ?? null;
   // Linked + verified + phone connected: a transient session failure is
   // recovering by itself in the background; it must never read as re-link.
-  if (problem && s?.bootstrap?.state === 'verified' && s.bootstrap.peerOnline === true
-    && /تسجيل الدخول|ربط حساب|انتهت جلسة|إعادة الربط/.test(problem.message)) problem = null;
+  problem = visibleSessionProblem(problem, {
+    signedIn: s?.signedIn !== false, bootstrapState: s?.bootstrap?.state,
+    peerOnline: s?.bootstrap?.peerOnline, reconciling: s?.bootstrap?.reconciling,
+  });
   const last = s?.last ?? null;
   // Only a failure that is still the newest thing that happened speaks. Once an exchange has succeeded, the card shows
   // that success: a stale warning over an empty queue is exactly what made him think nothing was happening.
@@ -103,6 +106,10 @@ export const rejectedLine = (c: SyncConflict): string => c.detail ?? subject(c);
 /** The linking/transfer state in one heading and one plain sentence. A machine `detail` word is never shown raw. */
 export const bootstrapLine = (b: BootstrapStatus | null | undefined): { tone: 'ok' | 'warn' | 'muted'; title: string; text: string } | null => {
   if (!b) return null;
+  if (b.detail === 'waiting-phone-changes') return {
+    tone: 'muted', title: 'جارٍ إرسال تغييرات الهاتف قبل مطابقة البيانات',
+    text: 'لن تُستبدل بيانات الهاتف قبل وصول تغييراته إلى هذا الحاسوب وتأكيد استلامها. أبقِ الجهازين مفتوحين.',
+  };
   if (b.reconciling || b.detail === 'owing-reconcile') return {
     tone: 'muted', title: 'جارٍ مطابقة البيانات',
     text: 'وُجد اختلاف بين بيانات الجهازين، وتتم مطابقته تلقائيًا على بيانات هذا الحاسوب. أبقِ الجهازين مفتوحين حتى تنتهي المطابقة.',

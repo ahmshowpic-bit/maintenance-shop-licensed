@@ -10,7 +10,7 @@ import { Input } from '@/components/ui/input';
 import { formatDateTime } from '@/lib/dates';
 import { formatEgp } from '@/lib/money';
 import { userErrorText } from '@/lib/userError';
-import { bootstrapLine, changed, columnLabel, lastRunLine, pairingExpiryLine, peerPresenceLine, recentLine, RECENT_DIRECTION, rejectedLine, reviewLine, subject, shownValue, TABLE_LABEL } from '../lib/syncLabels';
+import { bootstrapLine, changed, columnLabel, lastRunLine, pairingExpiryLine, peerPresenceLine, recentLine, rejectedLine, subject, shownValue, TABLE_LABEL } from '../lib/syncLabels';
 import { DuplicateNotice } from '@/modules/sync/components/DuplicateBanner';
 
 const key = ['sync', 'conflicts'] as const;
@@ -36,16 +36,11 @@ export function SyncCard() {
   const [later, setLater] = useState<number[]>([]);
   const [busy, setBusy] = useState<number | null>(null);
   // linking a phone / recovering this computer / the review log: each action waits for the answer before it says anything
-  const [linkBusy, setLinkBusy] = useState<'pairing' | 'recovery' | 'saved' | 'review' | 'reports' | null>(null);
+  const [linkBusy, setLinkBusy] = useState<'pairing' | 'recovery' | 'saved' | 'reports' | null>(null);
   const [pairingConfirm, setPairingConfirm] = useState(false);
   const [recoveryInput, setRecoveryInput] = useState('');
   const bootstrap = status.data?.bootstrap ?? null;
   const boot = bootstrapLine(bootstrap);
-  const reviewCount = status.data?.review;
-  const review = useQuery({
-    queryKey: ['sync', 'review'] as const, queryFn: syncApi.review,
-    enabled: status.data != null && (reviewCount === undefined || reviewCount > 0),
-  });
   // the pairing code counts down on screen; the status poll alone would leave a stale «فاضل» between answers
   const [now, setNow] = useState(() => new Date());
   const pairingCode = bootstrap?.pairingCode ?? null;
@@ -57,13 +52,13 @@ export function SyncCard() {
   // The status poll is the heartbeat: when its counts (or last run) move, refresh the lists
   // they describe, so a question that arrives while Settings is open appears without reopening.
   const statusMark = status.data
-    ? `${status.data.conflicts}|${status.data.notices}|${status.data.dropped}|${status.data.review ?? 0}|${status.data.last?.at ?? ''}`
+    ? `${status.data.conflicts}|${status.data.notices}|${status.data.dropped}|${status.data.last?.at ?? ''}`
     : '';
   const seenMark = useRef('');
   useEffect(() => {
     if (!statusMark) return;
     if (seenMark.current && seenMark.current !== statusMark) {
-      for (const k of [['sync', 'conflicts'], ['sync', 'notices'], ['sync', 'dropped'], ['sync', 'reports'], ['sync', 'recent'], ['sync', 'duplicates'], ['sync', 'review']] as const) {
+      for (const k of [['sync', 'conflicts'], ['sync', 'notices'], ['sync', 'dropped'], ['sync', 'reports'], ['sync', 'recent'], ['sync', 'duplicates']] as const) {
         void qc.invalidateQueries({ queryKey: k });
       }
     }
@@ -130,18 +125,6 @@ export function SyncCard() {
     } finally { setLinkBusy(null); }
   };
 
-  const markReviewSeen = async (): Promise<void> => {
-    setLinkBusy('review');
-    try {
-      const r = await syncApi.reviewSeen();
-      toast.success(r.seen > 0 ? 'تم تعليم السجل كمقروء.' : 'لا توجد عناصر جديدة.');
-      await qc.invalidateQueries({ queryKey: ['sync', 'review'] });
-      await qc.invalidateQueries({ queryKey: ['sync', 'status'] });
-    } catch (e) {
-      toast.error(userErrorText(e, 'تعذّر تعليم السجل كمقروء. حاول مرة أخرى.'));
-    } finally { setLinkBusy(null); }
-  };
-
   const markReportsSeen = async (): Promise<void> => {
     setLinkBusy('reports');
     try {
@@ -168,11 +151,11 @@ export function SyncCard() {
     if (lh?.state === 'error') {
       // Linked + verified: a transient refresh failure retries silently in the
       // background; never contradict «الحساب مربوط» with a re-link warning.
-      if (signedIn && bootstrap?.state === 'verified') return { text: 'المزامنة التلقائية تعمل، وتُعاد أي محاولة متعثرة تلقائيًا في الخلفية.', tone: 'ok' };
+      if (signedIn && ['verified','bootstrapping','verifying'].includes(bootstrap?.state ?? '')) return { text: 'المزامنة التلقائية تعمل، وتُعاد أي محاولة متعثرة تلقائيًا في الخلفية.', tone: 'ok' };
       return { text: `${userErrorText(lh.reason ?? '', 'توقفت المزامنة التلقائية.')} ستُعاد المحاولة تلقائيًا.`, tone: 'warn' };
     }
     if (why === 'no-session') {
-      if (bootstrap?.state === 'verified' && bootstrap.peerOnline === true) return { text: 'جارٍ استعادة جلسة الحساب تلقائيًا، والمزامنة تستكمل دون أي خطوة.', tone: 'ok' };
+      if (bootstrap?.peerOnline === true || bootstrap?.reconciling) return { text: 'جارٍ استعادة جلسة الحساب تلقائيًا، والمزامنة تستكمل دون أي خطوة.', tone: 'ok' };
       return { text: 'المزامنة التلقائية متوقفة لأن الحساب غير مربوط على هذا الجهاز. اربط حساب Google أعلاه لتصل التغييرات تلقائيًا.', tone: 'warn' };
     }
     if (why === 'no-config') return { text: 'المزامنة غير مهيأة في هذا الإصدار. حدّث البرنامج.', tone: 'warn' };
@@ -231,11 +214,11 @@ export function SyncCard() {
       {/* Where linking stands, and the one action that belongs to it: a pairing code, or recovery when this
           computer is not the authorised one. The one-time recovery code sits above everything until he confirms
           he wrote it down — it is the only way back after a format. */}
-      {status.data?.signedIn === false && bootstrap?.state === 'verified' && bootstrap.peerOnline === true ? (
+      {status.data?.signedIn === false && status.data.sessionActionNeeded === false ? (
         <div className="mt-3 rounded-xl border border-border p-3">
           <p className="flex items-center gap-2 text-sm font-bold"><Loader2 size={16} className="animate-spin" aria-hidden="true" />جارٍ استعادة جلسة الحساب تلقائيًا…</p>
                   </div>
-      ) : status.data?.signedIn === false ? (
+      ) : status.data?.sessionActionNeeded ? (
         <div className="mt-3 rounded-xl border border-warning/50 p-3">
           <p className="text-sm font-bold text-warning">انتهت جلسة حساب Google — المزامنة متوقفة</p>
           <p className="mt-1 text-xs leading-6 text-muted">لن يُرسل أو يصل أي تغيير، ولن يظهر كود ربط، حتى تعيد ربط الحساب. بيانات المحل كما هي، وستستكمل المزامنة من حيث توقفت.</p>
@@ -540,32 +523,6 @@ export function SyncCard() {
         </div>
       ) : null}
 
-      {(review.data ?? []).length ? (
-        <div className="mt-4">
-          <h3 className="flex items-center gap-2 text-sm font-bold"><History size={16} aria-hidden="true" />سجل القيم غير المطبقة{(reviewCount ?? 0) > 0 ? ` (${reviewCount})` : ''}</h3>
-                    <ul className="mt-2 space-y-3">
-            {(review.data ?? []).slice(0, 20).map((e) => {
-              const r = reviewLine(e);
-              return (
-                <li key={e.id} className="rounded-xl border border-border p-3">
-                  <p className="text-sm font-bold">{r.title}</p>
-                  <p className="mt-1 text-[11px] text-muted">{formatDateTime(e.at)}</p>
-                  <p className="mt-1 text-xs leading-6 text-muted">{r.why}</p>
-                  <p className="mt-1 text-xs leading-6">{r.kept}</p>
-                  <p className="text-xs leading-6">{r.lost}</p>
-                </li>
-              );
-            })}
-          </ul>
-          {(review.data ?? []).length > 20 ? <p className="mt-2 text-[11px] text-muted">يُعرض أحدث 20 عنصرًا غير مقروء فقط.</p> : null}
-          <div className="mt-3">
-            <Button size="sm" variant="outline" disabled={linkBusy === 'review'} onClick={() => void markReviewSeen()}>
-              {linkBusy === 'review' ? 'جارٍ التعليم…' : 'تعليم الكل كمقروء'}
-            </Button>
-          </div>
-        </div>
-      ) : null}
-      {review.isError && (reviewCount ?? 0) > 0 ? <p className="mt-3 text-sm text-muted">توجد {(reviewCount ?? 0)} عناصر في سجل القيم غير المطبقة، لكن تعذّرت قراءتها الآن.</p> : null}
 
       <DuplicateNotice />
 
@@ -576,7 +533,6 @@ export function SyncCard() {
             {(recent.data ?? []).slice(0, 5).map((r) => (
               <li key={r.key} className="text-xs leading-6">
                 <span className="block">{recentLine(r)}</span>
-                <span className="block text-[11px] text-muted">{RECENT_DIRECTION[r.direction]} · {formatDateTime(r.at)}</span>
               </li>
             ))}
           </ul>

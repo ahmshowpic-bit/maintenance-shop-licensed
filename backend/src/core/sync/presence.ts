@@ -135,9 +135,11 @@ export async function recordHeartbeat(
   // one presence-read cycle. The 15s floor keeps a refused write bounded.
   const reconcileChanged = role === 'pc' && (await setting(db, OWN_RECONCILE_PUBLISHED_KEY)) !== reconcileState;
   const changed = (await setting(db, OWN_DIGEST_KEY)) !== digest
-    || (pending === 0 && (await setting(db, OWN_PENDING_KEY)) !== '0')
+    || (await setting(db, OWN_PENDING_KEY)) !== String(pending)
     || reconcileChanged;
-  if (!due && !reconcileChanged && !(changed && presenceDue(ownAt, nowMs, PRESENCE_READ_INTERVAL_MS))) return false;
+  // Change-only: a real digest/pending/reconcile change publishes at once;
+  // idle heartbeats remain bounded by HEARTBEAT_INTERVAL_MS.
+  if (!due && !changed) return false;
   await putSetting(db, OWN_AT_KEY, new Date(nowMs).toISOString());
   const backup = await storedBackupCoordination(db).catch(() => emptyBackupCoordination());
   const ok = await client.publishDevice(role, {

@@ -114,8 +114,8 @@ export const PEER_OWING_KEYS = {
   total: 'sync_peer_owing_total', pending: 'sync_peer_pending',
 } as const;
 
-/** Unpublished local changes: a reconcile snapshot must never overtake them. */
+/** Local changes not yet acknowledged as applied by the peer: a reconcile snapshot must never overtake them. */
 export async function ownPendingCount(db: ADb): Promise<number> {
   return ((await db.get<{ n: number }>(
-    'SELECT COUNT(*) AS n FROM change_log WHERE sent_at IS NULL AND superseded_at IS NULL').catch(() => null))?.n ?? 0);
+    'SELECT COUNT(*) AS n FROM change_log WHERE acked_at IS NULL AND superseded_at IS NULL').catch(() => null))?.n ?? 0);
 }

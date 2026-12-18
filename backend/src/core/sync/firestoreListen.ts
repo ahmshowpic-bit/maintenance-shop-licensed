@@ -103,6 +103,13 @@ export async function listenQueue(a: {
       const deviceDoc = await getDoc(doc(fs, 'shops', shop, 'devices', peer));
       const instance = asString(deviceDoc.data()?.instance);
       const cursor = (await readCursor(a.db, peer, instance)) ?? 0;
+      // Presence/owing digest changes are changes too: push-nudge an exchange
+      // (which force-reads the peer heartbeat) instead of waiting out a poll.
+      // Idle costs nothing; the listener fires only when the peer writes.
+      unsubs.push(onSnapshot(doc(fs, 'shops', shop, 'devices', peer), () => {
+        health.state = 'live'; health.reason = null;
+        if (a.onApplied) a.onApplied(0);
+      }, () => undefined));
       const q = query(
         collection(fs, 'shops', shop, 'changes'),
         where('device', '==', peer), where('instance', '==', instance),
@@ -120,7 +127,7 @@ export async function listenQueue(a: {
         chain = chain.then(async () => {
           const local = await localBootstrap(a.db).catch(() => null);
           const docs = local && listenerMayApply(local.state)
-            ? all.filter((d) => d.protocol === 2 && d.generation === local.generation && (!local.peer_uid || d.authorUid === local.peer_uid))
+            ? all.filter((d) => d.protocol === 2 && d.generation <= local.generation && (!local.peer_uid || d.authorUid === local.peer_uid))
             : [];
           return applyDocuments(a.db, peer as 'pc' | 'android', docs).then((o) => o.result);
         })

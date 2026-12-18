@@ -25,7 +25,7 @@
  */
 import type { ADb } from '../database/adb';
 import { txFor } from '../database/adb';
-import { withJournalPaused } from '../database/changeLog';
+import { pendingCount, withJournalPaused } from '../database/changeLog';
 import {
   MERGE_ORDER, POLYMORPHIC, canonicalRow, digestCanonical, digestDatabase, foreignKeys, referenceFailures,
   type MergeTable, type Row, type TableDigest,
@@ -492,6 +492,7 @@ export async function publishBootstrap(
     await batch(`INSERT INTO sync_row (tbl, local_id, snapshot) VALUES ?
            ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot, synced_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`, baseRows, 3);
     await setLocal(db, { cutoff_seq: cutoff });
+    await db.run("UPDATE change_log SET acked_at = COALESCE(acked_at, strftime('%Y-%m-%dT%H:%M:%fZ','now')) WHERE seq <= ? AND superseded_at IS NULL", cutoff).catch(() => undefined);
     return cutoff;
   });
 
@@ -668,6 +669,10 @@ export async function downloadBootstrap(
 ): Promise<BootstrapProgress> {
   const local = await localBootstrap(db);
   const generation = local.generation;
+  if ((await pendingCount(db).catch(() => 0)) > 0 && !(await isSeedOnly(db).catch(() => false))) {
+    await setLocal(db, { state: 'bootstrapping', detail: 'waiting-phone-changes' });
+    return { state: 'bootstrapping', detail: 'waiting-phone-changes', chunksDone: 0, chunksTotal: 0 };
+  }
   const manifest = generation ? await readManifest(phoneClient, generation) : null;
   // A stale/other generation's manifest must never apply: identity must match exactly.
   if (manifest && (manifest.generation !== generation || !manifest.ready)) {
@@ -898,8 +903,14 @@ export async function readAck(client: FirestoreClient, peer: DeviceRole): Promis
 /** Advance agreed baselines for rows the peer confirmed. Idempotent; safe to run on every exchange. */
 export async function advanceBaselinesFromAck(db: ADb, client: FirestoreClient, role: DeviceRole): Promise<number> {
   const peer: DeviceRole = role === 'pc' ? 'android' : 'pc';
+  if (role === 'pc') {
+    // Entries at/before the snapshot cutoff travelled inside the snapshot;
+    // they are not pending steady-state work awaiting an ack.
+    await db.run(`UPDATE change_log SET acked_at = COALESCE(acked_at, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+                  WHERE superseded_at IS NULL AND seq <= COALESCE((SELECT cutoff_seq FROM sync_bootstrap WHERE id = 1), 0)`).catch(() => undefined);
+  }
   const ack = await readAck(client, peer);
-  if (!ack || !ack.rows.length) return 0;
+  if (!ack) return 0;
   const seenKey = `sync_ack_seen:${peer}`;
   const seen = Number(await setting(db, seenKey) ?? 0) || 0;
   let advanced = 0;
@@ -922,6 +933,9 @@ export async function advanceBaselinesFromAck(db: ADb, client: FirestoreClient, 
         row.tbl, entry.row_id, snapshotOf(agreed, row.tbl));
       advanced += 1;
     }
+    if (ack.throughSeq > 0) await db.run(
+      "UPDATE change_log SET acked_at = COALESCE(acked_at, strftime('%Y-%m-%dT%H:%M:%fZ','now')) WHERE seq <= ? AND superseded_at IS NULL",
+      ack.throughSeq);
     if (ack.throughSeq > seen) await putSetting(db, seenKey, String(ack.throughSeq));
   });
   return advanced;

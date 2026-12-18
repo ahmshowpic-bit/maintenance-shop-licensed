@@ -32,8 +32,8 @@ export function CloudBackupCard() {
   const off = useSettingsWrite(() => settingsApi.cloudDisconnect(), () => { toast.success('تم فصل الحساب.'); refresh(); });
 
   const syncStatus = useQuery({ queryKey: ['sync', 'status'] as const, queryFn: syncApi.status, refetchInterval: 15_000 });
-  const syncLive = syncStatus.data?.signedIn === true && syncStatus.data.bootstrap?.state === 'verified'
-    && syncStatus.data.bootstrap.peerOnline === true;
+  const syncLive = syncStatus.data?.sessionActionNeeded === false
+    || (syncStatus.data?.signedIn === true && syncStatus.data.bootstrap?.peerOnline === true);
   const s = q.data;
   // A stale needs-reauth flag must not contradict a live verified sync with
   // the phone connected: the session is recovering by itself.
@@ -83,7 +83,7 @@ export function CloudBackupCard() {
       {linked && s?.backupCoordination ? <p className="text-sm text-muted">{s.backupCoordination.peerDoneAt && (!s.backupCoordination.ownDoneAt || s.backupCoordination.peerDoneAt > s.backupCoordination.ownDoneAt)
         ? `آخر نسخة رفعها الهاتف: ${formatDateTime(s.backupCoordination.peerDoneAt)}. نسخة واحدة يوميًا للجهازين، والقديمة تُحذف.`
         : 'نسخة واحدة يوميًا للجهازين: يرفعها الحاسوب، والهاتف يرفعها مكانه إذا غاب، والقديمة تُحذف.'}</p> : null}
-      {s?.lastError && !needsCode ? <p role="alert" className="rounded-lg bg-warning-soft px-3 py-1.5 text-sm text-warning">⚠️ {userErrorText(s.lastError.message, 'تعذّر النسخ الاحتياطي إلى Google Drive.')}</p> : null}
+      {s?.lastError && !needsCode && !(syncLive && /تسجيل الدخول|ربط حساب|انتهت جلسة|إعادة الربط/.test(s.lastError.message)) ? <p role="alert" className="rounded-lg bg-warning-soft px-3 py-1.5 text-sm text-warning">⚠️ {userErrorText(s.lastError.message, 'تعذّر النسخ الاحتياطي إلى Google Drive.')}</p> : null}
       {prog ? (
         <div role="progressbar" aria-label={prog.label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={prog.percent ?? undefined} className="space-y-1">
           <div className="h-2 w-full overflow-hidden rounded-full bg-border">
