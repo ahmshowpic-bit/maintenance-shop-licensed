@@ -37,6 +37,7 @@ export interface BootstrapStatus {
   sections?: Array<{ key: string; label: string; state: 'done' | 'current' | 'pending' }>;
   /** phone heartbeat last seen (server-stamped) */
   peerLastSeenAt?: string | null;
+  lastExchangeAt?: string | null;
   /** true = phone heartbeat fresh, false = expired (closed/offline), null = never seen */
   peerOnline?: boolean | null;
   /** transfer waiting on the offline phone: paused, resumes by itself when it reopens */

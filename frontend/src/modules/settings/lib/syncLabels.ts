@@ -76,11 +76,11 @@ export const lastRunLine = (s: { last: SyncLastRun | null; problem: SyncProblem 
     // happened, that the app is retrying, and when sync last really worked — all three true. A start that never happened
     // (no readable Google link) is not being retried by anything, so it keeps the plain warning instead of promising one.
     if (problem.kind === 'skipped') return { tone: 'warning', text: `لم تكتمل آخر مزامنة: ${problem.message}` };
-    const worked = last ? ` آخر مزامنة ناجحة: ${formatDateTime(last.at)}.` : '';
+    const worked = s?.bootstrap?.lastExchangeAt ? ` آخر مزامنة ناجحة: ${formatDateTime(s.bootstrap.lastExchangeAt)}.` : '';
     return { tone: 'warning', text: `${problem.message} ستُعاد المحاولة تلقائيًا.${worked}` };
   }
-  if (!last) return null;
-  return { tone: 'muted', text: `آخر مزامنة: ${formatDateTime(last.at)}.` };
+  if (!s?.bootstrap?.lastExchangeAt) return null; // attempts/local cycles never count; peer-activity line tells the truth
+  return { tone: 'muted', text: `آخر مزامنة: ${formatDateTime(s.bootstrap.lastExchangeAt)}.` };
 };
 
 /** Which row the question is about, in his words: «جهاز في الإصلاح: DV-0001», «عميل: محمد». */

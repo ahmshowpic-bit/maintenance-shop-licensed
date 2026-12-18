@@ -32,6 +32,7 @@ import { licenseGuard } from '../backend/src/core/middleware/licenseGuard';
 import { createLicenseRouter } from '../backend/src/modules/license/license.routes';
 import { runActivation } from './activation';
 import { compareVersions, parseVersion, pickUpdate, RELEASES_URL, type UpdateInfo } from './update-check';
+import { downloadInstallerResumable } from './update-download';
 import { copyFileToClipboard, MAX_REPORT_HTML, renderReportPdf, reportsDir, safeFileName, uniquePath } from './report-pdf';
 import { MAX_LABEL_HTML, printLabelHtml, validLabelSize, type LabelPrinter } from './label-print';
 import { FileLicenseStorage } from './license-storage';
@@ -453,30 +454,12 @@ async function downloadUpdate(onProgress: (pct: number) => void): Promise<boolea
   readyInstaller = null;
   try {
     const dir = path.join(app.getPath('temp'), 'AhmedPro-update');
-    fs.rmSync(dir, { recursive: true, force: true });
-    fs.mkdirSync(dir, { recursive: true });
+    fs.mkdirSync(dir, { recursive: true });   // never wiped: a .part from an earlier attempt resumes
     const file = path.join(dir, `AhmedPro-Repair-Setup-${lastUpdate.version}.exe`);
-    const res = await net.fetch(info.url, { headers: { 'User-Agent': 'AhmedPro-Repair' }, signal: AbortSignal.timeout(15 * 60_000) });
-    if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
-    const hash = crypto.createHash('sha256');
-    let got = 0;
-    let lastPct = -1;
-    const counter = async function* (src: AsyncIterable<Buffer>): AsyncGenerator<Buffer> {
-      for await (const chunk of src) {
-        got += chunk.length;
-        if (got > info.size) throw new Error('file bigger than announced');
-        hash.update(chunk);
-        const pct = Math.min(99, Math.floor((got / info.size) * 100));
-        if (pct !== lastPct) { lastPct = pct; onProgress(pct); }
-        yield chunk;
-      }
-    };
-    await pipeline(Readable.fromWeb(res.body as never), counter, fs.createWriteStream(file));
-    if (got !== info.size) throw new Error('size mismatch');
-    if (info.sha256 && hash.digest('hex') !== info.sha256) throw new Error('checksum mismatch');
+    // Main-process download: continues while the window is minimized/backgrounded; Range-resumes after drops.
+    await downloadInstallerResumable({ url: info.url, file, size: info.size, sha256: info.sha256, fetchFn: (u, init) => net.fetch(u, init), onProgress });
     readyInstaller = { file, version: lastUpdate.version };
     try { fs.writeFileSync(pendingFile(), JSON.stringify({ update: lastUpdate, file })); } catch (e) { log('WARN', 'update: could not remember the download', e); }
-    onProgress(100);
     return true;
   } catch (e) {
     log('WARN', 'update: download failed', e);

@@ -33,7 +33,7 @@ import { recordHeartbeat, refreshPeerPresence, setReconcileState, storedPeerPres
 import { maybeReconcileOwing } from './reconcile';
 import { owingCustomers, owingDigest, PEER_OWING_KEYS } from './compare';
 import {
-  advanceBaselinesFromAck, approvePairingIfAny, checkBootstrapAck, downloadBootstrap, localBootstrap,
+  advanceBaselinesFromAck, approvePairingIfAny, checkBootstrapAck, downloadBootstrap, localBootstrap, recordLastExchange,
   pollPairingApproval, pruneQueue, publishBootstrap, readControl, readManifest, refreshPhoneProgress, writeAck, writeControl, handleBootstrapRetryRequest,
   type AckRow, type BootstrapState, type ControlState, type DeviceRole,
   withSyncOperationLock,
@@ -44,6 +44,7 @@ export interface PublishFailure { tbl: string; rowId: number; why: string }
 export interface FirestoreRunSummary {
   sent: number;
   received: number;
+  acknowledged: number;
   applied: MergeResult | null;
   read: number;
   failed: PublishFailure[];
@@ -346,7 +347,7 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
   const failed: PublishFailure[] = [];
   const local = await localBootstrap(db);
   const summary = (partial: Partial<FirestoreRunSummary>): FirestoreRunSummary => ({
-    sent: 0, received: 0, applied: null, read: 0, failed,
+    sent: 0, received: 0, acknowledged: 0, applied: null, read: 0, failed,
     state: local.state, detail: local.detail, ...partial,
   });
 
@@ -505,6 +506,7 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
   }
 
   let read = 0;
+  let ackedPeer = 0;
   let applied: MergeResult | null = null;
   if (peerReady && peerInstance) {
     const ackRows: AckRow[] = [];
@@ -512,7 +514,7 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
     for (;;) {
       const one = await applyRemote(db, ctx, peer, peerInstance, control.generation, peerUid);
       read += one.read;
-      ackRows.push(...one.ackRows);
+      ackRows.push(...one.ackRows); ackedPeer += one.ackRows.length;
       throughSeq = Math.max(throughSeq, one.throughSeq);
       if (one.applied) {
         if (!applied) applied = one.applied;
@@ -551,8 +553,14 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
 
   const after = await localBootstrap(db);
   const sum = (m: Record<string, number> | undefined): number => Object.values(m ?? {}).reduce((s, n) => s + n, 0);
+  const received = sum(applied?.inserted) + sum(applied?.updated);
+  // «آخر مزامنة» is a successful actual exchange/ack with the peer only:
+  // publishing while peer offline, a local cycle, or an attempt never counts.
+  if (read > 0 || ackedPeer > 0 || ackAdvanced > 0 || (local.state !== 'verified' && after.state === 'verified')) {
+    await recordLastExchange(db).catch(() => undefined);
+  }
   return {
-    sent, received: sum(applied?.inserted) + sum(applied?.updated), applied, read, failed,
+    sent, received, acknowledged: ackAdvanced + ackedPeer, applied, read, failed,
     state: after.state, detail: after.detail,
   };
 }

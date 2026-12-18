@@ -406,7 +406,7 @@ export class SyncService {
     const applied = summary.applied;
     return {
       sent: summary.sent,
-      acknowledged: 0,                       // nothing is acked: the queue keeps the changes
+      acknowledged: summary.acknowledged,
       received: summary.received,
       updated: sum(applied?.updated),
       questions: applied?.conflicts.length ?? 0,

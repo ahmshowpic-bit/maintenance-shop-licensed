@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { changed, COLUMN_LABEL, columnLabel, lastRunLine, rejectedLine, subject, shownValue } from '../src/modules/settings/lib/syncLabels';
 
+const bootAt = (lastExchangeAt: string | null) => ({ lastExchangeAt } as never);
 const conflict = (over: object = {}) => ({ id: 1, tbl: 'customers', remoteId: 3, localId: 1, reason: 'changed-here' as const, at: '2026-12-14T09:00:00.000Z', fields: [], label: 'محمد', detail: null, peer: null, ...over });
 
 describe('what the last exchange did', () => {
   const last = { at: '2026-12-17T11:20:00.000Z', sent: 7, received: 2, updated: 1, questions: 0, pending: 0 };
   it('says what left and what arrived when it worked, so «أعرف إزاي إنه رفع» has an answer', () => {
-    const line = lastRunLine({ last, problem: null });
+    const line = lastRunLine({ last, problem: null, bootstrap: bootAt(last.at) });
     expect(line?.tone).toBe('muted');
     expect(line?.text).toContain('آخر مزامنة:');
     expect(line?.text).not.toContain('أُرسل');
@@ -18,14 +19,17 @@ describe('what the last exchange did', () => {
     expect(line?.text).toContain('ستُعاد المحاولة تلقائيًا');
   });
   it('keeps the last time sync really worked, so a failure is not a dead end', () => {
-    const line = lastRunLine({ last, problem: { at: '2026-12-17T11:25:00.000Z', kind: 'error', message: 'انقطع الاتصال بالإنترنت.' } });
+    const line = lastRunLine({ last, problem: { at: '2026-12-17T11:25:00.000Z', kind: 'error', message: 'انقطع الاتصال بالإنترنت.' }, bootstrap: bootAt(last.at) });
     expect(line?.text).toContain('ستُعاد المحاولة تلقائيًا');
     expect(line?.text).toContain('آخر مزامنة ناجحة');
   });
   it('drops a failure that a later exchange already beat, so a stale warning never sits on a working queue', () => {
-    const line = lastRunLine({ last, problem: { at: '2026-12-17T11:10:00.000Z', kind: 'error', message: 'انقطع الاتصال بالإنترنت.' } });
+    const line = lastRunLine({ last, problem: { at: '2026-12-17T11:10:00.000Z', kind: 'error', message: 'انقطع الاتصال بالإنترنت.' }, bootstrap: bootAt(last.at) });
     expect(line?.tone).toBe('muted');
     expect(line?.text).toContain('آخر مزامنة:');
+  });
+  it('offline attempt never advances last sync', () => {
+    expect(lastRunLine({ last, problem: null, bootstrap: bootAt(null) })).toBeNull();
   });
   it('says nothing before the first exchange', () => {
     expect(lastRunLine({ last: null, problem: null })).toBeNull();
@@ -67,20 +71,20 @@ describe('the sync card wording', () => {
   });
 
   it('says there was nothing new when the exchange moved nothing', () => {
-    const line = lastRunLine({ last: { at: '2026-12-15T18:00:00.000Z', sent: 0, received: 0, updated: 0, questions: 0, pending: 0 }, problem: null });
+    const line = lastRunLine({ last: { at: '2026-12-15T18:00:00.000Z', sent: 0, received: 0, updated: 0, questions: 0, pending: 0 }, problem: null, bootstrap: bootAt('2026-12-15T18:00:00.000Z') });
     expect(line?.tone).toBe('muted');
     expect(line?.text).toContain('آخر مزامنة:');
   });
 
   it('counts what left and what arrived', () => {
-    const line = lastRunLine({ last: { at: '2026-12-15T18:00:00.000Z', sent: 3, received: 1, updated: 2, questions: 0, pending: 0 }, problem: null });
+    const line = lastRunLine({ last: { at: '2026-12-15T18:00:00.000Z', sent: 3, received: 1, updated: 2, questions: 0, pending: 0 }, problem: null, bootstrap: bootAt('2026-12-15T18:00:00.000Z') });
     expect(line?.text).toContain('آخر مزامنة:');
   });
 
   it('says it as a warning when the start was skipped or the exchange failed', () => {
     expect(lastRunLine({ last: null, problem: { at: '2026-12-15T18:00:00.000Z', kind: 'skipped', message: 'تعذّرت المزامنة: تعذّرت قراءة حساب Google.' } }))
       .toEqual({ tone: 'warning', text: 'لم تكتمل آخر مزامنة: تعذّرت المزامنة: تعذّرت قراءة حساب Google.' });
-    expect(lastRunLine({ last: { at: '2026-12-15T18:00:00.000Z', sent: 5, received: 0, updated: 0, questions: 0, pending: 5 }, problem: { at: '2026-12-15T18:05:00.000Z', kind: 'error', message: 'تعذّر الاتصال بـ Google Drive' } }))
+    expect(lastRunLine({ last: { at: '2026-12-15T18:00:00.000Z', sent: 5, received: 0, updated: 0, questions: 0, pending: 5 }, problem: { at: '2026-12-15T18:05:00.000Z', kind: 'error', message: 'تعذّر الاتصال بـ Google Drive' }, bootstrap: bootAt('2026-12-15T18:00:00.000Z') }))
       .toEqual({ tone: 'warning', text: 'تعذّر الاتصال بـ Google Drive ستُعاد المحاولة تلقائيًا. آخر مزامنة ناجحة: 15‏/12‏/2026، 8:00 م.' });
   });
 

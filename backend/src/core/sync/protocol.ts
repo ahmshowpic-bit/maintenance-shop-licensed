@@ -66,6 +66,8 @@ export interface BootstrapStatus {
   peerLastSeenAt?: string | null;
   /** true = peer heartbeat fresh, false = expired (peer closed/offline), null = never seen */
   peerOnline?: boolean | null;
+  /** last successful actual exchange/ack with peer; attempts never advance it */
+  lastExchangeAt?: string | null;
   /** transfer waiting on an offline peer: paused, not sending; resumes by itself on return */
   transferPaused?: boolean;
   reconciling?: boolean;
@@ -94,6 +96,9 @@ const putSetting = async (db: ADb, key: string, value: string): Promise<void> =>
 };
 const dropSetting = async (db: ADb, key: string): Promise<void> => { await db.run('DELETE FROM settings WHERE key = ?', key); };
 
+export const LAST_EXCHANGE_KEY = 'sync_last_exchange_at';
+export async function recordLastExchange(db: ADb, at: string = nowIso()): Promise<void> { await putSetting(db, LAST_EXCHANGE_KEY, at); }
+export async function lastExchangeAt(db: ADb): Promise<string | null> { return setting(db, LAST_EXCHANGE_KEY); }
 export async function linkedShopId(db: ADb): Promise<string | null> {
   return await setting(db, 'sync_shop_id');
 }
@@ -184,7 +189,7 @@ export async function bootstrapStatus(db: ADb, role: DeviceRole): Promise<Bootst
   return {
     state: local.state, generation: local.generation, detail: local.detail,
     chunksDone, chunksTotal, stalled, peerLastSeenAt: presence.peerLastSeenAt,
-    peerOnline: presence.peerOnline, transferPaused,
+    peerOnline: presence.peerOnline, transferPaused, lastExchangeAt: await lastExchangeAt(db),
     ...(await storedReconcileStatus(db, role).catch(() => ({ reconciling: false, reconcileState: null }))),
     backup: await storedBackupCoordination(db).catch(() => undefined),
     pairingCode: valid ? pairingCode : null,

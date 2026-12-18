@@ -21,7 +21,7 @@ import type { ChangeDocument } from './firestoreClient';
 import { changeName } from './firestoreClient';
 import { applyDocuments, readCursor } from './firestore';
 import { isRowRejection } from './merge';
-import { localBootstrap } from './protocol';
+import { localBootstrap, recordLastExchange } from './protocol';
 import { failureDetail, failureText } from './failureText';
 
 export interface QueueListener {
@@ -133,7 +133,7 @@ export async function listenQueue(a: {
         })
           .then((r) => {
             const n = Object.values(r.inserted).reduce((s, x) => s + x, 0) + Object.values(r.updated).reduce((s, x) => s + x, 0);
-            if (n) { health.delivered += n; health.lastAt = new Date().toISOString(); if (a.onApplied) a.onApplied(n); }
+            if (n) { health.delivered += n; health.lastAt = new Date().toISOString(); void recordLastExchange(a.db, health.lastAt).catch(() => undefined); if (a.onApplied) a.onApplied(n); }
           })
           .catch((e: unknown) => {
             // One change the database refuses (a balance guard on partial state, say) is
