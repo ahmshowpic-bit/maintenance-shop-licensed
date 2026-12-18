@@ -301,7 +301,8 @@ export async function applyDocuments(
     } catch (e) {
       if (isConnectionFailure(e)) throw e;
       const raw = e instanceof Error ? e.message : String(e);
-      const row = d.row ? (JSON.parse(d.row) as Row) : {};
+      // Poison isolation: a malformed row must never re-throw in the handler and block the queue.
+      let row: Row = {}; try { row = d.row ? (JSON.parse(d.row) as Row) : {}; } catch { row = {}; }
       const detail = await holdRejected(db, { tbl: d.tbl as MergeTable, remoteId: d.rowId, peer, row, message: raw })
         .catch(() => `${d.tbl}#${d.rowId}: ${raw}`);
       total.rejected = [...(total.rejected ?? []), { tbl: d.tbl, remoteId: d.rowId, why: detail }];

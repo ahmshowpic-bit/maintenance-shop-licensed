@@ -50,5 +50,6 @@ export function createSyncRouter(svc: SyncService): Router {
   r.post('/recovery/saved', h(async (_req, res) => ok(res, await svc.confirmRecoverySaved())));
   r.get('/review', h(async (_req, res) => ok(res, await svc.review())));
   r.post('/review/seen', h(async (_req, res) => ok(res, await svc.reviewSeen())));
+  r.post('/review/:id/resolve', h(async (req, res) => ok(res, await svc.reviewResolve(Number(req.params.id), (req.body as {choice?:string})?.choice === 'lost' ? 'lost' : 'kept'))));
   return r;
 }

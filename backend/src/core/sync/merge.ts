@@ -172,6 +172,22 @@ export async function openReview(db: ADb, limit = 100): Promise<ReviewEntry[]> {
 }
 export const reviewCount = async (db: ADb): Promise<number> =>
   (await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM sync_review WHERE seen_at IS NULL'))?.n ?? 0;
+
+/** Owner choice popup resolution: keep live value or take other device's; taking it journals so choice syncs. */
+export async function resolveReviewChoice(db: ADb, id: number, choice: 'kept' | 'lost'): Promise<{ resolved: true }> {
+  const r = await db.get<{ tbl: string; local_id: number | null; column_name: string | null; lost_value: string | null; seen_at: string | null }>(
+    'SELECT tbl, local_id, column_name, lost_value, seen_at FROM sync_review WHERE id = ?', id);
+  if (!r) throw new Error('REVIEW_NOT_FOUND');
+  if (r.seen_at) return { resolved: true };
+  if (choice === 'lost' && r.local_id && r.column_name && /^[a-z_]+$/.test(r.column_name) && /^[a-z_]+$/.test(r.tbl)) {
+    let v: unknown = r.lost_value;
+    try { v = r.lost_value === null ? null : JSON.parse(r.lost_value); } catch { v = r.lost_value; }
+    await db.run(`UPDATE "${r.tbl}" SET "${r.column_name}" = ? WHERE id = ?`, v as never, r.local_id);
+  }
+  await db.run("UPDATE sync_review SET seen_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", id);
+  return { resolved: true };
+}
+
 export async function markReviewSeen(db: ADb): Promise<number> {
   return (await db.run("UPDATE sync_review SET seen_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE seen_at IS NULL")).changes;
 }

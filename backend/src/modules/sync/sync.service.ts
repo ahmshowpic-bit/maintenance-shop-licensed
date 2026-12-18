@@ -16,8 +16,9 @@ import {
   bootstrapStatus, claimShop, confirmRecoverySaved, linkShop, localBootstrap, recoverShop, startPairing,
   type BootstrapStatus,
 } from '../../core/sync/protocol';
-import { markReviewSeen, openReview, reviewCount, type ReviewEntry } from '../../core/sync/merge';
+import { markReviewSeen, openReview, resolveReviewChoice, reviewCount, type ReviewEntry } from '../../core/sync/merge';
 import { listenQueue, type QueueListener } from '../../core/sync/firestoreListen';
+import { createInstantSync, registerInstantSync } from '../../core/sync/instantSync';
 import { failureDetail, failureKind, failureText } from '../../core/sync/failureText';
 import { tableCounts, type ComparePayload } from '../../core/sync/compare';
 import { pruneQueue } from '../../core/sync/prune';
@@ -247,7 +248,12 @@ export class SyncService {
    * The tick stays fixed on purpose: it is what already recovered on its own three minutes after a drop, so a failure is
    * retried by the next tick rather than by a new mechanism.
    */
+  /** Instant publish/ack: local saves and listener applies nudge within ~200ms. */
+  private instant = createInstantSync({ run: async () => { await this.run(); } });
+  nudge(): void { this.instant.nudge(); }
+
   startAutoRun(intervalMs = 5_000): void {
+    registerInstantSync(this.instant);
     if (this.autoRun || this.explicitDisconnect || (!this.session && !this.o.restoreSession)) return; // explicit disconnect/no grant: never arm; a dead session restores on tick
     this.autoRun = setInterval(() => { void this.run().catch(() => undefined); }, intervalMs);
   }
@@ -321,7 +327,7 @@ export class SyncService {
       const local = await localBootstrap(db);
       if (!this.sessionToken) this.watchWhy = 'no-session';
       else if (local.state === 'verified' && local.peer_instance) {
-        this.watch = await (this.o.listen ?? listenQueue)({ config: cfg, db, device: this.o.device, peers: ['android'], idToken: this.sessionToken })
+        this.watch = await (this.o.listen ?? listenQueue)({ config: cfg, db, device: this.o.device, peers: ['android'], idToken: this.sessionToken, onApplied: () => this.instant.nudge() })
           .catch((e: unknown) => { this.watchWhy = 'sdk'; this.watchError = failureText(e); return null; });
         if (this.watch) { this.watchWhy = null; this.watchError = null; this.listenerRebuilds = 0; }
       }
@@ -388,6 +394,11 @@ export class SyncService {
   /** The clear log: values that lost, with both sides. A line to read, never a blocking question. */
   async review(): Promise<ReviewEntry[]> {
     return await openReview(this.adb());
+  }
+  async reviewResolve(id: number, choice: 'kept' | 'lost'): Promise<{ resolved: true }> {
+    const out = await resolveReviewChoice(this.adb(), id, choice);
+    this.instant.nudge();
+    return out;
   }
   async reviewSeen(): Promise<{ seen: number }> {
     return { seen: await markReviewSeen(this.adb()) };
