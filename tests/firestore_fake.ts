@@ -115,11 +115,11 @@ export async function fakeFirestore(opts: { enforceRules?: boolean } = {}): Prom
       if (!control || num(bodyFields, 'generation') !== num(control, 'generation')) return false;
       return device === 'pc' ? isPc : phoneWriteOk();
     }
-    const boot = /^bootstrap\/(\d+)(\/chunks\/[^/]+|\/meta\/(?:ack|progress))?$/.exec(rest);
+    const boot = /^bootstrap\/(\d+)(\/chunks\/[^/]+|\/meta\/(?:ack|progress|retry-request))?$/.exec(rest);
     if (boot) {
       if (method === 'GET') return canRead;
       if (method === 'DELETE') return isPc;
-      if (boot[2] === '/meta/ack' || boot[2] === '/meta/progress') {
+      if (boot[2] === '/meta/ack' || boot[2] === '/meta/progress' || boot[2] === '/meta/retry-request') {
         return isPhone && !!control && num(bodyFields, 'generation') === num(control, 'generation')
           && str(bodyFields, 'phoneUid') === uid;
       }

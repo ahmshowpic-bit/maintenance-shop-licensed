@@ -31,7 +31,7 @@ import { changeName } from './firestoreClient';
 import { retryRejected } from './conflicts';
 import {
   advanceBaselinesFromAck, approvePairingIfAny, checkBootstrapAck, downloadBootstrap, localBootstrap,
-  pollPairingApproval, pruneQueue, publishBootstrap, readControl, readManifest, refreshPhoneProgress, writeAck,
+  pollPairingApproval, pruneQueue, publishBootstrap, readControl, readManifest, refreshPhoneProgress, writeAck, handleBootstrapRetryRequest,
   type AckRow, type BootstrapState, type ControlState, type DeviceRole,
   withSyncOperationLock,
 } from './protocol';
@@ -405,6 +405,10 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
       }
     }
     if (control.phoneState === 'bootstrapping') {
+      if (await handleBootstrapRetryRequest(db, ctx.client)) {
+        const fresh = await readControl(ctx.client);
+        if (fresh) control = fresh;
+      }
       const manifest = await readManifest(ctx.client, control.generation);
       if (!manifest) await publishBootstrap(db, ctx.client, control.generation, control.phoneInstance);
       else await checkBootstrapAck(db, ctx.client);

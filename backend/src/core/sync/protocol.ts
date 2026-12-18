@@ -172,6 +172,29 @@ export async function bootstrapStatus(db: ADb, role: DeviceRole): Promise<Bootst
 }
 
 /** The owner wrote the recovery code down: stop showing it. */
+
+/** Phone clean-retry request: discard was phone-side; PC increments generation and
+ *  republishes a fresh snapshot for the same authorised phone (no code). Idempotent by nonce. */
+export async function handleBootstrapRetryRequest(db: ADb, pcClient: FirestoreClient): Promise<boolean> {
+  const control = await readControl(pcClient);
+  if (!control || control.phoneState !== 'bootstrapping' || !control.phoneUid) return false;
+  const doc = await pcClient.getDoc(`bootstrap/${control.generation}/meta/retry-request`).catch(() => null);
+  if (!doc || Number(doc.fields.generation ?? 0) !== control.generation
+    || String(doc.fields.phoneUid ?? '') !== control.phoneUid) return false;
+  const nonce = String(doc.fields.nonce ?? '');
+  if (!nonce || (await setting(db, 'sync_bootstrap_retry_handled_nonce')) === nonce) return false;
+  await putSetting(db, 'sync_bootstrap_retry_handled_nonce', nonce);
+  const generation = control.generation + 1;
+  await writeControl(pcClient, { ...control, generation, phoneState: 'bootstrapping' });
+  await setLocal(db, { state: 'bootstrapping', generation, detail: null });
+  await putSetting(db, CHUNKS_DONE_KEY, '0');
+  await putSetting(db, 'sync_bootstrap_chunks_total', '0');
+  await dropSetting(db, SECTIONS_KEY);
+  await putSetting(db, 'sync_bootstrap_progress_at', nowIso());
+  await publishBootstrap(db, pcClient, generation, control.phoneInstance);
+  return true;
+}
+
 export async function confirmRecoverySaved(db: ADb): Promise<void> {
   await dropSetting(db, 'sync_recovery_once');
 }
