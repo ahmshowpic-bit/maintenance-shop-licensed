@@ -81,8 +81,8 @@ export function CloudBackupCard() {
         </p>
       )}
       {linked && s?.backupCoordination ? <p className="text-sm text-muted">{s.backupCoordination.peerDoneAt && (!s.backupCoordination.ownDoneAt || s.backupCoordination.peerDoneAt > s.backupCoordination.ownDoneAt)
-        ? `آخر نسخة رفعها الهاتف: ${formatDateTime(s.backupCoordination.peerDoneAt)}. نسخة واحدة يوميًا للجهازين، والقديمة تُحذف.`
-        : 'نسخة واحدة يوميًا للجهازين: يرفعها الحاسوب، والهاتف يرفعها مكانه إذا غاب، والقديمة تُحذف.'}</p> : null}
+        ? `آخر نسخة: ${formatDateTime(s.backupCoordination.peerDoneAt)}.`
+        : ''}</p> : null}
       {s?.lastError && !needsCode && !(syncLive && /تسجيل الدخول|ربط حساب|انتهت جلسة|إعادة الربط/.test(s.lastError.message)) ? <p role="alert" className="rounded-lg bg-warning-soft px-3 py-1.5 text-sm text-warning">⚠️ {userErrorText(s.lastError.message, 'تعذّر النسخ الاحتياطي إلى Google Drive.')}</p> : null}
       {prog ? (
         <div role="progressbar" aria-label={prog.label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={prog.percent ?? undefined} className="space-y-1">
@@ -94,7 +94,7 @@ export function CloudBackupCard() {
       ) : null}
       {needsCode ? (
         <div className="space-y-2 rounded-lg border border-dashed border-border p-3">
-          <p className="text-sm leading-6">الحساب مربوط، لكن النسخ إلى Google Drive لن يبدأ حتى تختار رمز النسخة (4 أرقام). يحمي هذا الرمز النسخة، وستحتاج إليه عند استعادتها. اختره مرة واحدة، وستُرفع أول نسخة فورًا.</p>
+          <p className="text-sm leading-6">اختر رمز النسخة (4 أرقام).</p>
           <div className="flex flex-wrap items-center gap-2">
             <input type="password" inputMode="numeric" maxLength={4} value={code} onChange={(e) => setCode(cleanCode(e.target.value))} placeholder="رمز 4 أرقام" aria-label="رمز النسخة (4 أرقام)"
               className="h-9 w-32 rounded-lg border border-border bg-background px-2 text-center" />
@@ -116,7 +116,6 @@ export function CloudBackupCard() {
           {state === 'needs_reauth' && <Button size="sm" variant="outline" disabled={off.isPending} onClick={() => off.mutate(undefined as never)}>فصل الحساب</Button>}
         </div>
       )}
-      <p className="text-xs text-muted">يُنسخ تلقائيًا مرة واحدة يوميًا إذا تغيّرت البيانات، وإذا كان البرنامج مغلقًا يُنسخ عند فتحه. ويمكنك النسخ يدويًا في أي وقت بزر «انسخ الآن». الملفات محفوظة في مساحة التطبيق الخاصة على حسابك، ومحمية برمز النسخة (4 أرقام).</p>
 
       <div className="space-y-2 border-t border-border pt-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -148,9 +147,9 @@ export function CloudBackupCard() {
         ) : (
           <>
             <BackupList kind="windows" title="نسخ الحاسوب (هذا الجهاز)" total={android.data!.windowsCount} items={android.data!.windows}
-              hint="تُحفظ نسخة واحدة فقط على Google Drive: تحل النسخة الجديدة محل السابقة بعد التحقق من رفعها سليمة." empty="لا توجد نسخ للحاسوب على Google Drive" onRestore={(b) => setRestoring({ kind: 'windows', backup: b })} />
+              empty="لا توجد نسخ للحاسوب على Google Drive" onRestore={(b) => setRestoring({ kind: 'windows', backup: b })} />
             <BackupList kind="android" title="نسخ الهاتف" total={android.data!.androidCount} items={android.data!.android}
-              hint="النسخ المرفوعة من تطبيق الهاتف على الحساب نفسه. تُقرأ فقط دون حذف أو تعديل." empty="لا توجد نسخ للهاتف على Google Drive" onRestore={(b) => setRestoring({ kind: 'android', backup: b })} />
+              empty="لا توجد نسخ للهاتف على Google Drive" onRestore={(b) => setRestoring({ kind: 'android', backup: b })} />
           </>
         )}
       </div>
@@ -160,11 +159,10 @@ export function CloudBackupCard() {
 }
 
 /** One list of the Drive card: newest first (two at most), the newest flagged; `total` is how many of this kind are on Drive. */
-function BackupList({ kind, title, total, items, hint, empty, onRestore }: { kind: Kind; title: string; total: number; items: AndroidBackupInfo[]; hint: string; empty: string; onRestore: (b: AndroidBackupInfo) => void }) {
+function BackupList({ kind, title, total, items, empty, onRestore }: { kind: Kind; title: string; total: number; items: AndroidBackupInfo[]; empty: string; onRestore: (b: AndroidBackupInfo) => void }) {
   return (
     <section className="space-y-1" data-testid={`${kind}-list`}>
       <h4 className="text-sm font-semibold">{title} <span className="text-xs font-normal text-muted">({total.toLocaleString('ar-EG')})</span></h4>
-      <p className="text-xs text-muted">{hint}</p>
       {items.length === 0 ? (
         <p className="rounded-lg border border-dashed border-border p-3 text-center text-sm text-muted">{empty}</p>
       ) : (

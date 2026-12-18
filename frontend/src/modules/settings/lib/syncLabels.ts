@@ -2,7 +2,7 @@ import { formatEgp } from '@/lib/money';
 import { formatDateTime, formatTime } from '@/lib/dates';
 import { REPAIR_STATUS_LABEL } from '@/lib/labels';
 import { visibleSessionProblem } from './sessionState';
-import type { BootstrapStatus, SyncConflict, SyncLastRun, SyncProblem, SyncRecent, SyncReviewEntry } from '@/api/sync';
+import type { BootstrapStatus, SyncConflict, SyncLastRun, SyncProblem } from '@/api/sync';
 
 /** The wording of the sync card: which row, which column, and how a value is shown. Kept out of the card so it can be
  * checked without a screen. Money is stored in piastres; everything else is shown as it is. */
@@ -80,17 +80,7 @@ export const lastRunLine = (s: { last: SyncLastRun | null; problem: SyncProblem 
     return { tone: 'warning', text: `${problem.message} ستُعاد المحاولة تلقائيًا.${worked}` };
   }
   if (!last) return null;
-  return { tone: 'muted', text: `آخر مزامنة: أُرسل ${last.sent} إلى الهاتف، ووصل ${last.received} منه — ${formatDateTime(last.at)}.` };
-};
-
-/** Which way a change went, in the words of the device he is holding. */
-/** A completed move, so the line cannot be read the wrong way round: what arrived, and what left. */
-export const RECENT_DIRECTION: Record<SyncRecent['direction'], string> = { in: 'وصل من الهاتف', out: 'أُرسل إلى الهاتف' };
-
-/** One line of the "what moved lately" list: the row in his words, and whether it came or went. */
-export const recentLine = (r: SyncRecent): string => {
-  const base = TABLE_LABEL[r.tbl] ?? 'بيانات';
-  return r.label ? `${base}: ${r.label}` : base;
+  return { tone: 'muted', text: `آخر مزامنة: ${formatDateTime(last.at)}.` };
 };
 
 /** Which row the question is about, in his words: «جهاز في الإصلاح: DV-0001», «عميل: محمد». */
@@ -107,39 +97,35 @@ export const rejectedLine = (c: SyncConflict): string => c.detail ?? subject(c);
 export const bootstrapLine = (b: BootstrapStatus | null | undefined): { tone: 'ok' | 'warn' | 'muted'; title: string; text: string } | null => {
   if (!b) return null;
   if (b.detail === 'waiting-phone-changes') return {
-    tone: 'muted', title: 'جارٍ إرسال تغييرات الهاتف قبل مطابقة البيانات',
-    text: 'لن تُستبدل بيانات الهاتف قبل وصول تغييراته إلى هذا الحاسوب وتأكيد استلامها. أبقِ الجهازين مفتوحين.',
+    tone: 'muted', title: 'جارٍ المزامنة', text: '',
   };
   if (b.reconciling || b.detail === 'owing-reconcile') return {
-    tone: 'muted', title: 'جارٍ مطابقة البيانات',
-    text: 'وُجد اختلاف بين بيانات الجهازين، وتتم مطابقته تلقائيًا على بيانات هذا الحاسوب. أبقِ الجهازين مفتوحين حتى تنتهي المطابقة.',
+    tone: 'muted', title: 'جارٍ المزامنة', text: '',
   };
   switch (b.state) {
     case 'unpaired':
-      return { tone: 'warn', title: 'الهاتف غير مربوط', text: 'اربط حساب Google من البطاقة أعلاه، ثم اعرض كود الربط وأدخله على الهاتف الجديد. في أول مرة تُنقل بيانات المحل إلى الهاتف تلقائيًا.' };
+      return { tone: 'warn', title: 'الهاتف غير مربوط', text: '' };
     case 'pairing':
-      return { tone: 'muted', title: 'بانتظار الهاتف', text: 'أدخل الكود الظاهر هنا على الهاتف الجديد. عند وصوله تُرسل بيانات المحل تلقائيًا، ولا يمكن التعديل على الهاتف حتى يكتمل الاستلام والتحقق.' };
+      return { tone: 'muted', title: 'بانتظار الهاتف', text: '' };
     case 'bootstrapping':
       // Phone closed mid-transfer: paused and waiting, never a sending spinner
       // aimed at a shut phone. Resumes by itself when the phone reopens.
       if (b.transferPaused) return {
-        tone: 'warn', title: 'النقل في الانتظار — الهاتف غير متصل',
-        text: 'النقل الأول متوقف مؤقتًا لأن الهاتف غير متصل. افتح التطبيق على الهاتف وسيستكمل النقل تلقائيًا من حيث توقف، دون أي خطوة أخرى.',
+        tone: 'warn', title: 'الهاتف غير متصل', text: '',
       };
       return {
-        tone: 'muted', title: 'جارٍ إرسال بيانات المحل إلى الهاتف الجديد',
-        text: 'جارٍ إرسال البيانات إلى الهاتف. أبقِ الجهازين متصلين بالإنترنت حتى يكتمل النقل والتحقق.',
+        tone: 'muted', title: 'جارٍ الإرسال إلى الهاتف', text: '',
       };
     case 'verifying':
-      return { tone: 'muted', title: 'جارٍ التحقق مما وصل إلى الهاتف', text: 'تُقارن البيانات الواصلة إلى الهاتف بما هو موجود هنا سجلًا بسجل. لا يمكن التعديل على الهاتف حتى يكتمل التحقق.' };
+      return { tone: 'muted', title: 'جارٍ التحقق', text: '' };
     case 'verified':
-      if (b.detail === 'pairing-expired') return { tone: 'warn', title: 'انتهت صلاحية كود الربط', text: 'انتهى الكود قبل إدخاله على الهاتف. اعرض كودًا جديدًا عند الاستعداد.' };
-      if (b.detail === 'pairing-attempts') return { tone: 'warn', title: 'أُغلق كود الربط', text: 'أُدخل كود خاطئ عدة مرات، فأُغلق هذا الكود. اعرض كودًا جديدًا عند الاستعداد.' };
-      return { tone: 'ok', title: 'المزامنة جاهزة وتم التحقق منها', text: 'هذا الحاسوب هو المرجع، وتتنقل التغييرات بينه وبين الهاتف المربوط تلقائيًا.' };
+      if (b.detail === 'pairing-expired') return { tone: 'warn', title: 'انتهت صلاحية كود الربط', text: '' };
+      if (b.detail === 'pairing-attempts') return { tone: 'warn', title: 'أُغلق كود الربط', text: '' };
+      return { tone: 'ok', title: 'المزامنة تعمل', text: '' };
     case 'verify-failed':
-      return { tone: 'warn', title: 'لم يكتمل النقل إلى الهاتف', text: 'ما وصل إلى الهاتف لا يطابق ما هو موجود هنا، لذا يبقى التعديل على الهاتف مقفلًا وبيانات الحاسوب كما هي. أعد ربط الهاتف، وإذا تكرر الأمر تواصل مع الدعم.' };
+      return { tone: 'warn', title: 'لم يكتمل النقل إلى الهاتف', text: '' };
     case 'fenced':
-      return { tone: 'warn', title: 'هذا الحاسوب ليس الحاسوب المربوط', text: 'المحل مربوط بحاسوب آخر، فلن يرسل هذا الجهاز أو يستقبل شيئًا. إذا كان هذا حاسوبك بعد تهيئة أو استبدال، أدخل كود الاسترجاع المحفوظ خارج الجهاز لاستعادة الربط هنا.' };
+      return { tone: 'warn', title: 'المحل مربوط بحاسوب آخر', text: '' };
     default:
       return null;
   }
@@ -155,55 +141,6 @@ export const pairingExpiryLine = (expiresAt: string | null | undefined, now: Dat
   const minutes = Math.ceil(leftMs / 60_000);
   const left = minutes === 1 ? 'تبقّت دقيقة واحدة' : minutes === 2 ? 'تبقّت دقيقتان' : `تبقّت ${minutes} دقائق`;
   return `الكود صالح حتى ${formatTime(expiresAt)} — ${left}.`;
-};
-
-/** Which device a value came from, in his words. An unknown author (an internal id) is never shown. */
-const authorWord = (author: string | null | undefined): string =>
-  author === 'pc' ? 'من الحاسوب' : author === 'android' || author === 'phone' ? 'من الهاتف' : '';
-
-/** One side of a review entry as he reads it: a plain value, or «الاسم: محمد، التليفون: …» for several fields. */
-export const reviewValue = (column: string | null, raw: string | null): string => {
-  if (raw === null || raw === '') return 'فارغ';
-  if (raw === '(deleted)') return 'محذوف';
-  if (raw === '(delete)') return 'طلب حذف';
-  if (raw.startsWith('{')) {
-    try {
-      const obj = JSON.parse(raw) as Record<string, unknown>;
-      const parts = Object.entries(obj)
-        .filter(([k, v]) => k !== 'id' && !k.endsWith('_id') && k !== 'code_prefix' && v !== null && v !== '')
-        .map(([k, v]) => `${columnLabel(k)}: ${shownValue(k, v)}`);
-      if (parts.length) return parts.join('، ');
-    } catch { /* not JSON after all: fall through and show it as text */ }
-  }
-  if (column) {
-    // a stored number for a money column arrives as text; show it as money, like everywhere else
-    const n = Number(raw);
-    return shownValue(column, MONEY.has(column) && raw.trim() !== '' && !Number.isNaN(n) ? n : raw);
-  }
-  return raw;
-};
-
-const REVIEW_REASON: Record<string, string> = {
-  'same-field': 'تغيّر الحقل نفسه على الجهازين، فبقيت القيمة التي وصلت أولًا',
-  'delete-vs-edit': 'حُذف من جهاز أثناء تعديله على الآخر، فبقي محذوفًا وحُفظ التعديل هنا',
-  'edit-vs-delete': 'عُدّل بعد حذفه، فبقي محذوفًا وحُفظ التعديل هنا',
-  'ledger-erase': 'لا يمكن حذف حركة مالية، فبقيت كما هي',
-  'ledger-rewrite': 'لا يمكن تغيير حركة مالية بعد تسجيلها، فبقيت كما هي',
-  'delivery-stands': 'بقي التسليم الذي حدث فعلًا',
-};
-
-/** One review-log entry: what it is about, why, what stayed and what did not. Nothing here needs an answer. */
-export const reviewLine = (e: SyncReviewEntry): { title: string; why: string; kept: string; lost: string } => {
-  const base = TABLE_LABEL[e.tbl] ?? 'بيانات';
-  const title = e.column ? `${base} — ${columnLabel(e.column)}` : base;
-  const keptFrom = authorWord(e.keptAuthor);
-  const lostFrom = authorWord(e.lostAuthor);
-  return {
-    title,
-    why: REVIEW_REASON[e.reason] ?? 'حدث تعارض بين الجهازين، والقيمة الباقية والقيمة غير المطبقة محفوظتان هنا',
-    kept: `القيمة الباقية${keptFrom ? ` (${keptFrom})` : ''}: ${reviewValue(e.column, e.kept)}`,
-    lost: `القيمة غير المطبقة${lostFrom ? ` (${lostFrom})` : ''}: ${reviewValue(e.column, e.lost)}`,
-  };
 };
 
 /** Phone presence, from its heartbeat only: connected now, or offline with last seen. Never guessed from progress. */

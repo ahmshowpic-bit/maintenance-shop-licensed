@@ -28,16 +28,16 @@ export function UpdateNotice() {
   const start = () => { void startUpdateDownload(browserDownload); };
 
   const footer = st.phase === 'ready'
-    ? <><Button onClick={applyUpdate}><RefreshCw size={16} />تثبيت الآن وإعادة التشغيل</Button><Button variant="ghost" onClick={() => close(false)}>لاحقاً</Button></>
+    ? <><Button onClick={applyUpdate}><RefreshCw size={16} />تثبيت الآن وإعادة التشغيل</Button><Button variant="ghost" onClick={() => close(false)}>لاحقًا</Button></>
     : st.phase === 'downloading'
-      ? <><Button disabled><Loader2 size={16} className="animate-spin" />جارٍ التحميل {st.pct}%</Button><Button variant="ghost" onClick={() => close(false)}>إخفاء (يكتمل في الخلفية)</Button></>
-      : <><Button onClick={start}><Download size={16} />تحميل التحديث</Button><Button variant="ghost" onClick={() => close(false)}>لاحقاً</Button></>;
+      ? <><Button disabled><Loader2 size={16} className="animate-spin" />جارٍ التحميل {st.pct}%</Button><Button variant="ghost" onClick={() => close(false)}>إغلاق</Button></>
+      : <><Button onClick={start}><Download size={16} />تنزيل التحديث</Button><Button variant="ghost" onClick={() => close(false)}>لاحقًا</Button></>;
 
   return (
     <DialogShell
       open={open} onOpenChange={close}
       title={st.phase === 'ready' ? `التحديث ${u.version} جاهز للتثبيت` : `تحديث جديد: الإصدار ${u.version}`}
-      description={st.phase === 'ready' ? 'اكتمل التحميل وبانتظار موافقتك' : 'توجد نسخة أحدث من البرنامج'}
+      description={st.phase === 'ready' ? 'اكتمل التنزيل.' : 'نسخة أحدث متاحة.'}
       footer={footer}
     >
       {notes.length > 0 ? (
@@ -45,13 +45,13 @@ export function UpdateNotice() {
           <h3 className="text-sm font-bold text-primary">الجديد في هذا الإصدار</h3>
           <ul className="list-disc space-y-1.5 ps-5 text-sm">{notes.map((n, i) => <li key={i}>{n}</li>)}</ul>
         </div>
-      ) : <p className="text-sm text-muted">تتضمن النسخة الجديدة تحسينات وإصلاحات.</p>}
+      ) : <p className="text-sm text-muted">تحسينات في الأداء وسهولة الاستخدام.</p>}
       <div role="note" className="mt-4 flex items-start gap-2.5 rounded-xl border border-warning/40 bg-warning-soft px-3.5 py-3 text-sm font-semibold leading-relaxed text-warning">
         {st.phase === 'ready' ? <ShieldAlert size={20} className="mt-0.5 shrink-0" /> : <ShieldCheck size={20} className="mt-0.5 shrink-0" />}
         <p>
           {st.phase === 'ready'
             ? 'سيُغلق البرنامج ويُفتح من جديد. احفظ عملك قبل التثبيت.'
-            : 'بياناتك في أمان، وسيكتمل التحميل في الخلفية.'}
+            : 'بياناتك محفوظة.'}
         </p>
       </div>
     </DialogShell>

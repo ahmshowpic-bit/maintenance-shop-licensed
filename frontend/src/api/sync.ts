@@ -8,10 +8,6 @@ export interface SyncRunResult {
 }
 export interface SyncLastRun { at: string; sent: number; received: number; updated: number; questions: number; pending: number }
 export interface SyncProblem { at: string; kind: 'skipped' | 'error'; message: string }
-/** One row of the "what moved lately" list: which row, in his words, and which way it went. */
-export interface SyncRecent {
-  key: string; tbl: string; label: string; op: 'insert' | 'update'; at: string; direction: 'in' | 'out';
-}
 /** The same repair entered on both devices: two codes for one repair, and he decides what happens to them. */
 export interface SyncDuplicate {
   id: number; tbl: 'repairs'; aId: number; bId: number; aLabel: string; bLabel: string; customer: string;
@@ -49,20 +45,11 @@ export interface BootstrapStatus {
   reconcileState?: string | null;
   stalled?: boolean;
 }
-/** A value that lost when both devices changed the same thing: kept in the clear, never silently dropped. */
-export interface SyncReviewEntry {
-  id: number; at: string; tbl: string; uid: string | null; localId: number | null; column: string | null;
-  reason: string;
-  /** the value that stayed / the value that did not, as text (a JSON object when several fields are involved) */
-  kept: string | null; lost: string | null;
-  keptAuthor: string | null; lostAuthor: string | null;
-}
+export interface SyncReviewEntry { id: number; at: string; tbl: string; uid: string | null; localId: number | null; column: string | null; reason: string; kept: string | null; lost: string | null; keptAuthor: string | null; lostAuthor: string | null }
 export interface SyncStatus {
   pending: number; conflicts: number; notices: number; dropped: number;
   /** pairing/transfer state; optional so an older backend answer still renders */
   bootstrap?: BootstrapStatus | null;
-  /** how many review-log entries he has not seen yet */
-  review?: number;
   /** rows held here because the row they point at has not arrived: they apply by themselves, nothing to answer */
   waiting?: number;
   last: SyncLastRun | null;
@@ -99,7 +86,6 @@ export interface SyncDropped {
 }
 
 /** The exchange with the phone. It runs by itself when the program opens; these read the result and take his answers. */
-/** «مقارنة الجهازين»: this device's own numbers, table by table, next to the five figures the home screen shows. */
 export interface SyncCompareTable { tbl: string; rows: number; deleted: number; duplicates: number }
 export interface SyncCompareOwing { uid: string | null; name: string; repairs: number; billed: number; paid: number; owed: number }
 export interface SyncCompare {
@@ -111,10 +97,8 @@ export interface SyncCompare {
 }
 
 export const syncApi = {
-  status: async () => (await request<SyncStatus>({ method: 'GET', url: '/sync' })).data,
-  /** what this device holds, table by table, and the five figures the home screen shows — read it on both devices */
-  compare: async (month?: string) => (await request<SyncCompare>({ method: 'GET', url: `/sync/compare${month ? `?month=${month}` : ''}` })).data,
-  recent: async () => (await request<SyncRecent[]>({ method: 'GET', url: '/sync/recent' })).data,
+  status: async () => (await request<SyncStatus>({ method: 'GET', url: '/sync' })).data,  review: async () => (await request<SyncReviewEntry[]>({ method: 'GET', url: '/sync/review' })).data,
+  reviewResolve: async (id: number, choice: 'kept' | 'lost') => (await request<{ resolved: true }>({ method: 'POST', url: `/sync/review/${id}/resolve`, data: { choice } })).data,
   conflicts: async () => (await request<SyncConflict[]>({ method: 'GET', url: '/sync/conflicts' })).data,
   /** what the exchange returned rather than applied: a movement that lost, in his words */
   reports: async () => (await request<SyncReport[]>({ method: 'GET', url: '/sync/reports' })).data,
@@ -144,9 +128,4 @@ export const syncApi = {
     (await request<{ generation: number }>({ method: 'POST', url: '/sync/recovery', data: { code } })).data,
   /** He wrote the one-time recovery code down: stop showing it. */
   confirmRecoverySaved: async () =>
-    (await request<{ ok: true }>({ method: 'POST', url: '/sync/recovery/saved' })).data,
-  /** The clear log: values that lost, with both sides. A line to read, never a blocking question. */
-  review: async () => (await request<SyncReviewEntry[]>({ method: 'GET', url: '/sync/review' })).data,
-  reviewSeen: async () => (await request<{ seen: number }>({ method: 'POST', url: '/sync/review/seen' })).data,
-  reviewResolve: async (id: number, choice: 'kept' | 'lost') => (await request<{ resolved: true }>({ method: 'POST', url: `/sync/review/${id}/resolve`, data: { choice } })).data,
-};
+    (await request<{ ok: true }>({ method: 'POST', url: '/sync/recovery/saved' })).data,};

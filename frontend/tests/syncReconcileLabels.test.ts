@@ -9,9 +9,9 @@ const boot = (patch: Partial<BootstrapStatus>): BootstrapStatus => ({
 });
 
 describe('owing reconcile + session warning', () => {
-  it('shows «جارٍ مطابقة البيانات» while reconciling', () => {
+  it('shows concise sync status while reconciling', () => {
     expect(bootstrapLine(boot({ reconciling: true, reconcileState: 'waiting' }))?.title)
-      .toBe('جارٍ مطابقة البيانات');
+      .toBe('جارٍ المزامنة');
   });
   it('suppresses re-login warning when linked + verified + peer connected', () => {
     const line = lastRunLine({
@@ -22,12 +22,12 @@ describe('owing reconcile + session warning', () => {
     expect(line?.tone).toBe('muted');
     expect(line?.text).not.toContain('تسجيل الدخول');
   });
-  it('still warns when the peer is not connected', () => {
+  it('does not warn while linked and verified, even if peer is offline', () => {
     const line = lastRunLine({
       signedIn: true, bootstrap: boot({ peerOnline: false }),
       last: null,
       problem: { at: '2026-12-18T19:01:00.000Z', kind: 'error', message: 'يلزم تسجيل الدخول مجددًا.' },
     });
-    expect(line?.tone).toBe('warning');
+    expect(line).toBeNull();
   });
 });

@@ -79,7 +79,7 @@ export function StaffCard({ settings }: { settings: SettingsData }) {
       </form>
 
       {staff.isError && <p role="alert" className="text-sm text-danger">{userErrorText(staff.error, 'تعذّر تحميل الفنيين.')}</p>}
-      {staff.data && staff.data.length === 0 && <p className="rounded-lg bg-background p-3 text-center text-xs text-muted">لا يوجد فنيون بعد. من دون فنيين يبقى زر «دخول كفني» دون رمز في شاشة القفل.</p>}
+      {staff.data && staff.data.length === 0 && <p className="rounded-lg bg-background p-3 text-center text-xs text-muted">لا يوجد فنيون بعد.</p>}
       {staff.data && staff.data.length > 0 && <ul className="divide-y divide-border rounded-lg border border-border">{staff.data.map((t) => <Row key={t.id} t={t} onDone={refresh} />)}</ul>}
 
       <div className="border-t border-border pt-3">

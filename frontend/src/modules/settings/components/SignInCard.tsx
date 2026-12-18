@@ -27,7 +27,6 @@ export function SignInCard() {
   const sessionDead = linked && status.data?.sessionActionNeeded === true;
   // Linked, but the 4-digit backup code was never chosen: Drive backup cannot start until he picks it on the backup card.
   const needsCode = linked && cloud.data?.hasBackupPassword === false;
-  const queueOn = linked && !status.data?.problem;
 
   const connect = async (): Promise<void> => {
     setBusy(true);
@@ -45,23 +44,20 @@ export function SignInCard() {
     <Card className="p-4">
       <h2 className="text-lg font-bold">ربط حساب Google</h2>
       <p className="mt-1 text-xs leading-6 text-muted">
-        عند ربط حسابك تنتقل التغييرات بين الحاسوب والهاتف تلقائيًا، وتُحفظ النسخة الاحتياطية على Google Drive.
-        دون ربط يعمل البرنامج على هذا الجهاز وحده، ولا يضيع شيء.
       </p>
       {sessionDead ? (
         <div className="mt-3">
-          <p className="text-xs leading-6 text-warning">انتهت جلسة حساب Google على هذا الحاسوب، فتوقفت المزامنة. أعد ربط الحساب لتستكمل من حيث توقفت؛ بيانات المحل كما هي.</p>
+          <p className="text-xs leading-6 text-warning">انتهت جلسة حساب Google.</p>
           <Button size="sm" className="mt-2" disabled={busy} onClick={() => void connect()}>{busy ? 'جارٍ الربط…' : 'إعادة ربط حساب Google'}</Button>
         </div>
       ) : linked ? (
-        <p className="mt-3 text-xs leading-6">الحساب مربوط. {queueOn ? 'المزامنة التلقائية تعمل.' : 'المزامنة متوقفة حاليًا؛ راجع بطاقة المزامنة أدناه.'}{needsCode ? ' يلزم اختيار رمز النسخة (4 أرقام) من بطاقة النسخ الاحتياطي ليبدأ النسخ إلى Google Drive.' : ''}</p>
+        <p className="mt-3 text-xs leading-6">الحساب مربوط.{needsCode ? ' اختر رمز النسخة.' : ''}</p>
       ) : (
         <div className="mt-3">
           <Button size="sm" disabled={busy} onClick={() => void connect()}>{busy ? 'جارٍ الربط…' : 'ربط حساب Google'}</Button>
         </div>
       )}
       <p className="mt-2 text-[11px] leading-6 text-muted">
-        موافقة واحدة من Google تشمل المزامنة والنسخة الاحتياطية. لا نطّلع على كلمة المرور ولا نخزّنها.
       </p>
     </Card>
   );

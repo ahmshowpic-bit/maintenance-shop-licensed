@@ -1,0 +1,10 @@
+.startup-splash{height:100%;min-height:240px;display:flex;flex-direction:column;align-items:center;justify-content:center;overflow:hidden;padding:24px;text-align:center;color:#0f172a;background:radial-gradient(ellipse at 50% 35%,#e9e8ff 0,transparent 62%),#f4f6fa}
+.startup-mark{position:relative;width:164px;height:164px;display:flex;align-items:center;justify-content:center;margin-bottom:28px}
+.startup-mark img{position:relative;border-radius:26px;box-shadow:0 16px 35px -15px #4f46e575;animation:startup-float 2.4s ease-in-out infinite}
+.startup-orbit{position:absolute;inset:0;border:2px solid #4f46e514;border-top-color:#635bff;border-right-color:#a6a1ff;border-radius:50%;animation:startup-spin 1.8s linear infinite}
+.startup-splash h1{font-size:30px;font-weight:800;letter-spacing:-1px;line-height:1.5}
+.startup-splash p{font-size:14px;color:#5a6578;margin-top:6px;line-height:1.8}
+.startup-bar{margin-top:30px}
+@keyframes startup-spin{to{transform:rotate(360deg)}}
+@keyframes startup-float{50%{transform:translateY(-5px)}}
+@media(prefers-reduced-motion:reduce){.startup-mark img,.startup-orbit{animation:none}}

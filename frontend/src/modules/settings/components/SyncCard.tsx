@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { CloudDownload, History, Loader2, TriangleAlert } from 'lucide-react';
+import { CloudDownload, Loader2, TriangleAlert } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { syncApi, type SyncConflict, type SyncStatus } from '@/api/sync';
@@ -10,7 +10,7 @@ import { Input } from '@/components/ui/input';
 import { formatDateTime } from '@/lib/dates';
 import { formatEgp } from '@/lib/money';
 import { userErrorText } from '@/lib/userError';
-import { bootstrapLine, changed, columnLabel, lastRunLine, pairingExpiryLine, peerPresenceLine, recentLine, rejectedLine, subject, shownValue, TABLE_LABEL } from '../lib/syncLabels';
+import { bootstrapLine, changed, columnLabel, lastRunLine, pairingExpiryLine, peerPresenceLine, rejectedLine, subject, shownValue, TABLE_LABEL } from '../lib/syncLabels';
 import { DuplicateNotice } from '@/modules/sync/components/DuplicateBanner';
 
 const key = ['sync', 'conflicts'] as const;
@@ -29,7 +29,6 @@ export function SyncCard() {
     queryKey: ['sync', 'status'] as const, queryFn: syncApi.status,
     refetchInterval: (query) => (query.state.data?.bootstrap?.reconciling || ['pairing', 'bootstrapping', 'verifying'].includes(query.state.data?.bootstrap?.state ?? '') ? 2_000 : 15_000),
   });
-  const recent = useQuery({ queryKey: ['sync', 'recent'] as const, queryFn: syncApi.recent });
   const notices = useQuery({ queryKey: ['sync', 'notices'] as const, queryFn: syncApi.notices });
   const dropped = useQuery({ queryKey: ['sync', 'dropped'] as const, queryFn: syncApi.dropped });
   const reports = useQuery({ queryKey: ['sync', 'reports'] as const, queryFn: syncApi.reports });
@@ -58,7 +57,7 @@ export function SyncCard() {
   useEffect(() => {
     if (!statusMark) return;
     if (seenMark.current && seenMark.current !== statusMark) {
-      for (const k of [['sync', 'conflicts'], ['sync', 'notices'], ['sync', 'dropped'], ['sync', 'reports'], ['sync', 'recent'], ['sync', 'duplicates']] as const) {
+      for (const k of [['sync', 'conflicts'], ['sync', 'notices'], ['sync', 'dropped'], ['sync', 'reports'], ['sync', 'duplicates']] as const) {
         void qc.invalidateQueries({ queryKey: k });
       }
     }
@@ -138,28 +137,24 @@ export function SyncCard() {
 
   const open = (q.data ?? []).filter((c) => !later.includes(c.id));
   const line = lastRunLine(status.data);
-  // «مقارنة الجهازين»: this device's own numbers, so the same block read on both machines answers «which table is short?»
-  // without guessing. It changes nothing.
-  const [compareOpen, setCompareOpen] = useState(false);
-  const compare = useQuery({ queryKey: ['sync', 'compare'] as const, queryFn: () => syncApi.compare(), enabled: compareOpen, refetchInterval: compareOpen ? 10_000 : false });
   /** Automatic sync in one line: whether it is running, and if not, why and what to do. */
   const lh = status.data?.listener;
   const why = status.data?.listenerWhy;
   const syncLine = ((): { text: string; tone: 'ok' | 'warn' } | null => {
-    if (lh?.state === 'live') return { text: `المزامنة التلقائية تعمل. وصل ${lh.delivered} تغييرًا منذ فتح البرنامج.`, tone: 'ok' };
-    if (lh?.state === 'attaching') return { text: 'جارٍ بدء المزامنة التلقائية…', tone: 'ok' };
+    if (lh?.state === 'live') return { text: 'المزامنة تعمل.', tone: 'ok' };
+    if (lh?.state === 'attaching') return { text: 'جارٍ الاتصال بالمزامنة…', tone: 'ok' };
     if (lh?.state === 'error') {
       // Linked + verified: a transient refresh failure retries silently in the
       // background; never contradict «الحساب مربوط» with a re-link warning.
-      if (signedIn && ['verified','bootstrapping','verifying'].includes(bootstrap?.state ?? '')) return { text: 'المزامنة التلقائية تعمل، وتُعاد أي محاولة متعثرة تلقائيًا في الخلفية.', tone: 'ok' };
-      return { text: `${userErrorText(lh.reason ?? '', 'توقفت المزامنة التلقائية.')} ستُعاد المحاولة تلقائيًا.`, tone: 'warn' };
+      if (signedIn && ['verified','bootstrapping','verifying'].includes(bootstrap?.state ?? '')) return { text: 'المزامنة تعمل.', tone: 'ok' };
+      return { text: userErrorText(lh.reason ?? '', 'المزامنة متوقفة مؤقتًا.'), tone: 'warn' };
     }
     if (why === 'no-session') {
-      if (bootstrap?.peerOnline === true || bootstrap?.reconciling) return { text: 'جارٍ استعادة جلسة الحساب تلقائيًا، والمزامنة تستكمل دون أي خطوة.', tone: 'ok' };
-      return { text: 'المزامنة التلقائية متوقفة لأن الحساب غير مربوط على هذا الجهاز. اربط حساب Google أعلاه لتصل التغييرات تلقائيًا.', tone: 'warn' };
+      if (bootstrap?.peerOnline === true || bootstrap?.reconciling) return { text: 'جارٍ استعادة جلسة الحساب…', tone: 'ok' };
+      return { text: 'الحساب غير مرتبط.', tone: 'warn' };
     }
-    if (why === 'no-config') return { text: 'المزامنة غير مهيأة في هذا الإصدار. حدّث البرنامج.', tone: 'warn' };
-    if (why === 'sdk') return { text: `${userErrorText(status.data?.listenerError ?? '', 'تعذّر بدء المزامنة التلقائية.')} ستُعاد المحاولة تلقائيًا.`, tone: 'warn' };
+    if (why === 'no-config') return { text: 'المزامنة غير مهيأة في هذه النسخة.', tone: 'warn' };
+    if (why === 'sdk') return { text: userErrorText(status.data?.listenerError ?? '', 'تعذّر الاتصال بالمزامنة.'), tone: 'warn' };
     return null;
   })();
 
@@ -221,8 +216,7 @@ export function SyncCard() {
       ) : status.data?.sessionActionNeeded ? (
         <div className="mt-3 rounded-xl border border-warning/50 p-3">
           <p className="text-sm font-bold text-warning">انتهت جلسة حساب Google — المزامنة متوقفة</p>
-          <p className="mt-1 text-xs leading-6 text-muted">لن يُرسل أو يصل أي تغيير، ولن يظهر كود ربط، حتى تعيد ربط الحساب. بيانات المحل كما هي، وستستكمل المزامنة من حيث توقفت.</p>
-          <Button size="sm" className="mt-2" disabled={relinkBusy} onClick={() => void relink()}>{relinkBusy ? 'جارٍ إعادة الربط…' : 'إعادة ربط حساب Google'}</Button>
+                    <Button size="sm" className="mt-2" disabled={relinkBusy} onClick={() => void relink()}>{relinkBusy ? 'جارٍ إعادة الربط…' : 'إعادة ربط حساب Google'}</Button>
         </div>
       ) : null}
       {boot && bootstrap ? (
@@ -242,16 +236,16 @@ export function SyncCard() {
                   ? <span className="inline-block h-3.5 w-3.5 rounded-full border border-border" aria-hidden="true" />
                   : <Loader2 size={14} className="animate-spin" aria-hidden="true" />}
                 {bootstrap.transferPaused
-                  ? `النقل في الانتظار حتى يفتح الهاتف${bootstrap.chunksTotal > 0 ? ` — اكتمل ${Math.min(100, Math.round((bootstrap.chunksDone / bootstrap.chunksTotal) * 100))}%` : ''}`
+                  ? 'الهاتف غير متصل'
                   : bootstrap.state === 'pairing'
                     ? 'بانتظار إدخال الكود على الهاتف…'
                     : bootstrap.reconciling || bootstrap.detail === 'owing-reconcile'
-                      ? 'جارٍ مطابقة البيانات…'
+                      ? 'جارٍ المزامنة…'
                       : bootstrap.state === 'verifying'
-                        ? 'جارٍ التحقق مما وصل إلى الهاتف سجلًا بسجل…'
+                        ? 'جارٍ التحقق…'
                         : bootstrap.chunksTotal > 0
                         ? `جارٍ الإرسال إلى الهاتف… ${Math.min(100, Math.round((bootstrap.chunksDone / bootstrap.chunksTotal) * 100))}%`
-                        : 'جارٍ تجهيز بيانات المحل للإرسال…'}
+                        : 'جارٍ الإرسال إلى الهاتف…'}
               </p>
               <div className="mt-2 h-2 overflow-hidden rounded-full bg-background" role="progressbar"
                 aria-valuemin={0} aria-valuemax={Math.max(bootstrap.chunksTotal, 1)}
@@ -275,7 +269,7 @@ export function SyncCard() {
 
           {signedIn && pairingCode && !codeExpired ? (
             <div className="mt-3 text-center">
-              <p className="text-xs text-muted">أدخل هذا الكود على الهاتف الجديد:</p>
+              <p className="text-xs text-muted">كود الربط</p>
               <p dir="ltr" className="mt-1 text-4xl font-bold tracking-[0.35em]">{pairingCode}</p>
               {expiryLine ? <p className="mt-1 text-xs text-muted">{expiryLine}</p> : null}
             </div>
@@ -285,7 +279,7 @@ export function SyncCard() {
           {canPair ? (
             pairingConfirm ? (
               <div className="mt-3">
-                <p className="text-xs leading-6 text-warning">بمجرد ظهور الكود ينقطع أي هاتف مربوط سابقًا عن الإرسال والاستقبال. اعرض الكود فقط إذا كان الهاتف الجديد بحوزتك.</p>
+                <p className="text-xs leading-6 text-warning">سيتوقف الهاتف المربوط سابقًا عن المزامنة.</p>
                 <div className="mt-2 flex flex-wrap gap-2">
                   <Button size="sm" disabled={linkBusy === 'pairing'} onClick={() => void startPairing()}>{linkBusy === 'pairing' ? 'جارٍ عرض الكود…' : 'نعم، اعرض كود ربط هاتف جديد'}</Button>
                   <Button size="sm" variant="ghost" disabled={linkBusy === 'pairing'} onClick={() => setPairingConfirm(false)}>إلغاء</Button>
@@ -302,13 +296,6 @@ export function SyncCard() {
           ) : (
             <div className="mt-3">
               <Button size="sm" variant="outline" disabled>ربط هاتف جديد</Button>
-              <p className="mt-1 text-[11px] leading-6 text-muted">
-                {!signedIn
-                  ? 'الربط مقفل حتى تعيد ربط حساب Google أعلاه، حتى لا يظهر كود لا يمكن اعتماده.'
-                  : bootstrap.state === 'fenced'
-                    ? 'الربط مقفل هنا لأن المحل مربوط بحاسوب آخر. استعد الربط بالكود أدناه أولًا.'
-                    : 'الربط مقفل حتى يكتمل نقل الهاتف الحالي ويتم التحقق منه، حتى لا ينقطع النقل في المنتصف.'}
-              </p>
             </div>
           )}
 
@@ -326,7 +313,6 @@ export function SyncCard() {
                   {linkBusy === 'recovery' ? 'جارٍ الاسترجاع…' : 'استعادة الربط هنا'}
                 </Button>
               </div>
-              <p className="mt-1 text-[11px] leading-6 text-muted">بعد الاسترجاع ينقطع الحاسوب والهاتف السابقان، وتربط الهاتف من جديد بكود ربط. لن تتغير بيانات المحل الموجودة هنا.</p>
             </div>
           ) : null}
         </div>
@@ -336,9 +322,7 @@ export function SyncCard() {
         <div className="mt-3 rounded-xl border border-warning/50 p-3">
           <p className="text-sm font-bold text-warning">اكتب كود الاسترجاع هذا خارج الحاسوب</p>
           <p dir="ltr" className="mt-2 text-center text-2xl font-bold tracking-[0.2em]">{bootstrap.recoveryCodeOnce}</p>
-          <p className="mt-2 text-xs leading-6 text-muted">
-            بهذا الكود تستعيد الربط إذا أُعيدت تهيئة الحاسوب أو استُبدل. اكتبه على ورقة واحفظها في مكان آمن؛ لن يظهر مرة أخرى بعد تأكيد كتابته، ولا يمكن استرجاعه إذا فُقد.
-          </p>
+<p className="mt-2 text-xs leading-6 text-muted">احفظه خارج الحاسوب. لن يظهر مرة أخرى.</p>
           <div className="mt-3">
             <Button size="sm" disabled={linkBusy === 'saved'} onClick={() => void confirmSaved()}>
               {linkBusy === 'saved' ? 'جارٍ التأكيد…' : 'كتبته وحفظته'}
@@ -349,50 +333,6 @@ export function SyncCard() {
 
       {line ? <p className={`mt-2 text-xs leading-6 ${line.tone === 'warning' ? 'text-warning' : 'text-muted'}`}>{line.text}</p> : null}
 
-      {/* The two devices, side by side: the five numbers the home screen shows, then every table with how many rows it holds
-          here and how many of those say the same thing twice. A difference in one number plus a table with duplicates is the
-          whole diagnosis. */}
-      <div className="mt-3">
-        <Button size="sm" variant="outline" onClick={() => setCompareOpen((v) => !v)}>{compareOpen ? 'إخفاء مقارنة الجهازين' : 'مقارنة الجهازين'}</Button>
-        {compareOpen && (
-          <div className="mt-2 rounded-lg border border-border p-3 text-xs leading-6">
-            {compare.isError ? <p className="text-warning">تعذّرت قراءة أرقام الجهاز. حاول مرة أخرى بعد قليل.</p> : null}
-            {compare.data && (
-              <>
-                                <table className="mt-2 w-full text-start">
-                  <tbody>
-                    {[['الأرباح', compare.data.money.profit], ['الدرج', compare.data.money.drawer], ['قيمة المخزون', compare.data.money.stockValue], ['المتبقي عند العملاء', compare.data.money.customerRemaining], ['مستحقات الموردين', compare.data.money.supplierDue]].map(([label, value]) => (
-                      <tr key={String(label)}><td className="py-0.5 text-muted">{label}</td><td className="py-0.5 font-semibold">{formatEgp(Number(value))}</td></tr>
-                    ))}
-                  </tbody>
-                </table>
-                <table className="mt-3 w-full text-start">
-                  <thead><tr className="text-muted"><th className="py-0.5">القسم</th><th className="py-0.5">السجلات</th><th className="py-0.5">المكرر</th></tr></thead>
-                  <tbody>
-                    {compare.data.tables.filter((t) => t.rows > 0 || t.duplicates > 0).map((t) => (
-                      <tr key={t.tbl} className={t.duplicates > 0 ? 'text-warning' : undefined}>
-                        <td className="py-0.5">{TABLE_LABEL[t.tbl] ?? t.tbl}</td>
-                        <td className="py-0.5">{t.rows}</td>
-                        <td className="py-0.5">{t.duplicates}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                {(compare.data.owing ?? []).length ? (
-                  <table className="mt-3 w-full text-start">
-                    <thead><tr className="text-muted"><th className="py-0.5">عميل عليه مبلغ</th><th className="py-0.5">الأجهزة</th><th className="py-0.5">المتبقي</th></tr></thead>
-                    <tbody>
-                      {(compare.data.owing ?? []).map((o) => (
-                        <tr key={o.uid ?? o.name}><td className="py-0.5">{o.name}</td><td className="py-0.5">{o.repairs}</td><td className="py-0.5 font-semibold">{formatEgp(o.owed)}</td></tr>
-                      ))}
-                    </tbody>
-                  </table>
-                ) : null}
-                                              </>
-            )}
-          </div>
-        )}
-      </div>
       {syncLine ? <p className={`mt-2 text-xs leading-6 ${syncLine.tone === 'warn' ? 'text-warning' : 'text-muted'}`}>{syncLine.text}</p> : null}
 
       {q.isError ? <p className="mt-3 text-sm text-muted">تعذّرت قراءة قائمة الأسئلة. أعد فتح الإعدادات أو حاول لاحقًا.</p> : null}
@@ -407,7 +347,7 @@ export function SyncCard() {
                 {d.kind === 'suspect' ? (
                   <>
                     <p className="mt-1 text-xs leading-6 text-muted">
-                      توجد دفعة أخرى بالمبلغ نفسه على الجهاز نفسه: {d.aAt ? formatDateTime(d.aAt) : ''} و{d.bAt ? formatDateTime(d.bAt) : ''}. كلتاهما محسوبة كما هي؛ إذا كانتا دفعة واحدة فيمكن حذف إحداهما من الجهاز.
+                      {d.aAt ? formatDateTime(d.aAt) : ''} — {d.bAt ? formatDateTime(d.bAt) : ''}
                     </p>
                     <div className="mt-3 flex flex-wrap gap-2">
                       <Button size="sm" variant="outline" disabled={busy === d.id} onClick={() => void dismiss(d.id)}>دفعتان منفصلتان</Button>
@@ -416,7 +356,7 @@ export function SyncCard() {
                 ) : (
                   <>
                     <p className="mt-1 text-xs leading-6 text-muted">
-                      تبيّن أن هذه الدفعة تطابق دفعة أخرى بالمبلغ والوقت نفسيهما، فحُسبت مرة واحدة. إذا كانت دفعة حقيقية منفصلة، سجّلها من جديد.
+                      حُسبت مرة واحدة.
                     </p>
                     <div className="mt-3 flex flex-wrap gap-2">
                       <Button size="sm" variant="outline" disabled={busy === d.id} onClick={() => void restore(d.id)}>كانت دفعة منفصلة</Button>
@@ -436,7 +376,7 @@ export function SyncCard() {
             {(notices.data ?? []).map((n) => (
               <li key={`n${n.id}`} className="rounded-xl border border-border p-3">
                 <p className="text-sm font-bold">{TABLE_LABEL[n.tbl] ?? 'بيانات'}{n.label ? `: ${n.label}` : ''}</p>
-                <p className="mt-1 text-xs leading-6 text-muted">حذف الهاتف هذا السجل. ما يزال موجودًا هنا كما هو، والقرار لك.</p>
+                <p className="mt-1 text-xs leading-6 text-muted">حُذف من الهاتف.</p>
                 <div className="mt-3 flex flex-wrap gap-2">
                   <Button size="sm" variant="outline" disabled={busy === n.id} onClick={() => void answerNotice(n.id, 'deleted-here')}>احذفه من هنا أيضًا</Button>
                   <Button size="sm" variant="outline" disabled={busy === n.id} onClick={() => void answerNotice(n.id, 'kept')}>إبقاؤه</Button>
@@ -450,16 +390,6 @@ export function SyncCard() {
       {open.length ? (
         <div className="mt-4">
           <h3 className="flex items-center gap-2 text-sm font-bold"><TriangleAlert size={16} aria-hidden="true" />{changed(open.length)}</h3>
-          {(status.data?.waiting ?? 0) > 0 ? (
-            <p className="mt-1 text-[11px] leading-6 text-muted">
-              {(status.data?.waiting ?? 0) === 1 ? 'توجد حركة بانتظار وصول السجل المرتبط بها' : `توجد ${status.data?.waiting} حركات بانتظار وصول السجلات المرتبطة بها`}، وستُطبق تلقائيًا دون إجراء منك.
-            </p>
-          ) : null}
-          {(status.data?.conflicts ?? 0) > open.length ? (
-            <p className="mt-1 text-[11px] leading-6 text-muted">
-              وتوجد {(status.data?.conflicts ?? 0) - open.length} عناصر أخرى؛ يُعرض الأحدث فقط، وجميعها محفوظة ويمكن الإجابة عنها تباعًا.
-            </p>
-          ) : null}
           <ul className="mt-2 space-y-3">
             {open.map((c) => (c.reason === 'rejected' ? (
               // A row the database refused: he is told which row, from which device, and why — and «جرّبه تاني» applies it.
@@ -526,18 +456,6 @@ export function SyncCard() {
 
       <DuplicateNotice />
 
-      {(recent.data ?? []).length ? (
-        <div className="mt-4">
-          <h3 className="flex items-center gap-2 text-sm font-bold"><History size={16} aria-hidden="true" />أحدث التغييرات بين الجهازين</h3>
-          <ul className="mt-2 space-y-1">
-            {(recent.data ?? []).slice(0, 5).map((r) => (
-              <li key={r.key} className="text-xs leading-6">
-                <span className="block">{recentLine(r)}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
     </Card>
   );
 }

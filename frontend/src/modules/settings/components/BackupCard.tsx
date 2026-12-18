@@ -54,12 +54,6 @@ export function BackupCard({ settings }: { settings: SettingsData }) {
         {lastBackupAt === null ? 'لم تُنشئ نسخة احتياطية بعد. أنشئ واحدة الآن.' : days === 0 ? `آخر نسخة: اليوم (${formatDateTime(lastBackupAt)})` : `آخر نسخة منذ ${days} يوم (${formatDateTime(lastBackupAt)})`}
       </p>
 
-      <details className="group rounded-lg bg-background px-3 py-1.5 text-xs leading-6 text-muted">
-        <summary className="cursor-pointer text-sm font-semibold text-foreground">لماذا كلمة المرور؟ وأين تُحفظ النسخة؟</summary>
-        <p className="mt-1"><strong className="text-foreground">لماذا كلمة مرور؟</strong> بياناتك محمية على هذا الجهاز. إذا تعطّل الجهاز أو أُعيد تثبيته، لا يمكن فتح ملف النسخة وحده. تحمل النسخة الاحتياطية وسيلة فتحها محمية بكلمة المرور، فيمكن استعادتها على أي جهاز.</p>
-        <p><strong className="text-foreground">احفظ الملف خارج الجهاز</strong> (وحدة تخزين خارجية أو خدمة سحابية) باستخدام زر التنزيل.</p>
-      </details>
-
       {backups.isPending ? <p className="text-sm text-muted">جارٍ التحميل…</p> : backups.isError ? <p role="alert" className="text-sm text-danger">{userErrorText(backups.error, 'تعذّر تحميل النسخ الاحتياطية.')}</p>
         : all.length === 0 ? <p className="rounded-lg border border-dashed border-border p-4 text-center text-sm text-muted">لا توجد نسخ محفوظة</p>
         : (

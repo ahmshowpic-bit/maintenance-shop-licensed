@@ -12,13 +12,14 @@ export function markUpdateSeen(version: string): void {
 }
 
 /** Release text → short plain lines for the "what's new" list: bullets and light markdown stripped, headings dropped, capped. */
-export function parseNotes(body: string, max = 12): string[] {
+const INTERNAL = /sync2|trial|debug|bootstrap|firestore|firebase|queue|listener|supervisor|reconcile|protocol|versionCode|تجريبي|داخلي|طابور|مستمع|بروتوكول/i;
+export function parseNotes(body: string, max = 5): string[] {
   return body
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter((l) => l !== '' && !l.startsWith('#'))
     .map((l) => l.replace(/^[-*•+]\s+/, '').replace(/^\d+[.)]\s+/, '').replace(/\*\*|__|`/g, '').trim())
-    .filter((l) => l !== '')
+    .filter((l) => l !== '' && /[\u0600-\u06FF]/.test(l) && !INTERNAL.test(l))
     .slice(0, max);
 }
 

@@ -24,7 +24,7 @@ export function ConflictChoicePopup() {
       <div className="w-full max-w-md rounded-2xl bg-card p-5 shadow-xl">
         <h2 className="text-lg font-extrabold">تعديلان على نفس العنصر</h2>
         <p className="mt-2 text-sm text-muted">
-          عُدّل نفس الحقل على الجهازين. اختر القيمة التي تبقى، وستصل إلى الجهاز الآخر تلقائيًا.
+          اختر القيمة التي تبقى.
         </p>
         <div className="mt-4 grid gap-3">
           <button type="button" onClick={() => void choose('kept')} className="rounded-xl border border-border p-4 text-start hover:border-primary">

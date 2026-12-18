@@ -40,7 +40,7 @@ function Ball({ n, off, jump, onPick }: { n: Notice; off: number; jump: boolean;
 }
 
 /** The full text of one notice: what it is + the detail line. Pressing it opens what it is about. */
-function Banner({ n }: { n: Notice }) {
+function Banner({ n, onNavigate }: { n: Notice; onNavigate?: () => void }) {
   const Icon = n.icon;
   const body = (
     <>
@@ -52,7 +52,7 @@ function Banner({ n }: { n: Notice }) {
     </>
   );
   const cls = cn('notice-banner', TONE_CLASS[n.tone], 'motion-safe:animate-[notice-swap_0.35s_ease-out]');
-  return n.to ? <Link to={n.to} className={cls}>{body}</Link> : <button type="button" onClick={n.onClick} className={cls}>{body}</button>;
+  return n.to ? <Link to={n.to} onClick={onNavigate} className={cls}>{body}</Link> : <button type="button" onClick={n.onClick} className={cls}>{body}</button>;
 }
 
 /**
@@ -61,7 +61,7 @@ function Banner({ n }: { n: Notice }) {
  * (about 6-11 s per notice, longer for longer text); pressing a ball, swiping the row, or tabbing to a ball brings it to the middle. Pointing at the panel pauses it.
  * A sound plays only when something new or worse shows up (that logic lives in useSmartAlerts).
  */
-export function SmartAlertsPanel() {
+export function SmartAlertsPanel({ full = false, onNavigate, onOpen }: { full?: boolean; onNavigate?: () => void; onOpen?: () => void } = {}) {
   const { alerts, loaded, error, retry, sound, toggleSound } = useSmartAlerts();
   const update = useAppUpdate();
   const up = useUpdateState();
@@ -72,8 +72,8 @@ export function SmartAlertsPanel() {
     ...(update ? [{
       key: 'update', tone: 'success' as const, icon: Sparkles, onClick: openUpdateDialog,
       count: up.phase === 'downloading' ? `${up.pct}%` : null,
-      title: up.phase === 'ready' ? 'التحديث جاهز للتثبيت' : up.phase === 'downloading' ? 'جارٍ تحميل التحديث' : 'تحديث جديد',
-      detail: up.phase === 'ready' ? `الإصدار ${update.version} · اضغط للتثبيت الآن` : up.phase === 'downloading' ? `الإصدار ${update.version} · ${up.pct}% · يكتمل في الخلفية` : `الإصدار ${update.version} · اضغط لمعرفة الجديد`,
+      title: up.phase === 'ready' ? 'التحديث جاهز للتثبيت' : up.phase === 'downloading' ? 'جارٍ تنزيل التحديث' : 'تحديث جديد',
+      detail: up.phase === 'ready' ? `الإصدار ${update.version} · اضغط للتثبيت الآن` : up.phase === 'downloading' ? `الإصدار ${update.version} · ${up.pct}% · يكتمل في الخلفية` : `الإصدار ${update.version} · اضغط لعرض التفاصيل`,
     }] : []),
   ];
 
@@ -104,11 +104,11 @@ export function SmartAlertsPanel() {
   const swipe = useRef<{ x: number; moved: boolean } | null>(null);
 
   return (
-    <section aria-label="التنبيهات الذكية" className="px-3 pt-3" onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)}>
+    <section aria-label="التنبيهات" className={full ? "mx-auto w-full max-w-3xl px-4 py-5" : "px-3 pt-3"} onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)}>
       <header className="mb-2 flex items-center justify-between gap-1">
-        <h2 className="flex items-center gap-1.5 px-1 py-1 text-xs font-bold text-white/80">
+        <h2 className={full ? "flex items-center gap-2 px-1 py-1 text-2xl font-extrabold text-white" : "flex items-center gap-1.5 px-1 py-1 text-xs font-bold text-white/80"} onClick={onOpen} role={onOpen ? "button" : undefined}>
           <Bell size={14} aria-hidden="true" />التنبيهات
-          {urgent > 0 && <span className="notice-badge" aria-label={`تنبيهات تحتاج إلى متابعة: ${urgent}`}>{urgent}</span>}
+          {!full && urgent > 0 && <span className="notice-badge" aria-label={`تنبيهات تحتاج إلى متابعة: ${urgent}`}>{urgent}</span>}
         </h2>
         <button type="button" onClick={toggleSound} aria-pressed={sound} title={sound ? 'إيقاف أصوات البرنامج' : 'تشغيل أصوات البرنامج'} aria-label={sound ? 'إيقاف أصوات البرنامج' : 'تشغيل أصوات البرنامج'}
           className="flex size-7 items-center justify-center rounded-md text-white/70 transition-colors hover:bg-sidebar-hover hover:text-white">
@@ -116,7 +116,8 @@ export function SmartAlertsPanel() {
         </button>
       </header>
 
-      {items.length > 0 && current && (
+      {full && items.length > 0 && <div className="space-y-3">{items.map(item => <Banner key={item.key} n={item} onNavigate={onNavigate} />)}</div>}
+      {!full && items.length > 0 && current && (
         <div className="pb-2" aria-live="polite">
           <div className="notice-orbit" role="group" aria-label="التنبيهات"
             onPointerDown={(e) => { swipe.current = { x: e.clientX, moved: false }; }}

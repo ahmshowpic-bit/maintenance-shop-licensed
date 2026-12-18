@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changed, COLUMN_LABEL, columnLabel, lastRunLine, recentLine, RECENT_DIRECTION, rejectedLine, subject, shownValue } from '../src/modules/settings/lib/syncLabels';
+import { changed, COLUMN_LABEL, columnLabel, lastRunLine, rejectedLine, subject, shownValue } from '../src/modules/settings/lib/syncLabels';
 
 const conflict = (over: object = {}) => ({ id: 1, tbl: 'customers', remoteId: 3, localId: 1, reason: 'changed-here' as const, at: '2026-12-14T09:00:00.000Z', fields: [], label: 'محمد', detail: null, peer: null, ...over });
 
@@ -8,8 +8,8 @@ describe('what the last exchange did', () => {
   it('says what left and what arrived when it worked, so «أعرف إزاي إنه رفع» has an answer', () => {
     const line = lastRunLine({ last, problem: null });
     expect(line?.tone).toBe('muted');
-    expect(line?.text).toContain('أُرسل 7 إلى الهاتف');
-    expect(line?.text).toContain('وصل 2 منه');
+    expect(line?.text).toContain('آخر مزامنة:');
+    expect(line?.text).not.toContain('أُرسل');
   });
   it('still says why when it did not, and that it is retrying', () => {
     const line = lastRunLine({ last: null, problem: { at: last.at, kind: 'error', message: 'انقطع الاتصال بالإنترنت. عملك محفوظ.' } });
@@ -25,15 +25,11 @@ describe('what the last exchange did', () => {
   it('drops a failure that a later exchange already beat, so a stale warning never sits on a working queue', () => {
     const line = lastRunLine({ last, problem: { at: '2026-12-17T11:10:00.000Z', kind: 'error', message: 'انقطع الاتصال بالإنترنت.' } });
     expect(line?.tone).toBe('muted');
-    expect(line?.text).toContain('أُرسل 7 إلى الهاتف');
+    expect(line?.text).toContain('آخر مزامنة:');
   });
   it('says nothing before the first exchange', () => {
     expect(lastRunLine({ last: null, problem: null })).toBeNull();
     expect(lastRunLine(undefined)).toBeNull();
-  });
-  it('names the direction as a finished move, so it cannot be read backwards', () => {
-    expect(RECENT_DIRECTION.in).toBe('وصل من الهاتف');
-    expect(RECENT_DIRECTION.out).toBe('أُرسل إلى الهاتف');
   });
 });
 
@@ -73,14 +69,12 @@ describe('the sync card wording', () => {
   it('says there was nothing new when the exchange moved nothing', () => {
     const line = lastRunLine({ last: { at: '2026-12-15T18:00:00.000Z', sent: 0, received: 0, updated: 0, questions: 0, pending: 0 }, problem: null });
     expect(line?.tone).toBe('muted');
-    expect(line?.text).toContain('أُرسل 0 إلى الهاتف');
-    expect(line?.text).toContain('وصل 0 منه');
+    expect(line?.text).toContain('آخر مزامنة:');
   });
 
   it('counts what left and what arrived', () => {
     const line = lastRunLine({ last: { at: '2026-12-15T18:00:00.000Z', sent: 3, received: 1, updated: 2, questions: 0, pending: 0 }, problem: null });
-    expect(line?.text).toContain('أُرسل 3 إلى الهاتف');
-    expect(line?.text).toContain('وصل 1 منه');
+    expect(line?.text).toContain('آخر مزامنة:');
   });
 
   it('says it as a warning when the start was skipped or the exchange failed', () => {
@@ -100,14 +94,6 @@ describe('the sync card wording', () => {
     expect(shownValue('is_quick', true)).toBe('نعم');
   });
 
-  it('names a change that moved between the devices, and which way it went', () => {
-    expect(recentLine({ key: 'k', tbl: 'repairs', label: 'DV-0001', op: 'update', at: '2026-12-15T19:00:00.000Z', direction: 'out' })).toBe('جهاز في الإصلاح: DV-0001');
-    expect(recentLine({ key: 'k', tbl: 'customers', label: 'محمد', op: 'insert', at: '2026-12-15T19:00:00.000Z', direction: 'in' })).toBe('عميل: محمد');
-    expect(recentLine({ key: 'k', tbl: 'customers', label: '', op: 'insert', at: '2026-12-15T19:00:00.000Z', direction: 'in' })).toBe('عميل');
-    expect(recentLine({ key: 'k', tbl: 'unknown_table', label: '', op: 'update', at: '2026-12-15T19:00:00.000Z', direction: 'in' })).toBe('بيانات');
-    expect(RECENT_DIRECTION.in).toBe('وصل من الهاتف');
-    expect(RECENT_DIRECTION.out).toBe('أُرسل إلى الهاتف');
-  });
 
   it('labels the columns he will read', () => {
     expect(COLUMN_LABEL.amount).toBe('المبلغ');
@@ -115,8 +101,8 @@ describe('the sync card wording', () => {
   });
 });
 
-import { bootstrapLine, pairingExpiryLine, reviewLine, reviewValue } from '../src/modules/settings/lib/syncLabels';
-import type { BootstrapStatus, SyncReviewEntry } from '../src/api/sync';
+import { bootstrapLine, pairingExpiryLine } from '../src/modules/settings/lib/syncLabels';
+import type { BootstrapStatus } from '../src/api/sync';
 
 const boot = (over: Partial<BootstrapStatus> = {}): BootstrapStatus => ({
   state: 'verified', generation: 1, detail: null, chunksDone: 0, chunksTotal: 0,
@@ -131,13 +117,13 @@ describe('linking a phone, in his words', () => {
       expect(`${line?.title} ${line?.text}`).not.toContain('not-authorised');
     }
     expect(bootstrapLine(boot({ state: 'unpaired' }))?.title).toContain('غير مربوط');
-    expect(bootstrapLine(boot({ state: 'fenced' }))?.text).toContain('كود الاسترجاع');
+    expect(bootstrapLine(boot({ state: 'fenced' }))?.title).toContain('حاسوب آخر');
     expect(bootstrapLine(null)).toBeNull();
     expect(bootstrapLine(undefined)).toBeNull();
   });
-  it('says the phone cannot edit until the transfer is verified', () => {
-    expect(bootstrapLine(boot({ state: 'pairing' }))?.text).toContain('لا يمكن التعديل على الهاتف');
-    expect(bootstrapLine(boot({ state: 'verifying' }))?.text).toContain('لا يمكن التعديل على الهاتف');
+  it('keeps transfer states concise', () => {
+    expect(bootstrapLine(boot({ state: 'pairing' }))?.text).toBe('');
+    expect(bootstrapLine(boot({ state: 'verifying' }))?.text).toBe('');
   });
   it('never shows transfer internals, whatever the backend counts', () => {
     expect(bootstrapLine(boot({ state: 'bootstrapping', chunksTotal: 3 }))?.text).not.toContain('أجزاء');
@@ -158,29 +144,3 @@ describe('linking a phone, in his words', () => {
   });
 });
 
-describe('the review log, in his words', () => {
-  const entry = (over: Partial<SyncReviewEntry> = {}): SyncReviewEntry => ({
-    id: 1, at: '2026-12-17T18:00:00.000Z', tbl: 'customers', uid: 'u1', localId: 1, column: 'phone',
-    reason: 'same-field', kept: '01000000000', lost: '01111111111', keptAuthor: 'android', lostAuthor: 'pc', ...over,
-  });
-  it('says what stayed, what did not, and which device each came from', () => {
-    const r = reviewLine(entry());
-    expect(r.title).toBe('عميل — الهاتف');
-    expect(r.kept).toContain('القيمة الباقية (من الهاتف): 01000000000');
-    expect(r.lost).toContain('القيمة غير المطبقة (من الحاسوب): 01111111111');
-    expect(r.why).toContain('التي وصلت أولًا');
-  });
-  it('never shows an internal author id or a raw reason word', () => {
-    const r = reviewLine(entry({ reason: 'some-new-reason', keptAuthor: 'uid-abc-123', lostAuthor: null }));
-    expect(`${r.why} ${r.kept} ${r.lost}`).not.toContain('uid-abc-123');
-    expect(r.why).not.toContain('some-new-reason');
-  });
-  it('reads a deleted row and several fields at once, with money as money', () => {
-    expect(reviewValue(null, '(deleted)')).toBe('محذوف');
-    expect(reviewValue(null, null)).toBe('فارغ');
-    expect(reviewValue(null, JSON.stringify({ name: 'محمد', amount: 20000 }))).toContain('الاسم: محمد');
-    expect(reviewValue(null, JSON.stringify({ amount: 20000 }))).toMatch(/200/);
-    expect(reviewValue('amount', '20000')).toMatch(/200/);
-    expect(reviewValue('notes', '{مش json')).toBe('{مش json');
-  });
-});

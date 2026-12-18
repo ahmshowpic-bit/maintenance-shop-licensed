@@ -4,6 +4,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useState } from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { settingsApi } from '@/api/settings';
+import { reportsApi } from '@/api/reports';
+import { StartupSplash } from '@/components/StartupSplash';
 import { onSessionLost } from '@/api/client';
 import { AppLink } from '@/components/AppLink';
 import { installRewardSounds } from '@/modules/feedback/lib/installRewardSounds';
@@ -49,7 +51,10 @@ export function AppLayout() {
   const [summaryOpen, setSummaryOpen] = useState(false);
   const role: Role | null = actor?.role ?? null;
   const [helpOpen, setHelpOpen] = useState(false);
+  const [alertsOpen, setAlertsOpen] = useState(false);
   const { pathname } = useLocation();
+  const [bootReady, setBootReady] = useState(false);
+  useEffect(() => { if (!shop.data || bootReady) return; void qc.prefetchQuery({ queryKey: ['dashboard', 'current'], queryFn: () => reportsApi.dashboard() }).catch(() => undefined).then(() => setBootReady(true)); }, [shop.data, bootReady, qc]);
   useEffect(() => { if (shop.data && !shop.data.pinEnabled) setActor((a) => a ?? MANAGER_ACTOR); }, [shop.data]);
 
   /** Ends the session on the server, forgets what the last person saw, and shows the lock screen. */
@@ -77,8 +82,9 @@ export function AppLayout() {
       </div>
     );
   }
-  if (!shop.data) return <div className="flex h-full items-center justify-center bg-sidebar text-sm font-semibold text-white/80" role="status">جارٍ فتح البرنامج…</div>;
+  if (!shop.data) return <StartupSplash />;
   if (pinEnabled && role === null) return <LockScreen shopName={shopName} onUnlock={(a, al) => { setActor(a); setAlert(al); }} allowGuest />;
+  if (!bootReady) return <StartupSplash />;
   const current: Role = role ?? 'manager';
   const modeLabel = current === 'manager' ? ROLE_LABEL.manager : actor && actor.name !== 'فني' ? `فني: ${actor.name}` : ROLE_LABEL.technician;
   if (isBlockedFor(current, pathname)) return <Navigate to="/" replace />;
@@ -105,7 +111,7 @@ export function AppLayout() {
           ))}
         </nav>
         <UpdateNotice />
-        <SmartAlertsPanel />
+        <SmartAlertsPanel onOpen={() => setAlertsOpen(true)} />
         {pinEnabled && (
           <div className="mt-auto flex flex-col px-3 pb-4">
             <button type="button" onClick={requestLock} className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold text-white/80 transition-colors hover:bg-sidebar-hover hover:text-white">
@@ -115,6 +121,7 @@ export function AppLayout() {
         )}
       </aside>
       <main className="relative min-w-0 flex-1 overflow-y-auto p-6">{alert && current === 'manager' && <SecurityAlert alert={alert} onClose={() => setAlert(null)} />}<LicenseBanner /><Outlet /></main>
+      {alertsOpen && <div role="dialog" aria-modal="true" aria-label="التنبيهات" className="fixed inset-0 z-[80] overflow-y-auto bg-sidebar text-white"><button type="button" aria-label="إغلاق التنبيهات" onClick={() => setAlertsOpen(false)} className="sticky top-4 z-10 ms-4 flex size-11 items-center justify-center rounded-full bg-white/10 text-2xl">×</button><SmartAlertsPanel full onNavigate={() => setAlertsOpen(false)} /></div>}
       <GlobalHotkeys paths={nav.map((n) => n.to)} canLock={pinEnabled} onLock={requestLock} onHelp={() => setHelpOpen(true)} />
       <ShortcutsDialog open={helpOpen} onOpenChange={setHelpOpen} />
       <ShiftSummaryDialog open={summaryOpen} onLock={() => void doLock()} onCancel={() => setSummaryOpen(false)} />
