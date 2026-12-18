@@ -29,8 +29,9 @@ import {
 import type { ChangeDocument, FirestoreClient } from './firestoreClient';
 import { changeName } from './firestoreClient';
 import { retryRejected } from './conflicts';
-import { recordHeartbeat, refreshPeerPresence, storedPeerPresence } from './presence';
+import { recordHeartbeat, refreshPeerPresence, setReconcileState, storedPeerPresence } from './presence';
 import { maybeReconcileOwing } from './reconcile';
+import { owingCustomers, owingDigest, PEER_OWING_KEYS } from './compare';
 import {
   advanceBaselinesFromAck, approvePairingIfAny, checkBootstrapAck, downloadBootstrap, localBootstrap,
   pollPairingApproval, pruneQueue, publishBootstrap, readControl, readManifest, refreshPhoneProgress, writeAck, handleBootstrapRetryRequest,
@@ -470,9 +471,24 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
   // Owing anti-entropy: settled verified exchange, yet the debtor lists differ
   // (bootstrap-era residue / a change that never landed) — publish a fresh
   // snapshot generation from the reference; the phone adopts it automatically.
-  if (ctx.role === 'pc' && sent === 0 && read === 0) {
-    const presence = await storedPeerPresence(db).catch(() => null);
-    await maybeReconcileOwing(db, ctx.client, control, presence?.peerOnline ?? null).catch(() => false);
+  if (ctx.role === 'pc' && control.phoneState === 'verified') {
+    // Force one fresh peer-heartbeat read whenever the stored fingerprint is
+    // missing, stale-pending, or already differs: the bounded 15s read must
+    // not be the reason a known mismatch waits. Then reconcile on this same
+    // tick even if it sent/read — decideReconcile re-checks both queues.
+    const peerDigest = await db.get<{ value: string }>('SELECT value FROM settings WHERE key = ?', PEER_OWING_KEYS.digest)
+      .then((row) => row?.value ?? null).catch(() => null);
+    const peerPending = await db.get<{ value: string }>('SELECT value FROM settings WHERE key = ?', PEER_OWING_KEYS.pending)
+      .then((row) => row?.value ?? null).catch(() => null);
+    const mine = owingDigest(await owingCustomers(db).catch(() => []));
+    let presence = await storedPeerPresence(db).catch(() => null);
+    if (!peerDigest || peerPending === null || peerPending === '' || Number(peerPending) > 0 || peerDigest !== mine) {
+      presence = await refreshPeerPresence(db, ctx.client, ctx.role, control.phoneInstance, Date.now(), true)
+        .catch(() => presence);
+    }
+    await maybeReconcileOwing(db, ctx.client, control, presence?.peerOnline ?? null)
+      .catch(async () => { await setReconcileState(db, 'error').catch(() => undefined); return false; });
+    await recordHeartbeat(db, ctx.client, ctx.role).catch(() => undefined);
   }
 
   const after = await localBootstrap(db);

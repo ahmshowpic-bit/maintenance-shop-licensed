@@ -27,7 +27,7 @@ export function SyncCard() {
   // re-rendered the whole card and kept the backend busy for nothing.
   const status = useQuery({
     queryKey: ['sync', 'status'] as const, queryFn: syncApi.status,
-    refetchInterval: (query) => (['pairing', 'bootstrapping', 'verifying'].includes(query.state.data?.bootstrap?.state ?? '') ? 2_000 : 15_000),
+    refetchInterval: (query) => (query.state.data?.bootstrap?.reconciling || ['pairing', 'bootstrapping', 'verifying'].includes(query.state.data?.bootstrap?.state ?? '') ? 2_000 : 15_000),
   });
   const recent = useQuery({ queryKey: ['sync', 'recent'] as const, queryFn: syncApi.recent });
   const notices = useQuery({ queryKey: ['sync', 'notices'] as const, queryFn: syncApi.notices });
@@ -171,7 +171,10 @@ export function SyncCard() {
       if (signedIn && bootstrap?.state === 'verified') return { text: 'المزامنة التلقائية تعمل، وتُعاد أي محاولة متعثرة تلقائيًا في الخلفية.', tone: 'ok' };
       return { text: `${userErrorText(lh.reason ?? '', 'توقفت المزامنة التلقائية.')} ستُعاد المحاولة تلقائيًا.`, tone: 'warn' };
     }
-    if (why === 'no-session') return { text: 'المزامنة التلقائية متوقفة لأن الحساب غير مربوط على هذا الجهاز. اربط حساب Google أعلاه لتصل التغييرات تلقائيًا.', tone: 'warn' };
+    if (why === 'no-session') {
+      if (bootstrap?.state === 'verified' && bootstrap.peerOnline === true) return { text: 'جارٍ استعادة جلسة الحساب تلقائيًا، والمزامنة تستكمل دون أي خطوة.', tone: 'ok' };
+      return { text: 'المزامنة التلقائية متوقفة لأن الحساب غير مربوط على هذا الجهاز. اربط حساب Google أعلاه لتصل التغييرات تلقائيًا.', tone: 'warn' };
+    }
     if (why === 'no-config') return { text: 'المزامنة غير مهيأة في هذا الإصدار. حدّث البرنامج.', tone: 'warn' };
     if (why === 'sdk') return { text: `${userErrorText(status.data?.listenerError ?? '', 'تعذّر بدء المزامنة التلقائية.')} ستُعاد المحاولة تلقائيًا.`, tone: 'warn' };
     return null;
@@ -231,7 +234,12 @@ export function SyncCard() {
       {/* Where linking stands, and the one action that belongs to it: a pairing code, or recovery when this
           computer is not the authorised one. The one-time recovery code sits above everything until he confirms
           he wrote it down — it is the only way back after a format. */}
-      {status.data?.signedIn === false ? (
+      {status.data?.signedIn === false && bootstrap?.state === 'verified' && bootstrap.peerOnline === true ? (
+        <div className="mt-3 rounded-xl border border-border p-3">
+          <p className="flex items-center gap-2 text-sm font-bold"><Loader2 size={16} className="animate-spin" aria-hidden="true" />جارٍ استعادة جلسة الحساب تلقائيًا…</p>
+          <p className="mt-1 text-xs leading-6 text-muted">الهاتف متصل والمزامنة موثقة؛ لا حاجة إلى إعادة ربط الحساب.</p>
+        </div>
+      ) : status.data?.signedIn === false ? (
         <div className="mt-3 rounded-xl border border-warning/50 p-3">
           <p className="text-sm font-bold text-warning">انتهت جلسة حساب Google — المزامنة متوقفة</p>
           <p className="mt-1 text-xs leading-6 text-muted">لن يُرسل أو يصل أي تغيير، ولن يظهر كود ربط، حتى تعيد ربط الحساب. بيانات المحل كما هي، وستستكمل المزامنة من حيث توقفت.</p>
@@ -243,6 +251,11 @@ export function SyncCard() {
           <p className={`text-sm font-bold ${boot.tone === 'warn' ? 'text-warning' : ''}`}>{boot.title}</p>
           <p className="mt-1 text-xs leading-6 text-muted">{boot.text}</p>
           {peerPresenceLine(bootstrap) ? <p className={`mt-1 text-xs leading-6 ${bootstrap.peerOnline === false ? 'text-warning' : 'text-muted'}`}>{peerPresenceLine(bootstrap)}</p> : null}
+          {bootstrap.reconciling && bootstrap.state === 'verified' ? (
+            <p className="mt-3 flex items-center gap-2 text-xs font-bold">
+              <Loader2 size={14} className="animate-spin" aria-hidden="true" />جارٍ مطابقة البيانات…
+            </p>
+          ) : null}
           {status.data?.signedIn !== false && ['pairing', 'bootstrapping', 'verifying'].includes(bootstrap.state) ? (
             <div className="mt-3">
               <p className="flex items-center gap-2 text-xs font-bold">
@@ -253,9 +266,11 @@ export function SyncCard() {
                   ? `النقل في الانتظار حتى يفتح الهاتف${bootstrap.chunksTotal > 0 ? ` — اكتمل ${Math.min(100, Math.round((bootstrap.chunksDone / bootstrap.chunksTotal) * 100))}%` : ''}`
                   : bootstrap.state === 'pairing'
                     ? 'بانتظار إدخال الكود على الهاتف…'
-                    : bootstrap.state === 'verifying'
-                      ? 'جارٍ التحقق مما وصل إلى الهاتف سجلًا بسجل…'
-                      : bootstrap.chunksTotal > 0
+                    : bootstrap.reconciling || bootstrap.detail === 'owing-reconcile'
+                      ? 'جارٍ مطابقة البيانات…'
+                      : bootstrap.state === 'verifying'
+                        ? 'جارٍ التحقق مما وصل إلى الهاتف سجلًا بسجل…'
+                        : bootstrap.chunksTotal > 0
                         ? `جارٍ الإرسال إلى الهاتف… ${Math.min(100, Math.round((bootstrap.chunksDone / bootstrap.chunksTotal) * 100))}%`
                         : 'جارٍ تجهيز بيانات المحل للإرسال…'}
               </p>

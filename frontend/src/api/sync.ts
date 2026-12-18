@@ -45,6 +45,8 @@ export interface BootstrapStatus {
   peerOnline?: boolean | null;
   /** transfer waiting on the offline phone: paused, resumes by itself when it reopens */
   transferPaused?: boolean;
+  reconciling?: boolean;
+  reconcileState?: string | null;
   stalled?: boolean;
 }
 /** A value that lost when both devices changed the same thing: kept in the clear, never silently dropped. */

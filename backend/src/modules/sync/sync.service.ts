@@ -147,7 +147,7 @@ export class SyncService {
     if (this.session) return true;
     if (this.explicitDisconnect || !this.o.restoreSession) return false;
     if (this.restoring) return this.restoring;
-    if (!force && Date.now() - this.lastRestoreAt < 30_000) return false;
+    if (Date.now() - this.lastRestoreAt < (force ? 10_000 : 30_000)) return false;
     this.lastRestoreAt = Date.now();
     this.restoring = (async () => {
       try { return await this.o.restoreSession!(); }
@@ -214,7 +214,7 @@ export class SyncService {
   }
 
   async status(): Promise<SyncStatus> {
-    await this.ensureSession().catch(() => false); // a dead token heals before the card judges it
+    await this.ensureSession(true).catch(() => false); // a dead token heals before the card judges it
     const db = this.adb();
     const [bootstrap, review, pending, conflicts, notices, waiting, dropped, suspects] = await Promise.all([
       bootstrapStatus(db, 'pc'), reviewCount(db), pendingCount(db), openConflictCount(db),
@@ -229,7 +229,14 @@ export class SyncService {
       last: this.last,
       // A failure that a later exchange has already beaten must never sit on the card: he would read a stale warning
       // over a queue that is empty and a sync that is working.
-      problem: this.problem && (!this.last || this.problem.at >= this.last.at) ? this.problem : null,
+      problem: (() => {
+        const p = this.problem && (!this.last || this.problem.at >= this.last.at) ? this.problem : null;
+        // Linked + verified + phone connected: a transient session problem is
+        // auto-recovering and must never surface as a re-link warning.
+        if (p && this.session && bootstrap.state === 'verified' && bootstrap.peerOnline === true
+          && /تسجيل الدخول|ربط حساب|انتهت جلسة|إعادة الربط/.test(p.message)) { this.problem = null; return null; }
+        return p;
+      })(),
       signedIn: this.session !== null,
     };
   }
@@ -357,8 +364,18 @@ export class SyncService {
   }
 
   private async exchange(): Promise<SyncRunResult> {
-    await this.ensureSession().catch(() => false);
-    const queued = await this.viaFirestore();
+    await this.ensureSession(true).catch(() => false);
+    let queued: SyncRunResult | null = null;
+    try {
+      queued = await this.viaFirestore();
+    } catch (e) {
+      if (failureKind(e) !== 'session') throw e;
+      // One automatic session recovery + retry inside the same tick, so a
+      // transient dead token never becomes a re-link warning on the card.
+      this.sessionDied();
+      await this.ensureSession(true).catch(() => false);
+      queued = await this.viaFirestore();
+    }
     if (queued) return queued;
     throw new AppError('CONFLICT', 'انتهت جلسة حساب Google على هذا الحاسوب، فتوقفت المزامنة. أعد ربط الحساب من بطاقة المزامنة لتستكمل من حيث توقفت.', 409);
   }

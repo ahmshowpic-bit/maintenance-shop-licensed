@@ -34,6 +34,11 @@ export const PRESENCE_READ_INTERVAL_MS = 15_000;
 const OWN_AT_KEY = 'sync_presence_own_at';
 const PEER_AT_KEY = 'sync_presence_peer_at';
 const PEER_READ_AT_KEY = 'sync_presence_peer_read_at';
+const OWN_DIGEST_KEY = 'sync_presence_own_digest';
+const OWN_PENDING_KEY = 'sync_presence_own_pending';
+const OWN_RECONCILE_PUBLISHED_KEY = 'sync_presence_own_reconcile';
+const PEER_RECONCILE_KEY = 'sync_peer_reconcile_state';
+export const RECONCILE_STATE_KEY = 'sync_reconcile_state';
 /** shared with protocol.ts stall detection: peer return grants a fresh stall window */
 const PROGRESS_AT_KEY = 'sync_bootstrap_progress_at';
 /** Daily-backup coordination rides the heartbeat: own claim/done published, peer's stored. */
@@ -93,6 +98,20 @@ export async function storedPeerPresence(db: ADb, nowMs: number = Date.now()): P
   return peerPresence(await setting(db, PEER_AT_KEY), nowMs);
 }
 
+export async function setReconcileState(db: ADb, state: string | null): Promise<void> {
+  await putSetting(db, RECONCILE_STATE_KEY, state ?? '');
+}
+
+/** Visible reconcile state: own on the computer, the computer's heartbeat state on the phone. */
+export async function storedReconcileStatus(db: ADb, role: DeviceRole): Promise<{ reconciling: boolean; reconcileState: string | null }> {
+  const state = (await setting(db, role === 'pc' ? RECONCILE_STATE_KEY : PEER_RECONCILE_KEY)) || null;
+  const active = state === 'waiting' || state === 'running' || state === 'error';
+  if (role === 'android' && active && (await storedPeerPresence(db)).peerOnline === false) {
+    return { reconciling: false, reconcileState: null };
+  }
+  return { reconciling: active, reconcileState: state };
+}
+
 /**
  * This device is open: heartbeat, at most once per interval. The attempt time
  * is recorded before the write so a refused heartbeat (phone not yet
@@ -102,17 +121,34 @@ export async function storedPeerPresence(db: ADb, nowMs: number = Date.now()): P
 export async function recordHeartbeat(
   db: ADb, client: FirestoreClient, role: DeviceRole, nowMs: number = Date.now(),
 ): Promise<boolean> {
-  if (!presenceDue(await setting(db, OWN_AT_KEY), nowMs, HEARTBEAT_INTERVAL_MS)) return false;
+  const owing = await owingCustomers(db).catch(() => []);
+  const digest = owingDigest(owing);
+  const pending = await ownPendingCount(db).catch(() => 0);
+  const reconcileState = role === 'pc' ? ((await setting(db, RECONCILE_STATE_KEY)) || '') : '';
+  const ownAt = await setting(db, OWN_AT_KEY);
+  const due = presenceDue(ownAt, nowMs, HEARTBEAT_INTERVAL_MS);
+  // A changed owing fingerprint (or a queue that just drained, or reconcile
+  // starting/finishing) must not wait out the 45s heartbeat: publish within
+  // one presence-read cycle. The 15s floor keeps a refused write bounded.
+  const reconcileChanged = role === 'pc' && (await setting(db, OWN_RECONCILE_PUBLISHED_KEY)) !== reconcileState;
+  const changed = (await setting(db, OWN_DIGEST_KEY)) !== digest
+    || (pending === 0 && (await setting(db, OWN_PENDING_KEY)) !== '0')
+    || reconcileChanged;
+  if (!due && !reconcileChanged && !(changed && presenceDue(ownAt, nowMs, PRESENCE_READ_INTERVAL_MS))) return false;
   await putSetting(db, OWN_AT_KEY, new Date(nowMs).toISOString());
   const backup = await storedBackupCoordination(db).catch(() => emptyBackupCoordination());
-  const owing = await owingCustomers(db).catch(() => []);
-  await client.publishDevice(role, {
+  const ok = await client.publishDevice(role, {
     name: role, at: new Date(nowMs).toISOString(), instance: await ensureInstance(db),
     backupClaimDay: backup.ownClaimDay ?? '', backupClaimAt: backup.ownClaimAt ?? '',
     backupDoneDay: backup.ownDoneDay ?? '', backupDoneAt: backup.ownDoneAt ?? '',
-    owingDigest: owingDigest(owing), owingCount: owing.length,
-    owingTotal: owing.reduce((sum, r) => sum + r.owed, 0), pending: await ownPendingCount(db).catch(() => 0),
-  }).catch(() => undefined); // presence must never break the exchange; next interval retries
+    owingDigest: digest, owingCount: owing.length,
+    owingTotal: owing.reduce((sum, r) => sum + r.owed, 0), pending, reconcileState,
+  }).then(() => true).catch(() => false); // presence must never break the exchange; next cycle retries
+  if (ok) {
+    await putSetting(db, OWN_DIGEST_KEY, digest);
+    await putSetting(db, OWN_PENDING_KEY, String(pending));
+    if (role === 'pc') await putSetting(db, OWN_RECONCILE_PUBLISHED_KEY, reconcileState);
+  }
   return true;
 }
 
@@ -126,10 +162,10 @@ export async function recordHeartbeat(
  */
 export async function refreshPeerPresence(
   db: ADb, client: FirestoreClient, role: DeviceRole,
-  peerInstance: string | null = null, nowMs: number = Date.now(),
+  peerInstance: string | null = null, nowMs: number = Date.now(), force = false,
 ): Promise<PeerPresence> {
   const before = await storedPeerPresence(db, nowMs);
-  if (!presenceDue(await setting(db, PEER_READ_AT_KEY), nowMs, PRESENCE_READ_INTERVAL_MS)) return before;
+  if (!force && !presenceDue(await setting(db, PEER_READ_AT_KEY), nowMs, PRESENCE_READ_INTERVAL_MS)) return before;
   await putSetting(db, PEER_READ_AT_KEY, new Date(nowMs).toISOString());
   const peer: DeviceRole = role === 'pc' ? 'android' : 'pc';
   const info = await client.deviceInfo(peer).catch(() => null);
@@ -146,6 +182,7 @@ export async function refreshPeerPresence(
   await putSetting(db, PEER_OWING_KEYS.count, String(info.owingCount ?? 0));
   await putSetting(db, PEER_OWING_KEYS.total, String(info.owingTotal ?? 0));
   await putSetting(db, PEER_OWING_KEYS.pending, String(info.pending ?? 0));
+  await putSetting(db, PEER_RECONCILE_KEY, info.reconcileState ?? '');
   const after = peerPresence(seenAt, nowMs);
   if (before.peerOnline === false && after.peerOnline === true) {
     await putSetting(db, PROGRESS_AT_KEY, new Date(nowMs).toISOString());

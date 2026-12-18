@@ -176,6 +176,7 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
       if (!cfg) throw new Error('no firebase config in this build');
       const { signInQueueWithIdToken } = await import('../backend/src/core/sync/firebaseSession');
       const session = await signInQueueWithIdToken(cfg, idToken, () => { sync.sessionDied(); });
+      cloud.clearNeedsReauth();
       sync.setQueueSession(session.client, session.idToken);
       sync.startAutoRun(5_000); // reconnecting resumes the exchange; disconnect stopped it
       log('INFO', 'queue: signed in with the Google consent', { uid: session.uid.slice(0, 6) });

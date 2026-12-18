@@ -37,9 +37,16 @@ export async function signInQueueWithIdToken(
   client.useToken(token, cred.user.uid);
   const gen = ++watchGen;
   unwatch?.();
+  let deadTimer: ReturnType<typeof setTimeout> | null = null;
   unwatch = onIdTokenChanged(auth, (u) => {
     if (gen !== watchGen) return;
-    if (!u) { onSessionDead?.(); return; }
+    if (!u) {
+      // A transient null during token refresh must not kill a live session:
+      // only a user still absent after a short grace is really dead.
+      deadTimer ??= setTimeout(() => { if (gen === watchGen) onSessionDead?.(); }, 5_000);
+      return;
+    }
+    if (deadTimer) { clearTimeout(deadTimer); deadTimer = null; }
     void u.getIdToken().then(
       (fresh) => { if (gen === watchGen) client.useToken(fresh, u.uid); },
       (e: unknown) => {

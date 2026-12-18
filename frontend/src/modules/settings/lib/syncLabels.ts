@@ -59,8 +59,12 @@ export const shownValue = (column: string, value: unknown): string => {
  * the listener's incoming count. Now a good exchange says what left and what arrived, with the time, and the card refreshes
  * it every five seconds so the number moves while a big send is running.
  */
-export const lastRunLine = (s: { last: SyncLastRun | null; problem: SyncProblem | null } | undefined): { tone: 'muted' | 'warning'; text: string } | null => {
-  const problem = s?.problem ?? null;
+export const lastRunLine = (s: { last: SyncLastRun | null; problem: SyncProblem | null; signedIn?: boolean; bootstrap?: BootstrapStatus | null } | undefined): { tone: 'muted' | 'warning'; text: string } | null => {
+  let problem = s?.problem ?? null;
+  // Linked + verified + phone connected: a transient session failure is
+  // recovering by itself in the background; it must never read as re-link.
+  if (problem && s?.signedIn && s.bootstrap?.state === 'verified' && s.bootstrap.peerOnline === true
+    && /تسجيل الدخول|ربط حساب|انتهت جلسة|إعادة الربط/.test(problem.message)) problem = null;
   const last = s?.last ?? null;
   // Only a failure that is still the newest thing that happened speaks. Once an exchange has succeeded, the card shows
   // that success: a stale warning over an empty queue is exactly what made him think nothing was happening.
@@ -99,6 +103,10 @@ export const rejectedLine = (c: SyncConflict): string => c.detail ?? subject(c);
 /** The linking/transfer state in one heading and one plain sentence. A machine `detail` word is never shown raw. */
 export const bootstrapLine = (b: BootstrapStatus | null | undefined): { tone: 'ok' | 'warn' | 'muted'; title: string; text: string } | null => {
   if (!b) return null;
+  if (b.reconciling || b.detail === 'owing-reconcile') return {
+    tone: 'muted', title: 'جارٍ مطابقة البيانات',
+    text: 'وُجد اختلاف بين بيانات الجهازين، وتتم مطابقته تلقائيًا على بيانات هذا الحاسوب. أبقِ الجهازين مفتوحين حتى تنتهي المطابقة.',
+  };
   switch (b.state) {
     case 'unpaired':
       return { tone: 'warn', title: 'الهاتف غير مربوط', text: 'اربط حساب Google من البطاقة أعلاه، ثم اعرض كود الربط وأدخله على الهاتف الجديد. في أول مرة تُنقل بيانات المحل إلى الهاتف تلقائيًا.' };

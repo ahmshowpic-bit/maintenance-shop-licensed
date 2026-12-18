@@ -22,9 +22,11 @@ import type { ADb } from '../database/adb';
 import { owingCustomers, owingDigest, ownPendingCount, PEER_OWING_KEYS } from './compare';
 import { publishBootstrap, writeControl, type ControlState } from './protocol';
 import type { FirestoreClient } from './firestoreClient';
+import { setReconcileState } from './presence';
 
-export const RECONCILE_COOLDOWN_MS = 10 * 60_000;
+export const RECONCILE_COOLDOWN_MS = 60_000;
 const LAST_KEY = 'sync_owing_reconcile_at';
+const PAIR_KEY = 'sync_owing_reconcile_pair';
 
 
 export interface ReconcileDecisionInput {
@@ -32,6 +34,7 @@ export interface ReconcileDecisionInput {
   mine: string; peer: string | null;
   ownPending: number; peerPending: number | null;
   lastAttemptAt: string | null; nowMs: number;
+  lastPair?: string | null; pair?: string;
 }
 
 /** Pure decision, fake-clock testable. */
@@ -41,7 +44,7 @@ export function decideReconcile(i: ReconcileDecisionInput): boolean {
   if (i.ownPending > 0 || i.peerPending === null || i.peerPending > 0) return false;
   if (i.lastAttemptAt) {
     const at = Date.parse(i.lastAttemptAt);
-    if (!Number.isNaN(at) && i.nowMs - at < RECONCILE_COOLDOWN_MS) return false;
+    if (!Number.isNaN(at) && i.nowMs - at < RECONCILE_COOLDOWN_MS && (!i.pair || i.lastPair === i.pair)) return false;
   }
   return true;
 }
@@ -55,8 +58,12 @@ const putSetting = async (db: ADb, key: string, value: string): Promise<void> =>
 
 
 /**
- * Computer side, called after a settled verified exchange. Returns true when a
- * fresh snapshot generation was published for the phone to adopt.
+ * Computer side, called on every verified exchange (not only a settled one:
+ * a tick that sent/read can still end with both queues empty, and gating on
+ * sent===0 && read===0 let ordinary traffic starve reconciliation forever).
+ * Returns true when a fresh snapshot generation was published for the phone.
+ * Mismatch is never silent: waiting/running/error is stored for the card,
+ * which shows «جارٍ مطابقة البيانات» with a spinner until digests match.
  */
 export async function maybeReconcileOwing(
   db: ADb, client: FirestoreClient, control: ControlState,
@@ -64,19 +71,33 @@ export async function maybeReconcileOwing(
 ): Promise<boolean> {
   if (control.phoneState !== 'verified' || !control.phoneUid) return false;
   const mine = owingDigest(await owingCustomers(db));
+  const peer = await setting(db, PEER_OWING_KEYS.digest);
+  if (peer && peer === mine) { await setReconcileState(db, null); return false; }
   const peerPendingRaw = await setting(db, PEER_OWING_KEYS.pending);
-  const decide = decideReconcile({
-    verified: true, peerOnline, mine,
-    peer: await setting(db, PEER_OWING_KEYS.digest),
-    ownPending: await ownPendingCount(db),
+  const openConflicts = (await db.get<{ n: number }>(
+    'SELECT COUNT(*) AS n FROM sync_conflict WHERE resolved_at IS NULL').catch(() => null))?.n ?? 0;
+  const pair = `${mine}|${peer ?? ''}`;
+  const go = decideReconcile({
+    verified: true, peerOnline, mine, peer,
+    ownPending: (await ownPendingCount(db)) + openConflicts,
     peerPending: peerPendingRaw === null || peerPendingRaw === '' ? null : Number(peerPendingRaw),
     lastAttemptAt: await setting(db, LAST_KEY), nowMs,
+    lastPair: await setting(db, PAIR_KEY), pair,
   });
-  if (!decide) return false;
-  await putSetting(db, LAST_KEY, new Date(nowMs).toISOString());
+  if (!go) { await setReconcileState(db, 'waiting'); return false; }
+  await setReconcileState(db, 'running');
   const generation = control.generation + 1;
-  await writeControl(client, { ...control, generation, phoneState: 'bootstrapping' });
-  await db.run("UPDATE sync_bootstrap SET state = 'bootstrapping', generation = ?, detail = 'owing-reconcile' WHERE id = 1", generation);
-  await publishBootstrap(db, client, generation, control.phoneInstance);
+  try {
+    await writeControl(client, { ...control, generation, phoneState: 'bootstrapping' });
+    await db.run("UPDATE sync_bootstrap SET state = 'bootstrapping', generation = ?, detail = 'owing-reconcile' WHERE id = 1", generation);
+    await publishBootstrap(db, client, generation, control.phoneInstance);
+  } catch (e) {
+    // No cooldown stamp on failure: the next tick retries, and the card
+    // shows the reconcile is still running instead of waiting in silence.
+    await setReconcileState(db, 'error');
+    throw e;
+  }
+  await putSetting(db, LAST_KEY, new Date(nowMs).toISOString());
+  await putSetting(db, PAIR_KEY, pair);
   return true;
 }

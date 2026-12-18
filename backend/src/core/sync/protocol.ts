@@ -35,7 +35,7 @@ import { attachRefUids } from './refUids';
 import { ensureInstance } from './instance';
 import { sha256Hex } from './sha256';
 import type { FirestoreClient } from './firestoreClient';
-import { storedBackupCoordination, storedPeerPresence } from './presence';
+import { storedBackupCoordination, storedPeerPresence, storedReconcileStatus } from './presence';
 import type { BackupCoordinationState } from './backupCoordination';
 
 export type DeviceRole = 'pc' | 'android';
@@ -68,6 +68,8 @@ export interface BootstrapStatus {
   peerOnline?: boolean | null;
   /** transfer waiting on an offline peer: paused, not sending; resumes by itself on return */
   transferPaused?: boolean;
+  reconciling?: boolean;
+  reconcileState?: string | null;
   /** daily-backup coordination: who claimed/finished today's one copy */
   backup?: BackupCoordinationState;
   /** computer only: the pairing code currently on screen, while it is valid */
@@ -183,6 +185,7 @@ export async function bootstrapStatus(db: ADb, role: DeviceRole): Promise<Bootst
     state: local.state, generation: local.generation, detail: local.detail,
     chunksDone, chunksTotal, stalled, peerLastSeenAt: presence.peerLastSeenAt,
     peerOnline: presence.peerOnline, transferPaused,
+    ...(await storedReconcileStatus(db, role).catch(() => ({ reconciling: false, reconcileState: null }))),
     backup: await storedBackupCoordination(db).catch(() => undefined),
     pairingCode: valid ? pairingCode : null,
     pairingExpiresAt: valid ? pairingExpiresAt : null,

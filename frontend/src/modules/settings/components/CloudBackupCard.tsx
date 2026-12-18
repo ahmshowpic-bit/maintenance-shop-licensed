@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { driveBackupsApi } from '@/api/androidBackup';
 import { settingsApi } from '@/api/settings';
+import { syncApi } from '@/api/sync';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { DialogShell } from '@/components/ui/dialog';
@@ -30,8 +31,13 @@ export function CloudBackupCard() {
   const run = useSettingsWrite(() => settingsApi.cloudRun(), () => { toast.success('تم رفع نسخة إلى Google Drive.'); refresh(); });
   const off = useSettingsWrite(() => settingsApi.cloudDisconnect(), () => { toast.success('تم فصل الحساب.'); refresh(); });
 
+  const syncStatus = useQuery({ queryKey: ['sync', 'status'] as const, queryFn: syncApi.status, refetchInterval: 15_000 });
+  const syncLive = syncStatus.data?.signedIn === true && syncStatus.data.bootstrap?.state === 'verified'
+    && syncStatus.data.bootstrap.peerOnline === true;
   const s = q.data;
-  const state = s?.state ?? 'disconnected';
+  // A stale needs-reauth flag must not contradict a live verified sync with
+  // the phone connected: the session is recovering by itself.
+  const state = s?.state === 'needs_reauth' && syncLive ? 'connected' : (s?.state ?? 'disconnected');
   const linked = state === 'connected' || state === 'needs_reauth';
   // Linked through «اربط حساب Google» but the 4-digit backup code was never chosen: no backup can run yet, so the card
   // asks for the code here instead of showing «متصل» with an «انسخ الآن» button that only fails.
