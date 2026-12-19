@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { sessionActionNeeded, visibleSessionProblem } from '../src/modules/settings/lib/sessionState';
+import { driveGrantState, sessionActionNeeded, visibleSessionProblem } from '../src/modules/settings/lib/sessionState';
 import { lastRunLine } from '../src/modules/settings/lib/syncLabels';
 import { shouldTouchFirebase, supervise } from '../../backend/src/core/sync/supervisor';
 
@@ -56,5 +56,17 @@ describe('reauth evidence timing', () => {
     expect(sessionActionNeeded({ ...base, lastExchangeAt:'2026-12-19T12:05:00.000Z' })).toBe(false);
     expect(sessionActionNeeded({ ...base, peerLastSeenAt:'2026-12-19T12:05:00.000Z' })).toBe(true);
     expect(sessionActionNeeded({ ...base, needsReauthAt:'2026-12-19T12:10:00.000Z', tokenRenewedAt:'2026-12-19T12:05:00.000Z' })).toBe(true);
+  });
+});
+
+describe('Drive grant truth separate from sync', () => {
+  it('sync working + Drive dead stays needs_reauth', () => {
+    expect(driveGrantState({ state:'needs_reauth', grantLinked:true, needsReauth:true, needsReauthAt:'2026-12-19T21:00:00.000Z', tokenRenewedAt:'2026-12-19T20:00:00.000Z', syncWorking:true })).toBe('needs_reauth');
+  });
+  it('stored link without Drive token success is not connected', () => {
+    expect(driveGrantState({ state:'connected', grantLinked:true, syncWorking:true })).toBe('needs_reauth');
+  });
+  it('Drive token renewal after flag connects', () => {
+    expect(driveGrantState({ state:'needs_reauth', grantLinked:true, needsReauth:true, needsReauthAt:'2026-12-19T21:00:00.000Z', tokenRenewedAt:'2026-12-19T21:05:00.000Z', syncWorking:true })).toBe('connected');
   });
 });

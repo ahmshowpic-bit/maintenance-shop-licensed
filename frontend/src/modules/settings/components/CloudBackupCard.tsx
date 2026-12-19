@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { driveBackupsApi } from '@/api/androidBackup';
 import { settingsApi } from '@/api/settings';
-import { syncApi } from '@/api/sync';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { DialogShell } from '@/components/ui/dialog';
@@ -15,6 +14,7 @@ import { cloudProgressView, forwardOnly, refreshProgressView } from '../lib/clou
 import { cleanPinDigit, pinBoxes, pinComplete, PIN_BOXES } from '../lib/pinInput';
 import { useSettingsWrite } from '../hooks/useSettings';
 import { useFeature } from '@/modules/license/hooks/useLicense';
+import { driveGrantState } from '../lib/sessionState';
 import { FeatureLocked } from '@/modules/license/components/FeatureLocked';
 
 const KEY = ['settings', 'cloud-backup'] as const;
@@ -33,15 +33,12 @@ export function CloudBackupCard() {
   const run = useSettingsWrite(() => settingsApi.cloudRun(), () => { toast.success('تم رفع نسخة إلى Google Drive.'); refresh(); });
   const off = useSettingsWrite(() => settingsApi.cloudDisconnect(), () => { toast.success('تم فصل الحساب.'); refresh(); });
 
-  const syncAllowed = useFeature('sync');
   const backupAllowed = useFeature('backup');
-  const syncStatus = useQuery({ queryKey: ['sync', 'status'] as const, queryFn: syncApi.status, refetchInterval: 15_000, enabled: syncAllowed === true });
   const renewalBeatsFlag = !!q.data?.tokenRenewedAt && (!q.data?.needsReauthAt || q.data.tokenRenewedAt >= q.data.needsReauthAt);
-  const syncLive = renewalBeatsFlag || syncStatus.data?.sessionActionNeeded === false;
   const s = q.data;
-  // A stale needs-reauth flag must not contradict a live verified sync with
-  // the phone connected: the session is recovering by itself.
-  const state = s?.state === 'needs_reauth' && syncLive ? 'connected' : (s?.state ?? 'disconnected');
+  // Drive truth only: working sync never converts a dead Drive grant to
+  // «متصل». Connected requires a Drive token renewal after the flag.
+  const state = driveGrantState({ state: s?.state, grantLinked: s?.state === 'connected' || s?.state === 'needs_reauth', needsReauth: s?.state === 'needs_reauth', needsReauthAt: s?.needsReauthAt, tokenRenewedAt: s?.tokenRenewedAt });
   const linked = state === 'connected' || state === 'needs_reauth';
   // Linked through «اربط حساب Google» but the 4-digit backup code was never chosen: no backup can run yet, so the card
   // asks for the code here instead of showing «متصل» with an «انسخ الآن» button that only fails.
@@ -88,7 +85,7 @@ export function CloudBackupCard() {
       {linked && s?.backupCoordination ? <p className="text-sm text-muted">{s.backupCoordination.peerDoneAt && (!s.backupCoordination.ownDoneAt || s.backupCoordination.peerDoneAt > s.backupCoordination.ownDoneAt)
         ? `آخر نسخة: ${formatDateTime(s.backupCoordination.peerDoneAt)}.`
         : ''}</p> : null}
-      {s?.lastError && !needsCode && !(syncLive && /تسجيل الدخول|ربط حساب|انتهت جلسة|إعادة الربط/.test(s.lastError.message)) ? <p role="alert" className="rounded-lg bg-warning-soft px-3 py-1.5 text-sm text-warning">⚠️ {userErrorText(s.lastError.message, 'تعذّر النسخ الاحتياطي إلى Google Drive.')}</p> : null}
+      {s?.lastError && !needsCode && !(renewalBeatsFlag && /تسجيل الدخول|ربط حساب|انتهت جلسة|إعادة الربط/.test(s.lastError.message)) ? <p role="alert" className="rounded-lg bg-warning-soft px-3 py-1.5 text-sm text-warning">⚠️ {userErrorText(s.lastError.message, 'تعذّر النسخ الاحتياطي إلى Google Drive.')}</p> : null}
       {prog ? (
         <div role="progressbar" aria-label={prog.label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={prog.percent ?? undefined} className="space-y-1">
           <div className="h-2 w-full overflow-hidden rounded-full bg-border">

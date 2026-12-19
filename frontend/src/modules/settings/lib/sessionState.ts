@@ -66,3 +66,26 @@ export const isSessionProblem = (message: string | null | undefined): boolean =>
   !!message && /تسجيل الدخول|ربط حساب|انتهت جلسة|إعادة الربط|يلزم إعادة/.test(message);
 export const visibleSessionProblem = <T extends { message: string }>(problem: T | null, s: SessionSnapshot): T | null =>
   problem && isSessionProblem(problem.message) && !sessionActionNeeded(s) ? null : problem;
+
+/** Drive grant truth, separate from sync truth. Working sync (device-identity
+ * exchange) never proves the Drive grant alive: only a successful Drive token
+ * renewal after any dead-grant evidence may say «متصل/مربوط». */
+export interface DriveGrantSnapshot {
+  state?: string | null;
+  grantLinked?: boolean;
+  needsReauth?: boolean;
+  needsReauthAt?: string | null;
+  tokenRenewedAt?: string | null;
+  /** Deliberately ignored: sync working is not Drive evidence. */
+  syncWorking?: boolean;
+}
+export type DriveGrantState = 'connected' | 'needs_reauth' | 'connecting' | 'disconnected';
+export const driveGrantState = (s: DriveGrantSnapshot): DriveGrantState => {
+  if (s.state === 'connecting') return 'connecting';
+  const renewed = atMs(s.tokenRenewedAt);
+  const flagged = atMs(s.needsReauthAt);
+  const tokenOk = Number.isFinite(renewed) && (s.needsReauth !== true || (Number.isFinite(flagged) && renewed >= flagged));
+  if (tokenOk && (s.state === 'connected' || s.state === 'needs_reauth' || s.grantLinked === true)) return 'connected';
+  if (s.state === 'needs_reauth' || s.needsReauth === true || s.state === 'connected' || s.grantLinked === true) return 'needs_reauth';
+  return 'disconnected';
+};

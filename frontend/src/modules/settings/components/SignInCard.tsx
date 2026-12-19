@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { userErrorText } from '@/lib/userError';
 import { useFeature } from '@/modules/license/hooks/useLicense';
+import { driveGrantState } from '../lib/sessionState';
 
 /**
  * «اربط حساب Google» — the same card, in the same place, as the phone's.
@@ -23,7 +24,7 @@ export function SignInCard() {
   const cloud = useQuery({ queryKey: ['settings', 'cloud-backup'] as const, queryFn: settingsApi.cloudStatus });
   const [busy, setBusy] = useState(false);
 
-  const linked = cloud.data?.state === 'connected';
+  const linked = driveGrantState({ state: cloud.data?.state, grantLinked: cloud.data?.state === 'connected' || cloud.data?.state === 'needs_reauth', needsReauth: cloud.data?.state === 'needs_reauth', needsReauthAt: cloud.data?.needsReauthAt, tokenRenewedAt: cloud.data?.tokenRenewedAt }) === 'connected';
   // The stored Google link and the live sync session are one truth: if the session died, this card must not
   // keep saying «الحساب مربوط» while the sync card and pairing ask him to link. Offer the re-link here.
   const sessionDead = linked && status.data?.sessionActionNeeded === true;
