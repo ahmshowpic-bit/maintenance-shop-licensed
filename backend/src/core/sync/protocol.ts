@@ -684,7 +684,11 @@ export interface BootstrapProgress { state: BootstrapState; detail: string | nul
  * the work forever either.
  */
 export async function queueDigestRecovery(db: ADb, nowMs: number = Date.now()): Promise<number> {
-  if (Number(await setting(db, 'sync_bootstrap_verified_generation') ?? 0) <= 0) return 0;
+  const local = await localBootstrap(db).catch(() => null);
+  const publishable = local?.state === 'verified'
+    || (local?.state === 'bootstrapping' && /^waiting-(phone|local)-changes$/.test(local.detail ?? ''));
+  const everVerified = Number(await setting(db, 'sync_bootstrap_verified_generation') ?? 0) > 0 || publishable;
+  if (!everVerified || !publishable) return 0;
   if ((await pendingCount(db).catch(() => 1)) > 0) return 0;
   const peer = await setting(db, PEER_OWING_KEYS.digest);
   if (!peer) return 0;
@@ -694,18 +698,36 @@ export async function queueDigestRecovery(db: ADb, nowMs: number = Date.now()): 
     await dropSetting(db, 'sync_digest_recovery_at').catch(() => undefined);
     return 0;
   }
-  const rows = await db.all<{ tbl: string; row_id: number; max_seq: number }>(
+  // Acked journal rows plus every live supplier-money row carrying a uid,
+  // even with no acked journal entry (superseded / never sent / snapshot
+  // origin): digest mismatch is the evidence, uid makes republication
+  // idempotent on the peer, and publish sends these full, never partial.
+  const journal = await db.all<{ tbl: string; row_id: number; max_seq: number }>(
     `SELECT tbl, row_id, MAX(seq) AS max_seq FROM change_log
       WHERE tbl IN ('suppliers','supplier_purchases','supplier_payments','supplier_payment_allocations')
         AND sent_at IS NOT NULL AND acked_at IS NOT NULL
         AND COALESCE(actor,'') <> 'sync-recovery'
       GROUP BY tbl, row_id ORDER BY max_seq DESC LIMIT 200`).catch(() => []);
+  const byKey = new Map(journal.map((r) => [`${r.tbl}:${r.row_id}`, r]));
+  for (const tbl of ['suppliers', 'supplier_purchases', 'supplier_payments', 'supplier_payment_allocations']) {
+    const live = await db.all<{ row_id: number }>(
+      `SELECT t.id AS row_id FROM "${tbl}" t
+        JOIN sync_uid u ON u.tbl = ? AND u.local_id = t.id
+        ${tbl === 'supplier_payments' || tbl === 'supplier_payment_allocations' ? '' : 'WHERE t.deleted_at IS NULL'} ORDER BY t.id LIMIT 200`, tbl).catch(() => []);
+    for (const r of live) {
+      const key = `${tbl}:${r.row_id}`;
+      if (!byKey.has(key)) byKey.set(key, { tbl, row_id: r.row_id, max_seq: 0 });
+    }
+  }
+  const order = ['suppliers', 'supplier_purchases', 'supplier_payments', 'supplier_payment_allocations'];
+  const rows = [...byKey.values()].sort((a, b) =>
+    order.indexOf(a.tbl) - order.indexOf(b.tbl) || a.max_seq - b.max_seq || a.row_id - b.row_id).slice(0, 200);
   if (!rows.length) return 0;
   const sig = sha256Hex(`${mine}|${peer}|${rows.map((r) => `${r.tbl}:${r.row_id}:${r.max_seq}`).join(',')}`);
   const lastAt = Date.parse(await setting(db, 'sync_digest_recovery_at') ?? '');
   if ((await setting(db, 'sync_digest_recovery_signature')) === sig
       && Number.isFinite(lastAt) && nowMs - lastAt < 600_000) return 0;
-  const ordered = [...rows].sort((a, b) => a.max_seq - b.max_seq);
+  const ordered = rows;
   await txFor(db).run(async () => {
     for (const r of ordered) {
       const exists = await db.get<{ x: number }>(`SELECT 1 AS x FROM "${r.tbl}" WHERE id = ?`, r.row_id).catch(() => undefined);

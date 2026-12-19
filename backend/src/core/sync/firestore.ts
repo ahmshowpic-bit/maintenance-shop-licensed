@@ -138,9 +138,12 @@ export async function publishPending(
   const local = await localBootstrap(db);
   // The send gate: a phone that has not verified its first transfer publishes nothing — not its seed, not edits
   // it should not have been able to make. The rules enforce the same gate; this keeps the journal honest.
-  if (ctx.role === 'android' && local.state !== 'verified') return 0;
+  const waitingRecovery = ctx.role === 'android' && local.state === 'bootstrapping'
+    && /^waiting-(phone|local)-changes$/.test(local.detail ?? '');
+  if (ctx.role === 'android' && local.state !== 'verified' && !waitingRecovery) return 0;
   if (ctx.role === 'pc' && local.state === 'fenced') return 0;
-  const entries = (await pendingChanges(db, 200)).filter((e) => isSynced(e.tbl));
+  const entries = (await pendingChanges(db, 200)).filter((e) => isSynced(e.tbl)
+    && (!waitingRecovery || e.actor === 'sync-recovery'));
   if (!entries.length) return 0;
   const instance = await ensureInstance(db);
   // Batch/partial wire forms only to a peer that announced it understands
@@ -178,15 +181,18 @@ export async function publishPending(
     // own change travels in this same journal prefix, needs no second copy.
     const parents = row ? await parentsFor(db, e.tbl, row) : [];
     const keptParents: typeof parents = [];
+    const recovery = e.actor === 'sync-recovery';
     for (const p of parents) {
       const pid = Number(p.row.id);
-      if (pendingKeys.has(`${p.tbl}:${pid}`)) continue;
-      if (await ackedBefore(p.tbl, pid, e.seq)) continue;
+      // Recovery republishes a row the peer may never have landed despite a
+      // false ack: full row AND every parent travel, ackedBefore or not.
+      if (!recovery && pendingKeys.has(`${p.tbl}:${pid}`)) continue;
+      if (!recovery && await ackedBefore(p.tbl, pid, e.seq)) continue;
       keptParents.push(p);
     }
     // Changed-fields only where safe: an update to a row the peer already
     // acked once, never a ledger/tombstone row, never an insert/delete.
-    const partial = canBatch && !!row && !!uid && e.op === 'update'
+    const partial = !recovery && canBatch && !!row && !!uid && e.op === 'update'
       && !LEDGER_TABLES.has(e.tbl as MergeTable) && !TOMBSTONE_ONLY_TABLES.has(e.tbl as MergeTable)
       && Object.keys(base.fields).length > 0
       && await ackedBefore(e.tbl, e.rowId, e.seq);
@@ -549,6 +555,13 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
       if (!approved) return summary({ state: 'pairing' });
     }
     const afterPairing = await localBootstrap(db);
+    if (afterPairing.state === 'bootstrapping' && /^waiting-(phone|local)-changes$/.test(afterPairing.detail ?? '')) {
+      // Recovery work publishes full rows first; a reconcile snapshot must
+      // never overtake or wipe it while waiting for the computer to reopen.
+      const sent = await publishPending(db, ctx, afterPairing.generation).catch(() => 0);
+      if (sent > 0) await recordHeartbeat(db, ctx.client, ctx.role).catch(() => undefined);
+      return summary({ sent, state: afterPairing.state, detail: afterPairing.detail });
+    }
     if (afterPairing.state === 'bootstrapping' || afterPairing.state === 'verifying' || afterPairing.state === 'verify-failed') {
       const progress = await downloadBootstrap(db, ctx.client, ctx.deviceUid);
       if (progress.state !== 'verified') return summary({ state: progress.state, detail: progress.detail });
