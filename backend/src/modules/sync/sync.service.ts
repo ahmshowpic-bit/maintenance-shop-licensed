@@ -278,12 +278,12 @@ export class SyncService {
         return visible;
       })(),
       signedIn: this.session !== null,
-      grantLinked: (this.o.grantState?.() ?? { linked: false }).linked,
+      grantLinked: (this.o.grantState?.() ?? { linked: false }).linked || ['verified','bootstrapping','verifying'].includes(bootstrap.state) || bootstrap.generation > 0,
       needsReauth: (this.o.grantState?.() ?? { needsReauth: false }).needsReauth,
       sessionActionNeeded: sessionActionNeeded({
         signedIn: this.session !== null, bootstrapState: bootstrap.state,
         peerOnline: bootstrap.peerOnline, reconciling: bootstrap.reconciling,
-        grantLinked: (this.o.grantState?.() ?? { linked: false }).linked,
+        grantLinked: (this.o.grantState?.() ?? { linked: false }).linked || ['verified','bootstrapping','verifying'].includes(bootstrap.state) || bootstrap.generation > 0,
         needsReauth: (this.o.grantState?.() ?? { needsReauth: false }).needsReauth,
         explicitlyDisconnected: this.explicitDisconnect,
         lastExchangeAt: bootstrap.lastExchangeAt, peerLastSeenAt: bootstrap.peerLastSeenAt,

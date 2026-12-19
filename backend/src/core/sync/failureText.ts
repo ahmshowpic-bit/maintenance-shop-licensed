@@ -13,8 +13,8 @@ const OFFLINE = /fetch failed|failed to fetch|networkerror|network request faile
 // A Firestore rules 403 is an authorisation/generation fence, not proof the
 // Google grant expired; labelling it expired sent the owner to re-link while
 // linked + reconciling + phone-connected. Only real auth failure is session.
-const NOT_AUTHORISED = /permission-denied|permission_denied|\b403\b/i;
-const SESSION = /auth\/(?:invalid|expired|user)|id[_ -]?token|unauthenticated|unauthorized|\b401\b/i;
+const NOT_AUTHORISED = /permission-denied|permission_denied|unauthenticated|unauthorized|\b40[13]\b/i;
+const SESSION = /invalid_grant|auth\/(?:user-token-expired|invalid-user-token|user-disabled|user-not-found|requires-recent-login|invalid-credential)/i;
 const ARABIC = /[\u0600-\u06FF]/;
 
 /** Which kind of failure this is. A dropped connection and a lost session need different sentences. */

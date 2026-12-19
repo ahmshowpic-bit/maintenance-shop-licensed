@@ -32,6 +32,7 @@ describe('session warning truth', () => {
   });
   it('no grant at all still needs action; signed-in never does', () => {
     expect(sessionActionNeeded({ signedIn: false, bootstrapState: 'unpaired', peerOnline: null })).toBe(true);
+    expect(sessionActionNeeded({ signedIn: false, bootstrapState: 'verified', peerOnline: false, grantLinked: false, needsReauth: true })).toBe(false);
     expect(sessionActionNeeded({ ...shot19, signedIn: true, needsReauth: true })).toBe(false);
   });
 });

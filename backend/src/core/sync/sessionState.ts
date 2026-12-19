@@ -42,9 +42,13 @@ export const sessionActionNeeded = (s: SessionSnapshot): boolean => {
   if (s.signedIn) return false;
   // Linked + verified is itself proof the pairing works: a stale Drive-grant
   // flag must never sit beside «المزامنة تعمل», whatever the activity clock says.
-  if (s.grantLinked === true && s.explicitlyDisconnected !== true
-    && (s.bootstrapState === 'verified' || s.peerOnline === true || s.reconciling === true
-      || ['bootstrapping', 'verifying'].includes(s.bootstrapState ?? ''))) return false;
+  // A verified/bootstrapping pairing speaks as this installation's device
+  // identity, so sync proceeds even if the stored Google grant cannot be
+  // read or its refresh died (invalid_grant). That dead grant is a Drive /
+  // new-pairing problem, never a sync re-link warning while totals match.
+  if (s.explicitlyDisconnected !== true
+    && (['verified', 'bootstrapping', 'verifying'].includes(s.bootstrapState ?? '')
+      || (s.grantLinked === true && (s.peerOnline === true || s.reconciling === true)))) return false;
   if (recentProof(s)) return false; // working sync beats a stale persisted flag; supervisor clears it
   if (s.needsReauth === true) return true; // genuine expiry: one clear re-link action
   return !syncProceeding(s);
