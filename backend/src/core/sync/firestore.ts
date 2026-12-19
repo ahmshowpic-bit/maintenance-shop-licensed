@@ -20,7 +20,7 @@ import { ensureInstance } from './instance';
 import { attachRefUids } from './refUids';
 import { markSent, pendingChanges } from '../database/changeLog';
 import {
-  applyMergeBundle, applyRemoteDelete, holdRejected, isConnectionFailure, setFieldState, snapshotOf,
+  applyMergeBundle, applyRemoteDelete, drainDeferred, holdRejected, isConnectionFailure, setFieldState, snapshotOf,
   type MergeResult, type MergeTable, type Row,
 } from './merge';
 import {
@@ -32,7 +32,7 @@ import { retryRejected } from './conflicts';
 import { peerSyncVersion, recordHeartbeat, refreshPeerPresence, setReconcileState, storedPeerPresence } from './presence';
 import { BATCH_MAX_BYTES, BATCH_MAX_CHANGES, SYNC_WIRE_VERSION, utf8Bytes } from './quota';
 import { maybeReconcileOwing } from './reconcile';
-import { owingCustomers, owingDigest, PEER_OWING_KEYS } from './compare';
+import { owingDigest, syncDigest, PEER_OWING_KEYS } from './compare';
 import {
   advanceBaselinesFromAck, approvePairingIfAny, checkBootstrapAck, downloadBootstrap, localBootstrap, recordLastExchange,
   pollPairingApproval, pruneQueue, publishBootstrap, readControl, readManifest, refreshPhoneProgress, writeAck, writeControl, handleBootstrapRetryRequest,
@@ -299,7 +299,7 @@ export async function readCursor(db: ADb, peer: string, instance?: string): Prom
 
 async function writeCursor(db: ADb, peer: string, instance: string, seq: number): Promise<void> {
   await db.run(`INSERT INTO sync_cursor (peer, instance, seq, at) VALUES (?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
-                ON CONFLICT(peer, instance) DO UPDATE SET seq = excluded.seq, at = excluded.at`, peer, instance, seq);
+                ON CONFLICT(peer, instance) DO UPDATE SET seq = MAX(seq, excluded.seq), at = excluded.at`, peer, instance, seq);
   await db.run(`INSERT INTO sync_remote (device, last_seen_at) VALUES (?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
                 ON CONFLICT(device) DO UPDATE SET last_seen_at = excluded.last_seen_at`, peer);
 }
@@ -309,8 +309,14 @@ async function localIdOf(db: ADb, tbl: string, uid: string | null, remoteId: num
     const byUid = await db.get<{ local_id: number }>('SELECT local_id FROM sync_uid WHERE tbl = ? AND uid = ?', tbl, uid);
     if (byUid) return byUid.local_id;
   }
-  const mapped = await db.get<{ local_id: number }>('SELECT local_id FROM id_map WHERE tbl = ? AND remote_id = ?', tbl, remoteId);
-  return mapped?.local_id ?? null;
+  const mapped = await db.get<{ local_id: number }>('SELECT local_id FROM id_map WHERE tbl = ? AND remote_id = ?', tbl, remoteId)
+    ?? await db.get<{ local_id: number }>('SELECT local_id FROM sync_alias WHERE tbl = ? AND remote_id = ?', tbl, remoteId).catch(() => undefined);
+  if (!mapped) return null;
+  if (uid) {
+    const mappedUid = (await db.get<{ uid: string }>('SELECT uid FROM sync_uid WHERE tbl = ? AND local_id = ?', tbl, mapped.local_id))?.uid;
+    if (mappedUid && mappedUid !== uid) return null; // stale numeric alias, different row
+  }
+  return mapped.local_id;
 }
 
 function mergeInto(total: MergeResult, one: MergeResult): void {
@@ -336,21 +342,32 @@ export async function applyDocuments(
 ): Promise<{ result: MergeResult; ackRows: AckRow[]; throughSeq: number }> {
   const total: MergeResult = { inserted: {}, updated: {}, deduped: {}, unchanged: 0, conflicts: [], skipped: [], deferred: [], rejected: [], reviewed: 0 };
   const ackRows: AckRow[] = [];
-  let throughSeq = 0;
+  const landedSeqs = new Set<number>();
+  const startSeq = docs.length ? ((await readCursor(db, peer, docs[0]!.instance || '')) ?? 0) : 0;
+  let throughSeq = startSeq;
   const orderedDocs = [...docs].sort((a, b) => {
     const ao = MERGE_ORDER.indexOf(a.tbl as MergeTable); const bo = MERGE_ORDER.indexOf(b.tbl as MergeTable);
     return (ao < 0 ? 999 : ao) - (bo < 0 ? 999 : bo) || a.seq - b.seq;
   });
   for (const d of orderedDocs) {
     const instance = d.instance || '';
-    throughSeq = Math.max(throughSeq, d.seq);
     const already = await db.get<{ x: number }>('SELECT 1 AS x FROM sync_applied_change WHERE change_id = ?', d.id);
     if (already) {
       await writeCursor(db, peer, instance, d.seq);
+      const held = await db.get<{ x: number }>(
+        `SELECT 1 AS x FROM sync_waiting WHERE tbl = ? AND remote_id = ?
+         UNION ALL SELECT 1 FROM sync_deferred WHERE tbl = ? AND remote_id = ?
+         UNION ALL SELECT 1 FROM sync_conflict WHERE tbl = ? AND remote_id = ? AND resolved_at IS NULL LIMIT 1`,
+        d.tbl, d.rowId, d.tbl, d.rowId, d.tbl, d.rowId).catch(() => undefined);
+      const present = d.op === 'delete' || !d.row || (await localIdOf(db, d.tbl, d.uid, d.rowId)) !== null;
+      if (!held && present) {
+        landedSeqs.add(d.seq);
+        if (d.uid) ackRows.push({ tbl: d.tbl, uid: d.uid, seq: d.seq });
+      }
       continue;
     }
     let landed = false;
-    const reviewedBefore = total.reviewed ?? 0;
+    let reviewedBefore = total.reviewed ?? 0;
     try {
       await txFor(db).run(async () => {
         if (d.op === 'delete' || !d.row) {
@@ -395,9 +412,11 @@ export async function applyDocuments(
               }],
             },
           } as Parameters<typeof applyMergeBundle>[1];
+          reviewedBefore = total.reviewed ?? 0;
           const one = await applyMergeBundle(db, bundle);
           mergeInto(total, one);
-          landed = !(one.waiting?.length) && !(one.rejected?.length) && !(one.deferred?.length);
+          landed = !(one.waiting?.length) && !(one.rejected?.length) && !(one.deferred?.length)
+            && !(one.skipped?.length) && !(one.conflicts?.length);
         }
         await db.run('INSERT OR IGNORE INTO sync_applied_change (change_id, peer, instance, seq) VALUES (?, ?, ?, ?)',
           d.id, peer, instance, d.seq);
@@ -424,8 +443,15 @@ export async function applyDocuments(
     }
     // A value that lost a conflict was processed, but it did not become the agreed state: acking it would move
     // the sender's baseline onto the losing value and turn the next sequential edit into a false conflict.
-    if (landed && (total.reviewed ?? 0) === reviewedBefore && d.uid) ackRows.push({ tbl: d.tbl, uid: d.uid, seq: d.seq });
+    if (landed && (total.reviewed ?? 0) === reviewedBefore) {
+      landedSeqs.add(d.seq);
+      if (d.uid) ackRows.push({ tbl: d.tbl, uid: d.uid, seq: d.seq });
+    }
   }
+  // Ack/prune watermark advances only over a contiguous run of landed seqs.
+  // A held/rejected/reviewed row in the middle must never be acked or pruned
+  // just because a later row landed.
+  while (landedSeqs.has(throughSeq + 1)) throughSeq += 1;
   return { result: total, ackRows, throughSeq };
 }
 
@@ -439,7 +465,7 @@ export async function applyRemote(
     .filter((d) => d.protocol === 2 && d.generation <= generation && (!peerUid || d.authorUid === peerUid));
   const { result, ackRows, throughSeq } = await applyDocuments(db, peer, docs);
   await retryRejected(db, peer);
-  return { read: docs.length, applied: docs.length ? result : null, ackRows, throughSeq: Math.max(throughSeq, cursor ?? 0) };
+  return { read: docs.length, applied: docs.length ? result : null, ackRows, throughSeq };
 }
 
 
@@ -586,7 +612,7 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
       let drained = 0; let held = false;
       if (control.phoneUid && control.phoneInstance) {
         const ackRows: AckRow[] = [];
-        let throughSeq = (await readCursor(db, 'android', control.phoneInstance)) ?? 0;
+        let throughSeq = 0;
         for (;;) {
           const one = await applyRemote(db, ctx, 'android', control.phoneInstance, control.generation, control.phoneUid);
           drained += one.read; ackRows.push(...one.ackRows);
@@ -655,7 +681,7 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
   if (peerReady && peerInstance) {
     const outbox = await readAckOutbox(db, peer);
     const ackRows: AckRow[] = [...outbox.rows];
-    let throughSeq = Math.max((await readCursor(db, peer, peerInstance)) ?? 0, outbox.throughSeq);
+    let throughSeq = outbox.throughSeq;
     // Listener live = peer changes arrive by push and ack via the outbox.
     // A REST drain query (minimum one billed read, even empty) runs only as
     // a rare safety net, or whenever the listener is not live.
@@ -684,6 +710,19 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
     const heldAfter = Number((await db.get<{ n: number }>(
       'SELECT (SELECT COUNT(*) FROM sync_waiting) + (SELECT COUNT(*) FROM sync_deferred) AS n').catch(() => null))?.n ?? 0);
     if (heldAfter > 0) {
+      // Deferred rows whose parent question has settled (or vanished) must
+      // retry here; conflict resolution is not the only way a parent settles
+      // (snapshot/reconcile can settle it), and stranded deferred money was
+      // otherwise held forever behind an already-advanced cursor.
+      const deferredParents = await db.all<{ parent_tbl: string; parent_local_id: number }>(
+        `SELECT DISTINCT parent_tbl, parent_local_id FROM sync_deferred d
+          WHERE NOT EXISTS (SELECT 1 FROM sync_conflict c
+                             WHERE c.tbl = d.parent_tbl AND c.local_id = d.parent_local_id AND c.resolved_at IS NULL)`)
+        .catch(() => []);
+      for (const dp of deferredParents) {
+        const drained = await drainDeferred(db, dp.parent_tbl, dp.parent_local_id).catch(() => null);
+        if (drained) { if (!applied) applied = drained; else mergeInto(applied, drained); }
+      }
       const waitingBefore = await db.all<{ row: string }>('SELECT row FROM sync_waiting').catch(() => []);
       const retry = await applyMergeBundle(db, { from: peer, rows: {} }).catch(() => null);
       if (retry) {
@@ -724,7 +763,7 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
       .then((row) => row?.value ?? null).catch(() => null);
     const peerPending = await db.get<{ value: string }>('SELECT value FROM settings WHERE key = ?', PEER_OWING_KEYS.pending)
       .then((row) => row?.value ?? null).catch(() => null);
-    const mine = owingDigest(await owingCustomers(db).catch(() => []));
+    const mine = await syncDigest(db).catch(() => owingDigest([]));
     let presence = await storedPeerPresence(db).catch(() => null);
     if (!peerDigest || peerPending === null || peerPending === '' || Number(peerPending) > 0 || peerDigest !== mine) {
       presence = await refreshPeerPresence(db, ctx.client, ctx.role, control.phoneInstance, Date.now(), true)

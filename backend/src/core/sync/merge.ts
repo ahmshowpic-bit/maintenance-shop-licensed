@@ -435,8 +435,26 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
   const remember = async (tbl: string, remoteId: number, localId: number): Promise<void> => {
     if (!map.has(tbl)) map.set(tbl, new Map());
     map.get(tbl)!.set(remoteId, localId);
-    await db.run('INSERT OR IGNORE INTO id_map (tbl, remote_id, local_id) VALUES (?, ?, ?)', tbl, remoteId, localId);
+    // A numeric remote id can be reused by a later journal for a different row
+    // (different uid). The latest uid-checked mapping wins; sync_alias keeps
+    // the translation, id_map's one-primary-per-local unique index must not
+    // resurrect the stale target on the next lookup.
+    await db.run('DELETE FROM id_map WHERE tbl = ? AND local_id = ? AND remote_id <> ?', tbl, localId, remoteId);
+    await db.run(`INSERT INTO id_map (tbl, remote_id, local_id) VALUES (?, ?, ?)
+                  ON CONFLICT(tbl, remote_id) DO UPDATE SET local_id = excluded.local_id`, tbl, remoteId, localId);
     await db.run('INSERT OR REPLACE INTO sync_alias (tbl, remote_id, local_id) VALUES (?, ?, ?)', tbl, remoteId, localId);
+  };
+  const lookupChecked = async (tbl: string, remoteId: number, uid?: string): Promise<number | undefined> => {
+    const candidate = await lookup(tbl, remoteId);
+    if (candidate === undefined || !uid) return candidate;
+    const candidateUid = (await db.get<{ uid: string }>('SELECT uid FROM sync_uid WHERE tbl = ? AND local_id = ?', tbl, candidate))?.uid;
+    if (!candidateUid || candidateUid === uid) return candidate;
+    // Stale alias from an earlier journal: same number, different row. Never
+    // fold a new movement into the old row; drop the stale translation.
+    map.get(tbl)?.delete(remoteId);
+    await db.run('DELETE FROM id_map WHERE tbl = ? AND remote_id = ?', tbl, remoteId);
+    await db.run('DELETE FROM sync_alias WHERE tbl = ? AND remote_id = ?', tbl, remoteId);
+    return undefined;
   };
   const touch = (tbl: string, localId: number): void => {
     if (!touched.has(tbl)) touched.set(tbl, new Set());
@@ -491,15 +509,15 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
                 if (key === 'id' || key.startsWith('__') || !cols.has(key) || DERIVED[tbl]?.includes(key)) continue;
                 const fk = fks.find((f) => f.column === key);
                 if (fk && value !== null) {
-                  let mapped = await lookup(fk.target, Number(value));
-                  if (mapped === undefined) mapped = await lookupUid(fk.target, refUid(remote, key));
+                  const ruid = refUid(remote, key);
+                  let mapped = ruid ? await lookupUid(fk.target, ruid) : await lookup(fk.target, Number(value));
                   if (mapped === undefined) { missing = key; break; }
                   await remember(fk.target, Number(value), mapped);
                   values[key] = mapped;
                 } else if (poly && key === 'ref_id' && value !== null) {
                   const target = poly.tables[String(remote[poly.typeColumn] ?? '')];
-                  let mapped = target ? await lookup(target, Number(value)) : undefined;
-                  if (mapped === undefined) mapped = target ? await lookupUid(target, refUid(remote, 'ref_id')) : undefined;
+                  const ruid = refUid(remote, 'ref_id');
+                  let mapped = target ? (ruid ? await lookupUid(target, ruid) : await lookup(target, Number(value))) : undefined;
                   if (mapped === undefined) { missing = key; break; }
                   if (target) await remember(target, Number(value), mapped);
                   values[key] = mapped;
@@ -542,7 +560,7 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
                 const uid = typeof meta.__uid === 'string' && meta.__uid ? meta.__uid : undefined;
                 const byUid = uid ? await db.get<{ local_id: number }>('SELECT local_id FROM sync_uid WHERE tbl = ? AND uid = ?', tbl, uid) : undefined;
                 if (byUid) await remember(tbl, remoteId, byUid.local_id);
-                let known = byUid ? byUid.local_id : await lookup(tbl, remoteId);
+                let known = byUid ? byUid.local_id : await lookupChecked(tbl, remoteId, uid);
                 if (known === undefined && SINGLETON[tbl] !== undefined) {
                   const single = await db.get<{ id: number }>(`SELECT id FROM ${quote(tbl)} WHERE id = ?`, SINGLETON[tbl] as number);
                   if (single) { await remember(tbl, remoteId, single.id); known = single.id; }

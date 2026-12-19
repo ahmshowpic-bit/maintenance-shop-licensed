@@ -19,7 +19,7 @@
  * steady-state edit in flight is never wiped by the snapshot.
  */
 import type { ADb } from '../database/adb';
-import { owingCustomers, owingDigest, ownPendingCount, PEER_OWING_KEYS } from './compare';
+import { syncDigest, ownPendingCount, PEER_OWING_KEYS } from './compare';
 import { publishBootstrap, writeControl, type ControlState } from './protocol';
 import type { FirestoreClient } from './firestoreClient';
 import { setReconcileState } from './presence';
@@ -70,7 +70,7 @@ export async function maybeReconcileOwing(
   peerOnline: boolean | null, nowMs: number = Date.now(),
 ): Promise<boolean> {
   if (control.phoneState !== 'verified' || !control.phoneUid) return false;
-  const mine = owingDigest(await owingCustomers(db));
+  const mine = await syncDigest(db);
   const peer = await setting(db, PEER_OWING_KEYS.digest);
   if (peer && peer === mine) {
     await setReconcileState(db, null);

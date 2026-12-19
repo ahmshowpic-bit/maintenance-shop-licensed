@@ -149,7 +149,8 @@ export function SyncCard() {
     if (lh?.state === 'error') {
       // Linked + verified: a transient refresh failure retries silently in the
       // background; never contradict «الحساب مربوط» with a re-link warning.
-      if (signedIn && ['verified','bootstrapping','verifying'].includes(bootstrap?.state ?? '')) return { text: 'المزامنة تعمل.', tone: 'ok' };
+      if ((signedIn || status.data?.grantLinked || bootstrap?.peerOnline === true || bootstrap?.reconciling)
+        && ['verified','bootstrapping','verifying'].includes(bootstrap?.state ?? '')) return { text: 'المزامنة تعمل.', tone: 'ok' };
       return { text: userErrorText(lh.reason ?? '', 'المزامنة متوقفة مؤقتًا.'), tone: 'warn' };
     }
     if (why === 'no-session') {

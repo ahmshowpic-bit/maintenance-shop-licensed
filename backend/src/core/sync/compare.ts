@@ -108,6 +108,36 @@ export function owingDigest(rows: OwingCustomer[]): string {
   return sha256Hex(lines.join('\n'));
 }
 
+/** Exact supplier-money digest: row uids + amounts + allocation references.
+ *  Reusing the heartbeat digest field means a trapped supplier change (acked
+ *  by an older build without landing) still mismatches and triggers the
+ *  reconcile/recovery path instead of sitting invisible beside matching
+ *  customer-owing lists. */
+export async function supplierDigest(db: ADb): Promise<string> {
+  const purchases = await db.all<{ uid: string | null; supplier_uid: string | null; total_cost: number; deleted_at: string | null }>(
+    `SELECT (SELECT u.uid FROM sync_uid u WHERE u.tbl='supplier_purchases' AND u.local_id=p.id) AS uid,
+            (SELECT u.uid FROM sync_uid u WHERE u.tbl='suppliers' AND u.local_id=p.supplier_id) AS supplier_uid,
+            p.total_cost AS total_cost, p.deleted_at AS deleted_at FROM supplier_purchases p`).catch(() => []);
+  const payments = await db.all<{ uid: string | null; supplier_uid: string | null; amount: number; paid_at: string }>(
+    `SELECT (SELECT u.uid FROM sync_uid u WHERE u.tbl='supplier_payments' AND u.local_id=p.id) AS uid,
+            (SELECT u.uid FROM sync_uid u WHERE u.tbl='suppliers' AND u.local_id=p.supplier_id) AS supplier_uid,
+            p.amount AS amount, p.paid_at AS paid_at FROM supplier_payments p`).catch(() => []);
+  const allocations = await db.all<{ uid: string | null; payment_uid: string | null; purchase_uid: string | null; amount: number }>(
+    `SELECT (SELECT u.uid FROM sync_uid u WHERE u.tbl='supplier_payment_allocations' AND u.local_id=a.id) AS uid,
+            (SELECT u.uid FROM sync_uid u WHERE u.tbl='supplier_payments' AND u.local_id=a.payment_id) AS payment_uid,
+            (SELECT u.uid FROM sync_uid u WHERE u.tbl='supplier_purchases' AND u.local_id=a.purchase_id) AS purchase_uid,
+            a.amount AS amount FROM supplier_payment_allocations a`).catch(() => []);
+  const lines = [
+    ...purchases.map((r) => `purchase:${r.uid ?? ''}:${r.supplier_uid ?? ''}:${r.total_cost}:${r.deleted_at ? 1 : 0}`),
+    ...payments.map((r) => `payment:${r.uid ?? ''}:${r.supplier_uid ?? ''}:${r.amount}:${r.paid_at}`),
+    ...allocations.map((r) => `allocation:${r.uid ?? ''}:${r.payment_uid ?? ''}:${r.purchase_uid ?? ''}:${r.amount}`),
+  ].sort();
+  return sha256Hex(lines.join('\n'));
+}
+export async function syncDigest(db: ADb): Promise<string> {
+  return sha256Hex(`${owingDigest(await owingCustomers(db))}\n${await supplierDigest(db)}`);
+}
+
 /** Settings keys carrying the peer heartbeat's owing digest (see reconcile.ts). */
 export const PEER_OWING_KEYS = {
   digest: 'sync_peer_owing_digest', count: 'sync_peer_owing_count',

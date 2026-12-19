@@ -37,8 +37,9 @@ export async function pruneQueue(db: ADb, opts: PruneOptions = {}): Promise<Prun
   const agreed = (await db.run(`DELETE FROM sync_agreed WHERE NOT EXISTS (
       SELECT 1 FROM sync_row r WHERE r.tbl = sync_agreed.tbl AND r.local_id = sync_agreed.local_id)
     AND at < ?`, cutoff)).changes;
-  const deferred = (await db.run(`DELETE FROM sync_deferred WHERE NOT EXISTS (
-      SELECT 1 FROM sync_row r WHERE r.tbl = sync_deferred.parent_tbl AND r.local_id = sync_deferred.parent_local_id)`)).changes;
+  // Deferred rows are unlanded peer work: never prune them on a missing
+  // baseline. They leave only by landing (drainDeferred) or explicit answer.
+  const deferred = 0;
   const dropped = (await db.run('DELETE FROM sync_dropped WHERE restored_id IS NOT NULL AND at < ?', cutoff)).changes;
   const recent = await pruneRecent(db);
   return { journal, conflicts, notices, reports, agreed, deferred, dropped, recent };

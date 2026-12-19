@@ -35,7 +35,7 @@ import { attachRefUids } from './refUids';
 import { ensureInstance } from './instance';
 import { sha256Hex } from './sha256';
 import type { FirestoreClient } from './firestoreClient';
-import { peerSyncVersion, storedBackupCoordination, storedPeerPresence, storedReconcileStatus } from './presence';
+import { peerSyncVersion, recordHeartbeat, storedBackupCoordination, storedPeerPresence, storedReconcileStatus } from './presence';
 import { CHUNK_MAX_STORED_BYTES, CHUNK_PLAIN_TARGET_BYTES, CHUNK_RAW_TARGET_BYTES, SYNC_WIRE_VERSION, decodeChunkBody, encodeChunkBody, utf8Bytes } from './quota';
 import type { BackupCoordinationState } from './backupCoordination';
 
@@ -783,6 +783,7 @@ export async function downloadBootstrap(
       manifest_digest: sha256Hex(JSON.stringify(manifest.tables)), detail: null,
     });
   });
+  await recordHeartbeat(db, phoneClient, 'android').catch(() => false);
   return { state: 'verified', detail: null, chunksDone: applied.size, chunksTotal: manifest.chunks.length };
 }
 
@@ -928,7 +929,10 @@ export async function advanceBaselinesFromAck(db: ADb, client: FirestoreClient, 
   let advanced = 0;
   await txFor(db).run(async () => {
     for (const row of ack.rows) {
-      if (row.seq <= seen) continue;
+      if (row.seq <= seen) {
+        await db.run("UPDATE change_log SET acked_at = COALESCE(acked_at, strftime('%Y-%m-%dT%H:%M:%fZ','now')) WHERE seq = ? AND tbl = ?", row.seq, row.tbl);
+        continue;
+      }
       const entry = await db.get<{ row_json: string | null; tbl: string; row_id: number }>(
         'SELECT row_json, tbl, row_id FROM change_log WHERE seq = ?', row.seq);
       if (!entry?.row_json || entry.tbl !== row.tbl) continue;
@@ -943,6 +947,7 @@ export async function advanceBaselinesFromAck(db: ADb, client: FirestoreClient, 
         `INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?)
          ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot, synced_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
         row.tbl, entry.row_id, snapshotOf(agreed, row.tbl));
+      await db.run("UPDATE change_log SET acked_at = COALESCE(acked_at, strftime('%Y-%m-%dT%H:%M:%fZ','now')) WHERE seq = ?", row.seq);
       advanced += 1;
     }
     if (ack.throughSeq > 0) await db.run(

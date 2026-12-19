@@ -26,7 +26,7 @@ import { ensureInstance } from './instance';
 import type { FirestoreClient } from './firestoreClient';
 import type { DeviceRole } from './protocol';
 import { emptyBackupCoordination, type BackupCoordinationState } from './backupCoordination';
-import { owingCustomers, owingDigest, ownPendingCount, PEER_OWING_KEYS } from './compare';
+import { owingCustomers, owingDigest, syncDigest, ownPendingCount, PEER_OWING_KEYS } from './compare';
 import { SYNC_WIRE_VERSION } from './quota';
 
 export const HEARTBEAT_INTERVAL_MS = 60_000;
@@ -136,7 +136,7 @@ export async function recordHeartbeat(
   db: ADb, client: FirestoreClient, role: DeviceRole, nowMs: number = Date.now(),
 ): Promise<boolean> {
   const owing = await owingCustomers(db).catch(() => []);
-  const digest = owingDigest(owing);
+  const digest = await syncDigest(db).catch(() => owingDigest(owing));
   const pending = await ownPendingCount(db).catch(() => 0);
   const reconcileState = role === 'pc' ? ((await setting(db, RECONCILE_STATE_KEY)) || '') : '';
   const ownAt = await setting(db, OWN_AT_KEY);
