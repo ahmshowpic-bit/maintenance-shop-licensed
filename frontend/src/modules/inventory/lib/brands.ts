@@ -36,3 +36,11 @@ export function findBrand(name: string | null | undefined): BrandDef | null {
 
 /** Colour for a company name; grey for anything that is not one of the big ones. */
 export const brandTheme = (name: string | null | undefined): BrandTheme => findBrand(name)?.theme ?? NEUTRAL_THEME;
+
+/** Colour for an item: the stored company, or else a big company named inside the item name («Samsung A15» with no company set). */
+export function itemBrandTheme(brand: string | null | undefined, name: string): BrandTheme {
+  const direct = findBrand(brand);
+  if (direct) return direct.theme;
+  for (const w of `${brand ?? ''} ${name}`.split(/\s+/)) { const b = findBrand(w); if (b) return b.theme; }
+  return NEUTRAL_THEME;
+}
