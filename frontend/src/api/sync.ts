@@ -63,7 +63,7 @@ export interface SyncStatus {
   signedIn?: boolean;
   sessionActionNeeded?: boolean;
   grantLinked?: boolean;
-  needsReauth?: boolean;
+  needsReauth?: boolean; needsReauthAt?: string | null; needsReauthEvidence?: string | null; tokenRenewedAt?: string | null;
 }
 /** A movement that was returned: which movement, which quantity, which device, and what the balance was. */
 export interface SyncReport { id: number; tbl: string; remoteId: number; peer: string | null; detail: string; at: string }

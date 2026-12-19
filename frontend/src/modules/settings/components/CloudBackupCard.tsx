@@ -36,8 +36,8 @@ export function CloudBackupCard() {
   const syncAllowed = useFeature('sync');
   const backupAllowed = useFeature('backup');
   const syncStatus = useQuery({ queryKey: ['sync', 'status'] as const, queryFn: syncApi.status, refetchInterval: 15_000, enabled: syncAllowed === true });
-  const syncLive = syncStatus.data?.sessionActionNeeded === false
-    || (syncStatus.data?.signedIn === true && syncStatus.data.bootstrap?.peerOnline === true);
+  const renewalBeatsFlag = !!q.data?.tokenRenewedAt && (!q.data?.needsReauthAt || q.data.tokenRenewedAt >= q.data.needsReauthAt);
+  const syncLive = renewalBeatsFlag || syncStatus.data?.sessionActionNeeded === false;
   const s = q.data;
   // A stale needs-reauth flag must not contradict a live verified sync with
   // the phone connected: the session is recovering by itself.

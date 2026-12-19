@@ -19,6 +19,7 @@ export interface CloudBackupStatus {
   lastBackupAt: IsoDateTime | null; lastBytes: number | null; count: number | null; androidCount: number | null; lastError: { code: string; message: string } | null;
   /** Filled while a backup is running, so the card can draw a real progress bar. */
   progress: CloudProgress | null;
+  needsReauthAt?: string | null; needsReauthEvidence?: string | null; tokenRenewedAt?: string | null;
 }
 
 /** The newest database schema this build knows how to open. A database or a backup above it belongs to a newer program. */

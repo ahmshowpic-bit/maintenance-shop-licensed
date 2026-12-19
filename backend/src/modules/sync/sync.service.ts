@@ -73,7 +73,7 @@ export interface SyncStatus {
   /** stored Google grant exists (Drive linked): a dead token restores itself, no re-link */
   grantLinked: boolean;
   /** the grant itself is dead: the one state that asks him to re-link */
-  needsReauth: boolean;
+  needsReauth: boolean; needsReauthAt: string | null; needsReauthEvidence: string | null; tokenRenewedAt: string | null;
 }
 export interface SyncConflictDto {
   id: number; tbl: string; remoteId: number; localId: number; reason: 'changed-here' | 'missing-reference' | 'rejected'; at: string;
@@ -206,7 +206,7 @@ export class SyncService {
     /** Restore the sync session from the stored Google grant (same grant Drive uses). True when live. */
     restoreSession?: () => Promise<boolean>;
     /** Stored-grant truth from the Google link: distinguishes a refreshing token from a dead grant. */
-    grantState?: () => { linked: boolean; needsReauth: boolean };
+    grantState?: () => { linked: boolean; needsReauth: boolean; needsReauthAt?: string | null; needsReauthEvidence?: string | null; tokenRenewedAt?: string | null };
     /** Successful exchange proof: clears any stale persisted reauth flag. */
     onExchangeSuccess?: () => void;
     /** License feature gate: false = the signed license does not include sync, so no exchange, listener,
@@ -252,9 +252,7 @@ export class SyncService {
     ]);
     // Proof beats a stale persisted flag: live session or a successful exchange/peer
     // activity in the last 30 minutes clears needsReauth instead of warning over working sync.
-    if (this.session || (bootstrap.state === 'verified' && [bootstrap.lastExchangeAt, bootstrap.peerLastSeenAt].some((v) => {
-      const at = v ? Date.parse(v) : NaN; return Number.isFinite(at) && Date.now() - at <= 30 * 60_000;
-    }))) { try { this.o.onExchangeSuccess?.(); } catch { /* ignore */ } }
+    if (this.session || (bootstrap.state === 'verified' && bootstrap.lastExchangeAt && Date.now() - Date.parse(bootstrap.lastExchangeAt) <= 30 * 60_000)) { try { this.o.onExchangeSuccess?.(); } catch { /* ignore */ } }
     return {
       bootstrap, review, pending, conflicts, notices, waiting,
       dropped: dropped + suspects,
@@ -270,9 +268,9 @@ export class SyncService {
         const visible = visibleSessionProblem(p, {
           signedIn: this.session !== null, bootstrapState: bootstrap.state,
           peerOnline: bootstrap.peerOnline, reconciling: bootstrap.reconciling,
-          grantLinked: grant.linked, needsReauth: grant.needsReauth,
+          grantLinked: grant.linked, needsReauth: grant.needsReauth, needsReauthAt: grant.needsReauthAt, needsReauthEvidence: grant.needsReauthEvidence, tokenRenewedAt: grant.tokenRenewedAt,
           explicitlyDisconnected: this.explicitDisconnect,
-          lastExchangeAt: bootstrap.lastExchangeAt, peerLastSeenAt: bootstrap.peerLastSeenAt,
+          lastExchangeAt: bootstrap.lastExchangeAt,
         });
         if (!visible && p) this.problem = null;
         return visible;
@@ -280,13 +278,14 @@ export class SyncService {
       signedIn: this.session !== null,
       grantLinked: (this.o.grantState?.() ?? { linked: false }).linked || ['verified','bootstrapping','verifying'].includes(bootstrap.state) || bootstrap.generation > 0,
       needsReauth: (this.o.grantState?.() ?? { needsReauth: false }).needsReauth,
+      needsReauthAt: this.o.grantState?.().needsReauthAt ?? null, needsReauthEvidence: this.o.grantState?.().needsReauthEvidence ?? null, tokenRenewedAt: this.o.grantState?.().tokenRenewedAt ?? null,
       sessionActionNeeded: sessionActionNeeded({
         signedIn: this.session !== null, bootstrapState: bootstrap.state,
         peerOnline: bootstrap.peerOnline, reconciling: bootstrap.reconciling,
         grantLinked: (this.o.grantState?.() ?? { linked: false }).linked || ['verified','bootstrapping','verifying'].includes(bootstrap.state) || bootstrap.generation > 0,
-        needsReauth: (this.o.grantState?.() ?? { needsReauth: false }).needsReauth,
+        needsReauth: (this.o.grantState?.() ?? { needsReauth: false }).needsReauth, needsReauthAt: this.o.grantState?.().needsReauthAt, needsReauthEvidence: this.o.grantState?.().needsReauthEvidence, tokenRenewedAt: this.o.grantState?.().tokenRenewedAt,
         explicitlyDisconnected: this.explicitDisconnect,
-        lastExchangeAt: bootstrap.lastExchangeAt, peerLastSeenAt: bootstrap.peerLastSeenAt,
+        lastExchangeAt: bootstrap.lastExchangeAt,
       }),
     };
   }

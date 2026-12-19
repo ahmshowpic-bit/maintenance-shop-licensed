@@ -260,7 +260,7 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
     db: db.db, device: 'pc', peer: 'android',
     syncAllowed: () => license.status().state === 'active' && license.hasFeature('sync'),   // view-only (expired/clock/quarantined) never exchanges
     restoreSession: restoreQueueSession,
-    grantState: () => ({ linked: cloud.storedRefreshToken() !== null, needsReauth: cloud.needsReauth() }),
+    grantState: () => ({ linked: cloud.storedRefreshToken() !== null, ...cloud.reauthState() }),
     onExchangeSuccess: () => cloud.clearNeedsReauth(),
     addPayment: (repairId, a) => {
       if (!devices) return null;

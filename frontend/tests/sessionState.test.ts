@@ -49,3 +49,12 @@ describe('phone change stranded by dead Google session (19Dec 15:01)', () => {
     expect(supervise({ watchRunning: true, sessionAlive: false, explicitlyDisconnected: false, pending: 0, peerPending: 1, pendingStuckMs: 0, peerOnline: true, conflicts: 0, duplicates: 0, reconcileNeeded: false }).actions).toContain('run-exchange');
   });
 });
+describe('reauth evidence timing', () => {
+  it('renewal/exchange after flag beats it; peer activity alone does not', () => {
+    const base = { signedIn:false, bootstrapState:'unpaired', grantLinked:true, needsReauth:true, needsReauthAt:'2026-12-19T12:00:00.000Z', needsReauthEvidence:'invalid_grant' };
+    expect(sessionActionNeeded({ ...base, tokenRenewedAt:'2026-12-19T12:05:00.000Z' })).toBe(false);
+    expect(sessionActionNeeded({ ...base, lastExchangeAt:'2026-12-19T12:05:00.000Z' })).toBe(false);
+    expect(sessionActionNeeded({ ...base, peerLastSeenAt:'2026-12-19T12:05:00.000Z' })).toBe(true);
+    expect(sessionActionNeeded({ ...base, needsReauthAt:'2026-12-19T12:10:00.000Z', tokenRenewedAt:'2026-12-19T12:05:00.000Z' })).toBe(true);
+  });
+});

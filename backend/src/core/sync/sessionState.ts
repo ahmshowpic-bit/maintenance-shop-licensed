@@ -19,6 +19,12 @@ export interface SessionSnapshot {
   grantLinked?: boolean;
   /** The grant itself is dead (invalid_grant / dead-session): only re-linking fixes it. */
   needsReauth?: boolean;
+  /** When the dead-grant evidence was recorded; a later token renewal/exchange beats it. */
+  needsReauthAt?: string | null;
+  /** Why it was recorded (invalid_grant / dead-session), never a transient 401/403. */
+  needsReauthEvidence?: string | null;
+  /** Last successful Google/Firebase token renewal: the session truth, not peer activity. */
+  tokenRenewedAt?: string | null;
   /** The owner himself disconnected: restore stays off until he links again. */
   explicitlyDisconnected?: boolean;
   /** Last successful exchange / peer activity: proof sync is working, so a stale reauth flag must not warn. */
@@ -26,18 +32,21 @@ export interface SessionSnapshot {
   peerLastSeenAt?: string | null;
   nowMs?: number;
 }
-const recentProof = (s: SessionSnapshot): boolean => {
-  if (s.bootstrapState !== 'verified') return false;
-  const now = s.nowMs ?? Date.now();
-  return [s.lastExchangeAt, s.peerLastSeenAt].some((v) => {
-    const at = v ? Date.parse(v) : NaN;
-    return Number.isFinite(at) && now - at >= -60_000 && now - at <= 30 * 60_000;
-  });
+const atMs = (v: string | null | undefined): number => { const at = v ? Date.parse(v) : NaN; return Number.isFinite(at) ? at : NaN; };
+/** Renewal/exchange after the recorded dead-grant evidence proves the flag stale. Peer activity alone never does. */
+export const reauthEvidenceStale = (s: SessionSnapshot): boolean => {
+  if (s.needsReauth !== true) return false;
+  const flagged = atMs(s.needsReauthAt);
+  const proofs = [atMs(s.tokenRenewedAt), atMs(s.lastExchangeAt)].filter(Number.isFinite); const proof = proofs.length ? Math.max(...proofs) : NaN;
+  if (!Number.isFinite(proof)) return false;
+  if (Number.isFinite(flagged)) return proof >= flagged;
+  const now = s.nowMs ?? Date.now(); return now - proof >= -60_000 && now - proof <= 30 * 60_000; // legacy flag without evidence time
 };
+const recentProof = (s: SessionSnapshot): boolean => reauthEvidenceStale(s);
 export const syncProceeding = (s: SessionSnapshot): boolean =>
   recentProof(s) || s.peerOnline === true || s.reconciling === true
   || (s.signedIn && ['verified', 'bootstrapping', 'verifying'].includes(s.bootstrapState ?? ''))
-  || (s.grantLinked === true && s.needsReauth !== true && s.explicitlyDisconnected !== true);
+  || (s.grantLinked === true && (s.needsReauth !== true || reauthEvidenceStale(s)) && s.explicitlyDisconnected !== true);
 export const sessionActionNeeded = (s: SessionSnapshot): boolean => {
   if (s.signedIn) return false;
   // Linked + verified is itself proof the pairing works: a stale Drive-grant
@@ -50,7 +59,7 @@ export const sessionActionNeeded = (s: SessionSnapshot): boolean => {
     && (['verified', 'bootstrapping', 'verifying'].includes(s.bootstrapState ?? '')
       || (s.grantLinked === true && (s.peerOnline === true || s.reconciling === true)))) return false;
   if (recentProof(s)) return false; // working sync beats a stale persisted flag; supervisor clears it
-  if (s.needsReauth === true) return true; // genuine expiry: one clear re-link action
+  if (s.needsReauth === true && !reauthEvidenceStale(s)) return true; // genuine, current expiry: one clear re-link action
   return !syncProceeding(s);
 };
 export const isSessionProblem = (message: string | null | undefined): boolean =>

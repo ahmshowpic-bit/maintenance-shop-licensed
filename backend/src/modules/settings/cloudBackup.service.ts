@@ -70,7 +70,7 @@ const ANDROID_PROPS = { platform: 'android', format: 'msbak-v2' } as const;
 /** Only the first bytes of a file are fetched to read its header (the header is a few hundred bytes). */
 const HEADER_BYTES = 64 * 1024;
 interface State {
-  refreshTokenEnc?: string; passwordEnc?: string; connectedAt?: string; needsReauth?: boolean;
+  refreshTokenEnc?: string; passwordEnc?: string; connectedAt?: string; needsReauth?: boolean; needsReauthAt?: string; needsReauthEvidence?: string; tokenRenewedAt?: string;
   lastBackupAt?: string; lastBytes?: number; lastDbSha?: string; /** Fingerprint of the shop's DATA at the last upload (see dataSignature): bookkeeping writes do not change it. */ lastDataSig?: string; lastError?: { code: string; message: string; at: string };
   failures?: number; /** Drive file ids whose upload failed the size/header check: never listed, counted or deleted. */ badIds?: string[]; nextAttemptAt?: string; lastNoticeDay?: string; lastSuccessDay?: string; /** When the data was last compared (skip or upload): the automatic check waits CHECK_MINUTES between comparisons. */ lastCheckAt?: string;
 }
@@ -82,7 +82,7 @@ export type CloudStatus = {
   /** Live progress of the running backup (null when nothing is running). */
   progress: { phase: 'packing' | 'uploading' | 'downloading' | 'verifying' | 'listing' | 'checking' | 'cleanup'; percent: number; sent: number; total: number } | null;
   /** who claimed/finished today's one copy, and whether the phone is present */
-  backupCoordination: BackupCoordinationState; peerOnline: boolean | null;
+  backupCoordination: BackupCoordinationState; peerOnline: boolean | null; needsReauthAt: string | null; needsReauthEvidence: string | null; tokenRenewedAt: string | null;
 };
 
 /**
@@ -169,13 +169,17 @@ export class CloudBackupService {
   storedRefreshToken(): string | null { return this.tokenForSync(); }
   /** The stored grant itself is dead (revoked/expired refresh): every card must agree it
    *  needs one re-link, instead of Drive saying connected while sync says unlinked. */
-  markNeedsReauth(): void {
+  markNeedsReauth(evidence = 'invalid_grant'): void {
     const s = this.load();
-    if (s.refreshTokenEnc && !s.needsReauth) this.patch({ needsReauth: true });
+    if (s.refreshTokenEnc) this.patch({ needsReauth: true, needsReauthAt: this.now().toISOString(), needsReauthEvidence: evidence });
   }
   needsReauth(): boolean { return this.load().needsReauth === true; }
-  /** Session restored from the stored grant: any earlier re-link flag is stale. */
-  clearNeedsReauth(): void { if (this.load().needsReauth) this.patch({ needsReauth: false }); }
+  reauthState(): { needsReauth: boolean; needsReauthAt: string | null; needsReauthEvidence: string | null; tokenRenewedAt: string | null } {
+    const s = this.load();
+    return { needsReauth: s.needsReauth === true, needsReauthAt: s.needsReauthAt ?? null, needsReauthEvidence: s.needsReauthEvidence ?? null, tokenRenewedAt: s.tokenRenewedAt ?? null };
+  }
+  /** Token renewal / successful exchange / Drive answer: earlier re-link evidence is stale. */
+  clearNeedsReauth(): void { this.patch({ needsReauth: false, needsReauthAt: undefined, needsReauthEvidence: undefined, tokenRenewedAt: this.now().toISOString() }); }
   private progress: CloudStatus['progress'] = null;
   private progressAt = 0;
   private listing = false;                      // refreshing the Android list (a backup run keeps the progress for itself)
@@ -231,7 +235,7 @@ export class CloudBackupService {
       hasBackupPassword: !!s.passwordEnc,
       lastBackupAt: s.lastBackupAt ?? null, lastBytes: s.lastBytes ?? null, count: this.count, androidCount: this.androidCount, lastError: s.lastError ? { code: s.lastError.code, message: s.lastError.message } : null,
       progress: this.running || this.listing ? this.progress : null,
-      backupCoordination: this.coordination(), peerOnline: this.peerOnline(),
+      backupCoordination: this.coordination(), peerOnline: this.peerOnline(), ...this.reauthState(),
     };
   }
 
@@ -263,7 +267,7 @@ export class CloudBackupService {
         const refresh = await this.o.drive.authorize();
         await this.o.drive.list(refresh);      // proves the Drive API is on and the scope works BEFORE we call it connected
         if (generation !== this.linkGeneration) { this.connecting = false; return; } // disconnected mid-connect
-        this.patch({ refreshTokenEnc: this.o.seal.enc(refresh), passwordEnc: this.o.seal.enc(password), connectedAt: this.now().toISOString(), needsReauth: false, lastError: undefined, failures: 0, nextAttemptAt: undefined });
+        this.patch({ refreshTokenEnc: this.o.seal.enc(refresh), passwordEnc: this.o.seal.enc(password), connectedAt: this.now().toISOString(), needsReauth: false, needsReauthAt: undefined, needsReauthEvidence: undefined, tokenRenewedAt: this.now().toISOString(), lastError: undefined, failures: 0, nextAttemptAt: undefined });
         this.log('INFO', 'cloud backup: linked');
         // The same consent carried the identity: hand the id_token to whoever signs the queue in. Nothing is stored.
         const idToken = this.o.drive.lastIdToken?.() ?? null;
@@ -296,7 +300,7 @@ export class CloudBackupService {
         const refresh = await this.o.drive.authorize();
         await this.o.drive.list(refresh);                 // proves the Drive API is on and the scope works BEFORE we call it linked
         if (generation !== this.linkGeneration) { this.connecting = false; return; } // disconnected mid-link
-        this.patch({ refreshTokenEnc: this.o.seal.enc(refresh), connectedAt: this.now().toISOString(), needsReauth: false, lastError: undefined, failures: 0, nextAttemptAt: undefined });
+        this.patch({ refreshTokenEnc: this.o.seal.enc(refresh), connectedAt: this.now().toISOString(), needsReauth: false, needsReauthAt: undefined, needsReauthEvidence: undefined, tokenRenewedAt: this.now().toISOString(), lastError: undefined, failures: 0, nextAttemptAt: undefined });
         this.log('INFO', 'cloud backup: account linked (no backup password yet)');
         const idToken = this.o.drive.lastIdToken?.() ?? null;
         if (idToken && this.o.onSignedIn) {
@@ -431,7 +435,7 @@ export class CloudBackupService {
         finally { fs.rmSync(vdir, { recursive: true, force: true }); }
       }
       this.progress = { phase: 'cleanup', percent: 100, sent: bytes, total: bytes };
-      this.patch({ lastBackupAt: now.toISOString(), lastBytes: bytes, lastDbSha: header.dbSha256, lastDataSig: dataSig, lastCheckAt: now.toISOString(), lastSuccessDay: dayOf(now), failures: 0, nextAttemptAt: undefined, lastError: undefined, needsReauth: false });
+      this.patch({ lastBackupAt: now.toISOString(), lastBytes: bytes, lastDbSha: header.dbSha256, lastDataSig: dataSig, lastCheckAt: now.toISOString(), lastSuccessDay: dayOf(now), failures: 0, nextAttemptAt: undefined, lastError: undefined, needsReauth: false, needsReauthAt: undefined, needsReauthEvidence: undefined, tokenRenewedAt: now.toISOString() });
       this.putCoordination('backup_done_day', backupDayOf(now.getTime()));
       this.putCoordination('backup_done_at', now.toISOString());
       if (manual) this.notice({ kind: 'success', message: `تم رفع نسخة احتياطية إلى Google Drive (${kb(bytes)}).` });
@@ -449,7 +453,7 @@ export class CloudBackupService {
       const s = this.load(); const failures = (s.failures ?? 0) + 1;
       const wait = RETRY_MINUTES[Math.min(failures - 1, RETRY_MINUTES.length - 1)]!;
       const revoked = RELINK_CODES.has(ce.code);
-      const patch: Partial<State> = { failures, nextAttemptAt: new Date(this.now().getTime() + wait * 60_000).toISOString(), lastError: { code: ce.code, message: ce.message, at: this.now().toISOString() }, ...(revoked ? { needsReauth: true } : {}) };
+      const patch: Partial<State> = { failures, nextAttemptAt: new Date(this.now().getTime() + wait * 60_000).toISOString(), lastError: { code: ce.code, message: ce.message, at: this.now().toISOString() }, ...(revoked ? { needsReauth: true, needsReauthAt: this.now().toISOString(), needsReauthEvidence: ce.code } : {}) };
       // First automatic network failure (typically the startup fetch_failed that heals in
       // seconds): retry quietly in 2 minutes, no error on the card and no toast. Only a
       // repeated failure, or a manual backup he asked for, surfaces.
