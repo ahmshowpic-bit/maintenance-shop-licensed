@@ -342,7 +342,7 @@ export class SyncService {
         else { pendingSince = pending > 0 ? Date.now() : 0; lastPending = pending; }
         const boot = await bootstrapStatus(db, 'pc').catch(() => null);
         return {
-          watchRunning: !!this.watch?.running(), sessionAlive: !!this.session,
+          watchRunning: !!this.watch?.running(), listenerHealthy: this.watch ? this.watch.health().state !== 'error' : undefined, sessionAlive: !!this.session,
           explicitlyDisconnected: this.explicitDisconnect, pending,
           pendingStuckMs: pendingSince ? Date.now() - pendingSince : 0,
           peerOnline: boot?.peerOnline ?? null,

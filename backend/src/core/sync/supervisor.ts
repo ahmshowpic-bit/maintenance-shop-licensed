@@ -9,6 +9,8 @@
  */
 export interface SupervisorSnapshot {
   watchRunning: boolean;
+  /** false = listener object exists but is dead/error: rebuild it, never call that running */
+  listenerHealthy?: boolean;
   sessionAlive: boolean;
   explicitlyDisconnected: boolean;
   pending: number;
@@ -40,7 +42,8 @@ export function supervise(s: SupervisorSnapshot, attempt = 0): SupervisorVerdict
     return { actions: ['none'], log: ['المزامنة متوقفة بطلب المستخدم.'], healthy: true };
   }
   if (!s.sessionAlive) { actions.push('restore-session'); log.push('جارٍ استعادة جلسة الحساب تلقائيًا.'); }
-  if (!s.watchRunning) { actions.push('start-watch'); log.push('جارٍ إعادة تشغيل مراقبة المزامنة.'); }
+  if (!s.watchRunning || s.listenerHealthy === false) { actions.push('start-watch'); log.push('جارٍ إعادة تشغيل مراقبة المزامنة.'); }
+  if (s.listenerHealthy === false && !actions.includes('run-exchange')) { actions.push('run-exchange'); log.push('جارٍ استلام تغييرات الجهاز الآخر الآن.'); }
   if (s.flushDue && s.pending > 0) { actions.push('flush-queue'); log.push('جارٍ إرسال العمليات المعلقة الآن.'); }
   if (s.ackOutboxPending) { actions.push('flush-ack'); log.push('جارٍ تأكيد استلام التغييرات.'); }
   if ((s.frozenBatchPending ?? 0) > 0 && s.pendingStuckMs >= STUCK_QUEUE_MS) {

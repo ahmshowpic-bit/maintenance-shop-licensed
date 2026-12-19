@@ -70,3 +70,5 @@ describe('Drive grant truth separate from sync', () => {
     expect(driveGrantState({ state:'needs_reauth', grantLinked:true, needsReauth:true, needsReauthAt:'2026-12-19T21:00:00.000Z', tokenRenewedAt:'2026-12-19T21:05:00.000Z', syncWorking:true })).toBe('connected');
   });
 });
+
+describe('dead listener recovery', () => { it('rebuilds and catch-up exchanges', () => { expect(supervise({ watchRunning:true, listenerHealthy:false, sessionAlive:true, explicitlyDisconnected:false, pending:0, pendingStuckMs:0, peerOnline:true, conflicts:0, duplicates:0, reconcileNeeded:false }).actions).toEqual(expect.arrayContaining(['start-watch','run-exchange'])); }); });
