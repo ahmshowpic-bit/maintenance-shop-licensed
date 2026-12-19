@@ -616,7 +616,7 @@ const LEDGER_DELETE_TRIGGERS = [
   'trg_rsh_no_delete', 'trg_ct_no_delete', 'trg_pt_no_delete',
 ] as const;
 
-async function wipeSyncedTables(db: ADb): Promise<void> {
+export async function wipeSyncedTables(db: ADb): Promise<void> {
   await withJournalPaused(db, async () => {
     const triggers = await db.all<{ name: string; sql: string }>(
       `SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND sql IS NOT NULL AND name IN (${LEDGER_DELETE_TRIGGERS.map(() => '?').join(',')})`,
@@ -631,6 +631,10 @@ async function wipeSyncedTables(db: ADb): Promise<void> {
       await db.run('DELETE FROM sync_waiting');
       await db.run('DELETE FROM sync_deferred');
       await db.run(`DELETE FROM sync_uid WHERE tbl IN (${MERGE_ORDER.map(() => '?').join(',')})`, ...MERGE_ORDER);
+      // The peer's names for these rows are translations of THIS data: the rows they pointed at are gone, and the
+      // snapshot refills the same row numbers with different records. A surviving mapping would resolve a reference
+      // to whichever row inherited the number — a payment attached to the wrong supplier.
+      await db.run('DELETE FROM sync_uid_peer');
       await db.run("UPDATE change_log SET superseded_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE sent_at IS NULL AND superseded_at IS NULL");
     } finally {
       for (const t of triggers) await db.run(t.sql);
@@ -1097,7 +1101,28 @@ export async function advanceBaselinesFromAck(db: ADb, client: FirestoreClient, 
       ack.throughSeq);
     if (ack.throughSeq > seen) await putSetting(db, seenKey, String(ack.throughSeq));
   });
+  await clearSettledRepairTries(db);
   return advanced;
+}
+
+/**
+ * A row the peer confirmed has nothing left to repair.
+ *
+ * resendTrapped counts its attempts per row so a row the other device genuinely refuses cannot become a publish loop.
+ * Those counters are only about work still outstanding: once every entry for a row is acknowledged there is no
+ * outstanding work, and a later trapped change to the same row must start its own count — otherwise the row is capped
+ * for ever at three attempts it used up days ago, and the next change to it is never re-sent at all.
+ */
+export async function clearSettledRepairTries(db: ADb): Promise<number> {
+  const open = `SELECT 'sync_repair_tries:' || tbl || ':' || row_id FROM change_log
+                 WHERE acked_at IS NULL AND superseded_at IS NULL
+                UNION ALL
+                SELECT 'sync_repair_at:' || tbl || ':' || row_id FROM change_log
+                 WHERE acked_at IS NULL AND superseded_at IS NULL`;
+  const r = await db.run(`DELETE FROM settings
+     WHERE (key LIKE 'sync_repair_tries:%' OR key LIKE 'sync_repair_at:%')
+       AND key NOT IN (${open})`).catch(() => ({ changes: 0 } as { changes: number }));
+  return r.changes;
 }
 
 /**
