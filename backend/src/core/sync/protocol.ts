@@ -689,7 +689,13 @@ export async function queueDigestRecovery(db: ADb, nowMs: number = Date.now()): 
     || (local?.state === 'bootstrapping' && /^waiting-(phone|local)-changes$/.test(local.detail ?? ''));
   const everVerified = Number(await setting(db, 'sync_bootstrap_verified_generation') ?? 0) > 0 || publishable;
   if (!everVerified || !publishable) return 0;
-  if ((await pendingCount(db).catch(() => 1)) > 0) return 0;
+  // The gate is "nothing of this phone's own work is still waiting to be published", never "the queue is empty".
+  // An entry that was delivered and never applied keeps `pending` above zero for ever (nothing re-sends it), and that
+  // is precisely the state this recovery exists for: gating on an empty queue switched the one repair path off exactly
+  // when the money was trapped.
+  const unpublished = (await db.get<{ n: number }>(
+    'SELECT COUNT(*) AS n FROM change_log WHERE sent_at IS NULL AND superseded_at IS NULL').catch(() => null))?.n ?? 0;
+  if (unpublished > 0) return 0;
   const peer = await setting(db, PEER_OWING_KEYS.digest);
   if (!peer) return 0;
   const mine = await syncDigest(db).catch(() => '');
@@ -705,8 +711,8 @@ export async function queueDigestRecovery(db: ADb, nowMs: number = Date.now()): 
   const journal = await db.all<{ tbl: string; row_id: number; max_seq: number }>(
     `SELECT tbl, row_id, MAX(seq) AS max_seq FROM change_log
       WHERE tbl IN ('suppliers','supplier_purchases','supplier_payments','supplier_payment_allocations')
-        AND sent_at IS NOT NULL AND acked_at IS NOT NULL
-        AND COALESCE(actor,'') <> 'sync-recovery'
+        AND sent_at IS NOT NULL AND superseded_at IS NULL
+        AND COALESCE(actor,'') NOT IN ('sync-recovery','sync-repair')
       GROUP BY tbl, row_id ORDER BY max_seq DESC LIMIT 200`).catch(() => []);
   const byKey = new Map(journal.map((r) => [`${r.tbl}:${r.row_id}`, r]));
   for (const tbl of ['suppliers', 'supplier_purchases', 'supplier_payments', 'supplier_payment_allocations']) {
@@ -731,6 +737,10 @@ export async function queueDigestRecovery(db: ADb, nowMs: number = Date.now()): 
   await txFor(db).run(async () => {
     for (const r of ordered) {
       const exists = await db.get<{ x: number }>(`SELECT 1 AS x FROM "${r.tbl}" WHERE id = ?`, r.row_id).catch(() => undefined);
+      // The entry this replaces is settled by the new one: a delivered-but-unacknowledged entry must not keep the
+      // queue open beside its own replacement, or `pending` never returns to zero.
+      await db.run("UPDATE change_log SET superseded_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE tbl = ? AND row_id = ? AND sent_at IS NOT NULL AND acked_at IS NULL AND superseded_at IS NULL",
+        r.tbl, r.row_id);
       await db.run('INSERT INTO change_log (tbl, row_id, op, actor) VALUES (?, ?, ?, ?)',
         r.tbl, r.row_id, exists ? 'update' : 'delete', 'sync-recovery');
     }
@@ -744,6 +754,67 @@ export async function queueDigestRecovery(db: ADb, nowMs: number = Date.now()): 
  * The phone's side: download and apply the snapshot chunk by chunk, then verify record by record. Safe to call
  * repeatedly and to interrupt at any point: applied chunks are recorded in the same transaction as their rows, so
  * a resume never duplicates. The lock lifts only on verified digests, references and derived sums.
+ */
+/**
+ * Delivered, never confirmed: the queue's one remaining dead end.
+ *
+ * A journal entry is marked sent the moment Firestore accepts its document, and nothing ever marks it unsent again. The
+ * other device confirms with a watermark that cannot pass a document it did not apply, and it never re-reads behind its
+ * own cursor. So one document the other device could not apply — a reference it could not resolve, a rule it could not
+ * satisfy, a batch that threw — leaves this entry `sent` and `acked_at` NULL for ever: never applied, never re-sent,
+ * never counted down. `pending` then never returns to zero, and every repair path that waits on an empty queue stays off.
+ *
+ * This is the repair: after a grace period, an entry in that state is re-journalled once under a NEW sequence (a new
+ * document name, so a cursor that already passed the old one reads it) and the old entry is superseded. Re-applying a
+ * row is idempotent by its uid, so a duplicate delivery lands once. Bounded to three attempts per row, at least five
+ * minutes apart, so a row the other device genuinely refuses cannot turn into a publish loop.
+ */
+export const TRAPPED_GRACE_MS = 180_000;
+export const TRAPPED_MAX_TRIES = 3;
+export const TRAPPED_SPACING_MS = 300_000;
+
+export async function resendTrapped(db: ADb, nowMs: number = Date.now()): Promise<number> {
+  const trapped = await db.all<{ seq: number; tbl: string; row_id: number; sent_at: string }>(
+    `SELECT seq, tbl, row_id, sent_at FROM change_log
+      WHERE sent_at IS NOT NULL AND acked_at IS NULL AND superseded_at IS NULL
+      ORDER BY seq LIMIT 50`).catch(() => []);
+  const rows = trapped.filter((r) => (MERGE_ORDER as readonly string[]).includes(r.tbl));
+  if (!rows.length) return 0;
+  let resent = 0;
+  for (const r of rows) {
+    const key = `sync_repair_tries:${r.tbl}:${r.row_id}`;
+    const tries = Number(await setting(db, key) ?? 0) || 0;
+    if (tries >= TRAPPED_MAX_TRIES) continue;
+    const sentAt = Date.parse(r.sent_at);
+    if (!Number.isFinite(sentAt) || nowMs - sentAt < TRAPPED_GRACE_MS) continue;
+    if (tries > 0) {
+      const lastKey = `sync_repair_at:${r.tbl}:${r.row_id}`;
+      const lastAt = Date.parse(await setting(db, lastKey) ?? '');
+      if (Number.isFinite(lastAt) && nowMs - lastAt < TRAPPED_SPACING_MS) continue;
+    }
+    const exists = await db.get<{ x: number }>(`SELECT 1 AS x FROM ${quote(r.tbl)} WHERE id = ?`, r.row_id).catch(() => undefined);
+    await txFor(db).run(async () => {
+      await db.run("UPDATE change_log SET superseded_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')\n                    WHERE seq = ? AND acked_at IS NULL AND superseded_at IS NULL", r.seq);
+      await db.run('INSERT INTO change_log (tbl, row_id, op, actor) VALUES (?, ?, ?, ?)',
+        r.tbl, r.row_id, exists ? 'update' : 'delete', 'sync-repair');
+    });
+    await putSetting(db, key, String(tries + 1));
+    await putSetting(db, `sync_repair_at:${r.tbl}:${r.row_id}`, new Date(nowMs).toISOString());
+    resent += 1;
+  }
+  return resent;
+}
+
+/**
+ * The phone's side (owner direction): the first transfer applies as ONE complete batch,
+ * never section by section. Every chunk is downloaded into local staging first (progress
+ * still reports sections arriving, bars matching on both devices), the complete manifest
+ * is verified, and only then is the whole snapshot applied in a single transaction with
+ * record-level digest/reference verification inside it. Interruption before or during
+ * apply leaves the previous live state untouched; download resumes automatically.
+ * Snapshot-derived partial/wrong/unordered live data is corrected by that same batch
+ * against the PC reference without asking; only genuinely divergent owner data that did
+ * not come from a PC snapshot needs the one replace confirmation.
  */
 export async function downloadBootstrap(
   db: ADb, phoneClient: FirestoreClient, phoneUid: string,

@@ -419,10 +419,29 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
     const uid = refs && typeof refs === 'object' ? refs[key] : undefined;
     return typeof uid === 'string' && uid ? uid : undefined;
   };
+  /**
+   * The row this device holds under a uid the OTHER device uses for it.
+   *
+   * Two identities are consulted: this device's own uid for the row, and — when the same record was created on both
+   * devices and recognised once — the uid the peer calls it (056_sync_uid_peer). Without the second name, every
+   * later document from that peer which points at the row by uid named a row this device could not resolve, and the
+   * money that referenced it was parked instead of landing.
+   */
   const lookupUid = async (tbl: string, uid: string | undefined): Promise<number | undefined> => {
     if (!uid) return undefined;
-    const row = await db.get<{ local_id: number }>('SELECT local_id FROM sync_uid WHERE tbl = ? AND uid = ?', tbl, uid);
+    const row = await db.get<{ local_id: number }>('SELECT local_id FROM sync_uid WHERE tbl = ? AND uid = ?', tbl, uid)
+      ?? await db.get<{ local_id: number }>('SELECT local_id FROM sync_uid_peer WHERE tbl = ? AND uid = ?', tbl, uid).catch(() => undefined);
     return row?.local_id;
+  };
+  /** Remember the peer's uid for a row this device already holds, so the same record answers to both names. */
+  const rememberPeerUid = async (tbl: string, uid: string | undefined, localId: number): Promise<void> => {
+    if (!uid) return;
+    const own = (await db.get<{ uid: string }>('SELECT uid FROM sync_uid WHERE tbl = ? AND local_id = ?', tbl, localId))?.uid;
+    if (own === uid) return; // the same name already
+    const taken = await db.get<{ local_id: number }>('SELECT local_id FROM sync_uid_peer WHERE tbl = ? AND uid = ?', tbl, uid).catch(() => undefined);
+    if (taken && taken.local_id !== localId) return; // that name belongs to another row; never steal it
+    await db.run('INSERT INTO sync_uid_peer (tbl, uid, local_id) VALUES (?, ?, ?) ON CONFLICT(tbl, uid) DO UPDATE SET local_id = excluded.local_id',
+      tbl, uid, localId).catch(() => undefined);
   };
   const lookup = async (tbl: string, remoteId: number): Promise<number | undefined> => {
     const cached = map.get(tbl)?.get(remoteId);
@@ -510,16 +529,25 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
                 const fk = fks.find((f) => f.column === key);
                 if (fk && value !== null) {
                   const ruid = refUid(remote, key);
+                  // A reference is resolved by the uid it carries, and — when this device does not know that uid —
+                  // by the numeric translation it already holds for that peer row. Parking the row on the uid alone
+                  // is what left supplier invoices, payments and allocations unapplied forever on the computer while
+                  // the phone showed them: the same supplier existed on both devices under two uids, the parent row
+                  // was omitted from the packet because its journal entry had already been acked, and the numeric
+                  // translation that WAS on file was never consulted.
                   let mapped = ruid ? await lookupUid(fk.target, ruid) : await lookup(fk.target, Number(value));
+                  if (mapped === undefined && ruid) mapped = await lookup(fk.target, Number(value));
                   if (mapped === undefined) { missing = key; break; }
                   await remember(fk.target, Number(value), mapped);
+                  await rememberPeerUid(fk.target, ruid, mapped);
                   values[key] = mapped;
                 } else if (poly && key === 'ref_id' && value !== null) {
                   const target = poly.tables[String(remote[poly.typeColumn] ?? '')];
                   const ruid = refUid(remote, 'ref_id');
                   let mapped = target ? (ruid ? await lookupUid(target, ruid) : await lookup(target, Number(value))) : undefined;
+                  if (mapped === undefined && target && ruid) mapped = await lookup(target, Number(value));
                   if (mapped === undefined) { missing = key; break; }
-                  if (target) await remember(target, Number(value), mapped);
+                  if (target) { await remember(target, Number(value), mapped); await rememberPeerUid(target, ruid, mapped); }
                   values[key] = mapped;
                 } else values[key] = value;
               }
@@ -558,9 +586,10 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
                 };
 
                 const uid = typeof meta.__uid === 'string' && meta.__uid ? meta.__uid : undefined;
-                const byUid = uid ? await db.get<{ local_id: number }>('SELECT local_id FROM sync_uid WHERE tbl = ? AND uid = ?', tbl, uid) : undefined;
-                if (byUid) await remember(tbl, remoteId, byUid.local_id);
-                let known = byUid ? byUid.local_id : await lookupChecked(tbl, remoteId, uid);
+                const byUid = uid ? await lookupUid(tbl, uid) : undefined;
+                if (byUid) await remember(tbl, remoteId, byUid);
+                let known = byUid ?? await lookupChecked(tbl, remoteId, uid);
+                if (known !== undefined) await rememberPeerUid(tbl, uid, known);
                 if (known === undefined && SINGLETON[tbl] !== undefined) {
                   const single = await db.get<{ id: number }>(`SELECT id FROM ${quote(tbl)} WHERE id = ?`, SINGLETON[tbl] as number);
                   if (single) { await remember(tbl, remoteId, single.id); known = single.id; }
@@ -579,6 +608,21 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
                           tbl, same.id, uid);
                       }
                     }
+                  }
+                }
+
+                // The schema's own unique key is an identity too. An allocation names one payment and one purchase and
+                // the table allows exactly one row for that pair; a second delivery of the same allocation (the recovery
+                // re-sends it under a new seq) must adopt the row that is already there, not throw UNIQUE and be lost.
+                if (known === undefined && tbl === 'supplier_payment_allocations'
+                    && values.payment_id !== undefined && values.purchase_id !== undefined) {
+                  const pair = await db.get<{ id: number; amount: number }>(
+                    'SELECT id, amount FROM supplier_payment_allocations WHERE payment_id = ? AND purchase_id = ?',
+                    values.payment_id as never, values.purchase_id as never).catch(() => undefined);
+                  if (pair) {
+                    await remember(tbl, remoteId, pair.id);
+                    await rememberPeerUid(tbl, uid, pair.id);
+                    known = pair.id;
                   }
                 }
 

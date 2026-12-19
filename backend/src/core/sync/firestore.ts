@@ -34,7 +34,7 @@ import { BATCH_MAX_BYTES, BATCH_MAX_CHANGES, SYNC_WIRE_VERSION, utf8Bytes } from
 import { maybeReconcileOwing } from './reconcile';
 import { owingDigest, syncDigest, PEER_OWING_KEYS } from './compare';
 import {
-  advanceBaselinesFromAck, approvePairingIfAny, checkBootstrapAck, downloadBootstrap, localBootstrap, queueDigestRecovery, recordLastExchange,
+  advanceBaselinesFromAck, approvePairingIfAny, checkBootstrapAck, downloadBootstrap, localBootstrap, queueDigestRecovery, resendTrapped, recordLastExchange,
   pollPairingApproval, pruneQueue, publishBootstrap, readControl, readManifest, refreshPhoneProgress, writeAck, writeControl, handleBootstrapRetryRequest,
   type AckRow, type BootstrapState, type ControlState, type DeviceRole,
   withSyncOperationLock,
@@ -143,7 +143,7 @@ export async function publishPending(
   if (ctx.role === 'android' && local.state !== 'verified' && !waitingRecovery) return 0;
   if (ctx.role === 'pc' && local.state === 'fenced') return 0;
   const entries = (await pendingChanges(db, 200)).filter((e) => isSynced(e.tbl)
-    && (!waitingRecovery || e.actor === 'sync-recovery'));
+    && (!waitingRecovery || e.actor === 'sync-recovery' || e.actor === 'sync-repair'));
   if (!entries.length) return 0;
   const instance = await ensureInstance(db);
   // Batch/partial wire forms only to a peer that announced it understands
@@ -181,7 +181,7 @@ export async function publishPending(
     // own change travels in this same journal prefix, needs no second copy.
     const parents = row ? await parentsFor(db, e.tbl, row) : [];
     const keptParents: typeof parents = [];
-    const recovery = e.actor === 'sync-recovery';
+    const recovery = e.actor === 'sync-recovery' || e.actor === 'sync-repair';
     for (const p of parents) {
       const pid = Number(p.row.id);
       // Recovery republishes a row the peer may never have landed despite a
@@ -312,7 +312,8 @@ async function writeCursor(db: ADb, peer: string, instance: string, seq: number)
 
 async function localIdOf(db: ADb, tbl: string, uid: string | null, remoteId: number): Promise<number | null> {
   if (uid) {
-    const byUid = await db.get<{ local_id: number }>('SELECT local_id FROM sync_uid WHERE tbl = ? AND uid = ?', tbl, uid);
+    const byUid = await db.get<{ local_id: number }>('SELECT local_id FROM sync_uid WHERE tbl = ? AND uid = ?', tbl, uid)
+      ?? await db.get<{ local_id: number }>('SELECT local_id FROM sync_uid_peer WHERE tbl = ? AND uid = ?', tbl, uid).catch(() => undefined);
     if (byUid) return byUid.local_id;
   }
   const mapped = await db.get<{ local_id: number }>('SELECT local_id FROM id_map WHERE tbl = ? AND remote_id = ?', tbl, remoteId)
@@ -540,7 +541,10 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
   if (ctx.role === 'android') {
     await advanceBaselinesFromAck(db, ctx.client, ctx.role).catch(() => 0);
     const recovered = await queueDigestRecovery(db).catch(() => 0);
-    if (recovered > 0) await recordHeartbeat(db, ctx.client, ctx.role).catch(() => undefined);
+    // Delivered-and-never-confirmed entries are re-journalled here, before any publish: a document the peer could not
+    // apply is never re-read behind its cursor, so a fresh sequence is the only way it can land.
+    const repaired = await resendTrapped(db).catch(() => 0);
+    if (recovered > 0 || repaired > 0) await recordHeartbeat(db, ctx.client, ctx.role).catch(() => undefined);
     await recordHeartbeat(db, ctx.client, ctx.role).catch(() => undefined);
     if (local.state === 'unpaired' || local.state === 'fenced') return summary({});
     const controlNow = await readControl(ctx.client).catch(() => null);
@@ -613,6 +617,24 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
       }
     }
     if (control.phoneState === 'bootstrapping') {
+      // A phone that has work of its own can never be locked out by a reconcile. The rules refuse phone writes while
+      // the control says bootstrapping unless the phone has acked THIS generation, and the phone will not ack a
+      // snapshot while it still holds work it could not publish. That is a circular wait — the computer waits for the
+      // phone's snapshot ack, the phone waits to be allowed to publish — and it is what kept the supplier invoice off
+      // the computer while both cards said «جارٍ المزامنة». Reopen verified sync at the same generation so the work can
+      // travel; the reconcile stays visible as waiting and is redone with that work included once the queue is empty.
+      await refreshPeerPresence(db, ctx.client, ctx.role, control.phoneInstance, Date.now(), true).catch(() => null);
+      const phoneWork = Number((await db.get<{ value: string }>(
+        'SELECT value FROM settings WHERE key = ?', PEER_OWING_KEYS.pending).catch(() => null))?.value ?? 0);
+      let reopened = false;
+      if (phoneWork > 0) {
+        control = { ...control, phoneState: 'verified' };
+        await writeControl(ctx.client, control);
+        await db.run("UPDATE sync_bootstrap SET state = 'verified', detail = 'owing-reconcile' WHERE id = 1");
+        await setReconcileState(db, 'waiting');
+        await db.run("DELETE FROM settings WHERE key IN ('sync_owing_reconcile_at','sync_owing_reconcile_pair')").catch(() => undefined);
+        reopened = true;
+      }
       if (await handleBootstrapRetryRequest(db, ctx.client)) {
         const fresh = await readControl(ctx.client);
         if (fresh) control = fresh;
@@ -646,16 +668,16 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
       await refreshPhoneProgress(db, ctx.client, control.generation);
       const fresh = await readControl(ctx.client);
       if (fresh) control = fresh;
-      if (reconciling && drained > 0 && !held) {
+      if (!reopened && reconciling && drained > 0 && !held) {
         const generation = control.generation + 1;
         control = { ...control, generation, phoneState: 'bootstrapping' };
         await writeControl(ctx.client, control);
         await db.run("UPDATE sync_bootstrap SET state = 'bootstrapping', generation = ?, detail = 'owing-reconcile' WHERE id = 1", generation);
         await setReconcileState(db, 'running');
         await publishBootstrap(db, ctx.client, generation, control.phoneInstance);
-      } else if (reconciling && held) {
+      } else if (!reopened && reconciling && held) {
         await setReconcileState(db, 'waiting');
-      } else if (reconciling && drained === 0) {
+      } else if (!reopened && reconciling && drained === 0) {
         // Published work is drained. Anything the phone still reports pending
         // is unsent, and the rules rightly refuse phone writes while
         // bootstrapping: reopen verified sync (same generation) so it can
@@ -681,6 +703,11 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
   const peerReady = ctx.role === 'android' || control.phoneState === 'verified';
 
   const ackAdvanced = await advanceBaselinesFromAck(db, ctx.client, ctx.role).catch(() => 0);
+
+  if (ctx.role === 'pc') {
+    const repairedPc = await resendTrapped(db).catch(() => 0);
+    if (repairedPc > 0) await recordHeartbeat(db, ctx.client, ctx.role).catch(() => undefined);
+  }
 
   let sent = 0;
   const budget = Date.now() + 15_000;

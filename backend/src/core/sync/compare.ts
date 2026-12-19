@@ -108,29 +108,40 @@ export function owingDigest(rows: OwingCustomer[]): string {
   return sha256Hex(lines.join('\n'));
 }
 
-/** Exact supplier-money digest: row uids + amounts + allocation references.
- *  Reusing the heartbeat digest field means a trapped supplier change (acked
- *  by an older build without landing) still mismatches and triggers the
- *  reconcile/recovery path instead of sitting invisible beside matching
- *  customer-owing lists. */
+/**
+ * Supplier-money digest: the invoice lines, the payments and the allocations, by what they say — supplier name, item,
+ * quantity, cost, moment, amount — never by a row uid or a per-device row number.
+ *
+ * Same reason as the owing digest: one record can carry two uids (one per device), and a digest over uids then
+ * mismatches for ever. This one answers the only question it is asked — do the two devices hold the same supplier
+ * money — and it answers it across a bootstrap or a replace as well, because nothing in it is per-installation.
+ * Reusing the heartbeat digest field means a trapped supplier change (acknowledged by an older build without landing)
+ * still mismatches and triggers the reconcile/recovery path instead of sitting invisible.
+ */
 export async function supplierDigest(db: ADb): Promise<string> {
-  const purchases = await db.all<{ uid: string | null; supplier_uid: string | null; total_cost: number; deleted_at: string | null }>(
-    `SELECT (SELECT u.uid FROM sync_uid u WHERE u.tbl='supplier_purchases' AND u.local_id=p.id) AS uid,
-            (SELECT u.uid FROM sync_uid u WHERE u.tbl='suppliers' AND u.local_id=p.supplier_id) AS supplier_uid,
-            p.total_cost AS total_cost, p.deleted_at AS deleted_at FROM supplier_purchases p`).catch(() => []);
-  const payments = await db.all<{ uid: string | null; supplier_uid: string | null; amount: number; paid_at: string }>(
-    `SELECT (SELECT u.uid FROM sync_uid u WHERE u.tbl='supplier_payments' AND u.local_id=p.id) AS uid,
-            (SELECT u.uid FROM sync_uid u WHERE u.tbl='suppliers' AND u.local_id=p.supplier_id) AS supplier_uid,
-            p.amount AS amount, p.paid_at AS paid_at FROM supplier_payments p`).catch(() => []);
-  const allocations = await db.all<{ uid: string | null; payment_uid: string | null; purchase_uid: string | null; amount: number }>(
-    `SELECT (SELECT u.uid FROM sync_uid u WHERE u.tbl='supplier_payment_allocations' AND u.local_id=a.id) AS uid,
-            (SELECT u.uid FROM sync_uid u WHERE u.tbl='supplier_payments' AND u.local_id=a.payment_id) AS payment_uid,
-            (SELECT u.uid FROM sync_uid u WHERE u.tbl='supplier_purchases' AND u.local_id=a.purchase_id) AS purchase_uid,
-            a.amount AS amount FROM supplier_payment_allocations a`).catch(() => []);
+  const suppliers = await db.all<{ name: string; deleted_at: string | null }>(
+    'SELECT name, deleted_at FROM suppliers').catch(() => []);
+  const purchases = await db.all<{ supplier: string; item_name: string; quantity: number; unit_cost: number; total_cost: number; purchased_at: string; deleted_at: string | null }>(
+    `SELECT COALESCE(s.name, '') AS supplier, p.item_name AS item_name, p.quantity AS quantity,
+            p.unit_cost AS unit_cost, p.total_cost AS total_cost, p.purchased_at AS purchased_at, p.deleted_at AS deleted_at
+       FROM supplier_purchases p LEFT JOIN suppliers s ON s.id = p.supplier_id`).catch(() => []);
+  const payments = await db.all<{ supplier: string; amount: number; paid_at: string }>(
+    `SELECT COALESCE(s.name, '') AS supplier, p.amount AS amount, p.paid_at AS paid_at
+       FROM supplier_payments p LEFT JOIN suppliers s ON s.id = p.supplier_id`).catch(() => []);
+  const allocations = await db.all<{ supplier: string; payment: string; purchase: string; amount: number }>(
+    `SELECT COALESCE(s.name, '') AS supplier,
+            COALESCE(pay.amount, 0) || '@' || COALESCE(pay.paid_at, '') AS payment,
+            COALESCE(pu.item_name, '') || '@' || COALESCE(pu.total_cost, 0) || '@' || COALESCE(pu.purchased_at, '') AS purchase,
+            a.amount AS amount
+       FROM supplier_payment_allocations a
+       LEFT JOIN supplier_payments pay ON pay.id = a.payment_id
+       LEFT JOIN supplier_purchases pu ON pu.id = a.purchase_id
+       LEFT JOIN suppliers s ON s.id = COALESCE(pay.supplier_id, pu.supplier_id)`).catch(() => []);
   const lines = [
-    ...purchases.map((r) => `purchase:${r.uid ?? ''}:${r.supplier_uid ?? ''}:${r.total_cost}:${r.deleted_at ? 1 : 0}`),
-    ...payments.map((r) => `payment:${r.uid ?? ''}:${r.supplier_uid ?? ''}:${r.amount}:${r.paid_at}`),
-    ...allocations.map((r) => `allocation:${r.uid ?? ''}:${r.payment_uid ?? ''}:${r.purchase_uid ?? ''}:${r.amount}`),
+    ...suppliers.map((r) => `supplier:${r.name}:${r.deleted_at ? 1 : 0}`),
+    ...purchases.map((r) => `purchase:${r.supplier}:${r.item_name}:${r.quantity}:${r.unit_cost}:${r.total_cost}:${r.purchased_at}:${r.deleted_at ? 1 : 0}`),
+    ...payments.map((r) => `payment:${r.supplier}:${r.amount}:${r.paid_at}`),
+    ...allocations.map((r) => `allocation:${r.supplier}:${r.payment}:${r.purchase}:${r.amount}`),
   ].sort();
   return sha256Hex(lines.join('\n'));
 }
