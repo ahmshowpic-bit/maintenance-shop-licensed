@@ -5,6 +5,8 @@ export interface SyncRunResult {
   sent: number; acknowledged: number; received: number; updated: number;
   questions: number; pending: number; conflicts: number; notices: number; dropped: number;
   skipped: SyncSkipped[];
+  /** publish/contained exchange failures this run (count only; detail stays local) */
+  failed?: number;
 }
 export interface SyncLastRun { at: string; sent: number; received: number; updated: number; questions: number; pending: number }
 export interface SyncProblem { at: string; kind: 'skipped' | 'error'; message: string }

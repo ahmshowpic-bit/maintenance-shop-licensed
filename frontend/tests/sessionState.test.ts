@@ -44,8 +44,9 @@ describe('phone change stranded by dead Google session (19Dec 15:01)', () => {
     expect(sessionActionNeeded(exact)).toBe(false);
     expect(visibleSessionProblem({ at: '2026-12-19T13:01:00.000Z', kind: 'error', message: 'انتهت جلسة حساب Google. أعد ربط الحساب من بطاقة المزامنة.' }, exact)).toBeNull();
   });
-  it('peer pending wakes exchange even when listener claims live and local queue empty', () => {
-    expect(shouldTouchFirebase({ verified: true, listenerLive: true, pending: 0, peerPending: 1, conflicts: 0, duplicates: 0, reconcileNeeded: false, backupDue: false, pairingOrTransfer: false })).toBe(true);
+  it('peer pending does not force exchange while listener live; dead session still wakes it', () => {
+    expect(shouldTouchFirebase({ verified: true, listenerLive: true, pending: 0, peerPending: 1, conflicts: 0, duplicates: 0, reconcileNeeded: false, backupDue: false, pairingOrTransfer: false })).toBe(false);
+    expect(shouldTouchFirebase({ verified: true, listenerLive: false, pending: 0, peerPending: 1, conflicts: 0, duplicates: 0, reconcileNeeded: false, backupDue: false, pairingOrTransfer: false })).toBe(true);
     expect(supervise({ watchRunning: true, sessionAlive: false, explicitlyDisconnected: false, pending: 0, peerPending: 1, pendingStuckMs: 0, peerOnline: true, conflicts: 0, duplicates: 0, reconcileNeeded: false }).actions).toContain('run-exchange');
   });
 });

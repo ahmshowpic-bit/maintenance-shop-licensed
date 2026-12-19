@@ -185,7 +185,7 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
       const { signInQueueWithIdToken } = await import('../backend/src/core/sync/firebaseSession');
       const session = await signInQueueWithIdToken(cfg, idToken, () => { sync.sessionDied(); });
       cloud.clearNeedsReauth();
-      sync.setQueueSession(session.client, session.idToken);
+      sync.setQueueSession(session.client, session.idToken, { app: session.app });
       sync.startAutoRun(5_000); // reconnecting resumes the exchange; disconnect stopped it
       log('INFO', 'queue: signed in with the Google consent', { uid: session.uid.slice(0, 6) });
     },
@@ -243,7 +243,7 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
         const session = await signInQueueWithIdToken(cfg, idToken, () => { sync.sessionDied(); });
         if (!cloud.storedRefreshToken() || license.quarantined || !license.hasFeature('sync')) return false;
         cloud.clearNeedsReauth();
-        sync.setQueueSession(session.client, session.idToken);
+        sync.setQueueSession(session.client, session.idToken, { app: session.app });
         sync.startAutoRun(5_000);
         log('INFO', 'queue: session restored from the stored Google grant, with no prompt', { uid: session.uid.slice(0, 6) });
         return true;

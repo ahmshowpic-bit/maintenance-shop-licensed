@@ -21,7 +21,7 @@ import type { ChangeDocument } from './firestoreClient';
 import { changeName, expandChangeDocument } from './firestoreClient';
 import { applyDocuments, queueAckOutbox, readCursor } from './firestore';
 import { isRowRejection } from './merge';
-import { localBootstrap, recordLastExchange } from './protocol';
+import { localBootstrap, recordLastExchange, withSyncOperationLock } from './protocol';
 import { failureDetail, failureText } from './failureText';
 
 export interface QueueListener {
@@ -58,6 +58,20 @@ const asString = (v: unknown): string => (typeof v === 'string' ? v : '');
 export function listenerMayApply(state: string): boolean { return state === 'verified'; }
 const asNumber = (v: unknown): number => (typeof v === 'number' ? v : Number(v ?? 0) || 0);
 
+/**
+ * Which way into the feed this caller needs (same rule as the phone).
+ * `app` = the SDK already holds the signed-in user, so the feed uses that
+ * app as-is — no credential exchange, and therefore no way to hand
+ * GoogleAuthProvider.credential() a FIREBASE id token, which it refuses
+ * («Invalid id_token in IdP response»). That mix-up is exactly what the
+ * computer did: sessionToken is the Firebase token from signInQueueWithIdToken.
+ * `credential` is only the fresh-consent path with a GOOGLE id token.
+ */
+export function queueIdentity(a: { app?: unknown; idToken?: string | null }): 'app' | 'credential' | 'none' {
+  if (a.app) return 'app';
+  return a.idToken ? 'credential' : 'none';
+}
+
 /** One document from the feed, in the shape the merge already understands. */
 function toChange(id: string, data: Record<string, unknown>): ChangeDocument {
   const accepted = data.acceptedAt as { toDate?: () => Date } | string | undefined;
@@ -83,23 +97,33 @@ export async function listenQueue(a: {
   db: ADb;
   device: string;
   peers: string[];
-  /** the id_token from the Google consent. It is the only way in: no account password exists in a build. */
+  /** an app whose Auth already holds the signed-in user: the feed uses it exactly as it is */
+  app?: FirebaseApp | null;
+  /** the GOOGLE id_token from the consent. Never a Firebase id token. */
   idToken?: string | null;
   onApplied?: (n: number) => void;
+  /** health transitions (attaching -> live/error) so callers never sample a stale flag */
+  onHealth?: (state: QueueHealthState) => void;
 }): Promise<QueueListener> {
   const cfg = a.config;
-  if (!a.idToken) throw new Error('no signed-in session: link the Google account first');
-  const app: FirebaseApp = initializeApp({ projectId: cfg.projectId, apiKey: cfg.apiKey, authDomain: cfg.authDomain, appId: cfg.appId }, `fixmanager-${Date.now()}`);
+  const identity = queueIdentity(a);
+  if (identity === 'none') throw new Error('no signed-in session: link the Google account first');
+  const ownsApp = identity !== 'app';
+  const app: FirebaseApp = a.app ?? initializeApp({ projectId: cfg.projectId, apiKey: cfg.apiKey, authDomain: cfg.authDomain, appId: cfg.appId }, `fixmanager-${Date.now()}`);
   let stopped = false;
   const health: QueueHealth = { state: 'attaching', delivered: 0, lastAt: null, reason: null };
+  const setHealth = (state: QueueHealthState): void => { if (health.state !== state) { health.state = state; a.onHealth?.(state); } };
   const unsubs: Unsubscribe[] = [];
   let chain: Promise<unknown> = Promise.resolve();
   try {
     const auth = getAuth(app);
-    // one consent already happened: the id_token from it signs the queue in, and there is no other way in
-    const cred: UserCredential = await signInWithCredential(auth, GoogleAuthProvider.credential(a.idToken));
+    // A signed-in app already has its user: nothing to exchange. A fresh
+    // consent has no user yet, so its GOOGLE id token is exchanged once here.
+    const cred: UserCredential | null = identity === 'credential'
+      ? await signInWithCredential(auth, GoogleAuthProvider.credential(a.idToken!)) : null;
     const fs = getFirestore(app);
-    const shop = cred.user.uid;
+    const shop = (cred?.user ?? auth.currentUser)?.uid ?? '';
+    if (!shop) throw new Error('no signed-in session: link the Google account first');
     for (const peer of a.peers) {
       // which journal the peer is on now: a reinstalled device starts its sequence again, and its new journal is a new feed
       const deviceDoc = await getDoc(doc(fs, 'shops', shop, 'devices', peer));
@@ -115,11 +139,11 @@ export async function listenQueue(a: {
         const data = snap.data() as Record<string, unknown> | undefined;
         const seenInstance = asString(data?.instance);
         if (instance && seenInstance && seenInstance !== instance) {
-          health.state = 'error'; health.reason = 'جارٍ استعادة المزامنة تلقائيًا.'; health.detail = 'peer instance changed';
+          setHealth('error'); health.reason = 'جارٍ استعادة المزامنة تلقائيًا.'; health.detail = 'peer instance changed';
           if (a.onApplied) a.onApplied(0);
           return;
         }
-        health.state = 'live'; health.reason = null;
+        setHealth('live'); health.reason = null;
         if (Number(data?.pending ?? 0) > 0 && a.onApplied) a.onApplied(0);
       }, () => undefined));
       const q = query(
@@ -129,14 +153,14 @@ export async function listenQueue(a: {
       );
       unsubs.push(onSnapshot(q, (snap: QuerySnapshot) => {
         // the first snapshot, even an empty one, is the proof the query attached: from here the feed is live
-        health.state = 'live'; health.reason = null;
+        setHealth('live'); health.reason = null;
         const all = snap.docChanges()
           .filter((c: DocumentChange) => c.type === 'added' || c.type === 'modified')
           .flatMap((c: DocumentChange) => expandChangeDocument(toChange(c.doc.id, c.doc.data() as Record<string, unknown>)));
         if (!all.length) return;
         // only the authorised generation is applied; anything else in the collection is fenced history.
         // one apply at a time, in arrival order: the merge is a transaction and the cursor moves with it
-        chain = chain.then(async () => {
+        chain = chain.then(() => withSyncOperationLock(async () => {
           const local = await localBootstrap(a.db).catch(() => null);
           const docs = local && listenerMayApply(local.state)
             ? all.filter((d) => d.protocol === 2 && d.generation <= local.generation && (!local.peer_uid || d.authorUid === local.peer_uid))
@@ -144,7 +168,7 @@ export async function listenQueue(a: {
           const outcome = await applyDocuments(a.db, peer as 'pc' | 'android', docs);
           await queueAckOutbox(a.db, peer, outcome.throughSeq, outcome.ackRows).catch(() => undefined);
           return outcome;
-        })
+        }))
           .then((o) => {
             const r = o.result;
             const n = Object.values(r.inserted).reduce((s, x) => s + x, 0) + Object.values(r.updated).reduce((s, x) => s + x, 0);
@@ -156,12 +180,12 @@ export async function listenQueue(a: {
             // recorded as a held/rejected row by the apply path and retried on exchange;
             // it must not stop the feed or brand it dead («المستمع واقف») while the rest
             // still applies. Only feed/connection failures mark health as error.
-            if (isRowRejection(e)) { health.state = 'live'; health.reason = null; health.detail = failureDetail(e); return; }
-            health.state = 'error'; health.reason = failureText(e); health.detail = failureDetail(e);
+            if (isRowRejection(e)) { setHealth('live'); health.reason = null; health.detail = failureDetail(e); return; }
+            setHealth('error'); health.reason = failureText(e); health.detail = failureDetail(e);
           });
       }, (e: unknown) => {
         // a refused or broken listen is NOT silent any more: the card says which, and the run-on-open path still carries it
-        health.state = 'error';
+        setHealth('error');
         health.reason = failureText(e);
         health.detail = failureDetail(e);
       }));
@@ -172,15 +196,16 @@ export async function listenQueue(a: {
       async stop(): Promise<void> {
         stopped = true;
         for (const u of unsubs) { try { u(); } catch { /* already gone */ } }
-        await deleteApp(app).catch(() => undefined);
+        // the app we did not create belongs to the sign-in session: deleting it would take his session with it
+        if (ownsApp) await deleteApp(app).catch(() => undefined);
       },
       async token(): Promise<string | null> {
-        try { return await cred.user.getIdToken(); } catch { return null; }
+        try { return await (cred?.user ?? auth.currentUser)?.getIdToken() ?? null; } catch { return null; }
       },
       uid: () => shop,
     };
   } catch (e) {
-    await deleteApp(app).catch(() => undefined);
+    if (ownsApp) await deleteApp(app).catch(() => undefined);
     throw e;
   }
 }

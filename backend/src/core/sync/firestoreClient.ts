@@ -219,7 +219,21 @@ export function createFirestoreClient(target: FirestoreTarget, opts: { fetchImpl
         // there with its original acceptance time. Verify it is the same change, then report that time.
         const existing = await client.getDoc(`changes/${changeName(doc.device, doc.instance, doc.seq)}`);
         if (!existing) throw e;
-        if (String(existing.fields.row ?? '') !== (doc.row ?? '') || String(existing.fields.batch ?? '') !== (doc.batch ?? '') || Number(existing.fields.seq ?? 0) !== doc.seq) {
+        // Adopt the accepted document when its IDENTITY is this change
+        // (author/device/instance/seq/table/row/uid): the first attempt was
+        // accepted and only its response was lost. Content may differ in
+        // recomputed parents/partial/changed — the accepted copy is the
+        // truth the peer applies, and refusing it wedged the head of the
+        // queue for ever. A different identity is a real collision.
+        const f = existing.fields;
+        const sameIdentity = String(f.authorUid ?? '') === doc.authorUid
+          && String(f.device ?? '') === doc.device
+          && String(f.instance ?? '') === doc.instance
+          && Number(f.seq ?? 0) === doc.seq
+          && String(f.tbl ?? '') === doc.tbl
+          && Number(f.rowId ?? 0) === doc.rowId
+          && (!(f.uid) || !doc.uid || String(f.uid) === doc.uid);
+        if (!sameIdentity) {
           throw new Error(`change document ${doc.id} already exists with different content`);
         }
         return { acceptedAt: String(existing.fields.acceptedAt ?? existing.createTime ?? ''), alreadyExisted: true };

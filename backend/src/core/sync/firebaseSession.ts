@@ -10,12 +10,18 @@
  * this, the session object stood forever once set: signedIn stayed true over a dead grant while pairing and
  * recovery answered «اربط حساب Google أولًا».
  */
-import { initializeApp, getApps } from 'firebase/app';
+import { initializeApp, getApps, type FirebaseApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider, onIdTokenChanged, signInWithCredential } from 'firebase/auth';
 import type { FirestoreConfig } from './firestoreConfig';
 import { createFirestoreClient, type FirestoreClient } from './firestoreClient';
 
-export interface QueueSession { client: FirestoreClient; uid: string; idToken: string }
+export interface QueueSession {
+  client: FirestoreClient; uid: string;
+  /** the FIREBASE id token (REST client only — never a Google credential) */
+  idToken: string;
+  /** the signed-in app itself: the listener reuses this identity as-is */
+  app: FirebaseApp;
+}
 
 /** A session Firebase itself refuses; a network failure is not this and must never unlink a working account. */
 const DEAD_SESSION = /auth\/(user-token-expired|invalid-user-token|user-disabled|user-not-found|requires-recent-login|invalid-credential)/;
@@ -54,5 +60,5 @@ export async function signInQueueWithIdToken(
       },
     );
   });
-  return { client, uid: cred.user.uid, idToken: token };
+  return { client, uid: cred.user.uid, idToken: token, app };
 }

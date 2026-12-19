@@ -159,6 +159,40 @@ export function withSyncOperationLock<T>(fn: () => Promise<T>): Promise<T> {
   return run;
 }
 
+/**
+ * Single-flight coalescing for exchange ticks: one run in flight, at most
+ * ONE queued rerun shared by every caller who arrives during it. The old
+ * unbounded FIFO let 5s ticks stack behind a slow exchange and then run
+ * back-to-back forever, burning quota (presence/ack/control/changes reads
+ * per queued tick) long after the work was done.
+ */
+const coalescedFlights = new Map<string, { current: Promise<unknown>; queued: Promise<unknown> | null }>();
+export function withCoalescedSyncOperation<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const flight = coalescedFlights.get(key);
+  if (!flight) {
+    const current = withSyncOperationLock(fn);
+    const entry = { current: current as Promise<unknown>, queued: null as Promise<unknown> | null };
+    coalescedFlights.set(key, entry);
+    void current.catch(() => undefined).finally(() => {
+      if (coalescedFlights.get(key) === entry && !entry.queued) coalescedFlights.delete(key);
+    });
+    return current;
+  }
+  if (!flight.queued) {
+    const queued = flight.current.catch(() => undefined).then(() => {
+      flight.queued = null;
+      const next = withSyncOperationLock(fn);
+      flight.current = next as Promise<unknown>;
+      void next.catch(() => undefined).finally(() => {
+        if (coalescedFlights.get(key) === flight && !flight.queued) coalescedFlights.delete(key);
+      });
+      return next;
+    });
+    flight.queued = queued as Promise<unknown>;
+  }
+  return flight.queued as Promise<T>;
+}
+
 export async function bootstrapStatus(db: ADb, role: DeviceRole): Promise<BootstrapStatus> {
   const local = await localBootstrap(db);
   const appliedChunks = local.generation
@@ -455,6 +489,15 @@ export async function publishBootstrap(
     // Prefetch every uid and FK map once. The old staging asked the database per row per
     // reference (attachRefUids) and inserted row by row through the synchronous driver, which
     // froze the whole program while a snapshot staged. Same rows, same refs, batched writes.
+    // A row that somehow never got a sync_uid (trigger dropped by an old
+    // restore/wipe path) must not throw the whole snapshot away tick after
+    // tick: backfill its uid here, inside the staging transaction, and the
+    // snapshot carries it like every other row. Local only, no Firebase cost.
+    for (const tbl of MERGE_ORDER) {
+      await db.run(`INSERT OR IGNORE INTO sync_uid (tbl, local_id, uid)
+        SELECT ?, id, lower(hex(randomblob(16))) FROM ${quote(tbl)}
+        WHERE NOT EXISTS (SELECT 1 FROM sync_uid u WHERE u.tbl = ? AND u.local_id = ${quote(tbl)}.id)`, tbl, tbl);
+    }
     const uidOf = new Map<string, string>();
     for (const u of await db.all<{ tbl: string; local_id: number; uid: string }>('SELECT tbl, local_id, uid FROM sync_uid')) {
       uidOf.set(`${u.tbl}:${u.local_id}`, u.uid);
@@ -778,9 +821,12 @@ export const TRAPPED_MAX_TRIES = 3;
 export const TRAPPED_SPACING_MS = 300_000;
 
 export async function resendTrapped(db: ADb, nowMs: number = Date.now()): Promise<number> {
+  // Delivered-never-confirmed AND frozen-never-sent (sent_at NULL, doc_id
+  // assigned, aged past grace): both re-journal bounded, never wedge.
   const trapped = await db.all<{ seq: number; tbl: string; row_id: number; sent_at: string }>(
-    `SELECT seq, tbl, row_id, sent_at FROM change_log
-      WHERE sent_at IS NOT NULL AND acked_at IS NULL AND superseded_at IS NULL
+    `SELECT seq, tbl, row_id, COALESCE(sent_at, frozen_at) AS sent_at FROM change_log
+      WHERE acked_at IS NULL AND superseded_at IS NULL
+        AND (sent_at IS NOT NULL OR (doc_id IS NOT NULL AND frozen_at IS NOT NULL))
       ORDER BY seq LIMIT 50`).catch(() => []);
   const rows = trapped.filter((r) => (MERGE_ORDER as readonly string[]).includes(r.tbl));
   if (!rows.length) return 0;

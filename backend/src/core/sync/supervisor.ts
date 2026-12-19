@@ -100,7 +100,11 @@ export function supervise(s: SupervisorSnapshot, attempt = 0): SupervisorVerdict
     actions.push('run-exchange');
     log.push(`توجد ${s.pending} عملية معلقة؛ جارٍ إعادة المحاولة تلقائيًا (المحاولة ${attempt + 1}).`);
   }
-  if (((s.peerPending ?? 0) > 0 || (s.waiting ?? 0) > 0 || (!s.sessionAlive && s.pending > 0)) && !actions.includes('run-exchange')) {
+  // Peer-pending alone never forces a 5s exchange while the listener is
+  // live: the push applies it and the ack-outbox action above flushes the
+  // ack. Forcing an exchange per tick was a self-sustaining quota burn.
+  const peerPendingNeedsExchange = (s.peerPending ?? 0) > 0 && (!s.watchRunning || s.listenerHealthy === false || !s.sessionAlive);
+  if ((peerPendingNeedsExchange || (s.waiting ?? 0) > 0 || (!s.sessionAlive && s.pending > 0)) && !actions.includes('run-exchange')) {
     actions.push('run-exchange'); log.push('توجد تغييرات من الجهاز الآخر؛ جارٍ استلامها الآن.');
   }
   if (s.reconcileNeeded && (s.pending > 0 || (s.peerPending ?? 0) > 0)) {
@@ -136,24 +140,37 @@ export function createSyncSupervisor(o: {
   cancel?: (h: unknown) => void;
 }): SyncSupervisor {
   const interval = o.intervalMs ?? 15_000;
-  const schedule = o.schedule ?? ((fn, ms) => setInterval(fn, ms));
-  const cancel = o.cancel ?? ((h) => clearInterval(h as ReturnType<typeof setInterval>));
+  const schedule = o.schedule ?? ((fn, ms) => setTimeout(fn, ms));
+  const cancel = o.cancel ?? ((h) => clearTimeout(h as ReturnType<typeof setTimeout>));
   let attempts = 0;
   let stopped = false;
-  const tick = async (): Promise<SupervisorVerdict> => {
-    const verdict = supervise(await o.probe(), attempts);
-    verdict.log.forEach((l) => o.log?.(l));
-    const healing = verdict.actions.filter((a) => a !== 'none' && a !== 'show-conflict' && a !== 'show-duplicate');
-    if (healing.length) {
-      try { await o.heal(healing); attempts = 0; }
-      catch { attempts += 1; }
-    } else if (verdict.healthy) attempts = 0;
-    return verdict;
+  let inFlight: Promise<SupervisorVerdict> | null = null;
+  let handle: unknown = null;
+  const arm = (): void => {
+    if (stopped) return;
+    // Backoff is wired, not just defined: consecutive heal failures space
+    // the next tick 5s -> 15s -> 30s -> 60s instead of hammering every 5s.
+    const delay = attempts > 0 ? Math.max(interval, supervisorBackoffMs(attempts - 1)) : interval;
+    handle = schedule(() => { void tick().catch(() => undefined); }, delay);
   };
-  const handle = schedule(() => { if (!stopped) void tick().catch(() => undefined); }, interval);
+  const tick = (): Promise<SupervisorVerdict> => {
+    if (inFlight) return inFlight; // in-flight guard: ticks never stack
+    inFlight = (async (): Promise<SupervisorVerdict> => {
+      const verdict = supervise(await o.probe(), attempts);
+      verdict.log.forEach((l) => o.log?.(l));
+      const healing = verdict.actions.filter((a) => a !== 'none' && a !== 'show-conflict' && a !== 'show-duplicate');
+      if (healing.length) {
+        try { await o.heal(healing); attempts = 0; }
+        catch { attempts += 1; }
+      } else if (verdict.healthy) attempts = 0;
+      return verdict;
+    })().finally(() => { inFlight = null; arm(); });
+    return inFlight;
+  };
+  arm();
   return {
     tick,
-    stop(): void { stopped = true; cancel(handle); },
+    stop(): void { stopped = true; if (handle !== null) cancel(handle); },
     attempts: () => attempts,
   };
 }
@@ -166,10 +183,10 @@ export function createSyncSupervisor(o: {
  * applies + acks, backup/reconcile run on change or day boundary. Presence
  * is the listener connection plus last activity/ack, never constant writes.
  */
-export interface IdleGate { verified: boolean; listenerLive: boolean; pending: number; peerPending?: number; waiting?: number; conflicts: number; duplicates: number; reconcileNeeded: boolean; backupDue: boolean; pairingOrTransfer: boolean; ackOutboxPending?: boolean; frozenBatchPending?: number; flushDue?: boolean; visible?: boolean; paired?: boolean; bootstrapState?: string | null; peerKnown?: boolean }
+export interface IdleGate { verified: boolean; listenerLive: boolean; pending: number; peerPending?: number; waiting?: number; conflicts: number; duplicates: number; reconcileNeeded: boolean; backupDue: boolean; pairingOrTransfer: boolean; ackOutboxPending?: boolean; frozenBatchPending?: number; flushDue?: boolean; visible?: boolean; paired?: boolean; bootstrapState?: string | null; peerKnown?: boolean; listenerDeadCatchupDue?: boolean }
 export function shouldTouchFirebase(g: IdleGate): boolean {
   if (g.visible === false || g.paired === false) return false; // hidden / pre-pairing: zero calls
-  if (g.pending > 0 || (g.peerPending ?? 0) > 0 || (g.waiting ?? 0) > 0 || g.conflicts > 0 || g.duplicates > 0) return true;
+  if (g.pending > 0 || ((g.peerPending ?? 0) > 0 && !g.listenerLive) || (g.waiting ?? 0) > 0 || g.conflicts > 0 || g.duplicates > 0) return true;
   if (g.ackOutboxPending || (g.frozenBatchPending ?? 0) > 0 || g.flushDue) return true;
   if (g.reconcileNeeded || g.backupDue) return true;
   if (g.pairingOrTransfer) {
@@ -178,7 +195,9 @@ export function shouldTouchFirebase(g: IdleGate): boolean {
     return ['pairing', 'bootstrapping', 'verifying', 'verified'].includes(g.bootstrapState ?? ''); // verified+pairingOrTransfer = pairing code on screen
   }
   if (!g.verified) return g.bootstrapState === undefined;
-  // Listener dead: one catch-up read to heal, then idle again. No peer journal
-  // yet = no listener to heal, so idle stays zero.
-  return !g.listenerLive && g.peerKnown !== false;
+  // Listener dead: one catch-up read to heal, then idle again — interval
+  // gated by the caller (listenerDeadCatchupDue, 60s) so a dead listener
+  // cannot force a drain query every 5s tick. No peer journal yet = no
+  // listener to heal, so idle stays zero.
+  return !g.listenerLive && g.peerKnown !== false && g.listenerDeadCatchupDue !== false;
 }

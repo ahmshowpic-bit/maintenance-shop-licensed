@@ -20,7 +20,8 @@ import { markReviewSeen, openReview, resolveReviewChoice, reviewCount, type Revi
 import { listenQueue, type QueueListener } from '../../core/sync/firestoreListen';
 import { sessionActionNeeded, visibleSessionProblem } from '../../core/sync/sessionState';
 import { createInstantSync, registerInstantSync } from '../../core/sync/instantSync';
-import { createSyncSupervisor, shouldTouchFirebase, SUPERVISOR_INTERVAL_MS, listenerRecovery, feedMayStart, type SyncSupervisor } from '../../core/sync/supervisor';
+import { createSyncSupervisor, shouldTouchFirebase, SUPERVISOR_INTERVAL_MS, supervisorBackoffMs, listenerRecovery, feedMayStart, type SyncSupervisor } from '../../core/sync/supervisor';
+import type { FirebaseApp } from 'firebase/app';
 import { failureDetail, failureKind, failureText } from '../../core/sync/failureText';
 import { owingCustomers, tableCounts, type ComparePayload } from '../../core/sync/compare';
 import { pruneQueue } from '../../core/sync/prune';
@@ -39,6 +40,8 @@ export interface SyncRunResult {
   sent: number; acknowledged: number; received: number; updated: number;
   questions: number; pending: number; conflicts: number; notices: number;
   skipped: SyncSkipped[];
+  /** publish failures + contained step failures this run (Android parity) */
+  failed: number;
 }
 /** What the exchange at start actually did. Kept in memory: the program runs it once per opening, so this is that run. */
 export interface SyncLastRun { at: string; sent: number; received: number; updated: number; questions: number; pending: number }
@@ -110,13 +113,17 @@ export class SyncService {
   private running: Promise<SyncRunResult> | null = null;
   /** The queue pushed while the program is open, so a change from the phone lands in seconds. Null on the Drive path. */
   private watch: QueueListener | null = null;
+  private watchLive = false;
   /** Why the feed is not running, in a word the card turns into his language. Null when it is. */
   private watchWhy: 'no-config' | 'no-session' | 'sdk' | null = null;
   private watchError: string | null = null;
   /** The shop-account client from the sign-in screen (the same Google consent). It names the shop and can claim or
    *  recover it; the data plane speaks as this installation's own device identity. Null until he links. */
   private session: FirestoreClient | null = null;
+  /** the FIREBASE id token: REST bookkeeping only, never a Google credential */
   private sessionToken: string | null = null;
+  /** the signed-in Firebase app: the listener reuses this identity as-is */
+  private sessionApp: FirebaseApp | null = null;
   private claimed = false;
   /** True only after the owner himself pressed «فصل الحساب». A dead/expired session is NOT this:
    *  it is restored from the stored Google grant automatically, with no owner action. */
@@ -124,9 +131,10 @@ export class SyncService {
   private restoring: Promise<boolean> | null = null;
   private lastRestoreAt = 0;
 
-  setQueueSession(client: FirestoreClient | null, idToken: string | null = null, opts?: { explicitDisconnect?: boolean }): void {
+  setQueueSession(client: FirestoreClient | null, idToken: string | null = null, opts?: { explicitDisconnect?: boolean; app?: FirebaseApp | null }): void {
     this.session = client;
     this.sessionToken = idToken;
+    this.sessionApp = client ? (opts?.app ?? this.sessionApp) : null;
     this.claimed = false;
     if (client) { this.explicitDisconnect = false; return; }
     void this.watch?.stop(); this.watch = null;
@@ -292,6 +300,9 @@ export class SyncService {
 
   /** One exchange. Safe to call on every open: a second run in the same moment joins the first instead of stacking. */
   private autoRun: ReturnType<typeof setInterval> | null = null;
+  private autoTickInFlight = false;
+  private autoFailures = 0;
+  private autoNextAt = 0;
   /** the feed failed: when the next attach attempt is allowed, so a dead listener is rebuilt instead of staying dead */
   private listenerNextAt = 0;
   private listenerRebuilds = 0;
@@ -314,6 +325,9 @@ export class SyncService {
     registerInstantSync(this.instant);
     if (this.autoRun || this.explicitDisconnect || (!this.session && !this.o.restoreSession)) return; // explicit disconnect/no grant: never arm; a dead session restores on tick
     this.autoRun = setInterval(() => {
+      if (this.autoTickInFlight) return; // ticks never stack behind a slow exchange
+      if (Date.now() < this.autoNextAt) return; // failure backoff (below)
+      this.autoTickInFlight = true;
       // Event-driven: idle + listener live + verified + empty queue = zero
       // Firebase reads/writes. A local change nudges instantly; a peer change
       // arrives by listener push; only then is Firebase touched.
@@ -321,18 +335,30 @@ export class SyncService {
         const db = this.adb();
         const boot = await bootstrapStatus(db, 'pc').catch(() => null);
         const local = await localBootstrap(db).catch(() => null);
+        const catchupDue = this.watchLive || Date.now() - Number((await db.get<{ value: string }>(
+          "SELECT value FROM settings WHERE key = 'sync_listener_dead_catchup_at'").catch(() => null))?.value ?? 0) > 60_000;
         const gate = shouldTouchFirebase({
-          verified: boot?.state === 'verified', listenerLive: this.watch?.health().state === 'live',
+          verified: boot?.state === 'verified', listenerLive: this.watchLive,
           pending: await pendingCount(db).catch(() => 1), waiting: await waitingCount(db).catch(() => 0), peerPending: Number((await db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'sync_peer_pending'").catch(() => null))?.value ?? 0),
           conflicts: await openConflictCount(db).catch(() => 0),
           duplicates: 0, reconcileNeeded: !!boot?.reconciling, backupDue: false,
           pairingOrTransfer: boot?.state !== 'verified' || !!boot?.pairingCode,
           visible: true,
           paired: !!local && feedMayStart({ state: local.state, generation: local.generation, deviceUid: local.device_uid, peerInstance: local.peer_instance, visible: true }),
-          bootstrapState: boot?.state, peerKnown: !!local?.peer_instance,
+          bootstrapState: boot?.state, peerKnown: !!local?.peer_instance, listenerDeadCatchupDue: catchupDue,
         });
-        if (gate) await this.run();
-      })().catch(() => undefined);
+        if (gate && !this.watchLive) await db.run(`INSERT INTO settings (key, value) VALUES ('sync_listener_dead_catchup_at', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, String(Date.now())).catch(() => undefined);
+        if (gate) {
+          const r = await this.run();
+          if (r.failed > 0) throw new Error(r.skipped[0]?.why ?? 'exchange-incomplete');
+        }
+        this.autoFailures = 0; this.autoNextAt = 0;
+      })().catch(() => {
+        // Backoff wired: consecutive auto-run failures space the next tick
+        // 5s -> 15s -> 30s -> 60s. Instant nudges/manual runs still go now.
+        this.autoNextAt = Date.now() + supervisorBackoffMs(this.autoFailures);
+        this.autoFailures += 1;
+      }).finally(() => { this.autoTickInFlight = false; });
     }, intervalMs);
     // In-app supervisor from launch: connection/session/queue/presence health,
     // self-heal with backoff; visible only when action/problem needs him.
@@ -367,7 +393,10 @@ export class SyncService {
         // Listener restart on the supervisor tick, independent of the exchange path:
         // a failed/stuck exchange must never leave a dead feed uncleaned.
         if (actions.includes('start-watch')) await this.ensureListener().catch(() => undefined);
-        if (actions.some((a) => a !== 'start-watch' && a !== 'restore-session')) await this.run().catch(() => undefined);
+        if (actions.some((a) => a !== 'start-watch' && a !== 'restore-session')) {
+          const r = await this.run();
+          if (r.failed > 0) throw new Error(r.skipped[0]?.why ?? 'exchange-incomplete'); // supervisor backs off
+        }
       },
     });
     void this.supervisor.tick().catch(() => undefined);
@@ -385,7 +414,7 @@ export class SyncService {
       this.stopWatch();
       if (this.autoRun) { clearInterval(this.autoRun); this.autoRun = null; }
       this.supervisor?.stop(); this.supervisor = null;
-      return { sent: 0, acknowledged: 0, received: 0, updated: 0, questions: 0, pending: 0, conflicts: 0, notices: 0, skipped: [] };
+      return { sent: 0, acknowledged: 0, received: 0, updated: 0, questions: 0, pending: 0, conflicts: 0, notices: 0, skipped: [], failed: 0 };
     }
     if (this.explicitDisconnect) {
       // Owner disconnected (or sessions were wiped): refuse without exchanging and without
@@ -450,15 +479,21 @@ export class SyncService {
       if (!shopId) return null;
     }
     if (!shopId) return null;
-    const summary = await withDeviceClient(db, cfg, shopId, (client, identity) =>
-      firestoreExchange(db, { role: 'pc', client, deviceUid: identity.uid, listenerLive: this.watch?.health().state === 'live' }));
+    let summary: Awaited<ReturnType<typeof firestoreExchange>>;
+    try {
+      summary = await withDeviceClient(db, cfg, shopId, (client, identity) =>
+        firestoreExchange(db, { role: 'pc', client, deviceUid: identity.uid, listenerLive: this.watchLive }));
+    } finally {
+      // Listener (re)attach is independent of exchange success: a failed
+      // exchange must never leave a dead feed unrestarted.
+      await this.ensureListener(cfg).catch(() => undefined);
+    }
     // pruning is housekeeping, not sync: every 5 minutes is plenty, not every 5s tick
     if (Date.now() - this.lastPruneAt > 300_000) {
       this.lastPruneAt = Date.now();
       await pruneRecent(db);
       void pruneQueue(db).catch(() => undefined);
     }
-    await this.ensureListener(cfg).catch(() => undefined);
     return await this.queueResult(db, summary);
   }
 
@@ -467,7 +502,12 @@ export class SyncService {
    * verify-failed included), on the supervisor's 5s tick and after exchanges alike.
    * Applying stays fenced inside the listener; a dead object must never freeze sync.
    */
+  private listenerStarting: Promise<void> | null = null;
   async ensureListener(cfgIn?: FirestoreConfig): Promise<void> {
+    this.listenerStarting ??= this.ensureListenerOnce(cfgIn).finally(() => { this.listenerStarting = null; });
+    return this.listenerStarting;
+  }
+  private async ensureListenerOnce(cfgIn?: FirestoreConfig): Promise<void> {
     const cfg = cfgIn ?? this.config();
     if (!cfg) { this.watchWhy = 'no-config'; return; }
     const local0 = await localBootstrap(this.adb()).catch(() => null);
@@ -484,10 +524,13 @@ export class SyncService {
     if (Date.now() < this.listenerNextAt) return;
     const db = this.adb();
     const local = await localBootstrap(db).catch(() => null);
-    if (!this.sessionToken) { this.watchWhy = 'no-session'; return; }
+    // Identity: reuse the signed-in Firebase app/session as-is. The stored
+    // sessionToken is a FIREBASE id token and must never be fed to
+    // GoogleAuthProvider.credential() (that was the dead Windows listener).
+    if (!this.sessionApp && !this.o.listen) { this.watchWhy = 'no-session'; return; }
     if (!local || !feedMayStart({ state: local.state, generation: local.generation, deviceUid: local.device_uid, peerInstance: local.peer_instance, visible: true })) return; // before pairing: no feed
     if (!local.peer_instance) return; // no peer journal yet: nothing to listen to
-    this.watch = await (this.o.listen ?? listenQueue)({ config: cfg, db, device: this.o.device, peers: ['android'], idToken: this.sessionToken, onApplied: () => this.instant.nudge() })
+    this.watch = await (this.o.listen ?? listenQueue)({ config: cfg, db, device: this.o.device, peers: ['android'], app: this.sessionApp, idToken: null, onApplied: () => this.instant.nudge(), onHealth: (state) => { this.watchLive = state === 'live'; } })
       .catch((e: unknown) => { this.watchWhy = 'sdk'; this.watchError = failureText(e); return null; });
     if (this.watch) { this.watchWhy = null; this.watchError = null; this.listenerRebuilds = 0; }
     else this.listenerNextAt = Date.now() + SUPERVISOR_INTERVAL_MS;
@@ -497,10 +540,30 @@ export class SyncService {
   stopWatch(): void {
     void this.watch?.stop();
     this.watch = null;
+    this.watchLive = false;
   }
 
   private async queueResult(db: NodeADb, summary: Awaited<ReturnType<typeof firestoreExchange>>): Promise<SyncRunResult> {
     const applied = summary.applied;
+    // summary.failed (head publish denial etc.) and contained step errors
+    // surface exactly like Android: counted, named in skipped for the
+    // problem line (failureText sanitises it for the card), raw detail in
+    // the local log only. Dropping them made a wedged queue look healthy.
+    const failed = summary.failed.length + summary.errors.length;
+    if (failed > 0) {
+      const detail = [
+        ...summary.failed.map((f) => `publish ${f.tbl}#${f.rowId}: ${f.why}`),
+        ...summary.errors,
+      ].join(' | ');
+      // Persisted locally for diagnosis; raw detail never reaches the card.
+      await db.run(`INSERT INTO settings (key, value) VALUES ('sync_last_exchange_error', ?)
+                    ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+        `${new Date().toISOString()} ${detail}`.slice(0, 2000)).catch(() => undefined);
+      console.warn('[sync] exchange incomplete:', [
+        ...summary.failed.map((f) => `publish ${f.tbl}#${f.rowId}: ${f.why}`),
+        ...summary.errors,
+      ].join(' | '));
+    }
     return {
       sent: summary.sent,
       acknowledged: summary.acknowledged,
@@ -510,7 +573,12 @@ export class SyncService {
       pending: await pendingCount(db),
       conflicts: await openConflictCount(db),
       notices: await openNoticeCount(db),
-      skipped: (applied?.skipped ?? []).map((s) => ({ tbl: s.tbl, remoteId: s.remoteId, why: s.why })),
+      skipped: [
+        ...summary.failed.map((f) => ({ tbl: f.tbl, remoteId: f.rowId, why: f.why })),
+        ...summary.errors.map((why) => ({ tbl: '__exchange__', remoteId: 0, why })),
+        ...(applied?.skipped ?? []).map((s) => ({ tbl: s.tbl, remoteId: s.remoteId, why: s.why })),
+      ],
+      failed,
     };
   }
 
