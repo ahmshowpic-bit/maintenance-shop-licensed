@@ -38,6 +38,7 @@ import type { FirestoreClient } from './firestoreClient';
 import { peerSyncVersion, recordHeartbeat, storedBackupCoordination, storedPeerPresence, storedReconcileStatus } from './presence';
 import { CHUNK_MAX_STORED_BYTES, CHUNK_PLAIN_TARGET_BYTES, CHUNK_RAW_TARGET_BYTES, SYNC_WIRE_VERSION, decodeChunkBody, encodeChunkBody, utf8Bytes } from './quota';
 import type { BackupCoordinationState } from './backupCoordination';
+import { PEER_OWING_KEYS, syncDigest } from './compare';
 
 export type DeviceRole = 'pc' | 'android';
 export type PhoneState = 'none' | 'pairing' | 'bootstrapping' | 'verified';
@@ -668,6 +669,54 @@ async function autoRestartSnapshot(db: ADb, generation: number, detail: string):
 }
 
 export interface BootstrapProgress { state: BootstrapState; detail: string | null; chunksDone: number; chunksTotal: number }
+
+/**
+ * Digest-triggered trapped-work recovery (live 19 Dec, 111/0.5.208 still stuck):
+ * snapshot recovery only fired after a complete reconcile snapshot staged, but
+ * live the snapshot generation could already be consumed/cooldown-held while
+ * control stayed bootstrapping/reconciling, so it never fired. The heartbeat
+ * digest mismatch itself is sufficient evidence: a verified phone with an
+ * empty queue whose supplier/owing digest differs from the computer's
+ * re-journals its already-travelled, falsely-acked supplier-money rows.
+ * Republishing is idempotent by row uid on the computer (rows it holds
+ * dedupe; missing rows land once). Bounded by signature + retry window so a
+ * persistent mismatch cannot loop every tick, yet a false ack cannot strand
+ * the work forever either.
+ */
+export async function queueDigestRecovery(db: ADb, nowMs: number = Date.now()): Promise<number> {
+  if (Number(await setting(db, 'sync_bootstrap_verified_generation') ?? 0) <= 0) return 0;
+  if ((await pendingCount(db).catch(() => 1)) > 0) return 0;
+  const peer = await setting(db, PEER_OWING_KEYS.digest);
+  if (!peer) return 0;
+  const mine = await syncDigest(db).catch(() => '');
+  if (!mine || mine === peer) {
+    await dropSetting(db, 'sync_digest_recovery_signature').catch(() => undefined);
+    await dropSetting(db, 'sync_digest_recovery_at').catch(() => undefined);
+    return 0;
+  }
+  const rows = await db.all<{ tbl: string; row_id: number; max_seq: number }>(
+    `SELECT tbl, row_id, MAX(seq) AS max_seq FROM change_log
+      WHERE tbl IN ('suppliers','supplier_purchases','supplier_payments','supplier_payment_allocations')
+        AND sent_at IS NOT NULL AND acked_at IS NOT NULL
+        AND COALESCE(actor,'') <> 'sync-recovery'
+      GROUP BY tbl, row_id ORDER BY max_seq DESC LIMIT 200`).catch(() => []);
+  if (!rows.length) return 0;
+  const sig = sha256Hex(`${mine}|${peer}|${rows.map((r) => `${r.tbl}:${r.row_id}:${r.max_seq}`).join(',')}`);
+  const lastAt = Date.parse(await setting(db, 'sync_digest_recovery_at') ?? '');
+  if ((await setting(db, 'sync_digest_recovery_signature')) === sig
+      && Number.isFinite(lastAt) && nowMs - lastAt < 600_000) return 0;
+  const ordered = [...rows].sort((a, b) => a.max_seq - b.max_seq);
+  await txFor(db).run(async () => {
+    for (const r of ordered) {
+      const exists = await db.get<{ x: number }>(`SELECT 1 AS x FROM "${r.tbl}" WHERE id = ?`, r.row_id).catch(() => undefined);
+      await db.run('INSERT INTO change_log (tbl, row_id, op, actor) VALUES (?, ?, ?, ?)',
+        r.tbl, r.row_id, exists ? 'update' : 'delete', 'sync-recovery');
+    }
+  });
+  await putSetting(db, 'sync_digest_recovery_signature', sig);
+  await putSetting(db, 'sync_digest_recovery_at', new Date(nowMs).toISOString());
+  return ordered.length;
+}
 
 /**
  * The phone's side: download and apply the snapshot chunk by chunk, then verify record by record. Safe to call

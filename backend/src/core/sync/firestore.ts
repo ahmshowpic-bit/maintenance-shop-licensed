@@ -34,7 +34,7 @@ import { BATCH_MAX_BYTES, BATCH_MAX_CHANGES, SYNC_WIRE_VERSION, utf8Bytes } from
 import { maybeReconcileOwing } from './reconcile';
 import { owingDigest, syncDigest, PEER_OWING_KEYS } from './compare';
 import {
-  advanceBaselinesFromAck, approvePairingIfAny, checkBootstrapAck, downloadBootstrap, localBootstrap, recordLastExchange,
+  advanceBaselinesFromAck, approvePairingIfAny, checkBootstrapAck, downloadBootstrap, localBootstrap, queueDigestRecovery, recordLastExchange,
   pollPairingApproval, pruneQueue, publishBootstrap, readControl, readManifest, refreshPhoneProgress, writeAck, writeControl, handleBootstrapRetryRequest,
   type AckRow, type BootstrapState, type ControlState, type DeviceRole,
   withSyncOperationLock,
@@ -528,11 +528,13 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
       || (local.state === 'unpaired' && !!local.device_uid);
   if (presenceEligible) {
     await recordHeartbeat(db, ctx.client, ctx.role).catch(() => undefined);
-    await refreshPeerPresence(db, ctx.client, ctx.role, local.peer_instance, Date.now(), local.state === 'verified').catch(() => undefined); // verified exchange is change-driven: one fresh fingerprint read
+    await refreshPeerPresence(db, ctx.client, ctx.role, local.peer_instance, Date.now(), ['verified','bootstrapping'].includes(local.state)).catch(() => undefined); // verified/reconciling: one fresh fingerprint read
   }
 
   if (ctx.role === 'android') {
     await advanceBaselinesFromAck(db, ctx.client, ctx.role).catch(() => 0);
+    const recovered = await queueDigestRecovery(db).catch(() => 0);
+    if (recovered > 0) await recordHeartbeat(db, ctx.client, ctx.role).catch(() => undefined);
     await recordHeartbeat(db, ctx.client, ctx.role).catch(() => undefined);
     if (local.state === 'unpaired' || local.state === 'fenced') return summary({});
     const controlNow = await readControl(ctx.client).catch(() => null);
