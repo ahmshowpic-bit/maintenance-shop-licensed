@@ -27,6 +27,11 @@ export interface SupervisorSnapshot {
   frozenBatchPending?: number;
   flushDue?: boolean;
   pruneDue?: boolean;
+  /** false = app hidden: cleanup only, zero Firebase calls/arrivals until shown */
+  visible?: boolean;
+  /** false = no pairing evidence yet: feed/exchange must not start */
+  paired?: boolean;
+  bootstrapState?: string | null;
 }
 export type SupervisorAction =
   | 'start-watch' | 'restore-session' | 'run-exchange' | 'trigger-reconcile'
@@ -34,6 +39,36 @@ export type SupervisorAction =
 export interface SupervisorVerdict { actions: SupervisorAction[]; log: string[]; healthy: boolean }
 
 export const STUCK_QUEUE_MS = 60_000;
+/** Supervisor cadence: a dead listener is rebuilt on this tick, independently of any exchange. */
+export const SUPERVISOR_INTERVAL_MS = 5_000;
+/**
+ * Listener recovery is state-independent: unpaired/fenced/verify-failed must still
+ * clean up a dead feed and restart it (applying stays fenced by listenerMayApply),
+ * otherwise the dead object freezes sync and the last-success line forever.
+ */
+export function listenerRecovery(state: string | null | undefined, health: 'attaching' | 'live' | 'error' | null | undefined,
+  gate: { visible?: boolean; paired?: boolean } = {}): 'cleanup-restart' | 'cleanup' | 'restart' | 'none' {
+  void state; // cleanup is state-independent; restart is visibility/pairing-gated
+  const mayRestart = gate.visible !== false && gate.paired !== false;
+  if (health === 'error') return mayRestart ? 'cleanup-restart' : 'cleanup';
+  if (!health) return mayRestart ? 'restart' : 'none';
+  return 'none';
+}
+/** Feed may start only with pairing evidence, and only while visible. Unpaired needs a recorded
+ * device identity (post-replace authorised bootstrap adoption); fenced/verify-failed need a
+ * generation plus device/peer identity. Applying remains fenced by listenerMayApply. */
+export function feedMayStart(a: { state?: string | null; generation?: number | null; deviceUid?: string | null;
+  peerInstance?: string | null; visible?: boolean }): boolean {
+  if (a.visible === false) return false;
+  if (['pairing', 'bootstrapping', 'verifying', 'verified'].includes(a.state ?? '')) return true;
+  if (a.state === 'unpaired') return !!a.deviceUid;
+  if (a.state === 'fenced' || a.state === 'verify-failed')
+    return (a.generation ?? 0) > 0 && !!(a.deviceUid || a.peerInstance);
+  return false;
+}
+/** Customer wording: a dead direct feed is not a failed exchange — the 5s exchange may still be running. */
+export const LISTENER_DOWN_LINE = 'الاتصال المباشر متوقف مؤقتًا، وستستمر المحاولة تلقائيًا.';
+export const EXCHANGE_FAILED_PREFIX = 'لم تكتمل آخر محاولة مزامنة';
 
 export function supervise(s: SupervisorSnapshot, attempt = 0): SupervisorVerdict {
   const actions: SupervisorAction[] = [];
@@ -41,9 +76,20 @@ export function supervise(s: SupervisorSnapshot, attempt = 0): SupervisorVerdict
   if (s.explicitlyDisconnected) {
     return { actions: ['none'], log: ['المزامنة متوقفة بطلب المستخدم.'], healthy: true };
   }
+  const mayTouch = s.visible !== false && s.paired !== false;
+  if (!mayTouch) {
+    // Hidden / before pairing: a dead listener is cleaned up locally, but no
+    // session restore, exchange, flush or arrival touches Firebase.
+    if (s.listenerHealthy === false) actions.push('start-watch');
+    if (s.conflicts > 0) actions.push('show-conflict');
+    if (s.duplicates > 0) actions.push('show-duplicate');
+    return { actions: actions.length ? actions : ['none'], log: ['المزامنة تنتظر ظهور التطبيق واكتمال الربط.'], healthy: actions.length === 0 };
+  }
   if (!s.sessionAlive) { actions.push('restore-session'); log.push('جارٍ استعادة جلسة الحساب تلقائيًا.'); }
   if (!s.watchRunning || s.listenerHealthy === false) { actions.push('start-watch'); log.push('جارٍ إعادة تشغيل مراقبة المزامنة.'); }
-  if (s.listenerHealthy === false && !actions.includes('run-exchange')) { actions.push('run-exchange'); log.push('جارٍ استلام تغييرات الجهاز الآخر الآن.'); }
+  // Dead-listener catch-up exchange only once verified; in fenced/verify-failed/
+  // unpaired the listener restarts passively and idle quota stays zero.
+  if (s.listenerHealthy === false && (s.bootstrapState === undefined || s.bootstrapState === 'verified') && !actions.includes('run-exchange')) { actions.push('run-exchange'); log.push('جارٍ استلام تغييرات الجهاز الآخر الآن.'); }
   if (s.flushDue && s.pending > 0) { actions.push('flush-queue'); log.push('جارٍ إرسال العمليات المعلقة الآن.'); }
   if (s.ackOutboxPending) { actions.push('flush-ack'); log.push('جارٍ تأكيد استلام التغييرات.'); }
   if ((s.frozenBatchPending ?? 0) > 0 && s.pendingStuckMs >= STUCK_QUEUE_MS) {
@@ -120,11 +166,19 @@ export function createSyncSupervisor(o: {
  * applies + acks, backup/reconcile run on change or day boundary. Presence
  * is the listener connection plus last activity/ack, never constant writes.
  */
-export interface IdleGate { verified: boolean; listenerLive: boolean; pending: number; peerPending?: number; waiting?: number; conflicts: number; duplicates: number; reconcileNeeded: boolean; backupDue: boolean; pairingOrTransfer: boolean; ackOutboxPending?: boolean; frozenBatchPending?: number; flushDue?: boolean }
+export interface IdleGate { verified: boolean; listenerLive: boolean; pending: number; peerPending?: number; waiting?: number; conflicts: number; duplicates: number; reconcileNeeded: boolean; backupDue: boolean; pairingOrTransfer: boolean; ackOutboxPending?: boolean; frozenBatchPending?: number; flushDue?: boolean; visible?: boolean; paired?: boolean; bootstrapState?: string | null; peerKnown?: boolean }
 export function shouldTouchFirebase(g: IdleGate): boolean {
-  if (g.pairingOrTransfer || !g.verified) return true;
+  if (g.visible === false || g.paired === false) return false; // hidden / pre-pairing: zero calls
   if (g.pending > 0 || (g.peerPending ?? 0) > 0 || (g.waiting ?? 0) > 0 || g.conflicts > 0 || g.duplicates > 0) return true;
   if (g.ackOutboxPending || (g.frozenBatchPending ?? 0) > 0 || g.flushDue) return true;
   if (g.reconcileNeeded || g.backupDue) return true;
-  return !g.listenerLive; // listener dead: one catch-up read to heal, then idle again
+  if (g.pairingOrTransfer) {
+    // Active pairing/transfer polls; fenced/verify-failed/unpaired idle does not.
+    if (g.bootstrapState === undefined) return true;
+    return ['pairing', 'bootstrapping', 'verifying', 'verified'].includes(g.bootstrapState ?? ''); // verified+pairingOrTransfer = pairing code on screen
+  }
+  if (!g.verified) return g.bootstrapState === undefined;
+  // Listener dead: one catch-up read to heal, then idle again. No peer journal
+  // yet = no listener to heal, so idle stays zero.
+  return !g.listenerLive && g.peerKnown !== false;
 }

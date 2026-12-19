@@ -21,6 +21,9 @@ check('supervisor close/financial flush due',supervise({...base,pending:2,flushD
 check('supervisor prune only when due (acked)',supervise({...base,pruneDue:true}).actions.includes('prune-acked')&&!supervise(base).actions.includes('prune-acked'));
 const idle={verified:true,listenerLive:true,pending:0,conflicts:0,duplicates:0,reconcileNeeded:false,backupDue:false,pairingOrTransfer:false};
 check('no periodic reads idle',!shouldTouchFirebase(idle));
+check('hidden quota zero',!shouldTouchFirebase({...idle,visible:false,pending:3}));
+check('pre-pairing quota zero',!shouldTouchFirebase({...idle,paired:false,pending:3}));
+check('fenced idle quota zero',!shouldTouchFirebase({...idle,verified:false,listenerLive:false,pairingOrTransfer:true,bootstrapState:'fenced'}));
 check('batching window sub-second',INSTANT_DEBOUNCE_MS===800);
 check('financial mutation detected',isFinancialMutation('POST','/repairs/3/payments')&&!isFinancialMutation('PATCH','/customers/3'));
 let runs=0;const timers:Array<()=>void>=[];const inst=createInstantSync({run:async()=>{runs++;},schedule:(fn)=>{timers.push(fn);return timers.length;},cancel:()=>undefined});

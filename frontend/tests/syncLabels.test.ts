@@ -83,7 +83,7 @@ describe('the sync card wording', () => {
 
   it('says it as a warning when the start was skipped or the exchange failed', () => {
     expect(lastRunLine({ last: null, problem: { at: '2026-12-15T18:00:00.000Z', kind: 'skipped', message: 'تعذّرت المزامنة: تعذّرت قراءة حساب Google.' } }))
-      .toEqual({ tone: 'warning', text: 'لم تكتمل آخر مزامنة: تعذّرت المزامنة: تعذّرت قراءة حساب Google.' });
+      .toEqual({ tone: 'warning', text: 'لم تكتمل آخر محاولة مزامنة: تعذّرت المزامنة: تعذّرت قراءة حساب Google.' });
     expect(lastRunLine({ last: { at: '2026-12-15T18:00:00.000Z', sent: 5, received: 0, updated: 0, questions: 0, pending: 5 }, problem: { at: '2026-12-15T18:05:00.000Z', kind: 'error', message: 'تعذّر الاتصال بـ Google Drive' }, bootstrap: bootAt('2026-12-15T18:00:00.000Z') }))
       .toEqual({ tone: 'warning', text: 'تعذّر الاتصال بـ Google Drive ستُعاد المحاولة تلقائيًا. آخر مزامنة ناجحة: 15‏/12‏/2026، 8:00 م.' });
   });

@@ -77,7 +77,7 @@ export const lastRunLine = (s: { last: SyncLastRun | null; problem: SyncProblem 
     // A failed exchange is retried by the exchange's own tick, so the line must not read like a dead end: it says what
     // happened, that the app is retrying, and when sync last really worked — all three true. A start that never happened
     // (no readable Google link) is not being retried by anything, so it keeps the plain warning instead of promising one.
-    if (problem.kind === 'skipped') return { tone: 'warning', text: `لم تكتمل آخر مزامنة: ${problem.message}` };
+    if (problem.kind === 'skipped') return { tone: 'warning', text: `لم تكتمل آخر محاولة مزامنة: ${problem.message}` };
     const worked = s?.bootstrap?.lastExchangeAt ? ` آخر مزامنة ناجحة: ${formatDateTime(s.bootstrap.lastExchangeAt)}.` : '';
     return { tone: 'warning', text: `${problem.message} ستُعاد المحاولة تلقائيًا.${worked}` };
   }

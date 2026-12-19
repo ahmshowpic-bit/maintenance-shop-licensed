@@ -149,9 +149,8 @@ export function SyncCard() {
     if (lh?.state === 'error') {
       // Linked + verified: a transient refresh failure retries silently in the
       // background; never contradict «الحساب مربوط» with a re-link warning.
-      if ((signedIn || status.data?.grantLinked || bootstrap?.peerOnline === true || bootstrap?.reconciling)
-        && ['verified','bootstrapping','verifying'].includes(bootstrap?.state ?? '')) return { text: 'المزامنة تعمل.', tone: 'ok' };
-      return { text: userErrorText(lh.reason ?? '', 'المزامنة متوقفة مؤقتًا.'), tone: 'warn' };
+      // Listener down != exchange failed: the 5s exchange may still run, so say exactly that.
+      return { text: 'الاتصال المباشر متوقف مؤقتًا، وستستمر المحاولة تلقائيًا.', tone: 'warn' };
     }
     if (why === 'no-session') {
       if (status.data?.grantLinked && !status.data?.needsReauth) return { text: 'جارٍ استعادة جلسة الحساب تلقائيًا…', tone: 'ok' };

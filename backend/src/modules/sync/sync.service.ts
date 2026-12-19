@@ -20,7 +20,7 @@ import { markReviewSeen, openReview, resolveReviewChoice, reviewCount, type Revi
 import { listenQueue, type QueueListener } from '../../core/sync/firestoreListen';
 import { sessionActionNeeded, visibleSessionProblem } from '../../core/sync/sessionState';
 import { createInstantSync, registerInstantSync } from '../../core/sync/instantSync';
-import { createSyncSupervisor, shouldTouchFirebase, type SyncSupervisor } from '../../core/sync/supervisor';
+import { createSyncSupervisor, shouldTouchFirebase, SUPERVISOR_INTERVAL_MS, listenerRecovery, feedMayStart, type SyncSupervisor } from '../../core/sync/supervisor';
 import { failureDetail, failureKind, failureText } from '../../core/sync/failureText';
 import { owingCustomers, tableCounts, type ComparePayload } from '../../core/sync/compare';
 import { pruneQueue } from '../../core/sync/prune';
@@ -320,12 +320,16 @@ export class SyncService {
       void (async () => {
         const db = this.adb();
         const boot = await bootstrapStatus(db, 'pc').catch(() => null);
+        const local = await localBootstrap(db).catch(() => null);
         const gate = shouldTouchFirebase({
           verified: boot?.state === 'verified', listenerLive: this.watch?.health().state === 'live',
           pending: await pendingCount(db).catch(() => 1), waiting: await waitingCount(db).catch(() => 0), peerPending: Number((await db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'sync_peer_pending'").catch(() => null))?.value ?? 0),
           conflicts: await openConflictCount(db).catch(() => 0),
           duplicates: 0, reconcileNeeded: !!boot?.reconciling, backupDue: false,
-          pairingOrTransfer: boot?.state !== 'verified',
+          pairingOrTransfer: boot?.state !== 'verified' || !!boot?.pairingCode,
+          visible: true,
+          paired: !!local && feedMayStart({ state: local.state, generation: local.generation, deviceUid: local.device_uid, peerInstance: local.peer_instance, visible: true }),
+          bootstrapState: boot?.state, peerKnown: !!local?.peer_instance,
         });
         if (gate) await this.run();
       })().catch(() => undefined);
@@ -334,14 +338,18 @@ export class SyncService {
     // self-heal with backoff; visible only when action/problem needs him.
     let pendingSince = 0; let lastPending = 0;
     this.supervisor ??= createSyncSupervisor({
-      intervalMs: 15_000,
+      intervalMs: SUPERVISOR_INTERVAL_MS,
       probe: async () => {
         const db = this.adb();
         const pending = await pendingCount(db).catch(() => 0);
         if (pending > 0 && pending === lastPending) { if (!pendingSince) pendingSince = Date.now(); }
         else { pendingSince = pending > 0 ? Date.now() : 0; lastPending = pending; }
         const boot = await bootstrapStatus(db, 'pc').catch(() => null);
+        const local = await localBootstrap(db).catch(() => null);
         return {
+          visible: true,
+          paired: !!local && feedMayStart({ state: local.state, generation: local.generation, deviceUid: local.device_uid, peerInstance: local.peer_instance, visible: true }),
+          bootstrapState: boot?.state ?? local?.state ?? null,
           watchRunning: !!this.watch?.running(), listenerHealthy: this.watch ? this.watch.health().state !== 'error' : undefined, sessionAlive: !!this.session,
           explicitlyDisconnected: this.explicitDisconnect, pending,
           pendingStuckMs: pendingSince ? Date.now() - pendingSince : 0,
@@ -355,8 +363,11 @@ export class SyncService {
         };
       },
       heal: async (actions) => {
-        if (actions.includes('restore-session')) await this.ensureSession(true);
-        if (actions.length) await this.run();
+        if (actions.includes('restore-session')) await this.ensureSession(true).catch(() => undefined);
+        // Listener restart on the supervisor tick, independent of the exchange path:
+        // a failed/stuck exchange must never leave a dead feed uncleaned.
+        if (actions.includes('start-watch')) await this.ensureListener().catch(() => undefined);
+        if (actions.some((a) => a !== 'start-watch' && a !== 'restore-session')) await this.run().catch(() => undefined);
       },
     });
     void this.supervisor.tick().catch(() => undefined);
@@ -447,22 +458,39 @@ export class SyncService {
       await pruneRecent(db);
       void pruneQueue(db).catch(() => undefined);
     }
-    if (this.watch && this.watch.health().state === 'error') {
-      this.watchError = this.watch.health().reason;
-      await this.stopWatch();
-      this.listenerNextAt = this.listenerRebuilds === 0 ? 0 : Date.now() + 30_000;
-      this.listenerRebuilds += 1;
-    }
-    if (!this.watch?.running() && Date.now() >= this.listenerNextAt) {
-      const local = await localBootstrap(db);
-      if (!this.sessionToken) this.watchWhy = 'no-session';
-      else if (local.state === 'verified' && local.peer_instance) {
-        this.watch = await (this.o.listen ?? listenQueue)({ config: cfg, db, device: this.o.device, peers: ['android'], idToken: this.sessionToken, onApplied: () => this.instant.nudge() })
-          .catch((e: unknown) => { this.watchWhy = 'sdk'; this.watchError = failureText(e); return null; });
-        if (this.watch) { this.watchWhy = null; this.watchError = null; this.listenerRebuilds = 0; }
-      }
-    }
+    await this.ensureListener(cfg).catch(() => undefined);
     return await this.queueResult(db, summary);
+  }
+
+  /**
+   * Clean up + restart a dead listener in EVERY bootstrap state (unpaired/fenced/
+   * verify-failed included), on the supervisor's 5s tick and after exchanges alike.
+   * Applying stays fenced inside the listener; a dead object must never freeze sync.
+   */
+  async ensureListener(cfgIn?: FirestoreConfig): Promise<void> {
+    const cfg = cfgIn ?? this.config();
+    if (!cfg) { this.watchWhy = 'no-config'; return; }
+    const local0 = await localBootstrap(this.adb()).catch(() => null);
+    const paired = !!local0 && feedMayStart({ state: local0.state, generation: local0.generation, deviceUid: local0.device_uid, peerInstance: local0.peer_instance, visible: true });
+    const recovery = listenerRecovery(local0?.state, this.watch?.health().state, { visible: true, paired });
+    if (recovery === 'none') return;
+    if (recovery === 'cleanup' || recovery === 'cleanup-restart') {
+      this.watchError = this.watch!.health().reason;
+      await this.stopWatch();
+      this.listenerNextAt = Date.now() + SUPERVISOR_INTERVAL_MS;
+      this.listenerRebuilds += 1;
+      return; // next supervisor tick (5s) re-attaches; never coupled to an exchange
+    }
+    if (Date.now() < this.listenerNextAt) return;
+    const db = this.adb();
+    const local = await localBootstrap(db).catch(() => null);
+    if (!this.sessionToken) { this.watchWhy = 'no-session'; return; }
+    if (!local || !feedMayStart({ state: local.state, generation: local.generation, deviceUid: local.device_uid, peerInstance: local.peer_instance, visible: true })) return; // before pairing: no feed
+    if (!local.peer_instance) return; // no peer journal yet: nothing to listen to
+    this.watch = await (this.o.listen ?? listenQueue)({ config: cfg, db, device: this.o.device, peers: ['android'], idToken: this.sessionToken, onApplied: () => this.instant.nudge() })
+      .catch((e: unknown) => { this.watchWhy = 'sdk'; this.watchError = failureText(e); return null; });
+    if (this.watch) { this.watchWhy = null; this.watchError = null; this.listenerRebuilds = 0; }
+    else this.listenerNextAt = Date.now() + SUPERVISOR_INTERVAL_MS;
   }
 
   /** Stops the listener (program closing). Nothing is lost: the cursor is where it was. */

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { driveGrantState, sessionActionNeeded, visibleSessionProblem } from '../src/modules/settings/lib/sessionState';
 import { lastRunLine } from '../src/modules/settings/lib/syncLabels';
-import { shouldTouchFirebase, supervise } from '../../backend/src/core/sync/supervisor';
+import { shouldTouchFirebase, supervise, SUPERVISOR_INTERVAL_MS, listenerRecovery, feedMayStart, LISTENER_DOWN_LINE, EXCHANGE_FAILED_PREFIX } from '../../backend/src/core/sync/supervisor';
 
 const warning = { at: '2026-12-19T11:52:00.000Z', kind: 'error' as const, message: 'يلزم تسجيل الدخول مجددًا. اربط حساب Google من بطاقة النسخ الاحتياطي.' };
 // 19 Dec screenshot: Google/Drive linked, sync verified, last phone activity minutes ago (peer offline), token refreshing.
@@ -72,3 +72,35 @@ describe('Drive grant truth separate from sync', () => {
 });
 
 describe('dead listener recovery', () => { it('rebuilds and catch-up exchanges', () => { expect(supervise({ watchRunning:true, listenerHealthy:false, sessionAlive:true, explicitlyDisconnected:false, pending:0, pendingStuckMs:0, peerOnline:true, conflicts:0, duplicates:0, reconcileNeeded:false }).actions).toEqual(expect.arrayContaining(['start-watch','run-exchange'])); }); });
+
+describe('listener recovery independent of exchange/state', () => {
+  it('5s tick; cleanup-restart in unpaired/fenced/verify-failed', () => {
+    expect(SUPERVISOR_INTERVAL_MS).toBe(5_000);
+    for (const st of ['unpaired','fenced','verify-failed']) expect(listenerRecovery(st,'error')).toBe('cleanup-restart');
+    expect(listenerRecovery('fenced',null)).toBe('restart');
+    expect(listenerRecovery('verified','live')).toBe('none');
+  });
+  it('wording: listener down is not exchange failed', () => {
+    expect(LISTENER_DOWN_LINE).toContain('الاتصال المباشر');
+    expect(LISTENER_DOWN_LINE).not.toContain('المزامنة متوقفة');
+    expect(EXCHANGE_FAILED_PREFIX).toContain('محاولة مزامنة');
+  });
+});
+
+describe('feed/quota gates (120 regression)', () => {
+  it('feed never starts before pairing or hidden; fenced with identity may', () => {
+    expect(feedMayStart({ state: 'unpaired', generation: 0, deviceUid: null, visible: true })).toBe(false);
+    expect(feedMayStart({ state: 'verified', generation: 1, deviceUid: 'u', visible: false })).toBe(false);
+    expect(feedMayStart({ state: 'fenced', generation: 2, deviceUid: 'u', visible: true })).toBe(true);
+    expect(feedMayStart({ state: 'verify-failed', generation: 2, peerInstance: 'i', visible: true })).toBe(true);
+  });
+  it('dead listener hidden/unpaired cleans up only; hidden quota zero', () => {
+    expect(listenerRecovery('verified', 'error', { visible: false })).toBe('cleanup');
+    expect(listenerRecovery('unpaired', 'error', { paired: false })).toBe('cleanup');
+    const idle = { verified: true, listenerLive: true, pending: 0, conflicts: 0, duplicates: 0, reconcileNeeded: false, backupDue: false, pairingOrTransfer: false };
+    expect(shouldTouchFirebase({ ...idle, visible: false, pending: 3 })).toBe(false);
+    expect(shouldTouchFirebase({ ...idle, paired: false, pending: 3 })).toBe(false);
+    expect(shouldTouchFirebase({ ...idle, verified: false, listenerLive: false, pairingOrTransfer: true, bootstrapState: 'fenced' })).toBe(false);
+    expect(supervise({ watchRunning: true, listenerHealthy: false, sessionAlive: false, explicitlyDisconnected: false, pending: 3, pendingStuckMs: 120000, peerOnline: true, conflicts: 0, duplicates: 0, reconcileNeeded: false, visible: false }).actions).toEqual(['start-watch']);
+  });
+});
