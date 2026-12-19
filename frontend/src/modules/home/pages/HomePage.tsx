@@ -16,6 +16,8 @@ import { ConflictChoicePopup } from '@/modules/sync/components/ConflictChoicePop
 import { useDashboard } from '../hooks/useDashboard';
 import { monthLabel, shiftMonth } from '../lib/months';
 import { ErrorState } from '@/components/ErrorState';
+import { useFeature } from '@/modules/license/hooks/useLicense';
+import { FeatureLocked } from '@/modules/license/components/FeatureLocked';
 
 /** How far back the month picker goes. */
 const MAX_MONTHS_BACK = 36;
@@ -51,6 +53,7 @@ function Section({ title, to, linkLabel, badge, children }: { title: string; to?
 
 export function HomePage() {
   const isManager = useIsManager();
+  const shortagesAllowed = useFeature('shortages');
   const [month, setMonth] = useState<string | undefined>(undefined);   // undefined = the current month
   const q = useDashboard(month);
   const d = q.data;
@@ -138,7 +141,9 @@ export function HomePage() {
 
       <div className="grid gap-5 lg:grid-cols-2">
         <Section title="تنبيهات المخزون" to="/inventory?status=low" linkLabel="فتح المخزون">
-          {d.alerts.length === 0 ? <p className="p-6 text-center text-sm text-muted">لا توجد نواقص</p> : (
+          {shortagesAllowed === false ? (
+            <div className="p-4"><FeatureLocked feature="shortages" /></div>
+          ) : d.alerts.length === 0 ? <p className="p-6 text-center text-sm text-muted">لا توجد نواقص</p> : (
             <ul className="divide-y divide-border">
               {d.alerts.map((a) => (
                 <li key={a.itemId}>

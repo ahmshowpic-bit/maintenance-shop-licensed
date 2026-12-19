@@ -10,6 +10,8 @@ import type { Db } from './connection';
  *    points at a technician that does not exist or at the wrong one.
  */
 export const LOCAL_LOCK_KEYS = ['pin_hash', 'pin_recovery_hash', 'auto_lock_minutes', 'lock_teaser'] as const;
+/** Every pin_* key is this device's lock state (hashes + persistent lockout counters): a restore never takes them from the backup, so restoring an old backup cannot reset a lockout. */
+const isLocalLockKey = (key: string): boolean => key.startsWith('pin_') || (LOCAL_LOCK_KEYS as readonly string[]).includes(key);
 
 interface Tech { id: number; name: string; pin_hash: string; active: number; created_at: string; updated_at: string }
 export interface MergeReport { settingsKept: string[]; merged: number; added: number; localOnly: number; renumbered: number; renamed: string[]; skipped?: string }
@@ -29,7 +31,9 @@ export function mergeLocalLock(staged: Db, local: Db): MergeReport {
   const rep: MergeReport = { settingsKept: [], merged: 0, added: 0, localOnly: 0, renumbered: 0, renamed: [] };
   const tx = staged.transaction(() => {
     // 1. settings: the lock stays exactly as this device has it
-    for (const key of LOCAL_LOCK_KEYS) {
+    const localKeys = (local.prepare('SELECT key FROM settings').all() as Array<{ key: string }>).map((r) => r.key).filter(isLocalLockKey);
+    const stagedKeys = (staged.prepare('SELECT key FROM settings').all() as Array<{ key: string }>).map((r) => r.key).filter(isLocalLockKey);
+    for (const key of new Set([...LOCAL_LOCK_KEYS, ...localKeys, ...stagedKeys])) {
       const row = local.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined;
       if (row) {
         staged.prepare(`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`).run(key, row.value);

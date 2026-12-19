@@ -12,6 +12,8 @@ import { formatEgp } from '@/lib/money';
 import { userErrorText } from '@/lib/userError';
 import { bootstrapLine, changed, columnLabel, lastRunLine, pairingExpiryLine, peerPresenceLine, rejectedLine, subject, shownValue, TABLE_LABEL } from '../lib/syncLabels';
 import { DuplicateNotice } from '@/modules/sync/components/DuplicateBanner';
+import { LockedFeature } from '@/modules/license/components/FeatureLocked';
+import { useFeature } from '@/modules/license/hooks/useLicense';
 
 const key = ['sync', 'conflicts'] as const;
 
@@ -22,16 +24,17 @@ const key = ['sync', 'conflicts'] as const;
  */
 export function SyncCard() {
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: key, queryFn: syncApi.conflicts });
+  const syncAllowed = useFeature('sync');
+  const q = useQuery({ queryKey: key, queryFn: syncApi.conflicts, enabled: syncAllowed === true });
   // Fast only while something is actually moving (pairing/transfer); idle polling every 5s
   // re-rendered the whole card and kept the backend busy for nothing.
   const status = useQuery({
-    queryKey: ['sync', 'status'] as const, queryFn: syncApi.status,
+    queryKey: ['sync', 'status'] as const, queryFn: syncApi.status, enabled: syncAllowed === true,
     refetchInterval: (query) => (query.state.data?.bootstrap?.reconciling || ['pairing', 'bootstrapping', 'verifying'].includes(query.state.data?.bootstrap?.state ?? '') ? 2_000 : 15_000),
   });
-  const notices = useQuery({ queryKey: ['sync', 'notices'] as const, queryFn: syncApi.notices });
-  const dropped = useQuery({ queryKey: ['sync', 'dropped'] as const, queryFn: syncApi.dropped });
-  const reports = useQuery({ queryKey: ['sync', 'reports'] as const, queryFn: syncApi.reports });
+  const notices = useQuery({ queryKey: ['sync', 'notices'] as const, queryFn: syncApi.notices, enabled: syncAllowed === true });
+  const dropped = useQuery({ queryKey: ['sync', 'dropped'] as const, queryFn: syncApi.dropped, enabled: syncAllowed === true });
+  const reports = useQuery({ queryKey: ['sync', 'reports'] as const, queryFn: syncApi.reports, enabled: syncAllowed === true });
   const [later, setLater] = useState<number[]>([]);
   const [busy, setBusy] = useState<number | null>(null);
   // linking a phone / recovering this computer / the review log: each action waits for the answer before it says anything
@@ -202,6 +205,20 @@ export function SyncCard() {
     } finally { setBusy(null); }
   };
 
+  if (syncAllowed === false) {
+    return (
+      <LockedFeature feature="sync">
+        <Card className="p-4" aria-hidden="true">
+          <h2 className="flex items-center gap-2 text-lg font-bold"><CloudDownload size={18} aria-hidden="true" />المزامنة مع الهاتف</h2>
+          <div className="mt-3 space-y-3 rounded-xl border border-border p-3">
+            <div className="h-4 w-2/3 rounded bg-background" />
+            <div className="h-4 w-1/2 rounded bg-background" />
+            <div className="h-9 w-36 rounded-lg bg-background" />
+          </div>
+        </Card>
+      </LockedFeature>
+    );
+  }
   return (
     <Card className="p-4">
       <h2 className="flex items-center gap-2 text-lg font-bold"><CloudDownload size={18} aria-hidden="true" />المزامنة مع الهاتف</h2>

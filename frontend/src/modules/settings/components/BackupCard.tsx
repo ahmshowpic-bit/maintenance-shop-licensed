@@ -12,12 +12,15 @@ import { backupIsStale, daysSince, formatBytes } from '../lib/backupForm';
 import { useQueryClient } from '@tanstack/react-query';
 import { BackupActionDialog, type BackupAction } from './BackupActionDialog';
 import { userErrorText } from '@/lib/userError';
+import { LockedFeature } from '@/modules/license/components/FeatureLocked';
+import { useFeature } from '@/modules/license/hooks/useLicense';
 
 const VISIBLE = 2;
 
 export function BackupCard({ settings }: { settings: SettingsData }) {
   const qc = useQueryClient();
-  const backups = useBackups();
+  const backupAllowed = useFeature('backup');
+  const backups = useBackups(backupAllowed !== false);
   const [action, setAction] = useState<BackupAction | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
@@ -33,6 +36,15 @@ export function BackupCard({ settings }: { settings: SettingsData }) {
   const stale = backupIsStale(lastBackupAt);
 
   if (!available) return <Card className="p-4"><h2 className="text-lg font-bold">النسخ الاحتياطي</h2><p className="mt-2 text-sm text-muted">غير متاح في هذا الوضع.</p></Card>;
+  if (backupAllowed === false) return (
+    <LockedFeature feature="backup">
+      <Card className="space-y-2 p-4" aria-hidden="true">
+        <h2 className="text-lg font-bold">النسخ الاحتياطي</h2>
+        <div className="h-4 w-2/3 rounded bg-background" />
+        <div className="h-9 w-36 rounded-lg bg-background" />
+      </Card>
+    </LockedFeature>
+  );
 
   const all = [...(backups.data ?? [])].sort((x, y) => y.createdAt.localeCompare(x.createdAt));
   const shown = showAll ? all : all.slice(0, VISIBLE);

@@ -8,6 +8,7 @@ import { Field, Textarea } from '@/components/ui/input';
 import { cn } from '@/lib/cn';
 import { copyText } from '@/lib/clipboard';
 import { useActivate, useLicense } from '../hooks/useLicense';
+import { ENTITLEMENT_LABEL } from './FeatureLocked';
 import { stateLabel } from '../lib/licenseNotice';
 import { userErrorText } from '@/lib/userError';
 
@@ -24,6 +25,11 @@ export function LicenseCard() {
   const copyId = async () => {
     if (!s) return;
     if (await copyText(s.deviceId)) toast.success('تم نسخ كود الجهاز');
+    else toast.error('تعذّر النسخ، انسخ الكود يدويًا');
+  };
+  const copyHardware = async () => {
+    if (!s?.hardwareId) return;
+    if (await copyText(s.hardwareId)) toast.success('تم نسخ كود مكوّنات الجهاز');
     else toast.error('تعذّر النسخ، انسخ الكود يدويًا');
   };
   const submit = () => {
@@ -47,9 +53,11 @@ export function LicenseCard() {
           <>
             <dl className="grid grid-cols-2 gap-x-4 gap-y-2 rounded-lg bg-background p-3 text-sm">
               <div><dt className="text-xs text-muted">صاحب الترخيص</dt><dd className="font-semibold">{s.owner ?? '—'}</dd></div>
+              <div><dt className="text-xs text-muted">نوع الترخيص</dt><dd className="font-semibold">{s.plan === 'lifetime' ? 'مدى الحياة' : s.plan === 'term' ? 'محدد المدة' : '—'}</dd></div>
               <div><dt className="text-xs text-muted">ينتهي في</dt><dd className="font-semibold"><span className="ltr">{s.expiresAt ?? '—'}</span></dd></div>
               <div><dt className="text-xs text-muted">الأيام المتبقية</dt><dd className="font-semibold">{s.daysLeft ?? '—'}</dd></div>
               <div><dt className="text-xs text-muted">مرات التفعيل</dt><dd className="font-semibold">{s.activations ?? '—'}</dd></div>
+              <div className="col-span-2"><dt className="text-xs text-muted">المميزات المشمولة</dt><dd className="font-semibold">{s.features.length === 0 ? 'لا توجد مميزات إضافية' : s.features.map((f) => ENTITLEMENT_LABEL[f]).join('، ')}</dd></div>
             </dl>
             <p className="text-xs text-muted">{s.message}</p>
 
@@ -59,6 +67,17 @@ export function LicenseCard() {
                 <Button variant="outline" size="sm" className="h-9" onClick={() => void copyId()}><Copy size={15} />نسخ</Button>
               </div>
             </Field>
+
+            {s.hardwareId ? (
+              <Field label="كود مكوّنات الجهاز (أرسله عند طلب ترخيص مدى الحياة)" htmlFor="lic-hardware">
+                <div className="flex gap-2">
+                  <output id="lic-hardware" className="ltr flex h-9 min-w-0 flex-1 items-center overflow-hidden rounded-lg border border-border bg-background px-3 font-mono text-xs select-all">{s.hardwareId}</output>
+                  <Button variant="outline" size="sm" className="h-9" onClick={() => void copyHardware()}><Copy size={15} />نسخ</Button>
+                </div>
+              </Field>
+            ) : (
+              <p className="text-xs text-muted">كود مكوّنات الجهاز غير متاح على هذا الجهاز، فلا يمكن تفعيل ترخيص مدى الحياة عليه.</p>
+            )}
 
             <Field label="كود التجديد (الصق الرسالة كما وصلتك)" htmlFor="lic-code" error={error || undefined}>
               <div className="flex gap-2">

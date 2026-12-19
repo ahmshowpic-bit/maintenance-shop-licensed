@@ -12,6 +12,7 @@ import { canRepeatFor } from '../lib/sameCustomer';
 import { STATUS_THEME } from '../lib/statusTheme';
 import { debtMessage, readyMessage, sendWhatsApp, waNumber } from '@/lib/whatsapp';
 import { userErrorText } from '@/lib/userError';
+import { useFeature } from '@/modules/license/hooks/useLicense';
 
 const DAY_MS = 86_400_000;
 export const ageInDays = (iso: string, now = Date.now()): number => Math.max(0, Math.floor((now - new Date(iso).getTime()) / DAY_MS));
@@ -34,7 +35,8 @@ export function RepairCard({ r, shopName, shopPhone, onOpen, onReady, onFailed, 
   const waiting = r.status !== 'delivered';
   const failed = r.status === 'delivered' && r.isFailed;
   const theme = failed ? { ...STATUS_THEME.delivered, Icon: RotateCcw, edge: 'border-s-danger', chip: 'bg-danger-soft text-danger' } : STATUS_THEME[r.status];
-  const canWhatsApp = r.status === 'ready' && !!r.customer && waNumber(r.customer.phone) !== null;
+  const whatsappAllowed = useFeature('whatsapp');
+  const canWhatsApp = whatsappAllowed !== false && r.status === 'ready' && !!r.customer && waNumber(r.customer.phone) !== null;
   const send = () => {
     if (!r.customer) return;
     const text = readyMessage({ name: r.customer.name, device: r.deviceModel, total: r.total, remaining: r.remaining, shopName, shopPhone });
@@ -43,7 +45,7 @@ export function RepairCard({ r, shopName, shopPhone, onOpen, onReady, onFailed, 
       .catch((e: Error) => toast.error(userErrorText(e, 'تعذّر فتح واتساب. تحقق من الرقم وحاول مرة أخرى.')));
   };
   /** a «طياري» delivered with a balance: remind the customer on WhatsApp */
-  const canRemind = r.isQuick && r.remaining > 0 && !!r.customer && waNumber(r.customer.phone) !== null;
+  const canRemind = whatsappAllowed !== false && r.isQuick && r.remaining > 0 && !!r.customer && waNumber(r.customer.phone) !== null;
   const remind = () => {
     if (!r.customer) return;
     sendWhatsApp(r.customer.phone, debtMessage({ name: r.customer.name, device: r.deviceModel, remaining: r.remaining, shopName, shopPhone }))
@@ -104,7 +106,7 @@ export function RepairCard({ r, shopName, shopPhone, onOpen, onReady, onFailed, 
         <div className="flex gap-2">
           <Button size="sm" variant="success" className="flex-1" onClick={(e) => { e.stopPropagation(); onOpen(r.id); }}>تسليم</Button>
           <Button size="sm" variant="outline" disabled={!canWhatsApp} aria-label="إبلاغ العميل بأن جهازه جاهز عبر واتساب" className="shrink-0 border-success/40 text-success hover:bg-success/10"
-            title={canWhatsApp ? `سيُرسل إلى: ${who}` : 'لا يوجد رقم هاتف صالح لهذا العميل'}
+            title={whatsappAllowed === false ? 'ميزة واتساب غير مشمولة في ترخيصك الحالي' : canWhatsApp ? `سيُرسل إلى: ${who}` : 'لا يوجد رقم هاتف صالح لهذا العميل'}
             onClick={(e) => { e.stopPropagation(); send(); }}><MessageCircle size={15} />ابلغ العميل واتساب</Button>
         </div>
       )}

@@ -6,6 +6,7 @@ import { syncApi, type SyncDuplicate } from '@/api/sync';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { userErrorText } from '@/lib/userError';
+import { useFeature } from '@/modules/license/hooks/useLicense';
 
 /**
  * «فيه عمليتين متشابهين»: the same repair entered on both devices, so it exists twice with two codes and the money
@@ -34,7 +35,8 @@ function MergeConfirm({ busy, onYes, onNo }: { busy: boolean; onYes: () => void;
 
 export function DuplicateBanner() {
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: ['sync', 'duplicates'] as const, queryFn: syncApi.duplicates });
+  const syncAllowed = useFeature('sync');
+  const q = useQuery({ queryKey: ['sync', 'duplicates'] as const, queryFn: syncApi.duplicates, enabled: syncAllowed === true });
   const [confirming, setConfirming] = useState<number | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
 
@@ -103,7 +105,8 @@ export function DuplicateBanner() {
 /** A compact one-line version for the sync card: the same pairs, the same two answers. */
 export function DuplicateNotice() {
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: ['sync', 'duplicates'] as const, queryFn: syncApi.duplicates });
+  const syncAllowed = useFeature('sync');
+  const q = useQuery({ queryKey: ['sync', 'duplicates'] as const, queryFn: syncApi.duplicates, enabled: syncAllowed === true });
   const [busy, setBusy] = useState<number | null>(null);
   const [confirming, setConfirming] = useState<number | null>(null);
   const pairs = q.data ?? [];

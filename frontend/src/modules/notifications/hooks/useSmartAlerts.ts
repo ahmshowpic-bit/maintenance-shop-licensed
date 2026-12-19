@@ -11,6 +11,7 @@ import { supKeys } from '@/modules/suppliers/hooks/useSuppliers';
 import { buildAlerts, gotWorse, TONE_RANK, type SmartAlert } from '../lib/alerts';
 import { playChime, saveSoundEnabled, soundEnabled } from '../lib/alertSound';
 import { reportAttention } from '../lib/attention';
+import { useFeature } from '@/modules/license/hooks/useLicense';
 
 const REFRESH_MS = 60_000;             // data refresh
 const DEBTORS_REFRESH_MS = 5 * 60_000;   // the debtors total scans every repair: refreshed on every write (invalidateQueries) and every 5 min, not every minute
@@ -25,23 +26,28 @@ const repairsQuery = (status: 'in_repair' | 'ready') => {
 let known: Map<string, { count: number; rank: number }> | null = null;
 
 export function useSmartAlerts() {
-  const inRepair = useQuery(repairsQuery('in_repair'));
-  const ready = useQuery(repairsQuery('ready'));
-  const debtors = useQuery({ queryKey: custKeys.summary, queryFn: customersApi.summary, refetchInterval: DEBTORS_REFRESH_MS });
-  // stock and suppliers are extras: if they fail (or are slow) the other cards still show
-  const stats = useQuery({ queryKey: invKeys.stats, queryFn: inventoryApi.stats, refetchInterval: REFRESH_MS, retry: false });
-  const suppliers = useQuery({ queryKey: supKeys.summary, queryFn: suppliersApi.summary, refetchInterval: REFRESH_MS, retry: false });
-  const loaded = !!inRepair.data && !!ready.data && !!debtors.data;
+  const maintenance = useFeature('maintenance');
+  const customers = useFeature('customers');
+  const inventory = useFeature('inventory');
+  const suppliersAllowed = useFeature('suppliers');
+  const inRepair = useQuery({ ...repairsQuery('in_repair'), enabled: maintenance === true });
+  const ready = useQuery({ ...repairsQuery('ready'), enabled: maintenance === true });
+  const debtors = useQuery({ queryKey: custKeys.summary, queryFn: customersApi.summary, refetchInterval: DEBTORS_REFRESH_MS, enabled: customers === true });
+  // stock and suppliers are extras: if they fail, are slow, or are not in the license, the other cards still show
+  const stats = useQuery({ queryKey: invKeys.stats, queryFn: inventoryApi.stats, refetchInterval: REFRESH_MS, retry: false, enabled: inventory === true });
+  const suppliers = useQuery({ queryKey: supKeys.summary, queryFn: suppliersApi.summary, refetchInterval: REFRESH_MS, retry: false, enabled: suppliersAllowed === true });
+  const loaded = (maintenance !== true || (!!inRepair.data && !!ready.data)) && (customers !== true || !!debtors.data);
 
   const alerts: SmartAlert[] = useMemo(() => {
-    if (!inRepair.data || !ready.data || !debtors.data) return [];
+    if (!loaded) return [];
     return buildAlerts({
-      inRepair: inRepair.data.rows, ready: ready.data.rows, readyAllLoaded: ready.data.rows.length === ready.data.total,
-      debtors: { count: debtors.data.owingCount, total: debtors.data.totalRemaining },
+      inRepair: inRepair.data?.rows ?? [], ready: ready.data?.rows ?? [],
+      readyAllLoaded: !ready.data || ready.data.rows.length === ready.data.total,
+      debtors: { count: debtors.data?.owingCount ?? 0, total: debtors.data?.totalRemaining ?? 0 },
       ...(stats.data ? { stock: { out: stats.data.outOfStock, low: stats.data.lowStock } } : {}),
       ...(suppliers.data ? { suppliers: { count: suppliers.data.owingCount, total: suppliers.data.outstanding } } : {}),
     });
-  }, [inRepair.data, ready.data, debtors.data, stats.data, suppliers.data]);
+  }, [loaded, inRepair.data, ready.data, debtors.data, stats.data, suppliers.data]);
 
   const lastReported = useRef<number | null>(null);
   const [sound, setSound] = useState(soundEnabled);

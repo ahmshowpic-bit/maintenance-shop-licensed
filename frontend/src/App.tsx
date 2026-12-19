@@ -9,6 +9,7 @@ import { InventoryPage } from './modules/inventory/pages/InventoryPage';
 import { SuppliersPage } from './modules/suppliers/pages/SuppliersPage';
 import { CapitalPage } from './modules/treasury/pages/CapitalPage';
 import { ProfitsPage } from './modules/treasury/pages/ProfitsPage';
+import { FeatureGate } from './modules/license/components/FeatureGate';
 
 // FROZEN FILE (routes for all sections are pre-registered; sections only replace their own page files).
 // HashRouter: works when Electron loads the built app from file:// (no server-side routing needed)
@@ -18,12 +19,12 @@ export function App() {
       <Routes>
         <Route element={<AppLayout />}>
           <Route index element={<HomePage />} />
-          <Route path="repairs" element={<RepairsPage />} />
-          <Route path="inventory" element={<InventoryPage />} />
-          <Route path="customers" element={<CustomersPage />} />
-          <Route path="suppliers" element={<SuppliersPage />} />
-          <Route path="capital" element={<CapitalPage />} />
-          <Route path="profits" element={<ProfitsPage />} />
+          <Route path="repairs" element={<FeatureGate feature="maintenance"><RepairsPage /></FeatureGate>} />
+          <Route path="inventory" element={<FeatureGate feature="inventory"><InventoryPage /></FeatureGate>} />
+          <Route path="customers" element={<FeatureGate feature="customers"><CustomersPage /></FeatureGate>} />
+          <Route path="suppliers" element={<FeatureGate feature="suppliers"><SuppliersPage /></FeatureGate>} />
+          <Route path="capital" element={<FeatureGate feature="treasury"><CapitalPage /></FeatureGate>} />
+          <Route path="profits" element={<FeatureGate feature="profits"><ProfitsPage /></FeatureGate>} />
           <Route path="reports" element={<ReportsPage />} />
           <Route path="settings" element={<SettingsPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />

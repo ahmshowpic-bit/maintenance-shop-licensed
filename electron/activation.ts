@@ -28,12 +28,13 @@ export function runActivation(license: LicenseService, title: string): Promise<b
 
     const onInfo = (e: IpcMainEvent): void => {
       const s = license.status();
-      e.returnValue = mine(e) ? { deviceId: license.deviceId, state: s.state, message: s.message, phone: SUPPORT_PHONE } : null;
+      e.returnValue = mine(e) ? { deviceId: license.deviceId, hardwareId: license.hardwareId, state: s.state, message: s.message, phone: SUPPORT_PHONE } : null;
     };
-    const onCopy = (e: IpcMainEvent): void => { if (mine(e)) clipboard.writeText(license.deviceId); };
+    const codesText = (): string => `كود الجهاز: ${license.deviceId}` + (license.hardwareId ? `\nكود مكوّنات الجهاز: ${license.hardwareId}` : '');
+    const onCopy = (e: IpcMainEvent): void => { if (mine(e)) clipboard.writeText(codesText()); };
     const onWhatsapp = (e: IpcMainEvent): void => {
       if (!mine(e)) return;
-      const text = `السلام عليكم، أرغب في تفعيل برنامج ${title}.\nكود الجهاز: ${license.deviceId}`;
+      const text = `السلام عليكم، أرغب في تفعيل برنامج ${title}.\n${codesText()}`;
       void shell.openExternal(`https://wa.me/${SUPPORT_WHATSAPP}?text=${encodeURIComponent(text)}`);
     };
     // Paste button: the page cannot read the clipboard itself (sandbox), so the main process hands it the text.

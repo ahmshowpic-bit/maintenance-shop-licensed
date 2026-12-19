@@ -6,7 +6,43 @@ import { AppError } from '../../core/errors';
 const PIN_KEY = 'pin_hash';
 const RECOVERY_KEY = 'pin_recovery_hash';
 const MAX_FAILS = 5;
-const LOCKOUT_MS = 30_000;
+/** Repeated lockouts escalate (30 s, then 2 min, then 10 min at most); the level is persisted, a success resets it. */
+export const LOCKOUT_STEPS_MS = [30_000, 120_000, 600_000] as const;
+
+/**
+ * Wrong-PIN throttling persisted in settings (pin_* keys: never sent to the UI, never synced, kept across restarts
+ * and across backup restores), so closing and reopening the app does not reset the wait. One instance per person:
+ * the manager uses prefix "pin_", a technician "pin_tech_<id>_".
+ */
+export class PersistentLockout {
+  constructor(private readonly settings: SettingsRepository, private readonly prefix: string) {}
+
+  private num(suffix: string): number {
+    const n = Number(this.settings.get(this.prefix + suffix));
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  }
+  private put(suffix: string, value: number): void { this.settings.set(this.prefix + suffix, String(value)); }
+
+  guard(): void {
+    const wait = this.num('blocked_until') - Date.now();
+    if (wait > 0) {
+      const when = wait >= 60_000 ? `${Math.ceil(wait / 60_000)} دقيقة` : `${Math.ceil(wait / 1000)} ثانية`;
+      throw new AppError('UNAUTHORIZED', `محاولات كثيرة خاطئة. انتظر ${when} ثم حاول مرة أخرى`, 429);
+    }
+  }
+  miss(message: string): never {
+    const fails = this.num('fails') + 1;
+    if (fails >= MAX_FAILS) {
+      const level = this.num('lockouts');
+      this.put('fails', 0);
+      this.put('lockouts', level + 1);
+      this.put('blocked_until', Date.now() + LOCKOUT_STEPS_MS[Math.min(level, LOCKOUT_STEPS_MS.length - 1)]!);
+    } else this.put('fails', fails);
+    throw new AppError('UNAUTHORIZED', message, 401);
+  }
+  pass(): void { this.put('fails', 0); this.put('blocked_until', 0); this.put('lockouts', 0); }
+  clear(): void { this.pass(); }
+}
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';        // no 0/O/1/I: easy to copy by hand
 
 const scrypt = (secret: string, salt: Buffer): Buffer => crypto.scryptSync(secret, salt, 32);
@@ -31,25 +67,18 @@ function newRecoveryKey(): string {
 
 /**
  * Optional 4-digit app lock. Only salted scrypt hashes are stored (PIN and recovery key). Wrong attempts are throttled
- * in memory (5 misses -> 30 s pause) so the keypad cannot be brute-forced by a script in the UI.
+ * persistently (5 misses -> an escalating pause, kept in settings) so neither a script in the UI nor restarting the
+ * app can brute-force the keypad.
  */
 export class PinService {
-  private fails = 0;
-  private blockedUntil = 0;
-  constructor(private readonly settings: SettingsRepository) {}
+  private readonly lockout: PersistentLockout;
+  constructor(private readonly settings: SettingsRepository) { this.lockout = new PersistentLockout(settings, 'pin_'); }
 
   get enabled(): boolean { return !!this.settings.get(PIN_KEY); }
 
-  private guard(): void {
-    const wait = this.blockedUntil - Date.now();
-    if (wait > 0) throw new AppError('UNAUTHORIZED', `محاولات كثيرة خاطئة. انتظر ${Math.ceil(wait / 1000)} ثانية ثم حاول مرة أخرى`, 429);
-  }
-  private miss(message: string): never {
-    this.fails += 1;
-    if (this.fails >= MAX_FAILS) { this.fails = 0; this.blockedUntil = Date.now() + LOCKOUT_MS; }
-    throw new AppError('UNAUTHORIZED', message, 401);
-  }
-  private pass(): void { this.fails = 0; this.blockedUntil = 0; }
+  private guard(): void { this.lockout.guard(); }
+  private miss(message: string): never { return this.lockout.miss(message); }
+  private pass(): void { this.lockout.pass(); }
 
   private requirePin(pin: string | undefined): void {
     this.guard();
@@ -83,5 +112,5 @@ export class PinService {
     return { disabled: true };
   }
 
-  private clear(): void { this.settings.set(PIN_KEY, ''); this.settings.set(RECOVERY_KEY, ''); }
+  private clear(): void { this.settings.set(PIN_KEY, ''); this.settings.set(RECOVERY_KEY, ''); this.lockout.clear(); }
 }

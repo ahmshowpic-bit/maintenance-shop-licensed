@@ -10,12 +10,15 @@ import { useSettings } from '@/modules/settings/hooks/useSettings';
 import { useCategories } from '../hooks/useInventory';
 import { buildShortagesHtml, groupShortages, shortagesFileName, shortagesWhatsAppText } from '../lib/shortagesReport';
 import { userErrorText } from '@/lib/userError';
+import { LockedFeature } from '@/modules/license/components/FeatureLocked';
+import { useFeature } from '@/modules/license/hooks/useLicense';
 
 const PHONE_KEY = 'ms.reportWhatsAppPhone';   // the same remembered number as the monthly report
 const remembered = (): string => { try { return window.localStorage.getItem(PHONE_KEY) ?? ''; } catch { return ''; } };
 
 /** Same flow as the monthly report: optional number, PDF saved + copied, WhatsApp opens with a short message, the owner presses Ctrl+V and send. */
 export function SendShortagesDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
+  const shortagesAllowed = useFeature('shortages');
   const [phone, setPhone] = useState(remembered);
   const [busy, setBusy] = useState(false);
   const [showError, setShowError] = useState(false);
@@ -49,11 +52,21 @@ export function SendShortagesDialog({ open, onOpenChange }: { open: boolean; onO
       open={open} onOpenChange={onOpenChange} size="md"
       title={<span className="flex items-center gap-2"><MessageCircle size={18} aria-hidden="true" />إرسال تقرير النواقص على واتساب</span>}
       description="النافد والمنخفض مقسّم حسب التصنيف (شاشات، فلاتات، بطاريات…)"
-      footer={<>
+      footer={shortagesAllowed === false ? (
+        <Button variant="outline" onClick={() => onOpenChange(false)}>إغلاق</Button>
+      ) : (<>
         <Button onClick={() => void send()} disabled={busy}>{busy ? 'جارٍ تجهيز التقرير…' : 'تجهيز وإرسال'}</Button>
         <Button variant="outline" onClick={() => onOpenChange(false)}>إلغاء</Button>
-      </>}
+      </>)}
     >
+      {shortagesAllowed === false ? (
+        <LockedFeature feature="shortages">
+          <div className="space-y-4" aria-hidden="true">
+            <div className="h-10 rounded-lg bg-background" />
+            <div className="h-20 rounded-lg bg-background" />
+          </div>
+        </LockedFeature>
+      ) : (<>
       <form className="space-y-4" noValidate onSubmit={(e) => { e.preventDefault(); void send(); }}>
         <Field label="رقم واتساب (اختياري)" htmlFor="sh-phone" error={showError && invalid ? 'الرقم غير صالح' : undefined} hint="اتركه فارغًا إذا أردت اختيار المحادثة بنفسك">
           <Input id="sh-phone" autoFocus dir="ltr" inputMode="tel" className="text-right" placeholder="01xxxxxxxxx" aria-invalid={showError && invalid} value={phone} onChange={(e) => setPhone(e.target.value)} />
@@ -64,6 +77,7 @@ export function SendShortagesDialog({ open, onOpenChange }: { open: boolean; onO
           <li>اضغط <b dir="ltr">Ctrl+V</b> في المحادثة لإضافة الملف، ثم إرسال.</li>
         </ol>
       </form>
+      </>)}
     </DialogShell>
   );
 }

@@ -42,11 +42,15 @@
     <h2>الخطوة 1: أرسل كود الجهاز</h2>
     <p class="muted">هذا الكود يخص هذا الجهاز فقط. أرسله لنا ليصلك كود التفعيل.</p>
     <div id="deviceId" class="id" aria-label="كود الجهاز"></div>
+    <div id="hardwareWrap" hidden>
+      <p class="muted" style="margin-top:10px">كود مكوّنات الجهاز (يلزم لترخيص مدى الحياة):</p>
+      <div id="hardwareId" class="id" style="font-size:12px;word-break:break-all" aria-label="كود مكوّنات الجهاز"></div>
+    </div>
     <div class="row">
       <button id="copy">نسخ الكود</button>
       <button id="wa" class="primary">طلب التفعيل عبر واتساب</button>
     </div>
-    <div id="copied" class="msg good" hidden>تم نسخ كود الجهاز.</div>
+    <div id="copied" class="msg good" hidden>تم نسخ الأكواد.</div>
   </section>
 
   <section class="card">
@@ -67,6 +71,7 @@
     if (!info) { $('notice').hidden = false; $('notice').textContent = 'تعذّر تحميل بيانات الجهاز. أغلق البرنامج وافتحه من جديد.'; return; }
     $('code').focus();
     $('deviceId').textContent = info.deviceId;
+    if (info.hardwareId) { $('hardwareWrap').hidden = false; $('hardwareId').textContent = info.hardwareId; }
     $('phone').textContent = info.phone;
     if (info.state !== 'none') { $('notice').hidden = false; $('notice').textContent = info.message; }
 

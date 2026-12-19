@@ -14,6 +14,8 @@ import { formatBytes } from '../lib/backupForm';
 import { cloudProgressView, forwardOnly, refreshProgressView } from '../lib/cloudProgress';
 import { cleanPinDigit, pinBoxes, pinComplete, PIN_BOXES } from '../lib/pinInput';
 import { useSettingsWrite } from '../hooks/useSettings';
+import { useFeature } from '@/modules/license/hooks/useLicense';
+import { FeatureLocked } from '@/modules/license/components/FeatureLocked';
 
 const KEY = ['settings', 'cloud-backup'] as const;
 const LISTS_KEY = ['settings', 'cloud-backup', 'backups'] as const;
@@ -31,7 +33,9 @@ export function CloudBackupCard() {
   const run = useSettingsWrite(() => settingsApi.cloudRun(), () => { toast.success('تم رفع نسخة إلى Google Drive.'); refresh(); });
   const off = useSettingsWrite(() => settingsApi.cloudDisconnect(), () => { toast.success('تم فصل الحساب.'); refresh(); });
 
-  const syncStatus = useQuery({ queryKey: ['sync', 'status'] as const, queryFn: syncApi.status, refetchInterval: 15_000 });
+  const syncAllowed = useFeature('sync');
+  const backupAllowed = useFeature('backup');
+  const syncStatus = useQuery({ queryKey: ['sync', 'status'] as const, queryFn: syncApi.status, refetchInterval: 15_000, enabled: syncAllowed === true });
   const syncLive = syncStatus.data?.sessionActionNeeded === false
     || (syncStatus.data?.signedIn === true && syncStatus.data.bootstrap?.peerOnline === true);
   const s = q.data;
@@ -44,7 +48,7 @@ export function CloudBackupCard() {
   const needsCode = state === 'connected' && s?.hasBackupPassword === false;
   const cleanCode = (v: string) => v.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660)).replace(/\D/g, '').slice(0, 4);
   // the phone's backups live in the same hidden folder: listed only while the account is linked
-  const android = useQuery({ queryKey: LISTS_KEY, queryFn: driveBackupsApi.list, enabled: linked, staleTime: 60_000 });
+  const android = useQuery({ queryKey: LISTS_KEY, queryFn: driveBackupsApi.list, enabled: linked && backupAllowed !== false, staleTime: 60_000 });
   fetchingList.current = android.isFetching;
   // a new refresh must not start from the previous refresh's last number still sitting in the cached status
   const refreshStatus = () => { void qc.invalidateQueries({ queryKey: KEY, exact: true }); };   // exact: the Android list key starts with KEY and must not be refetched by this
@@ -73,6 +77,7 @@ export function CloudBackupCard() {
   return (
     <Card className="space-y-2.5 p-4">
       <h2 className="text-lg font-bold">نسخ احتياطي تلقائي إلى Google Drive</h2>
+      {backupAllowed === false && <FeatureLocked feature="backup" />}
       {q.isError ? <p role="alert" className="text-sm text-danger">{userErrorText(q.error, 'تعذّرت قراءة حالة النسخ الاحتياطي.')}</p> : null}
       <p className="text-sm">الحالة: {needsCode ? '✅ الحساب مربوط — يلزم اختيار رمز النسخة' : state === 'connected' ? '✅ متصل' : state === 'connecting' ? '⏳ جارٍ الربط… أكمل في المتصفح' : state === 'needs_reauth' ? '⚠️ يلزم إعادة الربط' : 'غير متصل'}</p>
       {linked && (
@@ -104,7 +109,7 @@ export function CloudBackupCard() {
         </div>
       ) : state === 'connected' && (
         <div className="flex gap-2">
-          <Button size="sm" disabled={run.isPending || s?.busy} onClick={() => run.mutate(undefined as never)}>{run.isPending || s?.busy ? 'جارٍ النسخ…' : 'انسخ الآن'}</Button>
+          <Button size="sm" disabled={run.isPending || s?.busy || backupAllowed === false} onClick={() => run.mutate(undefined as never)}>{run.isPending || s?.busy ? 'جارٍ النسخ…' : 'انسخ الآن'}</Button>
           <Button size="sm" variant="outline" disabled={off.isPending} onClick={() => off.mutate(undefined as never)}>فصل الحساب</Button>
         </div>
       )}

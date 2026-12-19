@@ -133,6 +133,16 @@ export class SyncService {
     }
   }
 
+  /** License tamper evidence: drop the live session keys and stop the exchange; nothing restores them
+   *  until allowSessionRestore() after a license recovery. The stored Google grant itself is kept. */
+  wipeSessionKeys(): void {
+    this.setQueueSession(null, null, { explicitDisconnect: true });
+  }
+  /** License recovered: the stored grant may restore the session again (the caller re-runs the restore). */
+  allowSessionRestore(): void {
+    this.explicitDisconnect = false;
+  }
+
   /** Firebase reported the session dead (expired/revoked grant). Not an owner disconnect:
    *  drop it and immediately try to restore from the stored Google grant. */
   sessionDied(): void {
@@ -147,6 +157,7 @@ export class SyncService {
    * is the only state that blocks restore.
    */
   async ensureSession(force = false): Promise<boolean> {
+    if (!this.allowed) return false;
     if (this.session) return true;
     if (this.explicitDisconnect || !this.o.restoreSession) return false;
     if (this.restoring) return this.restoring;
@@ -190,7 +201,15 @@ export class SyncService {
     dashboard?: (month?: string) => Promise<{ treasury: { monthProfit: number; capital: number }; stock: { inventoryValue: number }; repairs: { outstanding: number }; suppliers: { outstanding: number } }>;
     /** Restore the sync session from the stored Google grant (same grant Drive uses). True when live. */
     restoreSession?: () => Promise<boolean>;
+    /** License feature gate: false = the signed license does not include sync, so no exchange, listener,
+     *  session restore or pairing may run. Absent = allowed (tests, legacy wiring). */
+    syncAllowed?: () => boolean;
   }) {}
+
+  private get allowed(): boolean { return this.o.syncAllowed?.() ?? true; }
+  private assertAllowed(): void {
+    if (!this.allowed) throw new AppError('FEATURE_LOCKED', 'ميزة المزامنة مع الهاتف غير مشمولة في ترخيصك الحالي. رقِّ اشتراكك لتفعيلها بالتواصل مع الدعم.', 403);
+  }
 
   private adb(): NodeADb { return new NodeADb(this.o.db); }
 
@@ -269,6 +288,7 @@ export class SyncService {
 
   private supervisor: SyncSupervisor | null = null;
   startAutoRun(intervalMs = 5_000): void {
+    if (!this.allowed) return;
     registerInstantSync(this.instant);
     if (this.autoRun || this.explicitDisconnect || (!this.session && !this.o.restoreSession)) return; // explicit disconnect/no grant: never arm; a dead session restores on tick
     this.autoRun = setInterval(() => {
@@ -326,6 +346,18 @@ export class SyncService {
   autoRunning(): boolean { return this.autoRun !== null; }
 
   async run(): Promise<SyncRunResult> {
+    if (!this.allowed) {
+      // Halt without stopAutoRun(): its instant-flush would call run() again and spin.
+      this.stopWatch();
+      if (this.autoRun) { clearInterval(this.autoRun); this.autoRun = null; }
+      this.supervisor?.stop(); this.supervisor = null;
+      return { sent: 0, acknowledged: 0, received: 0, updated: 0, questions: 0, pending: 0, conflicts: 0, notices: 0, skipped: [] };
+    }
+    if (this.explicitDisconnect) {
+      // Owner disconnected (or sessions were wiped): refuse without exchanging and without
+      // overwriting the «مفصول» problem the card is showing. Stray supervisor/instant ticks land here too.
+      throw new AppError('CONFLICT', 'انتهت جلسة حساب Google على هذا الحاسوب، فتوقفت المزامنة. أعد ربط الحساب من بطاقة المزامنة لتستكمل من حيث توقفت.', 409);
+    }
     if (this.running) return this.running;
     this.running = this.exchange()
       .then((r) => {
@@ -438,6 +470,7 @@ export class SyncService {
 
   /** Show a pairing code for a new phone. The old phone is fenced the moment the code appears. */
   async startPairing(): Promise<{ code: string; expiresAt: string }> {
+    this.assertAllowed();
     const cfg = this.config();
     await this.ensureSession(true).catch(() => false); // never show a code approval can never honour
     if (!this.session || !cfg) throw new AppError('CONFLICT', 'انتهت جلسة حساب Google على هذا الحاسوب. أعد ربط الحساب من بطاقة المزامنة، ثم اعرض كود الربط.', 409);
@@ -448,6 +481,7 @@ export class SyncService {
 
   /** Recovery after a format: shop account + the offline code rotates authority to this computer. */
   async recover(code: string): Promise<{ generation: number }> {
+    this.assertAllowed();
     const cfg = this.config();
     await this.ensureSession(true).catch(() => false);
     if (!this.session || !cfg) throw new AppError('CONFLICT', 'انتهت جلسة حساب Google على هذا الحاسوب. أعد ربط الحساب من بطاقة المزامنة، ثم حاول الاسترجاع مرة أخرى.', 409);

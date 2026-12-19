@@ -36,7 +36,7 @@ import { downloadInstallerResumable } from './update-download';
 import { copyFileToClipboard, MAX_REPORT_HTML, renderReportPdf, reportsDir, safeFileName, uniquePath } from './report-pdf';
 import { MAX_LABEL_HTML, printLabelHtml, validLabelSize, type LabelPrinter } from './label-print';
 import { FileLicenseStorage } from './license-storage';
-import { readDeviceId } from './machine-id';
+import { readDeviceId, readHardwareFingerprint } from './machine-id';
 import { GoogleDrive } from './gdrive';
 import { loadFirestoreConfig } from '../backend/src/core/sync/firestoreConfig';
 import { SyncService } from '../backend/src/modules/sync/sync.service';
@@ -81,6 +81,12 @@ let logFile = '';
 let syncRef: { stopAutoRun(): void } | null = null;
 /** the reports service, for «مقارنة الجهازين»: assigned with the container, read at call time */
 let reportsRef: { dashboard(now: Date, month?: string): Promise<{ treasury: { monthProfit: number; capital: number }; stock: { inventoryValue: number }; repairs: { outstanding: number }; suppliers: { outstanding: number } }> } | null = null;
+/** License quarantine hooks, filled in by startBackend once the staff/sync services exist: tamper evidence
+ *  wipes the session keys reachable then (staff sessions, sync session); a license recovery may restore them.
+ *  Quarantine detected at startup happens before either exists, so startBackend instead refuses to create
+ *  a sync session or run the exchange while the license is quarantined. Shop data/backups are never touched. */
+let wipeSessionKeys: (() => void) | null = null;
+let resumeSessionKeys: (() => void) | null = null;
 let booting = true;     // true until the main window exists: closing the activation window must not quit the app
 
 function log(level: string, message: string, extra?: unknown): void {
@@ -173,6 +179,7 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
     // the same Google consent signs the queue in: the id_token becomes a signed-in queue client, and from then on the
     // exchange and the listener use it instead of a password in the config
     onSignedIn: async (idToken: string) => {
+      if (license.quarantined || !license.hasFeature('sync')) return;   // view-only / sync not in license: no sync session is created
       const cfg = loadFirestoreConfig();
       if (!cfg) throw new Error('no firebase config in this build');
       const { signInQueueWithIdToken } = await import('../backend/src/core/sync/firebaseSession');
@@ -201,6 +208,9 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
     sealKey: (k) => keys.sealExisting(k),
     onRestoreStaged: () => { setTimeout(() => { app.relaunch(); app.quit(); }, 800); },
     migrationsDir: path.join(__dirname, 'migrations'),
+    // backup entitlement: no automatic/manual cloud copy without it — except
+    // the clock/quarantine view-only state, where saving the data is a rescue
+    backupAllowed: () => license.hasFeature('backup') || license.status().state === 'clock',
   });
   log('INFO', `cloud backup: client secret ${GOOGLE_CLIENT_SECRET ? 'is in this build' : 'is MISSING from this build'}${googleSecretNote()}`);
   cloud.start();
@@ -220,16 +230,17 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
   const restoreQueueSession = (): Promise<boolean> => {
     restoreInFlight ??= (async (): Promise<boolean> => {
       try {
+        if (license.quarantined || !license.hasFeature('sync')) return false;   // view-only / sync not in license: the stored grant restores nothing
         const refresh = cloud.storedRefreshToken();
         if (!refresh) return false;
         const cfg = loadFirestoreConfig();
         if (!cfg) return false;
         const idToken = await gdrive.idTokenFromRefresh(refresh);
         if (!idToken) return false; // grant alive but no id_token this time: retry silently, never demand re-link
-        if (!cloud.storedRefreshToken()) return false; // disconnected mid-restore
+        if (!cloud.storedRefreshToken() || license.quarantined || !license.hasFeature('sync')) return false; // disconnected/quarantined mid-restore
         const { signInQueueWithIdToken } = await import('../backend/src/core/sync/firebaseSession');
         const session = await signInQueueWithIdToken(cfg, idToken, () => { sync.sessionDied(); });
-        if (!cloud.storedRefreshToken()) return false;
+        if (!cloud.storedRefreshToken() || license.quarantined || !license.hasFeature('sync')) return false;
         cloud.clearNeedsReauth();
         sync.setQueueSession(session.client, session.idToken);
         sync.startAutoRun(5_000);
@@ -246,6 +257,7 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
   };
   const sync = new SyncService({
     db: db.db, device: 'pc', peer: 'android',
+    syncAllowed: () => license.status().state === 'active' && license.hasFeature('sync'),   // view-only (expired/clock/quarantined) never exchanges
     restoreSession: restoreQueueSession,
     addPayment: (repairId, a) => {
       if (!devices) return null;
@@ -258,7 +270,7 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
     dashboard: (month?: string) => Promise.resolve(reportsRef!.dashboard(new Date(), month)),
   });
   syncRef = sync;                        // so the quit path can stop the five-second exchange
-  const c = buildContainer({ db: db.db, capabilities: db.capabilities, strictDrawer: true, cloud, sync, backup: {
+  const c = buildContainer({ db: db.db, capabilities: db.capabilities, strictDrawer: true, cloud, sync, hasFeature: (f) => license.hasFeature(f), backup: {
       dbPath, dir: path.join(dataDir, 'backups'), key, migrationsDir: path.join(__dirname, 'migrations'),
       sealKey: (k) => keys.sealExisting(k),
       onRestoreStaged: () => { setTimeout(() => { app.relaunch(); app.quit(); }, 800); },   // restart: the swap happens before the database opens
@@ -266,6 +278,10 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
   });
   devices = c.services.devices as unknown as typeof devices;
   reportsRef = c.services.reports as unknown as typeof reportsRef;
+  // From here the session keys are reachable: license tamper evidence wipes them, recovery restores the sync one.
+  wipeSessionKeys = () => { c.services.staff.clearSessions(); sync.wipeSessionKeys(); };
+  resumeSessionKeys = () => { sync.allowSessionRestore(); void restoreQueueSession(); };
+  if (license.quarantined) wipeSessionKeys();
   /**
    * The queue comes back by itself after a restart.
    *
@@ -291,7 +307,7 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
       log('INFO', `sync: ${journalState(db.db)}`);
       // Ahmed's rule: the exchange happens when the program opens — nothing after a save, no button, no timer.
       // A short delay so it never competes with the window's first paint and first queries.
-      {
+      if (!license.quarantined && license.hasFeature('sync')) {
         setTimeout(() => {
           void sync.run()
             .then((r) => log('INFO', `sync: sent ${r.sent}, acked ${r.acknowledged}, received ${r.received}, questions ${r.questions}, pending ${r.pending}`))
@@ -484,7 +500,7 @@ function applyUpdate(): boolean {
   }
 }
 
-function createWindow(profile: Profile): void {
+function createWindow(profile: Profile, license: LicenseService): void {
   const title = profile === 'demo' ? `${TITLE}${DEMO_SUFFIX}` : TITLE;
   const win = new BrowserWindow({
     width: 1280, height: 800, minWidth: 1024, minHeight: 640, show: false, title,
@@ -508,7 +524,7 @@ function createWindow(profile: Profile): void {
   win.once('ready-to-show', () => win.show());
   // no new windows, with one exception: a WhatsApp chat link (the «send to customer» buttons; exactly these two hosts) is handed to the system, which opens WhatsApp
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('https://web.whatsapp.com/send?') || url.startsWith('https://wa.me/')) void shell.openExternal(url);
+    if ((url.startsWith('https://web.whatsapp.com/send?') || url.startsWith('https://wa.me/')) && license.hasFeature('whatsapp')) void shell.openExternal(url);
     return { action: 'deny' };
   });
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(`${APP_ORIGIN}/`)) e.preventDefault(); });
@@ -538,7 +554,13 @@ if (!app.requestSingleInstanceLock()) {
     // An expired license still opens the app, in read-only mode (enforced by licenseGuard on the API).
     let license: LicenseService;
     try {
-      license = new LicenseService({ deviceId: readDeviceId(), storage: new FileLicenseStorage(app.getPath('userData'), safeStorage), pub: LICENSE_PUBLIC_KEY });
+      const hardwareId = readHardwareFingerprint();
+      if (!hardwareId) log('WARN', 'license: no genuine hardware serials read; lifetime licenses cannot activate on this PC');
+      license = new LicenseService({
+        deviceId: readDeviceId(), hardwareId, storage: new FileLicenseStorage(app.getPath('userData'), safeStorage), pub: LICENSE_PUBLIC_KEY,
+        onQuarantine: () => { log('WARN', 'license: tamper evidence, license quarantined, view-only'); wipeSessionKeys?.(); },
+        onRecover: () => { log('INFO', 'license: recovered from quarantine'); resumeSessionKeys?.(); },
+      });
     } catch (e) { return fatal('تعذّر تهيئة نظام التفعيل.', e); }
     if (!hasUsableLicense(license.refresh())) {
       const activated = await runActivation(license, TITLE);
@@ -563,6 +585,7 @@ if (!app.requestSingleInstanceLock()) {
     // WhatsApp links are built HERE from a validated number + text: the page can never make the system open an arbitrary address
     ipcMain.handle('shop:whatsapp', async (event, phone: unknown, text: unknown) => {
       if (!event.senderFrame?.url.startsWith(`${APP_ORIGIN}/`)) throw new Error('مرفوض');
+      if (!license.hasFeature('whatsapp')) throw new Error('ميزة واتساب غير مشمولة في ترخيصك الحالي. رقِّ اشتراكك لتفعيلها بالتواصل مع الدعم.');
       if (typeof phone !== 'string' || !/^[1-9]\d{9,14}$/.test(phone)) throw new Error('رقم هاتف غير صالح');
       if (typeof text !== 'string' || text.length > 2000) throw new Error('نص الرسالة غير صالح');
       return openWhatsAppChat(phone, text);
@@ -577,6 +600,7 @@ if (!app.requestSingleInstanceLock()) {
     /** Save as PDF: asks where to save, returns the saved path (null = the owner cancelled). */
     ipcMain.handle('shop:report-save', async (event, htmlArg: unknown, nameArg: unknown) => {
       ownFrame(event);
+      if (!license.hasFeature('export')) throw new Error('ميزة التصدير غير مشمولة في ترخيصك الحالي. رقِّ اشتراكك لتفعيلها بالتواصل مع الدعم.');
       const { html, name } = reportArgs(htmlArg, nameArg);
       const opts = { title: 'حفظ التقرير', defaultPath: path.join(app.getPath('documents'), `${name}.pdf`), filters: [{ name: 'PDF', extensions: ['pdf'] }] };
       const pick = mainWindow ? await dialog.showSaveDialog(mainWindow, opts) : await dialog.showSaveDialog(opts);
@@ -588,6 +612,8 @@ if (!app.requestSingleInstanceLock()) {
      *  is not possible the folder opens with the file selected) and opens WhatsApp with the short message. The number is optional. */
     ipcMain.handle('shop:report-whatsapp', async (event, htmlArg: unknown, nameArg: unknown, phone: unknown, text: unknown) => {
       ownFrame(event);
+      if (!license.hasFeature('whatsapp')) throw new Error('ميزة واتساب غير مشمولة في ترخيصك الحالي. رقِّ اشتراكك لتفعيلها بالتواصل مع الدعم.');
+      if (!license.hasFeature('export')) throw new Error('ميزة التصدير غير مشمولة في ترخيصك الحالي. رقِّ اشتراكك لتفعيلها بالتواصل مع الدعم.');
       const { html, name } = reportArgs(htmlArg, nameArg);
       if (phone !== null && (typeof phone !== 'string' || !/^[1-9]\d{9,14}$/.test(phone))) throw new Error('رقم هاتف غير صالح');
       if (typeof text !== 'string' || text.length > 2000) throw new Error('نص الرسالة غير صالح');
@@ -676,16 +702,28 @@ if (!app.requestSingleInstanceLock()) {
       if (!event.senderFrame?.url.startsWith(`${APP_ORIGIN}/`)) throw new Error('مرفوض');
       await shell.openExternal(WEBSITE_URL);
     });
-    createWindow(profile);
+    createWindow(profile, license);
     booting = false;
     // a wrong clock marker heals itself as soon as the PC is online and its clock agrees with the internet (no code needed)
+    let lastTrustedCheck = 0;
     const heal = () => {
-      if (license.status().state !== 'clock') return;
-      void license.recoverClock(async () => {
+      const fetchLogged = async (): Promise<number | null> => {
         const t = await fetchTrustedTime();
         log('INFO', `clock check: PC ${new Date().toISOString()} vs internet ${t === null ? 'unavailable' : new Date(t).toISOString()}`);
         return t;
-      }).then((ok) => { if (ok) log('INFO', 'clock check: clock confirmed by the internet, marker reset'); }).catch(() => undefined);
+      };
+      if (license.status().state === 'clock') {
+        void license.recoverClock(fetchLogged)
+          .then((ok) => { if (ok) log('INFO', 'clock check: clock confirmed by the internet, markers re-sealed'); }).catch(() => undefined);
+        return;
+      }
+      // Opportunistic only (startup, then at most hourly): if the internet says the real time is well ahead of this
+      // PC, the clock was set back and the app goes view-only. Offline changes nothing; online is never required.
+      if (Date.now() - lastTrustedCheck < 3_600_000) return;
+      lastTrustedCheck = Date.now();
+      void license.checkTrustedTime(fetchLogged)
+        .then((ahead) => { if (ahead) log('WARN', 'clock check: internet time is well ahead of this PC, view-only until the clock is corrected'); })
+        .catch(() => undefined);
     };
     heal();
     mainWindow?.on('focus', () => { license.refresh(); heal(); });

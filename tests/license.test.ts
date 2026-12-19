@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { LicenseStatus } from '../../shared/types/license';
 import { licenseNotice } from '../src/modules/license/lib/licenseNotice';
 
-const base: LicenseStatus = { state: 'active', message: '', deviceId: 'AAAA-BBBB-CCCC-DDDD-EEEE', owner: 'محل الأمل', expiresAt: '2027-10-14', daysLeft: 200, activations: 1 };
+const base: LicenseStatus = { state: 'active', message: '', deviceId: 'AAAA-BBBB-CCCC-DDDD-EEEE', hardwareId: null, plan: 'term', features: ['sync', 'reports', 'shortages', 'inventory', 'customers', 'suppliers', 'repairs', 'treasury', 'backup', 'whatsapp', 'export'], owner: 'محل الأمل', expiresAt: '2027-10-14', daysLeft: 200, activations: 1 };
 
 describe('license banner', () => {
   it('says nothing while there is plenty of time', () => {

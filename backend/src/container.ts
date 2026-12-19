@@ -39,6 +39,8 @@ export function buildContainer(args: {
   strictDrawer?: boolean;
   /** The platform prefix a new repair's code gets. This program's default is PC. */
   codePrefix?: DeviceCodePrefix;
+  /** License feature check (the real program): shortages data is stripped from dashboard/summary when not included. */
+  hasFeature?: (feature: import('../../shared/types/license').LicenseFeatureName) => boolean;
 }) {
   const { db, capabilities } = args;
   const tx = new TransactionManager(db);
@@ -50,7 +52,7 @@ export function buildContainer(args: {
   const devices = createDevicesModule({ db, tx, sequences, codePrefix: args.codePrefix ?? PREFIX_DESKTOP, inventory, treasury, customers });
 
   const suppliers = createSuppliersModule({ db, tx, inventory, treasury });
-  const reports = createReportsModule({ db });
+  const reports = createReportsModule({ db, ...(args.hasFeature ? { hasFeature: args.hasFeature } : {}) });
   const settings = createSettingsModule({ db, ...(args.backup ? { backup: args.backup } : {}) });
   // Every router sits behind the staff guard: session check while the lock is on, technician limits, and the who-did-what log.
   const guarded = (r: Router): Router => { const w = Router(); w.use(settings.staff.guard); w.use(r); return w; };
@@ -69,6 +71,6 @@ export function buildContainer(args: {
     '/settings': guarded(settings.router),
   };
 
-  return { tx, services: { inventory, treasury, customers, suppliers: suppliers.service, devices: devices.service, reports: reports.service }, routers };
+  return { tx, services: { inventory, treasury, customers, suppliers: suppliers.service, devices: devices.service, reports: reports.service, staff: settings.staff }, routers };
 }
 export type Container = ReturnType<typeof buildContainer>;

@@ -11,6 +11,8 @@ import { Input, Select } from '@/components/ui/input';
 import { formatDateTime } from '@/lib/dates';
 import { cleanPin, isPin } from '../lib/pinForm';
 import { userErrorText } from '@/lib/userError';
+import { LockedFeature } from '@/modules/license/components/FeatureLocked';
+import { useFeature } from '@/modules/license/hooks/useLicense';
 
 const staffKey = ['settings', 'staff'] as const;
 const pinInput = { type: 'password', inputMode: 'numeric', maxLength: 4, autoComplete: 'off', dir: 'ltr', className: 'w-24 text-center tracking-[0.4em]' } as const;
@@ -46,7 +48,8 @@ function Row({ t, onDone }: { t: TechnicianInfo; onDone: () => void }) {
 /** Manager only: technicians (each with his own 4-digit PIN) and the who-did-what log. */
 export function StaffCard({ settings }: { settings: SettingsData }) {
   const qc = useQueryClient();
-  const staff = useQuery({ queryKey: staffKey, queryFn: settingsApi.staff });
+  const staffAllowed = useFeature('staff');
+  const staff = useQuery({ queryKey: staffKey, queryFn: settingsApi.staff, enabled: staffAllowed === true });
   const [name, setName] = useState('');
   const [pin, setPin] = useState('');
   const [showLog, setShowLog] = useState(false);
@@ -61,6 +64,17 @@ export function StaffCard({ settings }: { settings: SettingsData }) {
   const canAdd = name.trim().length > 0 && isPin(pin) && !add.isPending;
   const people = ['المدير', ...(staff.data ?? []).map((t) => t.name)];
 
+  if (staffAllowed === false) {
+    return (
+      <LockedFeature feature="staff">
+        <Card className="space-y-3 p-4" aria-hidden="true">
+          <h2 className="text-lg font-bold">الفنيون وسجل النشاط</h2>
+          <div className="h-4 w-2/3 rounded bg-background" />
+          <div className="h-9 w-48 rounded-lg bg-background" />
+        </Card>
+      </LockedFeature>
+    );
+  }
   return (
     <Card className="space-y-3 p-4">
       <div>

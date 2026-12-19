@@ -20,6 +20,8 @@ import { buildReportCsv, downloadCsv } from '../lib/reportCsv';
 import { saveReportPdf } from '../lib/reportPdf';
 import { ErrorState } from '@/components/ErrorState';
 import { userErrorText } from '@/lib/userError';
+import { FeatureLocked, LockedFeature } from '@/modules/license/components/FeatureLocked';
+import { useFeature } from '@/modules/license/hooks/useLicense';
 
 const isDay = (s: string | null): s is string => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s));
 const th = 'whitespace-nowrap px-3 py-2 text-start text-xs font-bold text-muted';
@@ -62,6 +64,10 @@ export function ReportsPage() {
   const to = isDay(params.get('to')) ? params.get('to') : null;
   const set = (changes: Record<string, string | null>) => setParams((p) => { const n = new URLSearchParams(p); for (const [k, v] of Object.entries(changes)) (v ? n.set(k, v) : n.delete(k)); return n; }, { replace: true });
 
+  const reportsAllowed = useFeature('reports');
+  const shortagesAllowed = useFeature('shortages');
+  const exportAllowed = useFeature('export');
+  const whatsappAllowed = useFeature('whatsapp');
   const q = useReport(period, from, to);
   const s = q.data;
   const customIncomplete = period === 'custom' && (!from || !to || to < from);
@@ -79,6 +85,30 @@ export function ReportsPage() {
     finally { setExporting(false); }
   };
 
+  if (reportsAllowed === false) {
+    return (
+      <div className="space-y-5">
+        <h1 className="text-2xl font-extrabold">التقارير</h1>
+        <LockedFeature feature="reports">
+          <div className="space-y-5" aria-hidden="true">
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
+              {['عمليات مستلمة', 'عمليات مسلّمة', 'قيمة الفواتير', 'الربح المتوقع من الفواتير', 'المحصّل فعليًا', 'الربح الداخل في الأرباح'].map((title) => (
+                <div key={title} className="flex flex-col gap-1 rounded-xl border border-border bg-card px-4 py-3">
+                  <span className="text-xs font-semibold text-muted">{title}</span>
+                  <span className="text-xl font-extrabold">—</span>
+                </div>
+              ))}
+            </div>
+            <Card className="p-4">
+              <div className="space-y-3">
+                {[0, 1, 2, 3].map((i) => <div key={i} className="h-4 rounded bg-background" style={{ width: `${88 - i * 14}%` }} />)}
+              </div>
+            </Card>
+          </div>
+        </LockedFeature>
+      </div>
+    );
+  }
   const view: View = params.get('view') === 'forecast' ? 'forecast' : 'report';
   const setView = (v: View) => set({ view: v === 'forecast' ? 'forecast' : null });
   if (view === 'forecast') {
@@ -96,9 +126,9 @@ export function ReportsPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-extrabold">التقارير</h1>
         <div className="flex gap-2 print:hidden">
-          <Button disabled={!s || exporting} onClick={() => void exportPdf()}><FileText size={16} />{exporting ? 'جارٍ التجهيز…' : 'تصدير PDF'}</Button>
-          <Button variant="outline" disabled={!s} onClick={() => setSending(true)}><MessageCircle size={16} />إرسال واتساب</Button>
-          <Button variant="outline" disabled={!s} onClick={() => s && downloadCsv(`تقرير-${PERIOD_LABEL[s.period.kind]}.csv`, buildReportCsv(s))}><Download size={16} />تصدير Excel</Button>
+          <Button disabled={!s || exporting || exportAllowed === false} title={exportAllowed === false ? 'ميزة التصدير غير مشمولة في ترخيصك الحالي' : undefined} onClick={() => void exportPdf()}><FileText size={16} />{exporting ? 'جارٍ التجهيز…' : 'تصدير PDF'}</Button>
+          <Button variant="outline" disabled={!s || whatsappAllowed === false || exportAllowed === false} title={whatsappAllowed === false ? 'ميزة واتساب غير مشمولة في ترخيصك الحالي' : exportAllowed === false ? 'ميزة التصدير غير مشمولة في ترخيصك الحالي' : undefined} onClick={() => setSending(true)}><MessageCircle size={16} />إرسال واتساب</Button>
+          <Button variant="outline" disabled={!s || exportAllowed === false} title={exportAllowed === false ? 'ميزة التصدير غير مشمولة في ترخيصك الحالي' : undefined} onClick={() => s && downloadCsv(`تقرير-${PERIOD_LABEL[s.period.kind]}.csv`, buildReportCsv(s))}><Download size={16} />تصدير Excel</Button>
           <Button variant="outline" onClick={() => window.print()}><Printer size={16} />طباعة</Button>
         </div>
       </div>
@@ -179,8 +209,10 @@ export function ReportsPage() {
               <Panel title="مستحقات الموردين">
                 {s.supplierDebts.length === 0 ? <Empty text="لا توجد مستحقات" /> : <ul className="divide-y divide-border text-sm">{s.supplierDebts.map((x) => <li key={x.supplierId} className="flex justify-between px-4 py-2.5"><span className="font-semibold">{x.name}</span><span className="font-bold text-warning">{formatEgp(x.outstanding)}</span></li>)}</ul>}
               </Panel>
-              <Panel title={`نواقص المخزون (${s.stock.outOfStock} نافد · ${s.stock.lowStock} منخفض)`}>
-                {s.lowStock.length === 0 ? <Empty text="لا توجد نواقص" /> : (
+              <Panel title={shortagesAllowed === false ? 'نواقص المخزون' : `نواقص المخزون (${s.stock.outOfStock} نافد · ${s.stock.lowStock} منخفض)`}>
+                {shortagesAllowed === false ? (
+                  <div className="p-4"><FeatureLocked feature="shortages" /></div>
+                ) : s.lowStock.length === 0 ? <Empty text="لا توجد نواقص" /> : (
                   <ul className="divide-y divide-border text-sm">
                     {s.lowStock.slice(0, 12).map((a) => <li key={a.itemId} className="flex justify-between px-4 py-2.5"><span className="font-semibold">{itemLabel(a.name, a.brand)}</span><span className={cn('font-bold', a.stockStatus === 'out' ? 'text-danger' : 'text-warning')}>{a.stockStatus === 'out' ? 'نافد' : `باقي ${a.quantity}`}</span></li>)}
                   </ul>

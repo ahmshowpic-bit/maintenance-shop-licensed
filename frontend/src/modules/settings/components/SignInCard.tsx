@@ -6,6 +6,7 @@ import { settingsApi } from '@/api/settings';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { userErrorText } from '@/lib/userError';
+import { useFeature } from '@/modules/license/hooks/useLicense';
 
 /**
  * «اربط حساب Google» — the same card, in the same place, as the phone's.
@@ -17,7 +18,8 @@ import { userErrorText } from '@/lib/userError';
  */
 export function SignInCard() {
   const qc = useQueryClient();
-  const status = useQuery({ queryKey: ['sync', 'status'] as const, queryFn: syncApi.status });
+  const syncAllowed = useFeature('sync');
+  const status = useQuery({ queryKey: ['sync', 'status'] as const, queryFn: syncApi.status, enabled: syncAllowed === true });
   const cloud = useQuery({ queryKey: ['settings', 'cloud-backup'] as const, queryFn: settingsApi.cloudStatus });
   const [busy, setBusy] = useState(false);
 

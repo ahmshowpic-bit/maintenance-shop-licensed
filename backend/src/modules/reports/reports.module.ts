@@ -29,17 +29,29 @@ const S = {
  *  GET /api/reports/capital-facts             recorded operations that explain the gap between the capital and what the shop holds
  *  GET /api/reports/summary?period=&from=&to= period = today | yesterday | last7 | month | last_month | custom (from/to = first/last day, inclusive)
  */
-export function createReportsModule(deps: { db: Db }): { service: ReportService; dashboardRouter: Router; reportsRouter: Router } {
+export function createReportsModule(deps: {
+  db: Db;
+  /** When shortages is not in the license, its rows never leave the backend (dashboard/summary stay usable). */
+  hasFeature?: (feature: import('../../../../shared/types/license').LicenseFeatureName) => boolean;
+}): { service: ReportService; dashboardRouter: Router; reportsRouter: Router } {
+  const shortages = (): boolean => deps.hasFeature?.('shortages') ?? true;
   const service = new ReportService(new ReportRepository(deps.db));
   const dashboardRouter = Router();
   dashboardRouter.get('/', validate(S.dashboard), h((_req, res) => {
     const { query: q } = valid<typeof S.dashboard>(res);
-    ok(res, service.dashboard(new Date(), q.month));
+    const data = service.dashboard(new Date(), q.month);
+    ok(res, shortages() ? data : { ...data, alerts: [] });
   }));
   const reportsRouter = Router();
   reportsRouter.get('/summary', validate(S.summary), h((_req, res) => {
     const { query: q } = valid<typeof S.summary>(res);
-    ok(res, service.summary(q.period, { ...(q.from ? { from: q.from } : {}), ...(q.to ? { to: q.to } : {}) }));
+    const data = service.summary(q.period, { ...(q.from ? { from: q.from } : {}), ...(q.to ? { to: q.to } : {}) });
+    if (deps.hasFeature && !deps.hasFeature('reports')) {
+      // Reports not entitled (profits opens with reports, so no profits-only state remains):
+      // only the earned-profit figure leaves, nothing else.
+      return ok(res, { treasury: { profit: { earned: data.treasury.profit.earned } } } as never);
+    }
+    ok(res, shortages() ? data : { ...data, lowStock: [] });
   }));
   reportsRouter.get('/forecast', validate(S.forecast), h((_req, res) => {
     const { query: q } = valid<typeof S.forecast>(res);

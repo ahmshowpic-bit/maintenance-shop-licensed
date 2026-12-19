@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { syncApi } from '@/api/sync';
 import { formatDateTime } from '@/lib/dates';
+import { useFeature } from '@/modules/license/hooks/useLicense';
 
 const deviceName = (a: string | null): string => a === 'pc' ? 'الكمبيوتر' : a === 'android' ? 'الهاتف' : 'الجهاز الآخر';
 const show = (v: string | null): string => {
@@ -12,7 +13,8 @@ const show = (v: string | null): string => {
  *  Persists until chosen; sync queue keeps running meanwhile. */
 export function ConflictChoicePopup() {
   const qc = useQueryClient();
-  const review = useQuery({ queryKey: ['sync', 'review'], queryFn: syncApi.review, refetchInterval: 10_000 });
+  const syncAllowed = useFeature('sync');
+  const review = useQuery({ queryKey: ['sync', 'review'], queryFn: syncApi.review, refetchInterval: 10_000, enabled: syncAllowed === true });
   const entry = (review.data ?? []).find((e) => e.column);
   if (!entry) return null;
   const choose = async (choice: 'kept' | 'lost'): Promise<void> => {

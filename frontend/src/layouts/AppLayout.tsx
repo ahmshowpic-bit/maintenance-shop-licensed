@@ -17,6 +17,8 @@ import { isBlockedFor, MANAGER_ACTOR, ROLE_LABEL, RoleContext, TECHNICIAN_BLOCKE
 import { useIdleLock } from '@/modules/auth/useIdleLock';
 import { SmartAlertsPanel } from '@/modules/notifications/components/SmartAlertsPanel';
 import { LicenseBanner } from '@/modules/license/components/LicenseBanner';
+import { useLicense } from '@/modules/license/hooks/useLicense';
+import { gateOpen, type LicenseGateName } from '@shared/types/license';
 import { UpdateNotice } from '@/modules/updates/components/UpdateNotice';
 import { LockScreen } from '@/modules/settings/components/LockScreen';
 import { useSettings } from '@/modules/settings/hooks/useSettings';
@@ -26,21 +28,22 @@ import { GlobalHotkeys } from './GlobalHotkeys';
 import { QuickActionsProvider } from './QuickActions';
 import { ShortcutsDialog } from './ShortcutsDialog';
 
-const NAV: Array<{ to: string; label: string; icon: LucideIcon }> = [
+const NAV: Array<{ to: string; label: string; icon: LucideIcon; feature?: LicenseGateName }> = [
   { to: '/', label: 'الرئيسية', icon: Home },
-  { to: '/inventory', label: 'المخزون', icon: Boxes },
-  { to: '/repairs', label: 'الصيانة', icon: Wrench },
-  { to: '/customers', label: 'العملاء', icon: Users },
-  { to: '/suppliers', label: 'الموردين', icon: Truck },
-  { to: '/capital', label: 'الدرج', icon: Wallet },
-  { to: '/profits', label: 'الأرباح', icon: Coins },
-  { to: '/reports', label: 'التقارير', icon: BarChart3 },
+  { to: '/inventory', label: 'المخزون', icon: Boxes, feature: 'inventory' },
+  { to: '/repairs', label: 'الصيانة', icon: Wrench, feature: 'maintenance' },
+  { to: '/customers', label: 'العملاء', icon: Users, feature: 'customers' },
+  { to: '/suppliers', label: 'الموردين', icon: Truck, feature: 'suppliers' },
+  { to: '/capital', label: 'الدرج', icon: Wallet, feature: 'treasury' },
+  { to: '/profits', label: 'الأرباح', icon: Coins, feature: 'profits' },
+  { to: '/reports', label: 'التقارير', icon: BarChart3, feature: 'reports' },
   { to: '/settings', label: 'الإعدادات', icon: Settings },
 ];
 
 /** Sidebar on the right (RTL), content on the left. */
 export function AppLayout() {
   const shop = useSettings();
+  const license = useLicense();
   const shopName = shop.data?.shopName || DEFAULT_SHOP_NAME;
   const pinEnabled = shop.data?.pinEnabled ?? false;
   // role for this session: null = locked. 'manager' enters with the PIN, 'technician' enters without it (restricted).
@@ -102,10 +105,13 @@ export function AppLayout() {
           </div>
         </div>
         <nav className="flex flex-col gap-1 px-3">
-          {nav.map(({ to, label, icon: Icon }, idx) => (
+          {nav.map(({ to, label, icon: Icon, feature }, idx) => (
             <AppLink key={to} to={to} aria-current={(to === '/' ? pathname === '/' : pathname === to || pathname.startsWith(`${to}/`)) ? 'page' : undefined}
               className={cn('flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold transition-colors', (to === '/' ? pathname === '/' : pathname === to || pathname.startsWith(`${to}/`)) ? 'bg-primary' : 'hover:bg-sidebar-hover')}>
               <Icon size={18} />{label}
+              {feature && license.data && !gateOpen(license.data.features, feature) && (
+                <Lock size={12} className="shrink-0 opacity-70" aria-label="غير مشمولة في الترخيص" />
+              )}
               {idx < 9 && <span className="ms-auto text-[10px] font-bold opacity-40" dir="ltr" title={`Ctrl+${idx + 1}`} aria-hidden="true">{idx + 1}</span>}
             </AppLink>
           ))}

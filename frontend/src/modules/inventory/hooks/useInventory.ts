@@ -2,6 +2,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { withDrawerFunding } from '@/modules/treasury/lib/drawerFunding';
 import type { ItemListQuery } from '@shared/types/inventory';
 import { inventoryApi } from '@/api/inventory';
+import { useFeature } from '@/modules/license/hooks/useLicense';
 
 export const invKeys = {
   all: ['inventory'] as const,
@@ -17,7 +18,10 @@ export const invKeys = {
 export const useItemList = (q: ItemListQuery) =>
   useQuery({ queryKey: invKeys.list(q), queryFn: () => inventoryApi.list(q), placeholderData: keepPreviousData });
 export const useStockStats = () => useQuery({ queryKey: invKeys.stats, queryFn: inventoryApi.stats });
-export const useStockAlerts = () => useQuery({ queryKey: invKeys.alerts, queryFn: inventoryApi.alerts });
+export const useStockAlerts = () => {
+  const allowed = useFeature('shortages');
+  return useQuery({ queryKey: invKeys.alerts, queryFn: inventoryApi.alerts, enabled: allowed === true });
+};
 export const useBrands = () => useQuery({ queryKey: invKeys.brands, queryFn: inventoryApi.brands, staleTime: 60_000 });
 export const useCategories = () => useQuery({ queryKey: invKeys.categories, queryFn: inventoryApi.categories });
 export const useMovements = (id: number | null, page: number) =>

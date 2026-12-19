@@ -57,6 +57,8 @@ export interface CloudBackupOptions {
   onRestoreStaged?: () => void;
   /** The shipped migrations folder: the backup's schema_migrations is compared with it before a restore is staged. */
   migrationsDir?: string;
+  /** License backup entitlement (the real program): false stops automatic AND manual cloud backups. Absent = allowed (tests/dev). */
+  backupAllowed?: () => boolean;
   now?: () => Date;
 }
 
@@ -371,6 +373,9 @@ export class CloudBackupService {
 
   /** One backup now. `force` skips the "only if the data changed" check (the owner pressed the button). `manual` = the owner asked for it now. */
   async runNow(force: boolean, manual = false): Promise<void> {
+    if (this.o.backupAllowed && !this.o.backupAllowed()) {
+      throw new AppError('FEATURE_LOCKED', 'ميزة النسخ الاحتياطي غير مشمولة في ترخيصك الحالي. رقِّ اشتراكك لتفعيلها بالتواصل مع الدعم.', 403);
+    }
     const s0 = this.load();
     if (!s0.refreshTokenEnc) throw new AppError('CONFLICT', 'حساب Google غير مربوط', 409);
     if (!s0.passwordEnc) throw new AppError('CONFLICT', 'الحساب مربوط، لكن لم يُختر رمز النسخة (4 أرقام) بعد. اختره من بطاقة النسخ الاحتياطي ثم انسخ.', 409);
@@ -476,6 +481,7 @@ export class CloudBackupService {
     const s = this.load();
     // Runs on its own timer from the moment the program starts: it does not depend on the screen, the manager/technician mode or Settings.
     const skip = (why: string): void => { this.log('INFO', `cloud backup: auto skipped (${why})`); };
+    if (this.o.backupAllowed && !this.o.backupAllowed()) return;   // backup not in the license: no automatic copy, no noise
     if (!s.refreshTokenEnc) return;                       // not linked: nothing to do, nothing to log every minute
     if (!s.passwordEnc) {
       // Linked through sign-in, code not chosen yet: no backup can run until he picks it on the backup card. Recorded

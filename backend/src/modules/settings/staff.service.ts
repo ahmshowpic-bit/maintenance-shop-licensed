@@ -4,14 +4,12 @@ import type { Db } from '../../core/database/connection';
 import type { SettingsRepository } from '../../core/database/coreRepositories';
 import { AppError } from '../../core/errors';
 import { localDateKey, nowIso } from '../../core/utils/dates';
-import { matches, seal, type PinService } from './pin.service';
+import { matches, PersistentLockout, seal, type PinService } from './pin.service';
 
 export interface Actor { role: 'manager' | 'technician'; id: number | null; name: string }
 export const MANAGER_NAME = 'المدير';
 const MANAGER: Actor = { role: 'manager', id: null, name: MANAGER_NAME };
 
-const MAX_FAILS = 5;                 // same rule as the manager PIN: 5 misses pause that person for 30 s
-const LOCKOUT_MS = 30_000;
 const LAST_LOGIN_KEY = 'last_manager_login_at';
 const STUCK_AFTER_DAYS = 3;          // keep equal to the sidebar alerts (frontend/src/modules/notifications/lib/alerts.ts)
 const DAY_MS = 86_400_000;
@@ -102,7 +100,6 @@ interface TechRow { id: number; name: string; pin_hash: string; active: number; 
  */
 export class StaffService {
   private readonly sessions = new Map<string, Actor>();
-  private readonly tries = new Map<number, { fails: number; until: number }>();
 
   constructor(private readonly db: Db, private readonly settings: SettingsRepository, private readonly pin: PinService) {}
 
@@ -170,21 +167,17 @@ export class StaffService {
   logout(token: string | undefined): void { if (token) this.sessions.delete(token); }
   clearSessions(): void { this.sessions.clear(); }
 
+  /** Same persistent, escalating lockout as the manager PIN (pin_tech_<id>_* settings keys): restarting the app does not reset it. */
+  private lockoutFor(id: number): PersistentLockout { return new PersistentLockout(this.settings, `pin_tech_${id}_`); }
+
   private checkTechnicianPin(row: TechRow, pin: string): void {
-    const t = this.tries.get(row.id) ?? { fails: 0, until: 0 };
-    const wait = t.until - Date.now();
-    if (wait > 0) {
-      this.event('locked', row.name);
-      throw new AppError('UNAUTHORIZED', `محاولات كثيرة خاطئة. انتظر ${Math.ceil(wait / 1000)} ثانية ثم حاول مرة أخرى`, 429);
-    }
+    const lockout = this.lockoutFor(row.id);
+    try { lockout.guard(); } catch (e) { this.event('locked', row.name); throw e; }
     if (!matches(pin, row.pin_hash)) {
-      t.fails += 1;
-      if (t.fails >= MAX_FAILS) { t.fails = 0; t.until = Date.now() + LOCKOUT_MS; }
-      this.tries.set(row.id, t);
       this.event('bad_pin', row.name);
-      throw new AppError('UNAUTHORIZED', 'الرمز غير صحيح', 401);
+      lockout.miss('الرمز غير صحيح');
     }
-    this.tries.delete(row.id);
+    lockout.pass();
   }
 
   private noteFailure(e: unknown, name: string): void {
@@ -242,7 +235,7 @@ export class StaffService {
     catch (e) { throw this.nameTaken(e); }
     if (patch.active === false || patch.pin !== undefined) {
       for (const [tok, a] of this.sessions) if (a.id === id) this.sessions.delete(tok);       // switched off / new PIN: his open sessions end now
-      this.tries.delete(id);
+      this.lockoutFor(id).clear();
     }
     return this.list().find((t) => t.id === id)!;
   }

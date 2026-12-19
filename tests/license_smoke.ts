@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { daysBetween, evaluateLicense, extractLicense, localDate, verifyLicenseText, type PublicJwk } from '../backend/src/core/license/license';
 import { makeDeviceId } from '../backend/src/core/license/deviceId';
 import { LICENSE_PUBLIC_KEY } from '../backend/src/core/license/publicKey';
-import { hasUsableLicense, LicenseService, type LicenseStorage } from '../backend/src/core/license/licenseService';
+import { hasUsableLicense, LicenseService, MemoryLicenseStorage } from '../backend/src/core/license/licenseService';
 import { licenseGuard } from '../backend/src/core/middleware/licenseGuard';
 
 const b64u = (b: ArrayBuffer | Uint8Array) => Buffer.from(b instanceof Uint8Array ? b : new Uint8Array(b)).toString('base64url');
@@ -13,8 +13,8 @@ const b64u = (b: ArrayBuffer | Uint8Array) => Buffer.from(b instanceof Uint8Arra
   const kp = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
   const j = await crypto.subtle.exportKey('jwk', kp.publicKey);
   const pub: PublicJwk = { kty: 'EC', crv: 'P-256', x: j.x!, y: j.y! };
-  const issue = async (o: { d: string; n?: string; e: string; k?: number }, key = kp.privateKey) => {
-    const p = b64u(new TextEncoder().encode(JSON.stringify({ v: 1, d: o.d, n: o.n ?? 'محل الأمل', i: '2026-10-14', e: o.e, k: o.k ?? 1 })));
+  const issue = async (o: { d: string; n?: string; e: string; k?: number; i?: string }, key = kp.privateKey) => {
+    const p = b64u(new TextEncoder().encode(JSON.stringify({ v: 1, d: o.d, n: o.n ?? 'محل الأمل', i: o.i ?? '2026-10-14', e: o.e, k: o.k ?? 1 })));
     const sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, new TextEncoder().encode(p));
     return `LIC1.${p}.${b64u(sig)}`;
   };
@@ -39,6 +39,15 @@ const b64u = (b: ArrayBuffer | Uint8Array) => Buffer.from(b instanceof Uint8Arra
   assert.equal(verifyLicenseText(await issue({ d: dev, e: '2027-10-14' }, other.privateKey), pub).ok, false);                     // signed by a stranger
   assert.equal(extractLicense(`أهلًا\nكود التفعيل:\n${lic.slice(0, 40)}\n${lic.slice(40)}\nشكراً`), lic);                        // whole WhatsApp message, wrapped lines
   assert.equal(extractLicense('hello'), null);
+  // LIC2 final spec: signature over UTF-8 "LIC2."+segment (not the segment alone),
+  // payload {v:2,d,n,i,e,k,t,x,nonce,p,pl,f,fv:2} with the 11 tool entitlements
+  const lic2Payload = { v: 2, d: dev, n: 'محل الأمل', i: '2026-10-14', e: '2027-10-14', k: 2, t: now.getTime(), x: new Date(2027, 9, 14).getTime(), nonce: b64u(new Uint8Array(16).fill(7)), p: 1, pl: 'term', f: ['sync', 'repairs', 'backup'], fv: 2 };
+  const seg2 = b64u(new TextEncoder().encode(JSON.stringify(lic2Payload)));
+  const sig2 = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, kp.privateKey, new TextEncoder().encode(`LIC2.${seg2}`));
+  const v2 = verifyLicenseText(`LIC2.${seg2}.${b64u(sig2)}`, pub);
+  assert.ok(v2.ok && v2.payload.v === 2 && v2.payload.fv === 2);
+  const sigSegOnly = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, kp.privateKey, new TextEncoder().encode(seg2));
+  assert.equal(verifyLicenseText(`LIC2.${seg2}.${b64u(sigSegOnly)}`, pub).ok, false);   // segment-only signing is LIC1, never LIC2
 
   // dates
   assert.equal(localDate(now), '2026-10-14'); assert.equal(daysBetween('2026-10-14', '2027-10-14'), 365); assert.equal(daysBetween('2026-10-14', '2026-10-14'), 0);
@@ -57,14 +66,14 @@ const b64u = (b: ArrayBuffer | Uint8Array) => Buffer.from(b instanceof Uint8Arra
   assert.ok(hasUsableLicense(ev({})) && !hasUsableLicense(ev({ licenseText: null })) && !hasUsableLicense(ev({ deviceId: 'OTHER' })));
 
   // service: activate / renew / persistence / clock marker
-  const mem = { lic: null as string | null, seen: null as number | null };
-  const storage: LicenseStorage = { readLicense: () => mem.lic, writeLicense: (t) => { mem.lic = t; }, readLastSeen: () => mem.seen, writeLastSeen: (m) => { mem.seen = m; } };
+  const storage = new MemoryLicenseStorage();
+  const mem = { get lic() { return storage.license; }, get seen() { const s0 = storage.slots[0]; return s0?.state === 'ok' ? s0.marker.ms : null; } };
   let clock = now;
   const svc = new LicenseService({ deviceId: dev, storage, pub, now: () => clock });
   assert.equal(svc.status().state, 'none');
   assert.throws(() => svc.activate('garbage'), /غير مكتمل/);
   assert.throws(() => svc.activate(lic.slice(0, -4) + 'AAAA'), /غير صحيح/);
-  const forOther = await issue({ d: makeDeviceId('x'), e: '2027-10-14' }), stale = await issue({ d: dev, e: '2026-10-01' });
+  const forOther = await issue({ d: makeDeviceId('x'), e: '2027-10-14' }), stale = await issue({ d: dev, i: '2026-09-01', e: '2026-10-01' });
   assert.throws(() => svc.activate(forOther), /جهاز آخر/);
   assert.throws(() => svc.activate(stale), /منتهي/);
   assert.equal(svc.activate(`الكود:\n${lic}`).state, 'active'); assert.equal(mem.lic, lic);
