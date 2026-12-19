@@ -21,13 +21,26 @@ export interface SessionSnapshot {
   needsReauth?: boolean;
   /** The owner himself disconnected: restore stays off until he links again. */
   explicitlyDisconnected?: boolean;
+  /** Last successful exchange / peer activity: proof sync is working, so a stale reauth flag must not warn. */
+  lastExchangeAt?: string | null;
+  peerLastSeenAt?: string | null;
+  nowMs?: number;
 }
+const recentProof = (s: SessionSnapshot): boolean => {
+  if (s.bootstrapState !== 'verified') return false;
+  const now = s.nowMs ?? Date.now();
+  return [s.lastExchangeAt, s.peerLastSeenAt].some((v) => {
+    const at = v ? Date.parse(v) : NaN;
+    return Number.isFinite(at) && now - at >= -60_000 && now - at <= 30 * 60_000;
+  });
+};
 export const syncProceeding = (s: SessionSnapshot): boolean =>
-  s.peerOnline === true || s.reconciling === true
+  recentProof(s) || s.peerOnline === true || s.reconciling === true
   || (s.signedIn && ['verified', 'bootstrapping', 'verifying'].includes(s.bootstrapState ?? ''))
   || (s.grantLinked === true && s.needsReauth !== true && s.explicitlyDisconnected !== true);
 export const sessionActionNeeded = (s: SessionSnapshot): boolean => {
   if (s.signedIn) return false;
+  if (recentProof(s)) return false; // working sync beats a stale persisted flag; supervisor clears it
   if (s.needsReauth === true) return true; // genuine expiry: one clear re-link action
   return !syncProceeding(s);
 };

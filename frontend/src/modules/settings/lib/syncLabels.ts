@@ -68,6 +68,7 @@ export const lastRunLine = (s: { last: SyncLastRun | null; problem: SyncProblem 
     signedIn: s?.signedIn !== false, bootstrapState: s?.bootstrap?.state,
     peerOnline: s?.bootstrap?.peerOnline, reconciling: s?.bootstrap?.reconciling,
     grantLinked: s?.grantLinked, needsReauth: s?.needsReauth,
+    lastExchangeAt: s?.bootstrap?.lastExchangeAt, peerLastSeenAt: s?.bootstrap?.peerLastSeenAt,
   });
   const last = s?.last ?? null;
   // Only a failure that is still the newest thing that happened speaks. Once an exchange has succeeded, the card shows

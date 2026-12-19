@@ -16,9 +16,18 @@ describe('session warning truth', () => {
       bootstrap: { state: 'verified', peerOnline: false, lastExchangeAt: '2026-12-19T11:46:00.000Z' } as never });
     expect(line?.text ?? '').not.toContain('تسجيل الدخول');
   });
+  it('stale needsReauth + recent successful exchange/peer activity needs no action (19Dec 14:17)', () => {
+    const stale = { ...shot19, needsReauth: true, lastExchangeAt: '2026-12-19T12:04:00.000Z', peerLastSeenAt: '2026-12-19T12:04:00.000Z', nowMs: Date.parse('2026-12-19T12:17:00.000Z') };
+    expect(sessionActionNeeded(stale)).toBe(false);
+    expect(visibleSessionProblem({ ...warning, message: 'انتهت جلسة حساب Google. أعد ربط الحساب من بطاقة المزامنة.' }, stale)).toBeNull();
+    const line = lastRunLine({ last: null, problem: { ...warning, message: 'انتهت جلسة حساب Google. أعد ربط الحساب من بطاقة المزامنة.' }, signedIn: false, grantLinked: true, needsReauth: true,
+      bootstrap: { state: 'verified', peerOnline: false, lastExchangeAt: new Date(Date.now() - 13 * 60_000).toISOString(), peerLastSeenAt: new Date(Date.now() - 13 * 60_000).toISOString() } as never });
+    expect(line?.text ?? '').not.toContain('انتهت جلسة');
+  });
   it('genuine dead grant asks for exactly one re-link', () => {
     expect(sessionActionNeeded({ ...shot19, needsReauth: true })).toBe(true);
     expect(visibleSessionProblem(warning, { ...shot19, needsReauth: true })).not.toBeNull();
+    expect(sessionActionNeeded({ ...shot19, needsReauth: true, lastExchangeAt: '2026-12-18T12:04:00.000Z', nowMs: Date.parse('2026-12-19T12:17:00.000Z') })).toBe(true);
   });
   it('no grant at all still needs action; signed-in never does', () => {
     expect(sessionActionNeeded({ signedIn: false, bootstrapState: 'unpaired', peerOnline: null })).toBe(true);

@@ -207,6 +207,8 @@ export class SyncService {
     restoreSession?: () => Promise<boolean>;
     /** Stored-grant truth from the Google link: distinguishes a refreshing token from a dead grant. */
     grantState?: () => { linked: boolean; needsReauth: boolean };
+    /** Successful exchange proof: clears any stale persisted reauth flag. */
+    onExchangeSuccess?: () => void;
     /** License feature gate: false = the signed license does not include sync, so no exchange, listener,
      *  session restore or pairing may run. Absent = allowed (tests, legacy wiring). */
     syncAllowed?: () => boolean;
@@ -248,6 +250,11 @@ export class SyncService {
       bootstrapStatus(db, 'pc'), reviewCount(db), pendingCount(db), openConflictCount(db),
       openNoticeCount(db), waitingCount(db), droppedCount(db), suspectCount(db),
     ]);
+    // Proof beats a stale persisted flag: live session or a successful exchange/peer
+    // activity in the last 30 minutes clears needsReauth instead of warning over working sync.
+    if (this.session || (bootstrap.state === 'verified' && [bootstrap.lastExchangeAt, bootstrap.peerLastSeenAt].some((v) => {
+      const at = v ? Date.parse(v) : NaN; return Number.isFinite(at) && Date.now() - at <= 30 * 60_000;
+    }))) { try { this.o.onExchangeSuccess?.(); } catch { /* ignore */ } }
     return {
       bootstrap, review, pending, conflicts, notices, waiting,
       dropped: dropped + suspects,
@@ -265,6 +272,7 @@ export class SyncService {
           peerOnline: bootstrap.peerOnline, reconciling: bootstrap.reconciling,
           grantLinked: grant.linked, needsReauth: grant.needsReauth,
           explicitlyDisconnected: this.explicitDisconnect,
+          lastExchangeAt: bootstrap.lastExchangeAt, peerLastSeenAt: bootstrap.peerLastSeenAt,
         });
         if (!visible && p) this.problem = null;
         return visible;
@@ -278,6 +286,7 @@ export class SyncService {
         grantLinked: (this.o.grantState?.() ?? { linked: false }).linked,
         needsReauth: (this.o.grantState?.() ?? { needsReauth: false }).needsReauth,
         explicitlyDisconnected: this.explicitDisconnect,
+        lastExchangeAt: bootstrap.lastExchangeAt, peerLastSeenAt: bootstrap.peerLastSeenAt,
       }),
     };
   }
@@ -377,6 +386,7 @@ export class SyncService {
       .then((r) => {
         this.last = { at: new Date().toISOString(), sent: r.sent, received: r.received, updated: r.updated, questions: r.questions, pending: r.pending };
         this.problem = null;                 // and clears the old warning
+        try { this.o.onExchangeSuccess?.(); } catch { /* bookkeeping never blocks sync */ }
         this.offlineStreak = 0;
         // Duplicate scan reads every repair: it used to run after EVERY 5s tick, which is a
         // full-table scan twelve times a minute through the synchronous driver — the program

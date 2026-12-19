@@ -91,7 +91,8 @@ export type CloudStatus = {
  * Google refusing the client itself (a deleted or replaced OAuth client), which a retry can never fix — the app answered
  * `token_401` for the latter, because Google returns `unauthorized_client` on a refresh the client may not perform.
  */
-export const RELINK_CODES: ReadonlySet<string> = new Set(['invalid_grant', 'invalid_client', 'unauthorized_client', 'token_401']);
+/** Only a dead refresh grant asks the owner to re-link. invalid_client/unauthorized_client are app-config faults and token_401 is transient: neither is his session expiring. */
+export const RELINK_CODES: ReadonlySet<string> = new Set(['invalid_grant']);
 
 const pad = (n: number): string => String(n).padStart(2, '0');
 const kb = (bytes: number): string => `${Math.max(1, Math.round(bytes / 1024))} ك.ب`;
@@ -529,7 +530,7 @@ export class CloudBackupService {
     if (track) { this.listing = true; this.progress = { phase: 'listing', percent: 0, sent: 0, total: 0 }; }
     try {
       let files: CloudFile[];
-      try { files = await this.o.drive.list(refresh); } catch (e) { throw this.fail(e, 'drive-list'); }
+      try { files = await this.o.drive.list(refresh); this.clearNeedsReauth(); } catch (e) { throw this.fail(e, 'drive-list'); } // Drive answered with the stored grant: any reauth flag was stale
       const bad = new Set(s.badIds ?? []);
       const win = pcFiles(files, bad);
       const and = files.filter((f) => f.appProperties.platform === ANDROID_PROPS.platform

@@ -236,6 +236,7 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
         const cfg = loadFirestoreConfig();
         if (!cfg) return false;
         const idToken = await gdrive.idTokenFromRefresh(refresh);
+        cloud.clearNeedsReauth(); // refresh succeeded: grant is alive even if no id_token came back
         if (!idToken) return false; // grant alive but no id_token this time: retry silently, never demand re-link
         if (!cloud.storedRefreshToken() || license.quarantined || !license.hasFeature('sync')) return false; // disconnected/quarantined mid-restore
         const { signInQueueWithIdToken } = await import('../backend/src/core/sync/firebaseSession');
@@ -248,7 +249,7 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
         return true;
       } catch (e) {
         const detail = String((e as { code?: unknown })?.code ?? (e as Error)?.message ?? e);
-        if (/invalid_grant|invalid_client/.test(detail)) cloud.markNeedsReauth();
+        if (/invalid_grant/.test(detail)) cloud.markNeedsReauth(); // invalid_client is app config, never the owner's session
         log('WARN', 'queue: session restore failed; will retry automatically', { detail: detail.slice(0, 120) });
         return false;
       } finally { restoreInFlight = null; }
@@ -260,6 +261,7 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
     syncAllowed: () => license.status().state === 'active' && license.hasFeature('sync'),   // view-only (expired/clock/quarantined) never exchanges
     restoreSession: restoreQueueSession,
     grantState: () => ({ linked: cloud.storedRefreshToken() !== null, needsReauth: cloud.needsReauth() }),
+    onExchangeSuccess: () => cloud.clearNeedsReauth(),
     addPayment: (repairId, a) => {
       if (!devices) return null;
       devices.addPayment(repairId, { amount: a.amount, note: a.note, paidAt: a.paidAt });
