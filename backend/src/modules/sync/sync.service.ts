@@ -13,7 +13,7 @@ import { loadFirestoreConfig, type FirestoreConfig } from '../../core/sync/fires
 import { type FirestoreClient } from '../../core/sync/firestoreClient';
 import { deviceIdentity, withDeviceClient } from '../../core/sync/deviceAuth';
 import {
-  bootstrapStatus, claimShop, confirmRecoverySaved, linkShop, localBootstrap, recoverShop, startPairing,
+  bootstrapStatus, claimShop, confirmRecoverySaved, linkShop, linkedShopId, localBootstrap, recoverShop, startPairing,
   type BootstrapStatus,
 } from '../../core/sync/protocol';
 import { markReviewSeen, openReview, resolveReviewChoice, reviewCount, type ReviewEntry } from '../../core/sync/merge';
@@ -323,7 +323,7 @@ export class SyncService {
         const boot = await bootstrapStatus(db, 'pc').catch(() => null);
         const gate = shouldTouchFirebase({
           verified: boot?.state === 'verified', listenerLive: this.watch?.health().state === 'live',
-          pending: await pendingCount(db).catch(() => 1),
+          pending: await pendingCount(db).catch(() => 1), peerPending: Number((await db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'sync_peer_pending'").catch(() => null))?.value ?? 0),
           conflicts: await openConflictCount(db).catch(() => 0),
           duplicates: 0, reconcileNeeded: !!boot?.reconciling, backupDue: false,
           pairingOrTransfer: boot?.state !== 'verified',
@@ -424,10 +424,20 @@ export class SyncService {
    */
   private async viaFirestore(): Promise<SyncRunResult | null> {
     const cfg = this.config();
-    if (!this.session || !cfg) return null;
-    await this.ensureClaimed(cfg);
+    if (!cfg) return null;
     const db = this.adb();
-    const shopId = this.session.shopId();
+    // Verified pairing speaks as this installation's device identity; the
+    // Google shop session only names/claims the shop. A dead Google grant
+    // must never strand a phone change already queued for this computer.
+    let shopId: string | null = this.session?.shopId() ?? null;
+    if (this.session) await this.ensureClaimed(cfg);
+    else {
+      const local = await localBootstrap(db).catch(() => null);
+      if (!local || local.generation <= 0 || !['bootstrapping','verifying','verify-failed','verified'].includes(local.state)) return null;
+      shopId = await linkedShopId(db).catch(() => null);
+      if (!shopId) return null;
+    }
+    if (!shopId) return null;
     const summary = await withDeviceClient(db, cfg, shopId, (client, identity) =>
       firestoreExchange(db, { role: 'pc', client, deviceUid: identity.uid, listenerLive: this.watch?.health().state === 'live' }));
     // pruning is housekeeping, not sync: every 5 minutes is plenty, not every 5s tick
