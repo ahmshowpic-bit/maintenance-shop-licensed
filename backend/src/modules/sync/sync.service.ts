@@ -70,6 +70,10 @@ export interface SyncStatus {
   /** a live Google session exists on this computer; false = disconnected, sync stopped until he reconnects */
   signedIn: boolean;
   sessionActionNeeded: boolean;
+  /** stored Google grant exists (Drive linked): a dead token restores itself, no re-link */
+  grantLinked: boolean;
+  /** the grant itself is dead: the one state that asks him to re-link */
+  needsReauth: boolean;
 }
 export interface SyncConflictDto {
   id: number; tbl: string; remoteId: number; localId: number; reason: 'changed-here' | 'missing-reference' | 'rejected'; at: string;
@@ -201,6 +205,8 @@ export class SyncService {
     dashboard?: (month?: string) => Promise<{ treasury: { monthProfit: number; capital: number }; stock: { inventoryValue: number }; repairs: { outstanding: number }; suppliers: { outstanding: number } }>;
     /** Restore the sync session from the stored Google grant (same grant Drive uses). True when live. */
     restoreSession?: () => Promise<boolean>;
+    /** Stored-grant truth from the Google link: distinguishes a refreshing token from a dead grant. */
+    grantState?: () => { linked: boolean; needsReauth: boolean };
     /** License feature gate: false = the signed license does not include sync, so no exchange, listener,
      *  session restore or pairing may run. Absent = allowed (tests, legacy wiring). */
     syncAllowed?: () => boolean;
@@ -253,17 +259,25 @@ export class SyncService {
       // over a queue that is empty and a sync that is working.
       problem: (() => {
         const p = this.problem && (!this.last || this.problem.at >= this.last.at) ? this.problem : null;
+        const grant = this.o.grantState?.() ?? { linked: false, needsReauth: false };
         const visible = visibleSessionProblem(p, {
           signedIn: this.session !== null, bootstrapState: bootstrap.state,
           peerOnline: bootstrap.peerOnline, reconciling: bootstrap.reconciling,
+          grantLinked: grant.linked, needsReauth: grant.needsReauth,
+          explicitlyDisconnected: this.explicitDisconnect,
         });
         if (!visible && p) this.problem = null;
         return visible;
       })(),
       signedIn: this.session !== null,
+      grantLinked: (this.o.grantState?.() ?? { linked: false }).linked,
+      needsReauth: (this.o.grantState?.() ?? { needsReauth: false }).needsReauth,
       sessionActionNeeded: sessionActionNeeded({
         signedIn: this.session !== null, bootstrapState: bootstrap.state,
         peerOnline: bootstrap.peerOnline, reconciling: bootstrap.reconciling,
+        grantLinked: (this.o.grantState?.() ?? { linked: false }).linked,
+        needsReauth: (this.o.grantState?.() ?? { needsReauth: false }).needsReauth,
+        explicitlyDisconnected: this.explicitDisconnect,
       }),
     };
   }

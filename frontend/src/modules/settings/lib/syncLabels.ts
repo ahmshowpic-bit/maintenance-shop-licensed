@@ -60,13 +60,14 @@ export const shownValue = (column: string, value: unknown): string => {
  * the listener's incoming count. Now a good exchange says what left and what arrived, with the time, and the card refreshes
  * it every five seconds so the number moves while a big send is running.
  */
-export const lastRunLine = (s: { last: SyncLastRun | null; problem: SyncProblem | null; signedIn?: boolean; bootstrap?: BootstrapStatus | null } | undefined): { tone: 'muted' | 'warning'; text: string } | null => {
+export const lastRunLine = (s: { last: SyncLastRun | null; problem: SyncProblem | null; signedIn?: boolean; grantLinked?: boolean; needsReauth?: boolean; bootstrap?: BootstrapStatus | null } | undefined): { tone: 'muted' | 'warning'; text: string } | null => {
   let problem = s?.problem ?? null;
   // Linked + verified + phone connected: a transient session failure is
   // recovering by itself in the background; it must never read as re-link.
   problem = visibleSessionProblem(problem, {
     signedIn: s?.signedIn !== false, bootstrapState: s?.bootstrap?.state,
     peerOnline: s?.bootstrap?.peerOnline, reconciling: s?.bootstrap?.reconciling,
+    grantLinked: s?.grantLinked, needsReauth: s?.needsReauth,
   });
   const last = s?.last ?? null;
   // Only a failure that is still the newest thing that happened speaks. Once an exchange has succeeded, the card shows

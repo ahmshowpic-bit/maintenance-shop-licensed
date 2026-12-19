@@ -153,6 +153,7 @@ export function SyncCard() {
       return { text: userErrorText(lh.reason ?? '', 'المزامنة متوقفة مؤقتًا.'), tone: 'warn' };
     }
     if (why === 'no-session') {
+      if (status.data?.grantLinked && !status.data?.needsReauth) return { text: 'جارٍ استعادة جلسة الحساب تلقائيًا…', tone: 'ok' };
       if (bootstrap?.peerOnline === true || bootstrap?.reconciling) return { text: 'جارٍ استعادة جلسة الحساب…', tone: 'ok' };
       return { text: 'الحساب غير مرتبط.', tone: 'warn' };
     }

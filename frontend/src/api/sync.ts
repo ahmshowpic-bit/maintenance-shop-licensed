@@ -62,6 +62,8 @@ export interface SyncStatus {
   /** false = account disconnected on this computer; sync stopped until reconnect (optional for older backends) */
   signedIn?: boolean;
   sessionActionNeeded?: boolean;
+  grantLinked?: boolean;
+  needsReauth?: boolean;
 }
 /** A movement that was returned: which movement, which quantity, which device, and what the balance was. */
 export interface SyncReport { id: number; tbl: string; remoteId: number; peer: string | null; detail: string; at: string }
