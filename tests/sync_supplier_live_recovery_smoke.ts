@@ -10,7 +10,7 @@ import { syncDigest } from '../backend/src/core/sync/compare';
 const { check, done } = checker();
 const { fake, pc, phone } = await makeWorld();
 await claim(pc);
-await pc.db.run("INSERT INTO suppliers (name, phone) VALUES ('مصطفي بلو','01067666942')");
+await pc.db.run("INSERT INTO suppliers (name, phone) VALUES ('مورد تجريبي أ','0000000000')");
 await pc.db.run(`INSERT INTO supplier_purchases (supplier_id,item_name,quantity,unit_cost,total_cost,paid_amount)
   VALUES (1,'رصيد سابق',1,5704300,5704300,0)`);
 await pc.db.run("INSERT INTO supplier_payments (supplier_id,amount,paid_at) VALUES (1,5254000,'2026-12-18T10:00:00.000Z')");

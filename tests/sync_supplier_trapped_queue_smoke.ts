@@ -20,7 +20,7 @@ import { syncDigest } from '../backend/src/core/sync/compare';
 const { check, done } = checker();
 const { fake, pc, phone } = await makeWorld();
 await claim(pc);
-await pc.db.run("INSERT INTO suppliers (name, phone) VALUES ('مصطفي بلو','01067666942')");
+await pc.db.run("INSERT INTO suppliers (name, phone) VALUES ('مورد تجريبي أ','0000000000')");
 await pc.db.run(`INSERT INTO supplier_purchases (supplier_id,item_name,quantity,unit_cost,total_cost,paid_amount)
   VALUES (1,'رصيد سابق',1,5704300,5704300,0)`);
 await pc.db.run("INSERT INTO supplier_payments (supplier_id,amount,paid_at) VALUES (1,5254000,'2026-12-18T10:00:00.000Z')");
@@ -41,7 +41,7 @@ check('live starting numbers: computer 57,043 / 52,540 / 4,503',
 
 // The phone touches the supplier (he corrected its number on the phone). Its journal entry for that row travels and is
 // acknowledged — which is exactly why later packets leave the supplier row out and name it only by uid.
-await phone.db.run("UPDATE suppliers SET phone = '01067666942' WHERE id = 1");
+await phone.db.run("UPDATE suppliers SET phone = '0000000000' WHERE id = 1");
 await firestoreExchange(phone.db, phone.ctx);
 await firestoreExchange(pc.db, { ...pc.ctx, listenerLive: true });
 await firestoreExchange(phone.db, phone.ctx);
