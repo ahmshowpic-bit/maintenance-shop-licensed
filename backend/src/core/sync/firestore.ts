@@ -337,7 +337,11 @@ export async function applyDocuments(
   const total: MergeResult = { inserted: {}, updated: {}, deduped: {}, unchanged: 0, conflicts: [], skipped: [], deferred: [], rejected: [], reviewed: 0 };
   const ackRows: AckRow[] = [];
   let throughSeq = 0;
-  for (const d of docs) {
+  const orderedDocs = [...docs].sort((a, b) => {
+    const ao = MERGE_ORDER.indexOf(a.tbl as MergeTable); const bo = MERGE_ORDER.indexOf(b.tbl as MergeTable);
+    return (ao < 0 ? 999 : ao) - (bo < 0 ? 999 : bo) || a.seq - b.seq;
+  });
+  for (const d of orderedDocs) {
     const instance = d.instance || '';
     throughSeq = Math.max(throughSeq, d.seq);
     const already = await db.get<{ x: number }>('SELECT 1 AS x FROM sync_applied_change WHERE change_id = ?', d.id);
@@ -580,7 +584,7 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
       // until its own changes are acknowledged, so nothing is silently lost.
       const reconciling = (await localBootstrap(db)).detail === 'owing-reconcile';
       let drained = 0; let held = false;
-      if (reconciling && control.phoneUid && control.phoneInstance) {
+      if (control.phoneUid && control.phoneInstance) {
         const ackRows: AckRow[] = [];
         let throughSeq = (await readCursor(db, 'android', control.phoneInstance)) ?? 0;
         for (;;) {
@@ -657,7 +661,11 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
     // a rare safety net, or whenever the listener is not live.
     const lastDrainAt = Number((await db.get<{ value: string }>(
       "SELECT value FROM settings WHERE key = 'sync_last_rest_drain_at'").catch(() => null))?.value ?? 0) || 0;
-    const drainDue = !ctx.listenerLive || Date.now() - lastDrainAt > 600_000;
+    const peerPendingNow = Number((await db.get<{ value: string }>(
+      "SELECT value FROM settings WHERE key = 'sync_peer_pending'").catch(() => null))?.value ?? 0);
+    const heldNow = Number((await db.get<{ n: number }>(
+      'SELECT (SELECT COUNT(*) FROM sync_waiting) + (SELECT COUNT(*) FROM sync_deferred) AS n').catch(() => null))?.n ?? 0);
+    const drainDue = !ctx.listenerLive || peerPendingNow > 0 || heldNow > 0 || Date.now() - lastDrainAt > 600_000;
     if (drainDue) {
       await db.run(`INSERT INTO settings (key, value) VALUES ('sync_last_rest_drain_at', ?)
                     ON CONFLICT(key) DO UPDATE SET value = excluded.value`, String(Date.now())).catch(() => undefined);
@@ -671,6 +679,28 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
           else mergeInto(applied, one.applied);
         }
         if (one.read === 0 || Date.now() > budget) break;
+      }
+    }
+    const heldAfter = Number((await db.get<{ n: number }>(
+      'SELECT (SELECT COUNT(*) FROM sync_waiting) + (SELECT COUNT(*) FROM sync_deferred) AS n').catch(() => null))?.n ?? 0);
+    if (heldAfter > 0) {
+      const waitingBefore = await db.all<{ row: string }>('SELECT row FROM sync_waiting').catch(() => []);
+      const retry = await applyMergeBundle(db, { from: peer, rows: {} }).catch(() => null);
+      if (retry) {
+        if (!applied) applied = retry; else mergeInto(applied, retry);
+        const stillWaiting = new Set((await db.all<{ tbl: string; remote_id: number }>('SELECT tbl, remote_id FROM sync_waiting').catch(() => []))
+          .map((w) => `${w.tbl}:${w.remote_id}`));
+        for (const w of waitingBefore) {
+          try {
+            const row = JSON.parse(w.row) as Record<string, unknown>;
+            const tbl = String(row.__tbl ?? '');
+            // waiting rows retain their merge meta; ack only rows that left waiting
+            const remoteId = Number(row.id ?? 0);
+            const uid = typeof row.__uid === 'string' ? row.__uid : '';
+            const seq = Number(row.__seq ?? 0);
+            if (tbl && uid && seq && !stillWaiting.has(`${tbl}:${remoteId}`)) ackRows.push({ tbl, uid, seq });
+          } catch { /* held row remains for next exchange */ }
+        }
       }
     }
     ackedPeer = ackRows.length;

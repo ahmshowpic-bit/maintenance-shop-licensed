@@ -514,7 +514,7 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
                     `INSERT INTO sync_waiting (tbl, remote_id, column_name, peer, row) VALUES (?, ?, ?, ?, ?)
                      ON CONFLICT(tbl, remote_id) DO UPDATE SET column_name = excluded.column_name, peer = excluded.peer,
                        row = excluded.row, tries = sync_waiting.tries + 1`,
-                    tbl, remoteId, missing, bundle.from ?? null, JSON.stringify(remote));
+                    tbl, remoteId, missing, bundle.from ?? null, JSON.stringify({ ...remote, __tbl: tbl }));
                   (result.waiting ??= []).push({ tbl, remoteId, column: missing });
                   continue;
                 }
@@ -534,7 +534,7 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
                   await db.run(
                     `INSERT INTO sync_deferred (tbl, remote_id, parent_tbl, parent_local_id, row) VALUES (?, ?, ?, ?, ?)
                      ON CONFLICT(tbl, remote_id) DO UPDATE SET parent_local_id = excluded.parent_local_id, row = excluded.row`,
-                    tbl, remoteId, heldParent.tbl, heldParent.id, JSON.stringify(remote));
+                    tbl, remoteId, heldParent.tbl, heldParent.id, JSON.stringify({ ...remote, __tbl: tbl }));
                   result.deferred.push({ tbl, remoteId, parent: heldParent.tbl });
                   return true;
                 };
@@ -571,7 +571,7 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
                     `INSERT INTO sync_waiting (tbl, remote_id, column_name, peer, row) VALUES (?, ?, ?, ?, ?)
                      ON CONFLICT(tbl, remote_id) DO UPDATE SET column_name = excluded.column_name, peer = excluded.peer,
                        row = excluded.row, tries = sync_waiting.tries + 1`,
-                    tbl, remoteId, 'partial', bundle.from ?? null, JSON.stringify(remote));
+                    tbl, remoteId, 'partial', bundle.from ?? null, JSON.stringify({ ...remote, __tbl: tbl }));
                   (result.waiting ??= []).push({ tbl, remoteId, column: 'partial' });
                   continue;
                 }

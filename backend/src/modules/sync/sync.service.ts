@@ -323,7 +323,7 @@ export class SyncService {
         const boot = await bootstrapStatus(db, 'pc').catch(() => null);
         const gate = shouldTouchFirebase({
           verified: boot?.state === 'verified', listenerLive: this.watch?.health().state === 'live',
-          pending: await pendingCount(db).catch(() => 1), peerPending: Number((await db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'sync_peer_pending'").catch(() => null))?.value ?? 0),
+          pending: await pendingCount(db).catch(() => 1), waiting: await waitingCount(db).catch(() => 0), peerPending: Number((await db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'sync_peer_pending'").catch(() => null))?.value ?? 0),
           conflicts: await openConflictCount(db).catch(() => 0),
           duplicates: 0, reconcileNeeded: !!boot?.reconciling, backupDue: false,
           pairingOrTransfer: boot?.state !== 'verified',
@@ -351,6 +351,7 @@ export class SyncService {
           duplicates: (await openDuplicates(db).catch(() => [])).length,
           reconcileNeeded: !!boot?.reconciling,
           peerPending: Number((await db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'sync_peer_pending'").catch(() => null))?.value ?? 0),
+          waiting: await waitingCount(db).catch(() => 0),
           ...(await quotaSupervisorState(db, 'android').catch(() => ({ ackOutboxPending: false, frozenBatchPending: 0 }))),
         };
       },
@@ -385,8 +386,8 @@ export class SyncService {
     this.running = this.exchange()
       .then((r) => {
         this.last = { at: new Date().toISOString(), sent: r.sent, received: r.received, updated: r.updated, questions: r.questions, pending: r.pending };
-        this.problem = null;                 // and clears the old warning
-        try { this.o.onExchangeSuccess?.(); } catch { /* bookkeeping never blocks sync */ }
+        if (r.skipped.length) this.problem = { at: new Date().toISOString(), kind: 'error', message: failureText(new Error(r.skipped[0]!.why)), detail: r.skipped[0]!.why };
+        else { this.problem = null; try { this.o.onExchangeSuccess?.(); } catch { /* bookkeeping never blocks sync */ } }
         this.offlineStreak = 0;
         // Duplicate scan reads every repair: it used to run after EVERY 5s tick, which is a
         // full-table scan twelve times a minute through the synchronous driver — the program
@@ -433,8 +434,9 @@ export class SyncService {
     if (this.session) await this.ensureClaimed(cfg);
     else {
       const local = await localBootstrap(db).catch(() => null);
-      if (!local || local.generation <= 0 || !['bootstrapping','verifying','verify-failed','verified'].includes(local.state)) return null;
-      shopId = await linkedShopId(db).catch(() => null);
+      if (!local || !['bootstrapping','verifying','verify-failed','verified'].includes(local.state)) return null;
+      shopId = await linkedShopId(db).catch(() => null) ?? local.shop_id;
+      if (shopId && !(await linkedShopId(db).catch(() => null))) await linkShop(db, shopId).catch(() => undefined);
       if (!shopId) return null;
     }
     if (!shopId) return null;

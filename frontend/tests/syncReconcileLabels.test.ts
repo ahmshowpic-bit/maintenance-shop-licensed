@@ -19,8 +19,16 @@ describe('owing reconcile + session warning', () => {
       last: { at: '2026-12-18T19:00:00.000Z', sent: 0, received: 0, updated: 0, questions: 0, pending: 0 },
       problem: { at: '2026-12-18T19:01:00.000Z', kind: 'error', message: 'يلزم تسجيل الدخول مجددًا. اربط حساب Google من بطاقة النسخ الاحتياطي.' },
     });
-    expect(line?.tone).toBe('muted');
-    expect(line?.text).not.toContain('تسجيل الدخول');
+    expect(line).toBeNull();
+  });
+  it('suppresses dead-Google warning while linked, syncing and phone connected', () => {
+    const line = lastRunLine({
+      signedIn: false, grantLinked: true, needsReauth: true,
+      bootstrap: boot({ state: 'bootstrapping', reconciling: true }),
+      last: null,
+      problem: { at: '2026-12-19T13:22:00.000Z', kind: 'error', message: 'انتهت جلسة حساب Google. أعد ربط الحساب من بطاقة المزامنة.' },
+    });
+    expect(line).toBeNull();
   });
   it('does not warn while linked and verified, even if peer is offline', () => {
     const line = lastRunLine({

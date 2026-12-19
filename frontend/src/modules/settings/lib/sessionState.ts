@@ -42,7 +42,9 @@ export const sessionActionNeeded = (s: SessionSnapshot): boolean => {
   if (s.signedIn) return false;
   // Linked + verified is itself proof the pairing works: a stale Drive-grant
   // flag must never sit beside «المزامنة تعمل», whatever the activity clock says.
-  if (s.grantLinked === true && s.bootstrapState === 'verified' && s.explicitlyDisconnected !== true) return false;
+  if (s.grantLinked === true && s.explicitlyDisconnected !== true
+    && (s.bootstrapState === 'verified' || s.peerOnline === true || s.reconciling === true
+      || ['bootstrapping', 'verifying'].includes(s.bootstrapState ?? ''))) return false;
   if (recentProof(s)) return false; // working sync beats a stale persisted flag; supervisor clears it
   if (s.needsReauth === true) return true; // genuine expiry: one clear re-link action
   return !syncProceeding(s);

@@ -13,6 +13,7 @@ export interface SupervisorSnapshot {
   explicitlyDisconnected: boolean;
   pending: number;
   peerPending?: number;
+  waiting?: number;
   /** ms since the oldest pending change stopped moving; 0 when queue empty */
   pendingStuckMs: number;
   peerOnline: boolean | null;
@@ -50,7 +51,7 @@ export function supervise(s: SupervisorSnapshot, attempt = 0): SupervisorVerdict
     actions.push('run-exchange');
     log.push(`توجد ${s.pending} عملية معلقة؛ جارٍ إعادة المحاولة تلقائيًا (المحاولة ${attempt + 1}).`);
   }
-  if ((s.peerPending ?? 0) > 0 && !actions.includes('run-exchange')) {
+  if (((s.peerPending ?? 0) > 0 || (s.waiting ?? 0) > 0 || (!s.sessionAlive && s.pending > 0)) && !actions.includes('run-exchange')) {
     actions.push('run-exchange'); log.push('توجد تغييرات من الجهاز الآخر؛ جارٍ استلامها الآن.');
   }
   if (s.reconcileNeeded && (s.pending > 0 || (s.peerPending ?? 0) > 0)) {
@@ -116,10 +117,10 @@ export function createSyncSupervisor(o: {
  * applies + acks, backup/reconcile run on change or day boundary. Presence
  * is the listener connection plus last activity/ack, never constant writes.
  */
-export interface IdleGate { verified: boolean; listenerLive: boolean; pending: number; peerPending?: number; conflicts: number; duplicates: number; reconcileNeeded: boolean; backupDue: boolean; pairingOrTransfer: boolean; ackOutboxPending?: boolean; frozenBatchPending?: number; flushDue?: boolean }
+export interface IdleGate { verified: boolean; listenerLive: boolean; pending: number; peerPending?: number; waiting?: number; conflicts: number; duplicates: number; reconcileNeeded: boolean; backupDue: boolean; pairingOrTransfer: boolean; ackOutboxPending?: boolean; frozenBatchPending?: number; flushDue?: boolean }
 export function shouldTouchFirebase(g: IdleGate): boolean {
   if (g.pairingOrTransfer || !g.verified) return true;
-  if (g.pending > 0 || (g.peerPending ?? 0) > 0 || g.conflicts > 0 || g.duplicates > 0) return true;
+  if (g.pending > 0 || (g.peerPending ?? 0) > 0 || (g.waiting ?? 0) > 0 || g.conflicts > 0 || g.duplicates > 0) return true;
   if (g.ackOutboxPending || (g.frozenBatchPending ?? 0) > 0 || g.flushDue) return true;
   if (g.reconcileNeeded || g.backupDue) return true;
   return !g.listenerLive; // listener dead: one catch-up read to heal, then idle again

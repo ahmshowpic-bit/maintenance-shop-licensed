@@ -111,8 +111,16 @@ export async function listenQueue(a: {
       // Presence heartbeat delivery is NOT a change to exchange: no full
       // exchange (and no REST re-read) per heartbeat. Owing/reconcile state
       // is picked up by the next real change or supervisor tick locally.
-      unsubs.push(onSnapshot(doc(fs, 'shops', shop, 'devices', peer), () => {
+      unsubs.push(onSnapshot(doc(fs, 'shops', shop, 'devices', peer), (snap) => {
+        const data = snap.data() as Record<string, unknown> | undefined;
+        const seenInstance = asString(data?.instance);
+        if (instance && seenInstance && seenInstance !== instance) {
+          health.state = 'error'; health.reason = 'جارٍ استعادة المزامنة تلقائيًا.'; health.detail = 'peer instance changed';
+          if (a.onApplied) a.onApplied(0);
+          return;
+        }
         health.state = 'live'; health.reason = null;
+        if (Number(data?.pending ?? 0) > 0 && a.onApplied) a.onApplied(0);
       }, () => undefined));
       const q = query(
         collection(fs, 'shops', shop, 'changes'),
