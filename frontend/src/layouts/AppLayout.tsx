@@ -127,7 +127,7 @@ export function AppLayout() {
         )}
       </aside>
       <main className="relative min-w-0 flex-1 overflow-y-auto p-6">{alert && current === 'manager' && <SecurityAlert alert={alert} onClose={() => setAlert(null)} />}<LicenseBanner /><Outlet /></main>
-      {alertsOpen && <div role="dialog" aria-modal="true" aria-label="التنبيهات" className="fixed inset-0 z-[80] overflow-y-auto bg-sidebar text-white"><button type="button" aria-label="إغلاق التنبيهات" onClick={() => setAlertsOpen(false)} className="sticky top-4 z-10 ms-4 flex size-11 items-center justify-center rounded-full bg-white/10 text-2xl">×</button><SmartAlertsPanel full onNavigate={() => setAlertsOpen(false)} /></div>}
+      {alertsOpen && <div role="dialog" aria-modal="true" aria-label="التنبيهات" className="fixed inset-0 z-[80] overflow-y-auto bg-[#101418] text-[#f4f6f8]"><SmartAlertsPanel full onNavigate={() => setAlertsOpen(false)} onClose={() => setAlertsOpen(false)} /></div>}
       <GlobalHotkeys paths={nav.map((n) => n.to)} canLock={pinEnabled} onLock={requestLock} onHelp={() => setHelpOpen(true)} />
       <ShortcutsDialog open={helpOpen} onOpenChange={setHelpOpen} />
       <ShiftSummaryDialog open={summaryOpen} onLock={() => void doLock()} onCancel={() => setSummaryOpen(false)} />

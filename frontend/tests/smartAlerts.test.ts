@@ -21,7 +21,7 @@ describe('buildAlerts', () => {
     const a = buildAlerts({ inRepair: [row(1, 8)], ready: [row(2, 1, 5000), row(3, 0, 2500)], readyAllLoaded: true, debtors: { count: 3, total: 10000 } });
     expect(a.map((x) => x.id)).toEqual(['stuck', 'debtors', 'ready']);
     expect(a.find((x) => x.id === 'ready')).toMatchObject({ tone: 'success', count: 2 });
-    expect(a.find((x) => x.id === 'ready')?.detail).toContain('مستحق');
+    expect(a.find((x) => x.id === 'ready')?.detail).toContain('المبلغ المستحق');
   });
 });
 
@@ -29,12 +29,13 @@ describe('card text', () => {
   const named = (id: number, daysAgo: number, model: string) => ({ ...row(id, daysAgo), deviceType: 'موبايل', deviceModel: model }) as unknown as RepairListRow;
   it('gives a short label (no number) and names the oldest device', () => {
     const [a] = buildAlerts({ inRepair: [named(1, 4, 'OPPO A54'), named(2, 26, 'REALME C3')], ready: [], readyAllLoaded: true, debtors: none });
-    expect(a).toMatchObject({ label: 'أجهزة متأخرة', count: 2 });
+    expect(a).toMatchObject({ label: 'تجاوزت موعد التسليم', count: 2 });
     expect(a?.detail).toContain('REALME C3');
+    expect(a?.detail).toContain('منذ 26 يومًا');
     expect(a?.detail).not.toContain('OPPO A54');
   });
   it('uses the singular label for one item', () => {
-    expect(buildAlerts({ inRepair: [], ready: [], readyAllLoaded: true, debtors: { count: 1, total: 100 } })[0]?.label).toBe('عميل لديه مبلغ متبقٍ');
+    expect(buildAlerts({ inRepair: [], ready: [], readyAllLoaded: true, debtors: { count: 1, total: 100 } })[0]?.label).toBe('مبلغ مستحق على عميل');
   });
 });
 
@@ -45,14 +46,14 @@ describe('stock and suppliers cards', () => {
   });
   it('out of stock leads to the out filter and mentions the low ones; only low leads to the low filter', () => {
     const [a] = buildAlerts({ inRepair: [], ready: [], readyAllLoaded: true, debtors: none, stock: { out: 7, low: 2 } });
-    expect(a).toMatchObject({ id: 'stock', count: 7, label: 'أصناف نافدة', to: '/inventory?status=out' });
-    expect(a?.detail).toContain('2');
+    expect(a).toMatchObject({ id: 'stock', count: 7, label: 'أصناف غير متوفرة', to: '/inventory?status=out' });
+    expect(a?.detail).toBe('وصنفان قاربا على النفاد');
     const [b] = buildAlerts({ inRepair: [], ready: [], readyAllLoaded: true, debtors: none, stock: { out: 0, low: 3 } });
     expect(b).toMatchObject({ id: 'stock', count: 3, to: '/inventory?status=low' });
   });
   it('shows suppliers we owe, opening the owing filter', () => {
     const [a] = buildAlerts({ inRepair: [], ready: [], readyAllLoaded: true, debtors: none, suppliers: { count: 1, total: 364300 } });
-    expect(a).toMatchObject({ id: 'suppliers', count: 1, label: 'مورد له مبلغ مستحق', to: '/suppliers?owing=1' });
+    expect(a).toMatchObject({ id: 'suppliers', count: 1, label: 'مبلغ مستحق لمورد', to: '/suppliers?owing=1' });
   });
 });
 

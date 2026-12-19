@@ -1,5 +1,5 @@
 import type { RepairListRow } from '@shared/types/repairs';
-import { ageInDays, ageLabel } from '@/modules/devices/components/RepairCard';
+import { ageInDays } from '@/modules/devices/components/RepairCard';
 import { formatEgp } from '@/lib/money';
 
 export type AlertTone = 'danger' | 'warning' | 'success';
@@ -25,7 +25,8 @@ const pick = (n: number, one: string, two: string, few: string, many: string) =>
 const devicesWord = (n: number) => pick(n, 'جهاز واحد', 'جهازان', '# أجهزة', '# جهازًا');
 const adj = (n: number, one: string, two: string, many: string) => (n === 1 ? one : n === 2 ? two : many);
 
-const since = (days: number) => (days === 0 ? 'استُلم اليوم' : `الأقدم: ${ageLabel(days)}`);
+const daysWord = (days: number) => (days === 1 ? 'يوم' : days === 2 ? 'يومين' : days <= 10 ? `${days} أيام` : `${days} يومًا`);
+const since = (days: number) => (days === 0 ? 'استُلم اليوم' : `الأقدم منذ ${daysWord(days)}`);
 const oldest = (rows: RepairListRow[]) => rows.reduce((m, r) => Math.max(m, ageInDays(r.receivedAt)), 0);
 const deviceName = (r: RepairListRow) => [r.deviceType, r.deviceModel].filter(Boolean).join(' ').trim();
 /** «الأقدم: OPPO A54 · 26 يوم» — names the device that has waited longest, so the card says what to open. */
@@ -34,7 +35,7 @@ function oldestLine(rows: RepairListRow[]): string {
   const days = ageInDays(top.receivedAt);
   const name = deviceName(top);
   if (days === 0) return name ? `${name} · استُلم اليوم` : 'استُلم اليوم';
-  return name ? `الأقدم: ${name} · ${ageLabel(days)}` : since(days);
+  return name ? `الأقدم ${name} · منذ ${daysWord(days)}` : since(days);
 }
 
 export interface AlertInput {
@@ -55,8 +56,8 @@ export function buildAlerts({ inRepair, ready, readyAllLoaded, debtors, stock, s
     const n = stuck.length;
     out.push({
       id: 'stuck', tone: days >= URGENT_AFTER_DAYS ? 'danger' : 'warning', count: n, to: '/repairs?status=in_repair&hl=late',
-      title: `${devicesWord(n)} ${adj(n, 'متأخر', 'متأخران', 'متأخرة')}`,
-      label: n === 1 ? 'جهاز متأخر' : 'أجهزة متأخرة',
+      title: `${devicesWord(n)} ${adj(n, 'تجاوز موعد التسليم', 'تجاوزا موعد التسليم', 'تجاوزت موعد التسليم')}`,
+      label: n === 1 ? 'تجاوز موعد التسليم' : 'تجاوزت موعد التسليم',
       detail: oldestLine(stuck),
     });
   }
@@ -67,9 +68,9 @@ export function buildAlerts({ inRepair, ready, readyAllLoaded, debtors, stock, s
     const owed = readyAllLoaded ? ready.reduce((s, r) => s + Math.max(r.remaining, 0), 0) : 0;
     out.push({
       id: 'ready', tone: days >= URGENT_AFTER_DAYS ? 'danger' : days >= STUCK_AFTER_DAYS ? 'warning' : 'success', count: n, to: '/repairs?status=ready&hl=all',
-      title: `${devicesWord(n)} ${adj(n, 'جاهز', 'جاهزان', 'جاهزة')} للتسليم`,
-      label: n === 1 ? 'جهاز جاهز' : 'أجهزة جاهزة',
-      detail: owed > 0 ? `${oldestLine(ready)} · مستحق ${formatEgp(owed)}` : oldestLine(ready),
+      title: `${devicesWord(n)} ${adj(n, 'جاهز', 'جاهزان', 'جاهزة')} للاستلام`,
+      label: n === 1 ? 'جاهز للاستلام' : 'جاهزة للاستلام',
+      detail: owed > 0 ? `المبلغ المستحق ${formatEgp(owed)}` : oldestLine(ready),
     });
   }
 
@@ -78,9 +79,9 @@ export function buildAlerts({ inRepair, ready, readyAllLoaded, debtors, stock, s
     const n = outOfStock ? stock.out : stock.low;
     out.push({
       id: 'stock', tone: 'warning', count: n, to: `/inventory?status=${outOfStock ? 'out' : 'low'}`,
-      title: outOfStock ? `${pick(n, 'صنف واحد نافد', 'صنفان نافدان', '# أصناف نافدة', '# صنفًا نافدًا')}` : `${pick(n, 'صنف واحد قارب على النفاد', 'صنفان قاربا على النفاد', '# أصناف قاربت على النفاد', '# صنفًا قارب على النفاد')}`,
-      label: outOfStock ? (n === 1 ? 'صنف نافد' : 'أصناف نافدة') : (n === 1 ? 'صنف قارب على النفاد' : 'أصناف قاربت على النفاد'),
-      detail: outOfStock && stock.low > 0 ? `و${stock.low} قاربت على النفاد` : 'يلزم إعادة تعبئة المخزون',
+      title: outOfStock ? `${pick(n, 'صنف واحد غير متوفر', 'صنفان غير متوفرين', '# أصناف غير متوفرة', '# صنفًا غير متوفر')}` : `${pick(n, 'صنف واحد قارب على النفاد', 'صنفان قاربا على النفاد', '# أصناف قاربت على النفاد', '# صنفًا قارب على النفاد')}`,
+      label: outOfStock ? (n === 1 ? 'صنف غير متوفر' : 'أصناف غير متوفرة') : (n === 1 ? 'صنف قارب على النفاد' : 'أصناف قاربت على النفاد'),
+      detail: outOfStock && stock.low > 0 ? `و${pick(stock.low, 'صنف واحد قارب', 'صنفان قاربا', '# أصناف قاربت', '# صنفًا قاربت')} على النفاد` : 'يلزم إعادة تعبئة المخزون.',
     });
   }
 
@@ -88,8 +89,8 @@ export function buildAlerts({ inRepair, ready, readyAllLoaded, debtors, stock, s
     const n = suppliers.count;
     out.push({
       id: 'suppliers', tone: 'warning', count: n, to: '/suppliers?owing=1',
-      title: pick(n, 'مورد واحد له مبلغ مستحق', 'موردان لهما مبالغ مستحقة', '# موردين لهم مبالغ مستحقة', '# موردًا لهم مبالغ مستحقة'),
-      label: n === 1 ? 'مورد له مبلغ مستحق' : 'موردون لهم مبالغ مستحقة',
+      title: pick(n, 'مبلغ مستحق لمورد', 'مبالغ مستحقة لموردين', 'مبالغ مستحقة لـ# موردين', 'مبالغ مستحقة لـ# موردًا'),
+      label: n === 1 ? 'مبلغ مستحق لمورد' : 'مبالغ مستحقة لموردين',
       detail: `الإجمالي ${formatEgp(suppliers.total)}`,
     });
   }
@@ -98,8 +99,8 @@ export function buildAlerts({ inRepair, ready, readyAllLoaded, debtors, stock, s
     const n = debtors.count;
     out.push({
       id: 'debtors', tone: 'warning', count: n, to: '/customers?owing=1',
-      title: pick(n, 'عميل واحد لديه مبلغ متبقٍ', 'عميلان لديهما مبالغ متبقية', '# عملاء لديهم مبالغ متبقية', '# عميلًا لديهم مبالغ متبقية'),
-      label: n === 1 ? 'عميل لديه مبلغ متبقٍ' : 'عملاء لديهم مبالغ متبقية',
+      title: pick(n, 'مبلغ مستحق على عميل واحد', 'مبالغ مستحقة على عميلين', 'مبالغ مستحقة على # عملاء', 'مبالغ مستحقة على # عميلًا'),
+      label: n === 1 ? 'مبلغ مستحق على عميل' : 'مبالغ مستحقة على عملاء',
       detail: `الإجمالي ${formatEgp(debtors.total)}`,
     });
   }
