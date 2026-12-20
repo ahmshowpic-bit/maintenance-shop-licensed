@@ -422,7 +422,12 @@ export async function applyDocuments(
     const ao = MERGE_ORDER.indexOf(a.tbl as MergeTable); const bo = MERGE_ORDER.indexOf(b.tbl as MergeTable);
     return (ao < 0 ? 999 : ao) - (bo < 0 ? 999 : bo) || a.seq - b.seq;
   });
+  // The database driver is synchronous and this loop runs inside the process that also serves the window, so a long
+  // exchange used to freeze the screen (Windows went to Not Responding while he edited a record). One event-loop turn
+  // every few rows keeps the window answering; nothing about the order or the result changes.
+  let yieldEvery = 0;
   for (const d of orderedDocs) {
+    if (++yieldEvery % 25 === 0) await new Promise((r) => setImmediate(r));
     const instance = d.instance || '';
     const already = await db.get<{ x: number }>('SELECT 1 AS x FROM sync_applied_change WHERE change_id = ?', d.id);
     if (already) {

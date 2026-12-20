@@ -53,16 +53,18 @@ export function SyncCard() {
   }, [pairingCode]);
   // The status poll is the heartbeat: when its counts (or last run) move, refresh the lists
   // they describe, so a question that arrives while Settings is open appears without reopening.
+  // Anything that changed the data on this device: a local exchange, or a document the feed applied. `delivered` moves
+  // on every applied change, which is what an open screen needs to hear about — before this, an update that did not
+  // change any count left the screen showing the old value until he refreshed it himself.
   const statusMark = status.data
-    ? `${status.data.conflicts}|${status.data.notices}|${status.data.dropped}|${status.data.last?.at ?? ''}`
+    ? `${status.data.conflicts}|${status.data.notices}|${status.data.dropped}|${status.data.last?.at ?? ''}|${status.data.listener?.delivered ?? 0}|${status.data.listener?.lastAt ?? ''}`
     : '';
   const seenMark = useRef('');
   useEffect(() => {
     if (!statusMark) return;
     if (seenMark.current && seenMark.current !== statusMark) {
-      for (const k of [['sync', 'conflicts'], ['sync', 'notices'], ['sync', 'dropped'], ['sync', 'reports'], ['sync', 'duplicates']] as const) {
-        void qc.invalidateQueries({ queryKey: k });
-      }
+      // Everything, not only the sync lists: the change that arrived belongs to whatever screen he has open.
+      void qc.invalidateQueries();
     }
     seenMark.current = statusMark;
   }, [statusMark, qc]);
@@ -250,12 +252,14 @@ export function SyncCard() {
           {status.data?.signedIn !== false && ['pairing', 'bootstrapping', 'verifying'].includes(bootstrap.state) ? (
             <div className="mt-3">
               <p className="flex items-center gap-2 text-xs font-bold">
-                {bootstrap.transferPaused
+                {bootstrap.transferPaused || bootstrap.stalled
                   ? <span className="inline-block h-3.5 w-3.5 rounded-full border border-border" aria-hidden="true" />
                   : <Loader2 size={14} className="animate-spin" aria-hidden="true" />}
                 {bootstrap.transferPaused
                   ? 'الهاتف غير متصل'
-                  : bootstrap.state === 'pairing'
+                  : bootstrap.stalled
+                    ? 'توقّف الإرسال — الهاتف لم يتابع، ويُستأنف عند أول اتصال'
+                    : bootstrap.state === 'pairing'
                     ? 'بانتظار إدخال الكود على الهاتف…'
                     : bootstrap.reconciling || bootstrap.detail === 'owing-reconcile'
                       ? 'جارٍ المزامنة…'
