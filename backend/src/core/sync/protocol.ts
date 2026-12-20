@@ -505,9 +505,17 @@ export async function publishBootstrap(
     // tick: backfill its uid here, inside the staging transaction, and the
     // snapshot carries it like every other row. Local only, no Firebase cost.
     for (const tbl of MERGE_ORDER) {
-      await db.run(`INSERT OR IGNORE INTO sync_uid (tbl, local_id, uid)
-        SELECT ?, id, lower(hex(randomblob(16))) FROM ${quote(tbl)}
-        WHERE NOT EXISTS (SELECT 1 FROM sync_uid u WHERE u.tbl = ? AND u.local_id = ${quote(tbl)}.id)`, tbl, tbl);
+      // A row that lost its uid (an old wipe dropped the mapping) gets one DERIVED from its own identity in this
+      // database, never a fresh random value: the same row must come back with the same uid, or every snapshot tick
+      // would publish it to the other device under a new identity and the movement would be booked again.
+      const missing = await db.all<{ id: number }>(`SELECT id FROM ${quote(tbl)} t
+        WHERE NOT EXISTS (SELECT 1 FROM sync_uid u WHERE u.tbl = ? AND u.local_id = t.id)`, tbl);
+      for (const row of missing) {
+        // Seeded with this device's instance as well as the row's own id: stable for every retry here, and never the
+        // same value the other device would derive for its row with the same local id (that would merge two real rows).
+        await db.run('INSERT OR IGNORE INTO sync_uid (tbl, local_id, uid) VALUES (?, ?, ?)',
+          tbl, row.id, `l-${sha256Hex(`${pcInstance}:${tbl}:${row.id}`).slice(0, 32)}`);
+      }
     }
     const uidOf = new Map<string, string>();
     for (const u of await db.all<{ tbl: string; local_id: number; uid: string }>('SELECT tbl, local_id, uid FROM sync_uid')) {

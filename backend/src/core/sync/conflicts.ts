@@ -7,6 +7,8 @@ import type { ADb } from '../database/adb';
 import { withJournalPaused } from '../database/changeLog';
 import { drainDeferred, isConnectionFailure, snapshotOf, withBalanceGuardsLifted, type Row } from './merge';
 import { rejectionDetail } from './syncWords';
+import { sha256Hex } from './sha256';
+import { ensureInstance } from './instance';
 
 /**
  * Columns that say when, not what: they never make two versions of a row a conflict.
@@ -172,6 +174,17 @@ export async function applyRejectedRow(db: ADb, id: number): Promise<{ applied: 
   delete row.__uid;
   delete row.__agreed;
   const keys = Object.keys(row).filter((k) => k !== 'id');
+  // The identity of a row re-applied from a refusal must be DERIVED, never invented: a retry that mints a fresh uid
+  // publishes the same movement under a second identity, and the other device books it twice (the 5,533 double). The
+  // change's own identity — table, its remote row id, the device it came from — is stable across every retry.
+  const instance = await ensureInstance(db).catch(() => '');
+  const derivedUid = uid ?? `r-${sha256Hex(`${instance}:${c.tbl}:${c.remote_id}:${c.peer ?? ''}`).slice(0, 32)}`;
+  const known = await db.get<{ local_id: number }>('SELECT local_id FROM sync_uid WHERE tbl = ? AND uid = ?', c.tbl, derivedUid);
+  if (known) {
+    // It already landed: answering again settles the question and must never write the row a second time.
+    await db.run("UPDATE sync_conflict SET resolved_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), resolution = 'remote' WHERE id = ?", id);
+    return { applied: true, localId: known.local_id };
+  }
   try {
     // A row re-applied from a refusal is still a row that came from the other device: it must not enter this device's
     // journal, or it goes straight back up as if he had typed it.
@@ -179,8 +192,8 @@ export async function applyRejectedRow(db: ADb, id: number): Promise<{ applied: 
       ...keys.map((k) => row[k] as never))));
     const localId = Number(info.lastId);
     await db.run('INSERT OR IGNORE INTO id_map (tbl, remote_id, local_id) VALUES (?, ?, ?)', c.tbl, c.remote_id, localId);
-    await db.run('INSERT INTO sync_uid (tbl, local_id, uid) SELECT ?, ?, COALESCE(?, lower(hex(randomblob(16)))) ON CONFLICT(tbl, local_id) DO UPDATE SET uid = excluded.uid',
-      c.tbl, localId, uid);
+    await db.run('INSERT INTO sync_uid (tbl, local_id, uid) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET uid = excluded.uid',
+      c.tbl, localId, derivedUid);
     const stored = await db.get<Row>(`SELECT * FROM ${quote(c.tbl)} WHERE id = ?`, localId);
     await db.run('INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot, synced_at = strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\')',
       c.tbl, localId, snapshotOf(stored ?? row));

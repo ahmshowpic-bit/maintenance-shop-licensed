@@ -722,6 +722,10 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
 
                 // ---- a row this device already holds ----
                 const current = await db.get<Row>(`SELECT * FROM ${quote(tbl)} WHERE id = ?`, known);
+                // Before any branch decides what to do with this arrival: if the field he was asked about now agrees on
+                // both sides, the question he answered on the other device is settled here too. This has to happen
+                // before the branches below, because an identical row takes one of them and returns early.
+                if (current) await settleAgreedQuestion(db, tbl, remoteId, current, values);
                 if (!current) { result.skipped.push({ tbl, remoteId, why: 'mapped row is gone' }); continue; }
                 const localUid = uid ?? (await db.get<{ uid: string }>('SELECT uid FROM sync_uid WHERE tbl = ? AND local_id = ?', tbl, known))?.uid ?? null;
                 const baseline = await baselineOf(db, tbl, known);
