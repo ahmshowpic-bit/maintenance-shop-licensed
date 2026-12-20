@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>تفعيل البرنامج</title>
+<style>
+  :root { --bg:#f4f6fb; --card:#fff; --ink:#1b2236; --muted:#667085; --line:#e0e4ee; --primary:#2f55d4; --primary-h:#2446b6; --danger:#d6403a; --danger-soft:#fdecea; --ok:#168a52; --ok-soft:#e3f6ec; --side:#1c2541; }
+  * { box-sizing:border-box }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family:"Segoe UI",Tahoma,sans-serif; font-size:15px; line-height:1.7 }
+  header { background:var(--side); color:#fff; padding:16px 24px }
+  header h1 { margin:0; font-size:20px }
+  header p { margin:4px 0 0; color:#c5cce6; font-size:14px }
+  main { padding:16px 24px 12px }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:14px }
+  h2 { margin:0 0 8px; font-size:16px }
+  .muted { color:var(--muted); font-size:14px; margin:0 0 10px }
+  .id { direction:ltr; text-align:center; font-family:Consolas,"Courier New",monospace; font-size:20px; letter-spacing:1px; background:var(--bg); border:1px dashed #b7c0d8; border-radius:8px; padding:12px 8px; user-select:all }
+  .row { display:flex; gap:8px; margin-top:10px; flex-wrap:wrap }
+  button { font:inherit; font-weight:600; border-radius:8px; padding:9px 16px; cursor:pointer; border:1px solid var(--line); background:var(--card); color:var(--ink) }
+  button:hover { background:var(--bg) }
+  button.primary { background:var(--primary); border-color:var(--primary); color:#fff }
+  button.primary:hover { background:var(--primary-h) }
+  button:disabled { opacity:.55; cursor:default }
+  textarea { width:100%; min-height:110px; resize:vertical; border:1px solid var(--line); border-radius:8px; padding:10px; font-family:Consolas,"Courier New",monospace; font-size:13px; direction:ltr; background:var(--bg); color:var(--ink) }
+  .msg { border-radius:8px; padding:9px 12px; margin-top:10px; font-size:14px }
+  .msg.bad { background:var(--danger-soft); color:var(--danger) }
+  .msg.good { background:var(--ok-soft); color:var(--ok) }
+  footer { text-align:center; color:var(--muted); font-size:13px; padding:0 24px 14px }
+  :focus-visible { outline:2px solid var(--primary); outline-offset:2px }
+</style>
+</head>
+<body>
+<header>
+  <h1>تفعيل البرنامج</h1>
+  <p>البرنامج يحتاج ترخيصًا خاصًا بهذا الجهاز ليعمل.</p>
+</header>
+<main>
+  <div id="notice" class="msg bad" role="alert" hidden></div>
+
+  <section class="card">
+    <h2>الخطوة 1: أرسل كود الجهاز</h2>
+    <p class="muted">هذا الكود يخص هذا الجهاز فقط. أرسله لنا ليصلك كود التفعيل.</p>
+    <div id="deviceId" class="id" aria-label="كود الجهاز"></div>
+    <div id="hardwareWrap" hidden>
+      <p class="muted" style="margin-top:10px">كود مكوّنات الجهاز (يلزم لترخيص مدى الحياة):</p>
+      <div id="hardwareId" class="id" style="font-size:12px;word-break:break-all" aria-label="كود مكوّنات الجهاز"></div>
+    </div>
+    <div class="row">
+      <button id="copy">نسخ الكود</button>
+      <button id="wa" class="primary">طلب التفعيل عبر واتساب</button>
+    </div>
+    <div id="copied" class="msg good" hidden>تم نسخ الأكواد.</div>
+  </section>
+
+  <section class="card">
+    <h2>الخطوة 2: الصق كود التفعيل</h2>
+    <p class="muted">انسخ الرسالة التي وصلتك كما هي والصقها هنا، وسيتعرف البرنامج على الكود.</p>
+    <label for="code" style="display:none">كود التفعيل</label>
+    <textarea id="code" spellcheck="false" placeholder="LIC1...."></textarea>
+    <div class="row"><button id="paste">لصق من الحافظة</button><button id="go" class="primary">تفعيل</button></div>
+    <div id="result" class="msg" hidden role="status"></div>
+  </section>
+</main>
+<footer>للمساعدة: <span id="phone" dir="ltr"></span></footer>
+
+<script>
+  (function () {
+    var a = window.activation, info = a && a.info;
+    var $ = function (id) { return document.getElementById(id); };
+    if (!info) { $('notice').hidden = false; $('notice').textContent = 'تعذّر تحميل بيانات الجهاز. أغلق البرنامج وافتحه من جديد.'; return; }
+    $('code').focus();
+    $('deviceId').textContent = info.deviceId;
+    if (info.hardwareId) { $('hardwareWrap').hidden = false; $('hardwareId').textContent = info.hardwareId; }
+    $('phone').textContent = info.phone;
+    if (info.state !== 'none') { $('notice').hidden = false; $('notice').textContent = info.message; }
+
+    $('copy').addEventListener('click', function () {
+      a.copyDeviceId();
+      $('copied').hidden = false;
+      setTimeout(function () { $('copied').hidden = true; }, 2000);
+    });
+    $('paste').addEventListener('click', function () {
+      a.pasteFromClipboard().then(function (text) {
+        if (!text || !text.trim()) { show(false, 'الحافظة فارغة. انسخ رسالة كود التفعيل أولًا ثم اضغط لصق.'); return; }
+        $('code').value = text.trim();
+        $('result').hidden = true;
+        $('code').focus();
+      }, function () { show(false, 'تعذّر قراءة الحافظة، اضغط بزر الماوس الأيمن داخل المربع واختر لصق.'); });
+    });
+    $('wa').addEventListener('click', function () { a.requestViaWhatsapp(); });
+
+    function show(ok, text) { var r = $('result'); r.hidden = false; r.className = 'msg ' + (ok ? 'good' : 'bad'); r.textContent = text; }
+    $('go').addEventListener('click', function () {
+      var code = $('code').value;
+      if (!code.trim()) { show(false, 'الصق كود التفعيل أولًا.'); return; }
+      $('go').disabled = true;
+      a.activate(code).then(function (res) {
+        show(res.ok, res.message);
+        if (!res.ok) $('go').disabled = false;
+      }, function () { show(false, 'تعذّر التفعيل، حاول مرة أخرى.'); $('go').disabled = false; });
+    });
+  })();
+</script>
+</body>
+</html>

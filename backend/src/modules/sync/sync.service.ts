@@ -176,8 +176,15 @@ export class SyncService {
     if (Date.now() - this.lastRestoreAt < (force ? 10_000 : 30_000)) return false;
     this.lastRestoreAt = Date.now();
     this.restoring = (async () => {
-      try { return await this.o.restoreSession!(); }
-      catch { return false; }
+      try {
+        // Google/Drive restore is never allowed to hang sync: a missing
+        // OAuth secret or a stuck token endpoint times out and the verified
+        // device identity keeps exchanging on its own.
+        return await Promise.race([
+          this.o.restoreSession!(),
+          new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 8_000)),
+        ]);
+      } catch { return false; }
       finally { this.restoring = null; }
     })();
     const ok = await this.restoring;
@@ -252,7 +259,7 @@ export class SyncService {
   }
 
   async status(): Promise<SyncStatus> {
-    await this.ensureSession(true).catch(() => false); // a dead token heals before the card judges it
+    void this.ensureSession(true).catch(() => false); // background only: card/status never waits on Google restore
     const db = this.adb();
     const [bootstrap, review, pending, conflicts, notices, waiting, dropped, suspects] = await Promise.all([
       bootstrapStatus(db, 'pc'), reviewCount(db), pendingCount(db), openConflictCount(db),
@@ -283,7 +290,7 @@ export class SyncService {
         if (!visible && p) this.problem = null;
         return visible;
       })(),
-      signedIn: this.session !== null,
+      signedIn: this.session !== null || ['verified','bootstrapping','verifying'].includes(bootstrap.state),
       grantLinked: (this.o.grantState?.() ?? { linked: false }).linked || ['verified','bootstrapping','verifying'].includes(bootstrap.state) || bootstrap.generation > 0,
       needsReauth: (this.o.grantState?.() ?? { needsReauth: false }).needsReauth,
       needsReauthAt: this.o.grantState?.().needsReauthAt ?? null, needsReauthEvidence: this.o.grantState?.().needsReauthEvidence ?? null, tokenRenewedAt: this.o.grantState?.().tokenRenewedAt ?? null,
@@ -376,7 +383,7 @@ export class SyncService {
           visible: true,
           paired: !!local && feedMayStart({ state: local.state, generation: local.generation, deviceUid: local.device_uid, peerInstance: local.peer_instance, visible: true }),
           bootstrapState: boot?.state ?? local?.state ?? null,
-          watchRunning: !!this.watch?.running(), listenerHealthy: this.watch ? this.watch.health().state !== 'error' : undefined, sessionAlive: !!this.session,
+          watchRunning: !!this.watch?.running(), listenerHealthy: this.watch ? this.watch.health().state !== 'error' : undefined, sessionAlive: !!this.session || (!!local?.device_uid && ['verified','bootstrapping','verifying'].includes(local.state)),
           explicitlyDisconnected: this.explicitDisconnect, pending,
           pendingStuckMs: pendingSince ? Date.now() - pendingSince : 0,
           peerOnline: boot?.peerOnline ?? null,
@@ -389,7 +396,7 @@ export class SyncService {
         };
       },
       heal: async (actions) => {
-        if (actions.includes('restore-session')) await this.ensureSession(true).catch(() => undefined);
+        if (actions.includes('restore-session')) void this.ensureSession(true).catch(() => undefined); // never blocks exchange/reconcile below
         // Listener restart on the supervisor tick, independent of the exchange path:
         // a failed/stuck exchange must never leave a dead feed uncleaned.
         if (actions.includes('start-watch')) await this.ensureListener().catch(() => undefined);
@@ -583,7 +590,11 @@ export class SyncService {
   }
 
   private async exchange(): Promise<SyncRunResult> {
-    await this.ensureSession(true).catch(() => false);
+    // Verified device identity exchanges without Google. Only an unpaired
+    // computer waits (bounded) for the shop session that names/claims it.
+    const local0 = await localBootstrap(this.adb()).catch(() => null);
+    if (local0?.device_uid && ['verified','bootstrapping','verifying'].includes(local0.state)) void this.ensureSession(true).catch(() => false);
+    else await this.ensureSession(true).catch(() => false);
     let queued: SyncRunResult | null = null;
     try {
       queued = await this.viaFirestore();

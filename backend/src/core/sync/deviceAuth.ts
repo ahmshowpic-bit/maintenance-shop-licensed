@@ -26,7 +26,7 @@ const putSetting = async (db: ADb, key: string, value: string): Promise<void> =>
 };
 
 async function authCall(url: string, body: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(10_000) });
   const text = await res.text();
   if (!res.ok) throw new Error(`device auth ${res.status}: ${text.slice(0, 200)}`);
   return JSON.parse(text) as Record<string, unknown>;
