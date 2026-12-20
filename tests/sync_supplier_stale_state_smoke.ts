@@ -34,7 +34,7 @@ const phoneRows = await phone.db.all<{ tbl: string; id: number }>(
   `SELECT 'supplier_purchases' AS tbl, id FROM supplier_purchases WHERE total_cost=178000
    UNION ALL SELECT 'supplier_payments', id FROM supplier_payments WHERE amount=100000
    UNION ALL SELECT 'supplier_payment_allocations', id FROM supplier_payment_allocations WHERE amount=100000`);
-check('phone totals are live 12,345 / 9,876', JSON.stringify(await totals(phone)) === JSON.stringify({ purchases: 1234500, paid: 987600 }));
+check('phone totals are live 13,780 / 10,900', JSON.stringify(await totals(phone)) === JSON.stringify({ purchases: 1378000, paid: 1090000 }));
 
 // Stale aliases: an earlier journal used these same numeric ids for the old
 // PC rows. The arriving rows have different UIDs and must land as new rows.
@@ -53,15 +53,15 @@ check('phone publishes despite reconcile state', published.sent >= 3 && publishe
 
 const received = await firestoreExchange(pc.db, { ...pc.ctx, listenerLive: true });
 check('PC reads trapped supplier change', received.read >= 3, `read=${received.read}`);
-check('PC totals become phone totals exactly', JSON.stringify(await totals(pc)) === JSON.stringify({ purchases: 1234500, paid: 987600 }), JSON.stringify(await totals(pc)));
-check('supplier due becomes 2,469 EGP', (await totals(pc)).purchases - (await totals(pc)).paid === 246900);
+check('PC totals become phone totals exactly', JSON.stringify(await totals(pc)) === JSON.stringify({ purchases: 1378000, paid: 1090000 }), JSON.stringify(await totals(pc)));
+check('supplier due becomes 2,880 EGP', (await totals(pc)).purchases - (await totals(pc)).paid === 288000);
 
 await firestoreExchange(phone.db, phone.ctx);
 const pending = await count(phone.db, 'SELECT COUNT(*) AS n FROM change_log WHERE acked_at IS NULL AND superseded_at IS NULL');
 check('phone queue acked only after PC landed rows', pending === 0, `pending=${pending}`);
 
 const again = await firestoreExchange(pc.db, { ...pc.ctx, listenerLive: true });
-check('second PC exchange does not duplicate', JSON.stringify(await totals(pc)) === JSON.stringify({ purchases: 1234500, paid: 987600 }) && again.received === 0);
+check('second PC exchange does not duplicate', JSON.stringify(await totals(pc)) === JSON.stringify({ purchases: 1378000, paid: 1090000 }) && again.received === 0);
 check('exactly one new purchase/payment/allocation on PC',
   await count(pc.db, 'SELECT COUNT(*) AS n FROM supplier_purchases WHERE total_cost=178000') === 1
   && await count(pc.db, 'SELECT COUNT(*) AS n FROM supplier_payments WHERE amount=100000') === 1

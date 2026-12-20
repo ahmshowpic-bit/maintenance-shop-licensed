@@ -82,10 +82,10 @@ await phone.db.run("INSERT INTO supplier_purchases (supplier_id,item_name,quanti
 for (let i = 0; i < 4; i++) {
   await firestoreExchange(phone.db, phone.ctx);
   await firestoreExchange(pc.db, pc.ctx);
-  if (await due(pc) === 563300) break;
+  if (await due(pc) === 281900) break;
 }
 check('phone supplier change reaches PC exactly once despite wedged bootstrap',
-  await due(pc) === 563300 && await purchasesOf(pc, 10000) === 1, `pc due=${await due(pc)}`);
+  await due(pc) === 281900 && await purchasesOf(pc, 10000) === 1, `pc due=${await due(pc)}`);
 pcAny.patchDoc = origPatch as never;
 
 // --- C: changes() throws both, then heals, ack exactly once ---
@@ -102,12 +102,12 @@ check('drain changes() throw contained, publish success kept', phoneTickC.sent >
 await pc.db.run("DELETE FROM settings WHERE key='sync_last_rest_drain_at'");
 const pcTickC = await firestoreExchange(pc.db, pc.ctx);
 check('PC drain throw contained in summary', pcTickC.errors.some((e) => e.includes('drain')), pcTickC.errors.join(' | '));
-check('nothing applied while changes() down', await due(pc) === 563300);
+check('nothing applied while changes() down', await due(pc) === 281900);
 phoneAny.changes = origPhoneChanges as never;
 pcAny.changes = origPcChanges as never;
 await pc.db.run("DELETE FROM settings WHERE key='sync_last_rest_drain_at'");
 await firestoreExchange(pc.db, pc.ctx);
-check('healed drain applies exactly once', await due(pc) === 568300 && await purchasesOf(pc, 5000) === 1, `pc due=${await due(pc)}`);
+check('healed drain applies exactly once', await due(pc) === 286900 && await purchasesOf(pc, 5000) === 1, `pc due=${await due(pc)}`);
 await phone.db.run("DELETE FROM settings WHERE key LIKE 'sync_ack_read:%'");
 await firestoreExchange(phone.db, phone.ctx);
 const ackedC = await count(phone.db, "SELECT COUNT(*) AS n FROM change_log WHERE tbl='supplier_purchases' AND acked_at IS NOT NULL");
@@ -145,7 +145,7 @@ check('already-exists matching identity adopted, queue unblocks', adoptTick.sent
 pcAny.publish = origPublish as never;
 await phone.db.run("DELETE FROM settings WHERE key='sync_last_rest_drain_at'");
 await firestoreExchange(phone.db, phone.ctx);
-check('adopted change applies on phone exactly once', await due(phone) === 570800 && await purchasesOf(phone, 2500) === 1,
+check('adopted change applies on phone exactly once', await due(phone) === 289400 && await purchasesOf(phone, 2500) === 1,
   `phone due=${await due(phone)}`);
 
 // --- coalescing: 5 concurrent ticks = at most current + one rerun ---

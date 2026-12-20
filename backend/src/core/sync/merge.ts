@@ -226,6 +226,11 @@ export async function holdRejected(db: ADb, a: { tbl: MergeTable; remoteId: numb
 export async function fileChangedHere(db: ADb, a: {
   tbl: MergeTable; remoteId: number; localId: number; peer: string | null; local: Row; remote: Row;
 }): Promise<void> {
+  // The question carries only what he typed. A DERIVED column is this device's own arithmetic (quantity, paid_amount),
+  // not an opinion, so it is not filed and cannot be stamped over by an answer.
+  const computed = new Set<string>(DERIVED[a.tbl] ?? []);
+  const typed = (row: Row): Row => Object.fromEntries(Object.entries(row).filter(([k]) => !computed.has(k)));
+  a = { ...a, local: typed(a.local), remote: typed(a.remote) };
   await db.run(
     `INSERT INTO sync_conflict (tbl, remote_id, local_id, reason, peer, local_row, remote_row)
      VALUES (?, ?, ?, 'changed-here', ?, ?, ?)

@@ -89,20 +89,28 @@ const rStale = await applyMergeBundle(a, bundle);
 check('the version we already agreed on coming back asks nothing', rStale.conflicts.length === 0 && (rStale.reviewed ?? 0) === 0 && rStale.unchanged >= 1, JSON.stringify({ conflicts: rStale.conflicts, reviewed: rStale.reviewed, unchanged: rStale.unchanged }));
 check('and it does not overwrite the edit made here', (A.db.prepare('SELECT labor_cost FROM repairs WHERE id = ?').get(Number(aRepair.id)) as { labor_cost: number }).labor_cost === 25000);
 
-// Now the other device really does change the same fields from the same base. Protocol 2: no owner question.
-// The edit Firestore accepted first wins on both devices; here the incoming edit carries an acceptance time and
-// the local edit was never accepted, so the incoming value lands and the local value goes to the review log.
+// Now the other device really does change the same fields from the same base. His decision on Dec 13: a pop-up showing
+// both versions and the owner chooses. So this is a QUESTION, even though the incoming edit was accepted by the server
+// first and the local one was never accepted — acceptance order was the rule before that decision, and it is superseded.
+// The live row keeps his value, nothing is written, and the baseline does not move.
 const changed: MergeBundle = { from: 'computer', rows: { ...bundle.rows, repairs: (bundle.rows.repairs ?? []).map((r) => (Number(r.id) === 1
   ? { ...r, labor_cost: 30000, total: 120000, __base: { fields: { labor_cost: 20000, total: 110000 }, deleted: false },
       __changed: ['labor_cost', 'total'], __acceptedAt: '2026-12-17T10:00:00.000Z', __author: 'pc', __seq: 9 } : r)) } };
 const r3 = await applyMergeBundle(a, changed);
-check('a same-field edit from the same base asks no question', r3.conflicts.length === 0, JSON.stringify(r3.conflicts));
-check('the first-accepted value is the one on the row', (A.db.prepare('SELECT labor_cost FROM repairs WHERE id = ?').get(Number(aRepair.id)) as { labor_cost: number }).labor_cost === 30000);
+check('a same-field edit from the same base is a question, not a silent win',
+  r3.conflicts.length === 1 && r3.conflicts[0]?.reason === 'changed-here', JSON.stringify(r3.conflicts));
+check('and his value is still the one on the row', (A.db.prepare('SELECT labor_cost FROM repairs WHERE id = ?').get(Number(aRepair.id)) as { labor_cost: number }).labor_cost === 25000);
+const question = A.db.prepare("SELECT tbl, remote_id, local_id, reason, resolved_at FROM sync_conflict WHERE tbl = 'repairs' AND resolved_at IS NULL").get() as { reason: string; local_id: number } | undefined;
+check('the question is on the screen for him to answer', question?.reason === 'changed-here' && question.local_id === Number(aRepair.id), JSON.stringify(question));
 const review = await openReview(a);
-check('and the losing local value is in the review log, not lost',
-  review.some((e) => e.tbl === 'repairs' && e.column === 'labor_cost' && e.kept === '30000' && e.lost === '25000')
-  && review.some((e) => e.tbl === 'repairs' && e.column === 'total' && e.lost === '115000'),
+check('nothing was quietly decided behind the question', !review.some((e) => e.tbl === 'repairs' && e.column === 'labor_cost' && e.lost === '25000'),
   JSON.stringify(review.map((e) => [e.column, e.kept, e.lost])));
+// The same edit arriving again does not wear the question down: his value stays until he answers it himself.
+const again3 = await applyMergeBundle(a, changed);
+check('the same edit arriving again still does not replace his value',
+  (A.db.prepare('SELECT labor_cost FROM repairs WHERE id = ?').get(Number(aRepair.id)) as { labor_cost: number }).labor_cost === 25000
+  && (A.db.prepare("SELECT COUNT(*) AS n FROM sync_conflict WHERE tbl = 'repairs' AND resolved_at IS NULL").get() as { n: number }).n === 1,
+  JSON.stringify(again3.conflicts));
 
 // a row whose parent never arrived cannot be applied: it is reported, not guessed
 const orphan: MergeBundle = { from: 'computer', rows: { repairs: [{ ...bundle.rows.repairs![0], id: 999, customer_id: 424242, repair_number: 55, device_code: 'PC-0055' }] } };

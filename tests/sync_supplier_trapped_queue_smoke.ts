@@ -60,8 +60,8 @@ await phone.db.run("INSERT INTO supplier_payments (supplier_id,amount,paid_at) V
 await phone.db.run(`INSERT INTO supplier_payment_allocations (payment_id,purchase_id,amount)
   SELECT p.id, pu.id, 100000 FROM supplier_payments p, supplier_purchases pu
   WHERE p.amount=100000 AND pu.total_cost=178000 ORDER BY p.id DESC, pu.id DESC LIMIT 1`);
-check('phone numbers are live 12,345 / 9,876 / 2,469',
-  JSON.stringify(await totals(phone)) === JSON.stringify({ purchases: 1234500, paid: 987600, due: 246900 }));
+check('phone numbers are live 13,780 / 10,900 / 2,880',
+  JSON.stringify(await totals(phone)) === JSON.stringify({ purchases: 1378000, paid: 1090000, due: 288000 }));
 
 const published = await firestoreExchange(phone.db, phone.ctx);
 check('phone publishes the invoice, payment and allocation', published.sent >= 3 && published.failed.length === 0,
@@ -73,16 +73,16 @@ check('no row is left parked on the computer',
   await count(pc.db, 'SELECT (SELECT COUNT(*) FROM sync_waiting) + (SELECT COUNT(*) FROM sync_deferred) AS n') === 0,
   JSON.stringify(await pc.db.all('SELECT tbl, remote_id, column_name FROM sync_waiting')));
 check('computer totals become the phone totals exactly',
-  JSON.stringify(await totals(pc)) === JSON.stringify({ purchases: 1234500, paid: 987600, due: 246900 }),
+  JSON.stringify(await totals(pc)) === JSON.stringify({ purchases: 1378000, paid: 1090000, due: 288000 }),
   JSON.stringify(await totals(pc)));
-check('supplier due is 2,469 EGP on the computer', (await totals(pc)).due === 246900);
+check('supplier due is 2,880 EGP on the computer', (await totals(pc)).due === 288000);
 check('the money landed exactly once',
   await count(pc.db, 'SELECT COUNT(*) AS n FROM supplier_purchases WHERE total_cost=178000') === 1
   && await count(pc.db, 'SELECT COUNT(*) AS n FROM supplier_payments WHERE amount=100000') === 1
   && await count(pc.db, 'SELECT COUNT(*) AS n FROM supplier_payment_allocations WHERE amount=100000') === 1);
 check('the supplier is not duplicated by the second uid',
   await count(pc.db, 'SELECT COUNT(*) AS n FROM suppliers') === 1);
-check('the phone keeps its own data', JSON.stringify(await totals(phone)) === JSON.stringify({ purchases: 1234500, paid: 987600, due: 246900 }));
+check('the phone keeps its own data', JSON.stringify(await totals(phone)) === JSON.stringify({ purchases: 1378000, paid: 1090000, due: 288000 }));
 
 await firestoreExchange(phone.db, phone.ctx);
 check('the phone queue settles: nothing delivered and left unconfirmed', await pending(phone) === 0, `pending=${await pending(phone)}`);
@@ -94,7 +94,7 @@ await phone.db.run("INSERT INTO change_log (tbl,row_id,op,actor) VALUES ('suppli
 await firestoreExchange(phone.db, phone.ctx);
 await firestoreExchange(pc.db, { ...pc.ctx, listenerLive: true });
 check('re-delivery does not duplicate the movement',
-  JSON.stringify(await totals(pc)) === JSON.stringify({ purchases: 1234500, paid: 987600, due: 246900 })
+  JSON.stringify(await totals(pc)) === JSON.stringify({ purchases: 1378000, paid: 1090000, due: 288000 })
   && await count(pc.db, 'SELECT COUNT(*) AS n FROM supplier_payment_allocations') === 2);
 
 // The reconcile/wait shape from the live devices: the computer opened a snapshot generation and is waiting for the
@@ -113,7 +113,7 @@ for (let i = 0; i < 3; i += 1) {
   await firestoreExchange(phone.db, phone.ctx);
 }
 check('a reconcile/wait state never locks the phone out or moves the number',
-  JSON.stringify(await totals(pc)) === JSON.stringify({ purchases: 1234500, paid: 987600, due: 246900 }),
+  JSON.stringify(await totals(pc)) === JSON.stringify({ purchases: 1378000, paid: 1090000, due: 288000 }),
   JSON.stringify(await totals(pc)));
 check('the phone is publishing again after the reconcile state', await pending(phone) === 0, `pending=${await pending(phone)}`);
 

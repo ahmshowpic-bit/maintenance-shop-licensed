@@ -104,5 +104,33 @@ const pair = async (name: string) => {
   }
 }
 
+// ── 3. a computed column is never a question, and an answer never stamps the other device's computed figure ────────
+// quantity and paid_amount are DERIVED: this device computes them from the movements it holds, so they are not opinions
+// to choose between. If a question could carry one, answering it would overwrite a stock count or a paid amount with the
+// other device's arithmetic — two devices disagreeing about what he owes a supplier, which is the worst bug there is.
+{
+  const { P, C, phone } = await pair('derived');
+  const itemId = (P.db.prepare("SELECT id FROM items WHERE name = 'شاشة'").get() as { id: number }).id;
+  const itemUid = (P.db.prepare("SELECT uid FROM sync_uid WHERE tbl = 'items' AND local_id = ?").get(itemId) as { uid: string }).uid;
+  P.db.prepare('UPDATE items SET quantity = 7, sell_price = 95000 WHERE id = ?').run(itemId);       // his price, this device's count
+  C.db.prepare('UPDATE items SET quantity = 99, sell_price = 99000 WHERE name = ?').run('شاشة');     // the other device's
+  const pcItem = C.db.prepare('SELECT * FROM items WHERE name = ?').get('شاشة') as Record<string, unknown>;
+  await applyMergeBundle(phone, {
+    from: 'pc',
+    rows: { items: [{ ...pcItem, __uid: itemUid, __author: 'pc', __seq: 30, __changed: ['sell_price', 'quantity'] }] },
+  });
+  const q = (await openConflicts(phone))[0];
+  check('a computed column never becomes part of the question', !!q && !q.fields.some((f) => f.column === 'quantity'),
+    JSON.stringify(q?.fields ?? []));
+  check('the typed field he changed is the one he is asked about', !!q && q.fields.some((f) => f.column === 'sell_price'),
+    JSON.stringify(q?.fields ?? []));
+  if (q) {
+    await resolveConflict(phone, q.id, 'remote');
+    const now = P.db.prepare('SELECT quantity, sell_price FROM items WHERE id = ?').get(itemId) as { quantity: number; sell_price: number };
+    check('answering it takes his chosen price', now.sell_price === 99000, JSON.stringify(now));
+    check('and leaves this device\'s computed count alone', now.quantity === 7, JSON.stringify(now));
+  }
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

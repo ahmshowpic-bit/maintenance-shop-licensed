@@ -5,7 +5,8 @@
  */
 import type { ADb } from '../database/adb';
 import { withJournalPaused } from '../database/changeLog';
-import { drainDeferred, isConnectionFailure, snapshotOf, withBalanceGuardsLifted, type Row } from './merge';
+import { DERIVED, drainDeferred, isConnectionFailure, snapshotOf, withBalanceGuardsLifted, type Row } from './merge';
+import type { MergeTable } from './canonical';
 import { rejectionDetail } from './syncWords';
 import { sha256Hex } from './sha256';
 import { ensureInstance } from './instance';
@@ -41,9 +42,13 @@ const content = (row: Row | null): Row => {
 };
 
 /** What the two sides disagree about, column by column. Order is stable, so the list reads the same every time. */
-export function differingFields(local: Row | null, remote: Row | null): ConflictField[] {
+export function differingFields(local: Row | null, remote: Row | null, tbl = ''): ConflictField[] {
+  // A DERIVED column is computed by each device from the movements it holds, so it is never something to ask him about:
+  // quantity and paid_amount would otherwise appear as a question he cannot answer, and answering it would stamp the
+  // other device's arithmetic over ours.
+  const computed = new Set<string>(DERIVED[tbl as MergeTable] ?? []);
   const a = content(local), b = content(remote);
-  const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => k !== 'id').sort();
+  const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => k !== 'id' && !computed.has(k)).sort();
   return keys.filter((k) => String(a[k] ?? '') !== String(b[k] ?? '')).map((k) => ({ column: k, local: a[k] ?? null, remote: b[k] ?? null }));
 }
 
@@ -57,7 +62,7 @@ export async function openConflicts(db: ADb, limit = 100): Promise<OpenConflict[
     const local = r.local_row ? JSON.parse(r.local_row) as Row : null;
     const remote = JSON.parse(r.remote_row) as Row;
     // a refused row has nothing to compare column by column: the sentence says what happened
-    const fields = r.reason === 'rejected' ? [] : differingFields(local, remote);
+    const fields = r.reason === 'rejected' ? [] : differingFields(local, remote, r.tbl);
     // A question only exists when the two sides really disagree on a value he would see. One that compares equal was never a
     // question — a timestamp, an id, a null against an empty string — so it is closed here, silently, instead of asking him
     // «فيه حاجتين اتغيروا» about two rows that say the same thing.
@@ -135,7 +140,11 @@ export async function resolveConflict(db: ADb, id: number, choice: 'local' | 're
     const remote = JSON.parse(c.remote_row) as Row;
     // the storage number stays this device's: the other device's value is UNIQUE over there, not here. Its DISPLAY code
     // travels in code_prefix + code_number, so taking its version still shows its sticker number.
-    const keys = Object.keys(remote).filter((k) => k !== 'id' && !LOCAL_ONLY.has(k));
+    // A DERIVED column is computed, not an opinion: quantity and paid_amount are written by this device's own triggers
+    // from the movements it holds, so taking the other version must never stamp its computed figure over ours. That is
+    // how two devices end up disagreeing about what he owes a supplier.
+    const computed = new Set<string>(DERIVED[c.tbl as MergeTable] ?? []);
+    const keys = Object.keys(remote).filter((k) => k !== 'id' && !LOCAL_ONLY.has(k) && !computed.has(k));
     await db.run(`UPDATE ${quote(c.tbl)} SET ${keys.map((k) => `${quote(k)} = ?`).join(', ')} WHERE id = ?`, ...keys.map((k) => remote[k] as never), c.local_id);
   }
   // the answer must travel: the row is marked as settled and touched, so it is published once and the other device takes
