@@ -613,7 +613,10 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
                   }
                 }
 
-                const heldParent = await heldParentOf(db, fks, poly, values);
+                // A delivered repair lands even while its customer row is in question: the delivery already happened,
+                // and deferring it behind an opinion is what lost the 28th record.
+                const deliveryEvent = tbl === 'repairs' && (values.status === 'delivered' || !!values.delivered_at);
+                const heldParent = deliveryEvent ? null : await heldParentOf(db, fks, poly, values);
                 const mustWait = async (): Promise<boolean> => {
                   if (!heldParent) return false;
                   await db.run(
@@ -841,14 +844,17 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
                     keptCols.push(k);
                     continue;
                   }
+                  // A delivery is an event, not a value to choose between: it happened, so it lands here whatever is
+                  // in question on this row or on its parent. Only the older-delivery guard above may refuse it.
+                  const incomingDelivered = tbl === 'repairs' && (values.status === 'delivered' || !!values.delivered_at);
+                  if (incomingDelivered && (k === 'delivered_at' || k === 'status')) {
+                    apply[k] = values[k]; appliedCols.push(k); continue;
+                  }
                   const baseKnown = k in base;
                   if (baseKnown && sameValue(current[k], base[k])) {
                     apply[k] = values[k]; appliedCols.push(k); continue;      // untouched here since the base
                   }
                   const state = await fieldState(db, tbl, known, k);
-                  if (state && state.author === author && seq > state.seq) {
-                    apply[k] = values[k]; appliedCols.push(k); continue;      // same author, later entry: sequential
-                  }
                   const mineAccepted = state?.accepted_at ?? null;
                   // Both devices changed this field. However the two changes are ordered, the merge must not choose one
                   // for him: his edit was replaced by the other device's with no chooser on screen (DV-0156). The row is
@@ -861,6 +867,12 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
                     }
                     keptCols.push(k);
                     continue;
+                  }
+                  // A later entry from the same author is sequential ONLY when this row still holds the value that
+                  // author left here (the agreed baseline). If the row has moved away from it, someone edited it here
+                  // in between, and the arriving edit is a second opinion — which is a question, not a sequence.
+                  if (state && state.author === author && seq > state.seq && baseKnown && sameValue(current[k], base[k])) {
+                    apply[k] = values[k]; appliedCols.push(k); continue;      // same author, later entry: sequential
                   }
                   if (!baseKnown && !state) {
                     // No agreed base and no provenance (a seeded row meeting its twin): the accepted copy wins and
@@ -896,9 +908,20 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
                   }
                 }
                 if (filedQuestion) {
-                  // The row is a question now: nothing is written and the baseline does not move, so his value stays
-                  // his until he answers and the arrival is never treated as agreed.
+                  // Part of the row is a question, not the whole of it: what is not in dispute still lands (a delivery
+                  // above all), and only the disputed fields wait for his answer. The baseline is left exactly as it
+                  // was, so the disputed fields stay disputed instead of looking agreed.
                   result.conflicts.push({ tbl, remoteId, localId: known, reason: 'changed-here' });
+                  if (appliedCols.length) {
+                    await db.run(`UPDATE ${quote(tbl)} SET ${appliedCols.map((k) => `${quote(k)} = ?`).join(', ')} WHERE id = ?`,
+                      ...appliedCols.map((k) => apply[k] as never), known);
+                    await setFieldState(db, tbl, known, appliedCols, author, seq, acceptedAt);
+                    await noteRecent(db, tbl, known, 'update');
+                    result.updated[tbl] = (result.updated[tbl] ?? 0) + 1;
+                    // The question is re-filed against the row as it stands now, so it asks only about what is still
+                    // undecided: the fields that just landed are not part of it.
+                    await fileChangedHere(db, { tbl, remoteId, localId: known, peer: author, local: { ...current, ...apply }, remote: values });
+                  }
                   continue;
                 }
                 const restoring = localDeleted && !remoteDeleted && baseDeleted;
