@@ -257,6 +257,21 @@ async function settleAgreedQuestion(db: ADb, tbl: string, remoteId: number, now:
   await db.run(`UPDATE sync_conflict SET resolved_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), resolution = 'remote' WHERE id = ?`, q.id);
 }
 
+/**
+ * A delivery this device already recorded was not undone by an arriving row. The delivery stands, and he is told in a
+ * sentence he can read — never a silent line in a log he never opens.
+ */
+export async function reportHeldDelivery(db: ADb, a: { remoteId: number; peer: string | null; row: Row }): Promise<string> {
+  const code = String(a.row.device_code ?? '');
+  const detail = `وصل تسليم أقدم من ${deviceWord(a.peer)}${code ? ` للطلب ${code}` : ''}، والتسليم المسجل هنا محفوظ ولم يُلغَ.`;
+  await db.run(
+    `INSERT INTO sync_report (tbl, remote_id, peer, detail) VALUES ('repairs', ?, ?, ?)
+     ON CONFLICT(tbl, remote_id) DO UPDATE SET peer = excluded.peer, detail = excluded.detail,
+       at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), seen_at = NULL`,
+    a.remoteId, a.peer, detail);
+  return detail;
+}
+
 export async function reportReturnedMovement(db: ADb, a: { remoteId: number; peer: string | null; row: Row; balance: number | null }): Promise<string> {
   const qty = Number(a.row.change_qty ?? 0);
   const item = a.row.item_id === undefined ? '' : (await db.get<{ name: string }>('SELECT name FROM items WHERE id = ?', Number(a.row.item_id)))?.name ?? '';
@@ -835,6 +850,14 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
                 for (const k of candidates) {
                   if (sameValue(current[k], values[k])) continue;
                   if (tbl === 'repairs' && (k === 'delivered_at' || k === 'status') && keptDelivery(current, { ...current, [k]: values[k] })) {
+                    // A delivery TAKEN BACK on the other device is a real change and it travels: both devices must count
+                    // the same. It is recognised by its origin — an ordinary change event from the peer (a __changeId),
+                    // not a restored snapshot or an older generation, which still may never undo a newer delivery here.
+                    if (meta.__changeId && values.status !== 'delivered') {
+                      apply[k] = values[k]; appliedCols.push(k); continue;
+                    }
+                    // Refused: the delivery stands, and it is said out loud instead of being logged where nobody looks.
+                    await reportHeldDelivery(db, { remoteId, peer: author, row: values });
                     await logReview(db, {
                       tbl, uid: localUid, localId: known, column: k, reason: 'delivery-stands',
                       kept: current[k] ?? null, lost: values[k] ?? null,
