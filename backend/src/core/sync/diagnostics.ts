@@ -52,6 +52,8 @@ export const syncDiagOn = (): boolean => enabled;
 /** Off means off: nothing is kept, nothing is written, and what was kept is dropped. */
 export const setSyncDiagEnabled = (on: boolean): void => { enabled = on; if (!on) clearSyncDiag(); };
 
+/** Empty the buffer and the file, leaving the recorder on: the card's «تفريغ» button. */
+export const clearSyncDiagBuffer = (): void => clearSyncDiag();
 const clearSyncDiag = (): void => {
   lines = []; lastIdle = '';
   try { if (filePath) fs.rmSync(filePath, { force: true }); } catch { /* ignore */ }

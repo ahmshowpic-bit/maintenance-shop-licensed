@@ -17,6 +17,7 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createApp } from '../backend/src/app';
+import { configureSyncDiag } from '../backend/src/core/sync/diagnostics';
 import { buildContainer } from '../backend/src/container';
 import { openDatabase, type AppDatabase } from '../backend/src/core/database/connection';
 import { FileKeyringStore, KeyManager, SafeStorageKeyProvider } from '../backend/src/core/database/keyManager';
@@ -175,6 +176,8 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
   // portable backups need the database key (to wrap it with the owner's password) and the folder next to the data
   // automatic Google Drive backup. Its link (sealed with DPAPI) lives in its own file, so restoring a backup never replaces it.
   // Logs hold only step names and Google error codes: never tokens, the client secret or response bodies.
+  // The sync recorder writes one capped file in the app's own data directory. Nothing leaves this machine.
+  configureSyncDiag({ filePath: path.join(dataDir, 'sync-diagnostics.log') });
   const cloud = new CloudBackupService(db.db, {
     // the same Google consent signs the queue in: the id_token becomes a signed-in queue client, and from then on the
     // exchange and the listener use it instead of a password in the config

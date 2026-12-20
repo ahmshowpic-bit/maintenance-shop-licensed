@@ -42,7 +42,7 @@ check('and it reports pairing/bootstrap and review state', !!s0.bootstrap && typ
 // ---- 2. no readable link: the run refuses (no Drive fallback), and the refusal is recorded
 let refused = '';
 try { await unlinked.run(); } catch (e) { refused = (e as Error).message; }
-check('with no readable link the exchange refuses instead of pretending', /Google/.test(refused), refused);
+check('with no readable link the exchange refuses instead of pretending', /غير مهيأة|غير مربوط بالهاتف|تعريف الحساب/.test(refused), refused);
 const s1 = await unlinked.status();
 check('the refusal is kept as an error the card can show', s1.problem?.kind === 'error' && s1.last === null,
   JSON.stringify(s1.problem));

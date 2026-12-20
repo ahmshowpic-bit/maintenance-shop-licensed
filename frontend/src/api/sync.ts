@@ -101,8 +101,19 @@ export interface SyncCompare {
   queue: { pending: number; conflicts: number; notices: number; dropped: number; rejected: number; waiting?: number };
 }
 
+/** One line of the sync diagnostic recorder (core/sync/diagnostics). Counts and gate names, never personal data. */
+export interface SyncDiagLine {
+  at: string; gate: string; outcome: 'ok' | 'blocked' | 'failed' | 'idle';
+  sent?: number; received?: number; bytes?: number; ms?: number; error?: string;
+  bootstrap?: string; detail?: string | null; shopId?: boolean; session?: boolean; listener?: string;
+}
+
 export const syncApi = {
-  status: async () => (await request<SyncStatus>({ method: 'GET', url: '/sync' })).data,  review: async () => (await request<SyncReviewEntry[]>({ method: 'GET', url: '/sync/review' })).data,
+  status: async () => (await request<SyncStatus>({ method: 'GET', url: '/sync' })).data,
+  /** «تشخيص المزامنة»: the recorder's last lines, and its switch */
+  diag: async () => (await request<{ enabled: boolean; lines: SyncDiagLine[] }>({ method: 'GET', url: '/sync/diag' })).data,
+  diagFlag: async (on: boolean) => (await request<{ enabled: boolean }>({ method: 'POST', url: '/sync/diag/flag', data: { on } })).data,
+  diagClear: async () => (await request<{ cleared: true; enabled: boolean }>({ method: 'POST', url: '/sync/diag/clear', data: {} })).data,  review: async () => (await request<SyncReviewEntry[]>({ method: 'GET', url: '/sync/review' })).data,
   reviewResolve: async (id: number, choice: 'kept' | 'lost') => (await request<{ resolved: true }>({ method: 'POST', url: `/sync/review/${id}/resolve`, data: { choice } })).data,
   conflicts: async () => (await request<SyncConflict[]>({ method: 'GET', url: '/sync/conflicts' })).data,
   /** what the exchange returned rather than applied: a movement that lost, in his words */

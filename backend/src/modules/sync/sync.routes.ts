@@ -5,6 +5,7 @@ import { asyncHandler as h } from '../../core/middleware/asyncHandler';
 import { valid, validate } from '../../core/middleware/validate';
 import { AppError } from '../../core/errors';
 import { failureText } from '../../core/sync/failureText';
+import { clearSyncDiagBuffer, recordSyncDiag, setSyncDiagEnabled, syncDiagOn, syncDiagTail, syncDiagText } from '../../core/sync/diagnostics';
 import { SyncService } from './sync.service';
 
 const S = {
@@ -18,6 +19,16 @@ const S = {
 export function createSyncRouter(svc: SyncService): Router {
   const r = Router();
   r.get('/', h(async (_req, res) => ok(res, await svc.status())));
+  // The recorder he asked to be able to see, export and switch off. Read-only apart from its own flag and buffer.
+  r.get('/diag', h(async (_req, res) => ok(res, { enabled: syncDiagOn(), lines: syncDiagTail(100) })));
+  r.post('/diag/flag', h(async (req, res) => {
+    const on = (req.body as { on?: unknown })?.on === true;
+    setSyncDiagEnabled(on);
+    recordSyncDiag({ gate: 'diagnostics', outcome: 'idle', error: `recorder ${on ? 'on' : 'off'}` });
+    ok(res, { enabled: syncDiagOn() });
+  }));
+  r.post('/diag/clear', h(async (_req, res) => { clearSyncDiagBuffer(); ok(res, { cleared: true, enabled: syncDiagOn() }); }));
+  r.get('/diag/export', h(async (_req, res) => { res.type('text/plain; charset=utf-8'); res.setHeader('Content-Disposition', 'attachment; filename="sync-diagnostics.txt"'); res.send(syncDiagText(200)); }));
   // «مقارنة الجهازين»: what this device holds, table by table, and the five figures the home screen shows
   r.get('/compare', h(async (req, res) => {
     const month = typeof req.query.month === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(req.query.month) ? req.query.month : undefined;

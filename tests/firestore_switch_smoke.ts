@@ -33,13 +33,13 @@ const session = () => {
 
 let refused = '';
 try { await service(null).run(); } catch (e) { refused = (e as Error).message; }
-check('with no Firebase config the exchange refuses instead of running Drive', /Google/.test(refused), refused);
+check('with no Firebase config the exchange refuses instead of running Drive', /غير مهيأة/.test(refused), refused);
 check('and nothing was written anywhere', fake.docs.size === 0, `${fake.docs.size} docs`);
 
 o.db.prepare("INSERT INTO customers (name, phone) VALUES ('محمد','01111245387')").run();
 refused = '';
 try { await service(cfg).run(); } catch (e) { refused = (e as Error).message; }
-check('a config with no signed-in session also refuses, and signs nobody in', /Google/.test(refused), refused);
+check('a config with no signed-in session also refuses, and signs nobody in', /غير مربوط بالهاتف|تعريف الحساب/.test(refused), refused);
 check('and it put nothing on the queue', ![...fake.docs.keys()].some((k) => k.includes('/changes/')),
   [...fake.docs.keys()].join(','));
 
