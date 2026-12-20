@@ -11,8 +11,40 @@ interface Res { ok: boolean; status: number; json(): Promise<unknown>; arrayBuff
 type Init = { method?: string; headers?: Record<string, string>; body?: string | Buffer; signal?: AbortSignal };
 const doFetch = fetch as unknown as (url: string, init: Init) => Promise<Res>;
 
-/** Resumable-upload chunk: Google requires a multiple of 256 KiB for every chunk except the last. 4 MiB = 16 x 256 KiB. */
-export const UPLOAD_CHUNK = 4 * 1024 * 1024;
+/**
+ * Resumable-upload chunk: Google requires a multiple of 256 KiB for every chunk except the last.
+ *
+ * It starts at the phone's size, 1 MiB. It used to be 4 MiB with a fixed 60-second window, which asks for a sustained
+ * 560 kbps before a single chunk can land: on a slower line no chunk ever finished, the card sat at 0% and the attempt
+ * ended as the «تعذّر الاتصال بـ Google» warning while the internet was fine. 1 MiB fits inside 60 s at 140 kbps, and the
+ * size grows only after a chunk proves the line carries more.
+ */
+export const UPLOAD_CHUNK = 1024 * 1024;
+export const UPLOAD_CHUNK_MAX = 8 * 1024 * 1024;
+export const UPLOAD_CHUNK_MIN = 256 * 1024;
+/** Consecutive chunk failures accepted before the attempt stops and the next tick resumes from where Drive got to. */
+export const UPLOAD_TRIES = 5;
+/** A file this small may go up in one request when Google will not open a resumable session. */
+export const MULTIPART_MAX = 4 * 1024 * 1024;
+/** The slowest line worth waiting for: 16 KB/s (about 130 kbps). Every chunk gets three times the time that needs. */
+const MIN_RATE_BPS = 16 * 1024;
+const chunkWindow = (bytes: number): number => Math.max(120_000, Math.min(15 * 60_000, Math.ceil((bytes / MIN_RATE_BPS) * 1000 * 3)));
+/** The last byte Google reports for a Range: bytes=0-N answer, or null when it sent none (nothing received). */
+const rangeEnd = (range: string | null): number | null => {
+  if (!range) return null;
+  const i = range.lastIndexOf('-'); if (i < 0) return null;
+  const n = Number(range.slice(i + 1).trim()); return Number.isFinite(n) ? n : null;
+};
+/** The resumable session a failed attempt left behind: same file name and size, so the bytes on Drive are still these bytes. */
+interface UploadSession { url: string; name: string; size: number }
+const readSession = (file: string, name: string, size: number): UploadSession | null => {
+  try {
+    const s = JSON.parse(fs.readFileSync(file, 'utf8')) as UploadSession;
+    return s && typeof s.url === 'string' && /^https?:\/\//.test(s.url) && s.name === name && s.size === size ? s : null;
+  } catch { return null; }
+};
+const writeSession = (file: string, s: UploadSession): void => { try { fs.writeFileSync(file, JSON.stringify(s)); } catch { /* losing it only costs a restart from zero */ } };
+const removeSession = (file?: string): void => { if (file) try { fs.rmSync(file, { force: true }); } catch { /* ignore */ } };
 
 export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
 /** The identity half of the SAME consent: one Google screen covers who he is and the backup folder, and the id_token it
@@ -28,6 +60,8 @@ export interface GDriveOptions {
   /** Opens the consent page in the default browser. */
   openUrl: (url: string) => Promise<void> | void;
   endpoints?: Endpoints; timeoutMs?: number;
+  /** Overrides the per-chunk window (tests). The shipped default grows with the chunk, from two minutes up. */
+  uploadTimeoutMs?: number;
   /** Non-secret diagnostics only (step names, Google error codes, HTTP status). */
   log?: (message: string, extra?: Record<string, string | number>) => void;
 }
@@ -71,21 +105,35 @@ export class GoogleDrive implements CloudDrive {
   constructor(private readonly o: GDriveOptions) { this.ep = o.endpoints ?? GOOGLE; }
   private log(m: string, e?: Record<string, string | number>): void { try { this.o.log?.(m, e); } catch { /* never throw from logging */ } }
 
+  /**
+   * One request with one timeout, and a failure that names what really happened. A timeout is NOT an offline machine:
+   * it used to be reported as «تعذّر الاتصال بـ Google. تحقق من الإنترنت», which sent him looking at his internet while
+   * the internet was working and the request had simply run out of its window.
+   */
+  private async send(url: string, init: Init, step: string, timeoutMs: number): Promise<Res> {
+    try { return await doFetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) }); }
+    catch (e) {
+      const err = e as { name?: unknown; cause?: { code?: unknown } };
+      const timedOut = err?.name === 'TimeoutError' || err?.name === 'AbortError';
+      const c = err?.cause?.code;
+      const detail = timedOut ? 'timeout' : typeof c === 'string' ? c.replace(/[^\w]/g, '').slice(0, 30) : 'fetch_failed';
+      this.log(`${step}: ${timedOut ? 'timeout' : 'network error'}`, { detail, timeoutMs });
+      throw cloudError(timedOut ? (step === 'upload' ? 'upload_timeout' : 'net_timeout') : 'network', detail);
+    }
+  }
+
+  /** The retrying wrapper for the small calls (token, list, delete, download). Upload chunks go through send() directly,
+   *  because a chunk that fails must be re-asked for its offset before anything is sent again. */
   private async call(url: string, init: Init, step: string, timeoutMs = 60_000): Promise<Res> {
     // Transient network failures (the startup fetch_failed while the network/token warms up)
-    // retry with backoff on safe calls: reads and token refresh. Upload chunk PUTs name their
-    // byte range, so repeating one is safe too. Multipart one-shot upload is not retried.
+    // retry with backoff on safe calls: reads and token refresh. Multipart one-shot upload is not retried.
     const retryable = step !== 'upload' || init.method === 'PUT';
-    let lastDetail = 'fetch_failed';
+    let last: CloudError | null = null;
     for (let attempt = 0; attempt < (retryable ? 3 : 1); attempt++) {
       if (attempt) await new Promise((r) => setTimeout(r, attempt * 1500));
-      try { return await doFetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) }); } catch (e) {
-        const c = (e as { cause?: { code?: unknown } }).cause?.code;
-        lastDetail = typeof c === 'string' ? c.replace(/[^\w]/g, '').slice(0, 30) : 'fetch_failed';
-        this.log(`${step}: network error`, { detail: lastDetail, attempt: attempt + 1 });
-      }
+      try { return await this.send(url, init, step, timeoutMs); } catch (e) { last = e instanceof CloudError ? e : cloudError('network'); }
     }
-    throw cloudError('network', lastDetail);
+    throw last ?? cloudError('network');
   }
 
   /** Rejects early when the build's secret is missing or is clearly the Client ID pasted into the secret slot. Never logs the value. */
@@ -190,62 +238,137 @@ export class GoogleDrive implements CloudDrive {
   }
 
   /**
-   * Uploads through a resumable session in 4 MiB chunks (Google wants a multiple of 256 KiB; fewer round trips on a slow line), so the card can show a real percentage.
-   * If Google does not open a session, the proven one-request multipart upload is used instead (no percentage).
-   * The session URL is called WITHOUT an Authorization header (Google rejects it there); only the metadata call is signed.
+   * Uploads through a resumable session, in chunks, and CONTINUES a session a previous attempt left behind.
+   *
+   * The shape matters more than it looks. The first version asked for 4 MiB per request inside a fixed 60-second window
+   * (a sustained 560 kbps before one chunk can land), threw the session away on every failure and started again at byte
+   * 0, so a 77.6 MB copy on a line that stumbles could never finish and the card showed 0% until it died as «تعذّر
+   * الاتصال». The phone's uploader has always done it the other way round: 1 MiB chunks, ask Google how much it already
+   * holds after a dropped connection, continue from there. This is that behaviour, and the session URI is kept in a file
+   * next to the backup so the retry fifteen minutes later resumes too, instead of packing and sending 77 MB again.
    */
-  async upload(refresh: string, name: string, filePath: string, props: Record<string, string>, onProgress?: (p: { sent: number; total: number }) => void): Promise<void> {
+  async upload(refresh: string, name: string, filePath: string, props: Record<string, string>, onProgress?: (p: { sent: number; total: number }) => void, opts?: { sessionFile?: string }): Promise<void> {
     const size = fs.statSync(filePath).size;
-    const tok = await this.accessToken(refresh);
+    const sessionFile = opts?.sessionFile;
     const meta = JSON.stringify({ name, parents: ['appDataFolder'], appProperties: props });
-    const init = await this.call(`${this.ep.upload}/files?uploadType=resumable&fields=id`, {
+    const session = sessionFile ? readSession(sessionFile, name, size) : null;
+    let url = session?.url ?? null;
+    let offset = 0;
+    if (url) {
+      try {
+        const p = await this.probe(url, size);
+        if (p.done) { removeSession(sessionFile); return; }
+        offset = p.offset;
+        if (offset > 0) {
+          this.log('upload: resuming an earlier session', { at: offset, of: size });
+          try { onProgress?.({ sent: offset, total: size }); } catch { /* the card is gone: keep uploading */ }
+        }
+      } catch (e) {
+        if ((e as CloudError).code !== 'session_lost') throw e;
+        this.log('upload: the earlier session is gone, opening a new one');
+        url = null;
+      }
+    }
+    if (!url) {
+      try { url = await this.startSession(refresh, meta, size); }
+      catch (e) {
+        // A one-request upload holds the whole file in memory, shows no progress and has a single timeout: it only ever
+        // suits a small file. At 77.6 MB it needed 10 Mbps upstream to fit in a minute, so it could only fail.
+        if ((e as CloudError).code !== 'upload_no_session' || size > MULTIPART_MAX) throw e;
+        this.log('upload-init: no resumable session, one-request upload for a small file');
+        await this.uploadMultipart(await this.accessToken(refresh), meta, filePath);
+        return;
+      }
+      if (sessionFile) writeSession(sessionFile, { url, name, size });
+    }
+    const fd = fs.openSync(filePath, 'r');
+    let chunk = UPLOAD_CHUNK;
+    let failures = 0;
+    try {
+      while (offset < size) {
+        const n = Math.min(chunk, size - offset);
+        const buf = Buffer.allocUnsafe(n);
+        fs.readSync(fd, buf, 0, n, offset);
+        const started = Date.now();
+        try {
+          const res = await this.putChunk(url, buf, offset, n, size);
+          if (res.ok) offset = size;                                             // the last chunk landed: Drive keeps the file
+          else if (res.status === 308) {
+            const ack = rangeEnd(res.headers.get('range'));
+            offset = ack === null ? offset + n : ack + 1;                        // Drive's own count, never ours
+            if (offset > size) throw cloudError('upload_incomplete', `range ${offset}/${size}`);
+          } else if (res.status === 401) { this.access = null; throw cloudError('token_401'); }
+          else throw await this.driveFailure(res, 'upload');
+          const ms = Math.max(Date.now() - started, 1);
+          if ((n * 1000) / ms > 512 * 1024 && chunk < UPLOAD_CHUNK_MAX) chunk = Math.min(UPLOAD_CHUNK_MAX, chunk * 2);
+          failures = 0;
+          if (sessionFile) writeSession(sessionFile, { url, name, size });
+          try { onProgress?.({ sent: offset, total: size }); } catch { /* the card is gone: keep uploading */ }
+        } catch (e) {
+          const ce = e instanceof CloudError ? e : cloudError('upload_incomplete');
+          if (ce.code.startsWith('drive_') || ce.code === 'quota' || ce.code === 'api_disabled' || ce.code === 'insufficient_scope' || ce.code === 'upload_incomplete') throw ce;
+          failures += 1;
+          this.log('upload: chunk failed', { at: offset, code: ce.code, attempt: failures, chunk: n });
+          if (failures > UPLOAD_TRIES) throw ce;
+          chunk = Math.max(UPLOAD_CHUNK_MIN, Math.floor(chunk / 2));              // the line is slower than the last chunk suggested
+          await new Promise((r) => setTimeout(r, Math.min(1500 * failures, 6000)));
+          // A chunk that timed out may have arrived whole. Ask Google what it holds before sending those bytes again.
+          try {
+            const p = await this.probe(url, size);
+            if (p.done) { offset = size; break; }
+            offset = p.offset;
+          } catch (pe) {
+            if ((pe as CloudError).code !== 'session_lost' || failures >= 2) throw ce;
+            url = await this.startSession(refresh, meta, size); offset = 0;
+            if (sessionFile) writeSession(sessionFile, { url, name, size });
+          }
+        }
+      }
+    } finally { fs.closeSync(fd); }
+    removeSession(sessionFile);
+  }
+
+  /** Opens a resumable session and returns its URI. */
+  private async startSession(refresh: string, meta: string, size: number): Promise<string> {
+    const tok = await this.accessToken(refresh);
+    const res = await this.call(`${this.ep.upload}/files?uploadType=resumable&fields=id`, {
       method: 'POST',
       headers: { authorization: `Bearer ${tok}`, 'content-type': 'application/json; charset=UTF-8', 'x-upload-content-type': 'application/octet-stream', 'x-upload-content-length': String(size) },
       body: meta,
     }, 'upload-init');
-    const location = init.ok ? init.headers.get('location') : null;
-    if (!location) {
-      if (!init.ok && (init.status === 401 || init.status === 403)) throw await this.driveFailure(init, 'upload-init');
-      if (!init.ok) this.log('upload-init: resumable session refused, using one-request upload', { http: init.status });
-      else this.log('upload-init: no session URL in the answer, using one-request upload');
-      await this.uploadMultipart(tok, meta, filePath);
-      return;
-    }
-    const CHUNK = UPLOAD_CHUNK;
-    const fd = fs.openSync(filePath, 'r');
-    try {
-      let pos = 0;
-      if (size === 0) {
-        const empty = await this.call(location, { method: 'PUT', headers: { 'content-range': 'bytes */0' }, body: Buffer.alloc(0) }, 'upload');
-        if (!empty.ok) throw await this.driveFailure(empty, 'upload');
-        return;
-      }
-      do {
-        const n = Math.min(CHUNK, size - pos);
-        const buf = Buffer.allocUnsafe(Math.max(n, 0));
-        if (n > 0) fs.readSync(fd, buf, 0, n, pos);
-        const res = await this.call(location, {
-          method: 'PUT',
-          headers: { 'content-range': `bytes ${pos}-${pos + n - 1}/${size}`, 'content-type': 'application/octet-stream' },
-          body: buf,
-        }, 'upload');
-        pos += n;
-        if (res.status === 308) {                                  // resume-incomplete: more chunks expected
-          if (pos >= size) throw cloudError('upload_incomplete', `HTTP 308 at ${size} bytes`);
-        } else if (!res.ok) throw await this.driveFailure(res, 'upload');
-        try { onProgress?.({ sent: pos, total: size }); } catch { /* the card is gone: keep uploading */ }
-      } while (pos < size);
-    } finally { fs.closeSync(fd); }
+    const location = res.ok ? res.headers.get('location') : null;
+    if (location) return location;
+    if (!res.ok) throw await this.driveFailure(res, 'upload-init');
+    throw cloudError('upload_no_session');
   }
 
-  /** One multipart request with the whole file. Proven path; used when a resumable session cannot be opened. */
+  /**
+   * What Google already holds for a session: `offset` = the next byte to send, `done` = the file is complete. Called with
+   * no body and `Content-Range: bytes *` + `/size`, which is Google's own way of asking. A session Google forgot (404/410)
+   * is reported as session_lost, never as a network failure.
+   */
+  private async probe(url: string, size: number): Promise<{ offset: number; done: boolean }> {
+    const res = await this.send(url, { method: 'PUT', headers: { 'content-range': `bytes */${size}` }, body: Buffer.alloc(0) }, 'upload-probe', this.o.uploadTimeoutMs ?? 60_000);
+    if (res.ok) return { offset: size, done: true };
+    if (res.status === 308) { const end = rangeEnd(res.headers.get('range')); return { offset: end === null ? 0 : end + 1, done: false }; }
+    if (res.status === 404 || res.status === 410) throw cloudError('session_lost');
+    throw await this.driveFailure(res, 'upload-probe');
+  }
+
+  /** One chunk, one window sized for a slow line. The session URI is called WITHOUT an Authorization header (Google rejects one there). */
+  private async putChunk(url: string, body: Buffer, start: number, n: number, total: number): Promise<Res> {
+    const window = this.o.uploadTimeoutMs ?? chunkWindow(n);
+    return this.send(url, { method: 'PUT', headers: { 'content-range': `bytes ${start}-${start + n - 1}/${total}`, 'content-type': 'application/octet-stream' }, body }, 'upload', window);
+  }
+
+  /** One multipart request with the whole file. Only for a small file (see MULTIPART_MAX): no progress, one timeout. */
   private async uploadMultipart(tok: string, meta: string, filePath: string): Promise<void> {
     const boundary = `fm${crypto.randomBytes(12).toString('hex')}`;
     const body = Buffer.concat([
       Buffer.from(`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n--${boundary}\r\nContent-Type: application/octet-stream\r\n\r\n`),
       fs.readFileSync(filePath), Buffer.from(`\r\n--${boundary}--`),
     ]);
-    const res = await this.call(`${this.ep.upload}/files?uploadType=multipart&fields=id`, { method: 'POST', headers: { authorization: `Bearer ${tok}`, 'content-type': `multipart/related; boundary=${boundary}` }, body }, 'upload');
+    const res = await this.send(`${this.ep.upload}/files?uploadType=multipart&fields=id`, { method: 'POST', headers: { authorization: `Bearer ${tok}`, 'content-type': `multipart/related; boundary=${boundary}` }, body }, 'upload', chunkWindow(body.length));
     if (!res.ok) throw await this.driveFailure(res, 'upload');
   }
 

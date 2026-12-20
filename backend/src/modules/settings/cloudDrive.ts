@@ -7,7 +7,11 @@ export interface CloudDrive {
   authorize(): Promise<string>;
   /** The id_token from the same consent, when the drive can provide one: that is what signs the queue in. */
   lastIdToken?(): string | null;
-  upload(refreshToken: string, name: string, filePath: string, props: Record<string, string>, onProgress?: (p: UploadProgress) => void): Promise<void>;
+  /**
+   * `sessionFile` keeps the resumable session (and the bytes Google already holds) between attempts: a copy that was
+   * interrupted continues from where Drive got to instead of starting again at zero.
+   */
+  upload(refreshToken: string, name: string, filePath: string, props: Record<string, string>, onProgress?: (p: UploadProgress) => void, opts?: { sessionFile?: string }): Promise<void>;
   list(refreshToken: string): Promise<CloudFile[]>;
   remove(refreshToken: string, id: string): Promise<void>;
   revoke(refreshToken: string): Promise<void>;
@@ -37,6 +41,11 @@ const TEXT: Record<string, string> = {
   state_mismatch: 'وصل رد غير متوقع من صفحة الربط. حاول مرة أخرى.',
   timeout: 'انتهت مهلة الربط دون رد من المتصفح. حاول مرة أخرى.',
   network: 'تعذّر الاتصال بـ Google. تحقق من الإنترنت وحاول مرة أخرى.',
+  net_timeout: 'انتهت مهلة الاتصال بـ Google دون رد. تحقق من الإنترنت وحاول مرة أخرى.',
+  upload_timeout: 'لم يكتمل رفع النسخة قبل انتهاء المهلة. سيُستكمل من حيث توقف في المحاولة القادمة.',
+  upload_incomplete: 'لم يكتمل رفع النسخة الاحتياطية. ستُعاد المحاولة تلقائيًا.',
+  session_lost: 'انتهت جلسة الرفع عند Google. ستبدأ المحاولة القادمة من جديد.',
+  token_401: 'انتهت صلاحية الجلسة مع Google. ستُعاد المحاولة تلقائيًا.',
   seal_unavailable: 'تعذّر حفظ الربط بأمان على هذا الجهاز.',
   api_disabled: 'خدمة Google Drive غير مفعّلة لهذا التطبيق. تواصل مع الدعم.',
   insufficient_scope: 'لم يتم منح الإذن المطلوب. اربط الحساب من جديد ووافق على الأذونات المطلوبة.',

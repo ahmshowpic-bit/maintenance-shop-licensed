@@ -72,6 +72,8 @@ const HEADER_BYTES = 64 * 1024;
 interface State {
   refreshTokenEnc?: string; passwordEnc?: string; connectedAt?: string; needsReauth?: boolean; needsReauthAt?: string; needsReauthEvidence?: string; tokenRenewedAt?: string;
   lastBackupAt?: string; lastBytes?: number; lastDbSha?: string; /** Fingerprint of the shop's DATA at the last upload (see dataSignature): bookkeeping writes do not change it. */ lastDataSig?: string; lastError?: { code: string; message: string; at: string };
+  /** A copy that was packed and not finished uploading: its file and its Drive session are kept, so the next attempt resumes. */
+  pending?: { name: string; bytes: number; dataSig: string; at: string };
   failures?: number; /** Drive file ids whose upload failed the size/header check: never listed, counted or deleted. */ badIds?: string[]; nextAttemptAt?: string; lastNoticeDay?: string; lastSuccessDay?: string; /** When the data was last compared (skip or upload): the automatic check waits CHECK_MINUTES between comparisons. */ lastCheckAt?: string;
 }
 export type CloudStatus = {
@@ -368,12 +370,13 @@ export class CloudBackupService {
     if (this.running) return;
     this.running = true;
     this.progress = { phase: 'packing', percent: 0, sent: 0, total: 0 };
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fm-cloud-'));
+    // The copy lives in a folder of its own next to the state file, not in a throwaway temp dir: an upload that is
+    // interrupted keeps its bytes and its Drive session, and the next attempt continues from the byte Google holds.
+    const staging = path.join(path.dirname(this.o.stateFile), 'cloud-staging');
     try {
       const refresh = this.token(s0); const password = this.o.seal.dec(s0.passwordEnc);
       const now = this.now();
-      const name = `pc-backup-${localStamp(now)}.msbak`;
-      const out = path.join(dir, name);
+      this.pruneStaged(staging, s0.pending?.name);
       // «only if the data changed» compares the DATA, not the database file: a login row, the last-login stamp or any other
       // bookkeeping write changes the file's bytes without touching one repair, item or customer. It runs FIRST, before the
       // integrity check and the WAL checkpoint, so a check that finds nothing new costs one read-only pass and nothing else.
@@ -382,19 +385,33 @@ export class CloudBackupService {
         // nothing changed: nothing to upload, and the copy already on Drive is current. The DAY is not closed here:
         // lastSuccessDay stays as it was, so if real work happens later today, that day's one automatic copy still
         // goes up on a later check. Only a successful upload closes the day.
+        // A copy an earlier attempt packed is now redundant: Drive already holds this data. Drop it rather than upload it.
+        if (s0.pending) { this.discardStaged(staging, s0.pending.name); this.patch({ pending: undefined, lastCheckAt: now.toISOString(), failures: 0, nextAttemptAt: undefined, lastError: undefined }); return; }
         this.patch({ lastCheckAt: now.toISOString(), failures: 0, nextAttemptAt: undefined, lastError: undefined });
         return;
       }
       // the database must be healthy BEFORE anything is written or uploaded: a damaged database never becomes a backup (and nothing is deleted)
       this.putCoordination('backup_claim_day', backupDayOf(now.getTime()));
       this.putCoordination('backup_claim_at', now.toISOString());
-      const check = this.db.pragma('quick_check') as Array<Record<string, string>>;
-      if (!check.every((r) => Object.values(r)[0] === 'ok')) throw cloudError('db_check_failed');
-      this.db.pragma('wal_checkpoint(TRUNCATE)');
-      const header = writeBackup({ dbPath: this.o.dbPath, outPath: out, key: this.o.key, password, now });
-      const bytes = fs.statSync(out).size;
+      // A copy packed by an earlier attempt is uploaded as it is: its bytes are what the Drive session already holds, and
+      // re-packing 77 MB to start again at byte 0 is how a slow line never finished. Its own data signature travels with it.
+      const kept = this.staged(s0, staging);
+      let name: string; let out: string; let bytes: number; let packedSig: string; let header: BackupHeader;
+      if (kept) {
+        name = kept.name; out = kept.out; bytes = kept.bytes; packedSig = s0.pending!.dataSig;
+        header = readBackupHeader(out).header;
+        this.log('INFO', 'cloud backup: continuing the copy an earlier attempt packed', { name, bytes });
+      } else {
+        name = `pc-backup-${localStamp(now)}.msbak`; out = path.join(staging, name);
+        const check = this.db.pragma('quick_check') as Array<Record<string, string>>;
+        if (!check.every((r) => Object.values(r)[0] === 'ok')) throw cloudError('db_check_failed');
+        this.db.pragma('wal_checkpoint(TRUNCATE)');
+        header = writeBackup({ dbPath: this.o.dbPath, outPath: out, key: this.o.key, password, now });
+        bytes = fs.statSync(out).size; packedSig = dataSig;
+        this.patch({ pending: { name, bytes, dataSig, at: now.toISOString() } });
+      }
       this.progress = { phase: 'uploading', percent: 0, sent: 0, total: bytes };
-      await this.o.drive.upload(refresh, name, out, { ...CLOUD_PROPS }, (p: UploadProgress) => this.report('uploading', p));
+      await this.o.drive.upload(refresh, name, out, { ...CLOUD_PROPS }, (p: UploadProgress) => this.report('uploading', p), { sessionFile: `${out}.session` });
       // VERIFY before anything is deleted: the file must be on Drive with exactly our size, and its header must be readable and describe our database
       this.progress = { phase: 'checking', percent: 100, sent: bytes, total: bytes };
       const bad = new Set(this.load().badIds ?? []);
@@ -416,9 +433,10 @@ export class CloudBackupService {
         finally { fs.rmSync(vdir, { recursive: true, force: true }); }
       }
       this.progress = { phase: 'cleanup', percent: 100, sent: bytes, total: bytes };
-      this.patch({ lastBackupAt: now.toISOString(), lastBytes: bytes, lastDbSha: header.dbSha256, lastDataSig: dataSig, lastCheckAt: now.toISOString(), lastSuccessDay: dayOf(now), failures: 0, nextAttemptAt: undefined, lastError: undefined, needsReauth: false, needsReauthAt: undefined, needsReauthEvidence: undefined, tokenRenewedAt: now.toISOString() });
+      this.patch({ lastBackupAt: now.toISOString(), lastBytes: bytes, lastDbSha: header.dbSha256, lastDataSig: packedSig, pending: undefined, lastCheckAt: now.toISOString(), lastSuccessDay: dayOf(now), failures: 0, nextAttemptAt: undefined, lastError: undefined, needsReauth: false, needsReauthAt: undefined, needsReauthEvidence: undefined, tokenRenewedAt: now.toISOString() });
       this.putCoordination('backup_done_day', backupDayOf(now.getTime()));
       this.putCoordination('backup_done_at', now.toISOString());
+      this.discardStaged(staging, name);                       // verified and recorded: the staged copy and its session are done
       if (manual) this.notice({ kind: 'success', message: `تم رفع نسخة احتياطية إلى Google Drive (${kb(bytes)}).` });
       try {
         const doomed = filesToDelete(after, now, bad, up.id);                    // every older copy except this verified one: one current backup total
@@ -447,7 +465,38 @@ export class CloudBackupService {
       this.patch(patch);
       if (manual) this.notice({ kind: 'failure', message: `تعذّر رفع النسخة الاحتياطية إلى Google Drive: ${ce.message}` });
       throw ce;
-    } finally { this.running = false; this.progress = null; fs.rmSync(dir, { recursive: true, force: true }); }
+    } finally { this.running = false; this.progress = null; }
+  }
+
+  /** The copy a previous attempt packed and did not finish: the same file, the same size, packed less than two days ago. */
+  private staged(s: State, dir: string): { name: string; out: string; bytes: number } | null {
+    const p = s.pending;
+    if (!p || !CLOUD_NAME.test(p.name ?? '')) return null;
+    const out = path.join(dir, p.name);
+    try {
+      const st = fs.statSync(out);
+      if (st.size !== p.bytes) return null;
+      if (Date.now() - Date.parse(p.at) > 2 * 24 * 3_600_000) { this.discardStaged(dir, p.name); return null; }   // stale: pack fresh
+      return { name: p.name, out, bytes: p.bytes };
+    } catch { return null; }
+  }
+  /** Removes a staged copy and the Drive session that belonged to it. Best effort: a leftover file is only disk space. */
+  private discardStaged(dir: string, name?: string): void {
+    try {
+      const names = name ? [name] : fs.readdirSync(dir).filter((n) => !n.endsWith('.session'));
+      for (const n of names) { fs.rmSync(path.join(dir, n), { force: true }); fs.rmSync(path.join(dir, `${n}.session`), { force: true }); }
+    } catch { /* ignore */ }
+  }
+  /** Anything in the staging folder that is not the copy we are continuing and is older than two days goes. */
+  private pruneStaged(dir: string, keep?: string): void {
+    try {
+      const cutoff = Date.now() - 2 * 24 * 3_600_000;
+      for (const n of fs.readdirSync(dir)) {
+        if (keep && (n === keep || n === `${keep}.session`)) continue;
+        const f = path.join(dir, n);
+        try { if (fs.statSync(f).mtimeMs < cutoff) fs.rmSync(f, { force: true }); } catch { /* ignore */ }
+      }
+    } catch { /* the folder does not exist yet */ }
   }
 
   /** The local calendar day of the last successful upload, or null when none ever succeeded. Older state files may only carry lastBackupAt. */
