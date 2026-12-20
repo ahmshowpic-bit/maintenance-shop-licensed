@@ -1,5 +1,13 @@
 name: build-windows
-on: { workflow_dispatch: {}, push: { tags: ['v*'] } }
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Optional exact app version, for example 0.5.222"
+        required: false
+        type: string
+  push:
+    tags: ['v*']
 permissions: { contents: write }
 jobs:
   exe:
@@ -7,12 +15,31 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      # the version bumps itself on every build: MAJOR.MINOR come from package.json, the last number is this run's number (always higher than the last build).
-      - name: Set version from run number
+      # Manual releases may pin an exact version; automatic builds advance beyond both the source patch and run number.
+      - name: Set version from run number or requested version
         shell: bash
-        env: { RUN: '${{ github.run_number }}' }
+        env:
+          RUN: ${{ github.run_number }}
+          VERSION_OVERRIDE: ${{ github.event.inputs.version || '' }}
         run: |
-          node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json','utf8'));const [a,b]=p.version.split('.');p.version=a+'.'+b+'.'+process.env.RUN;fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n');console.log('version',p.version)"
+          node <<'NODE'
+          const fs = require('fs');
+          const p = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          const override = (process.env.VERSION_OVERRIDE || '').trim();
+          const tagVersion = process.env.GITHUB_REF_TYPE === 'tag'
+            ? (process.env.GITHUB_REF_NAME || '').replace(/^v/, '')
+            : '';
+          const [major, minor, currentPatch] = p.version.split('.');
+          const automaticPatch = Math.max(Number(process.env.RUN), Number(currentPatch) + 1);
+          const version = override || tagVersion || `${major}.${minor}.${automaticPatch}`;
+          if (!/^\d+\.\d+\.\d+$/.test(version)) {
+            console.error('Expected a major.minor.patch version.');
+            process.exit(1);
+          }
+          p.version = version;
+          fs.writeFileSync('package.json', JSON.stringify(p, null, 2) + '\n');
+          console.log('version', p.version);
+          NODE
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - run: npm run install:all
