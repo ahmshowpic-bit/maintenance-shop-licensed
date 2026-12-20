@@ -20,6 +20,11 @@ jobs:
       - run: npm run typecheck:electron
       - run: npm test
         continue-on-error: true
+      # A shipped migration may never change by a byte: the migrator records a checksum per applied migration and refuses a
+      # database whose recorded checksum no longer matches, which is how a customer's program stopped opening on 20 Dec.
+      # This one step blocks the build — no continue-on-error — and it runs before anything is packaged.
+      - name: Migrations are frozen (blocks the build)
+        run: npx tsx tests/migrations_frozen_smoke.ts
       # the alert voice: recorded here (the runner has internet) and shipped inside the exe. Only missing clips are recorded.
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
