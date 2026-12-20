@@ -660,7 +660,15 @@ export function markNewest(rows: Array<Omit<AndroidBackup, 'newest'> & { driveTi
 export async function dataSignature(db: Db): Promise<string> {
   const h = crypto.createHash('sha256');
   const NOISE_TABLES = new Set(['activity_log', 'security_events']);
-  const NOISE_SETTINGS = new Set(['last_manager_login_at', 'last_backup_at']);
+  // Bookkeeping stamps, never the shop's data. The backup's own coordination rows (claim / done, its own and the phone's
+  // through the presence heartbeat) are written BY a backup: counting them made the next day's check see a change that
+  // was only the last backup's own footprint, so a copy went up every day whether or not he had touched anything.
+  const NOISE_SETTINGS = new Set([
+    'last_manager_login_at', 'last_backup_at',
+    'backup_claim_day', 'backup_claim_at', 'backup_done_day', 'backup_done_at',
+    'backup_peer_claim_day', 'backup_peer_claim_at', 'backup_peer_done_day', 'backup_peer_done_at',
+    'sync_presence_own_at', 'sync_presence_peer_at',
+  ]);
   // every real table, but not SQLite's own and not the FTS index (items_fts and its shadow tables mirror the items table)
   const tables = db.prepare(
     "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '%\\_fts%' ESCAPE '\\' ORDER BY name",
