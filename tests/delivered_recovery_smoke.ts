@@ -20,7 +20,7 @@ const db = o.db;
 const c = buildContainer({ db, capabilities: caps });
 const devices = c.services.devices;
 
-db.prepare("INSERT INTO customers (name, phone) VALUES ('محمد مصطفى','01111245387')").run();
+db.prepare("INSERT INTO customers (name, phone) VALUES ('عميل أ','01000000011')").run();
 db.prepare("INSERT INTO repairs (repair_number, device_code, code_number, customer_id, device_model, problem, labor_cost, total, status, received_at) VALUES (167,'DV-0167',167,1,'X626B','بطارية',75000,75000,'in_repair','2026-12-14T09:00:00.000Z')").run();
 // the customer paid in full, then the repair was delivered
 devices.addPayment(1, { amount: 75000, paidAt: '2026-12-15T20:00:00.000Z' });

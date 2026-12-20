@@ -1,5 +1,5 @@
 /**
- * 5,533: a balance movement was applied twice on one side. Two questions, answered here without a device:
+ * 2,719: a balance movement was applied twice on one side. Two questions, answered here without a device:
  *   1. Is applying a change idempotent? The same change arriving twice — once by the exchange, once by the listener
  *      (both call applyDocuments) — must leave exactly one row and one apply marker.
  *   2. Can a duplicate that arrives as TWO documents (same amount, different uid) be caught? The merge only knows the
@@ -28,8 +28,8 @@ const phone = openDb('phone.db');
 const pc = openDb('pc.db');
 const a = new NodeADb(phone.db);
 
-// the movement on the computer: a 5,533 deposit into the balance
-pc.db.prepare("INSERT INTO capital_transactions (amount, kind, note) VALUES (5533, 'deposit', 'إيداع')").run();
+// the movement on the computer: a 2,719 deposit into the balance
+pc.db.prepare("INSERT INTO capital_transactions (amount, kind, note) VALUES (4700, 'deposit', 'إيداع')").run();
 const pcRow = pc.db.prepare('SELECT * FROM capital_transactions WHERE id = 1').get() as Record<string, unknown>;
 
 const doc = (over: Partial<ChangeDocument> & { rowId: number; uid: string }): ChangeDocument => ({
@@ -40,16 +40,16 @@ const doc = (over: Partial<ChangeDocument> & { rowId: number; uid: string }): Ch
   tombstone: false, acceptedAt: '', partial: false, ...over,
 } as ChangeDocument);
 
-const balanceRows = () => (phone.db.prepare("SELECT COUNT(*) AS n FROM capital_transactions WHERE amount = 5533").get() as { n: number }).n;
+const balanceRows = () => (phone.db.prepare("SELECT COUNT(*) AS n FROM capital_transactions WHERE amount = 4700").get() as { n: number }).n;
 const balanceTotal = () => (phone.db.prepare('SELECT COALESCE(SUM(amount),0) AS s FROM capital_transactions').get() as { s: number }).s;
 const appliedMarkers = () => (phone.db.prepare('SELECT COUNT(*) AS n FROM sync_applied_change').get() as { n: number }).n;
 
 // ── 1. the same change, twice: the exchange applies it, then the listener delivers it again ────────────────────────
 const first = doc({ rowId: 1, uid: 'uid-movement-1', id: 'pc-inst-1' });
 const one = await applyDocuments(a, 'pc', [first]);
-check('the exchange applies the movement once', balanceRows() === 1 && balanceTotal() === 5533, `rows=${balanceRows()} total=${balanceTotal()}`);
+check('the exchange applies the movement once', balanceRows() === 1 && balanceTotal() === 4700, `rows=${balanceRows()} total=${balanceTotal()}`);
 const again = await applyDocuments(a, 'pc', [first]); // the listener's own path: firestoreListen calls exactly this
-check('the listener delivering the same change adds nothing', balanceRows() === 1 && balanceTotal() === 5533, `rows=${balanceRows()} total=${balanceTotal()}`);
+check('the listener delivering the same change adds nothing', balanceRows() === 1 && balanceTotal() === 4700, `rows=${balanceRows()} total=${balanceTotal()}`);
 check('and it is recognised as already applied, not applied again', appliedMarkers() === 1, `markers=${appliedMarkers()}`);
 check('the merge reports the second delivery as already known', (again.result.unchanged + Object.values(again.result.updated).reduce((s, n) => s + n, 0)) === 0,
   JSON.stringify(again.result));
@@ -58,9 +58,9 @@ check('the merge reports the second delivery as already known', (again.result.un
 const twin = doc({ rowId: 2, uid: 'uid-movement-2', id: 'pc-inst-2', seq: 2 });
 await applyDocuments(a, 'pc', [twin]);
 check('a second document with the same amount and a different uid is inserted as its own row', balanceRows() === 2, `rows=${balanceRows()}`);
-check('so the balance the owner sees is doubled', balanceTotal() === 11066, `total=${balanceTotal()}`);
+check('so the balance the owner sees is doubled', balanceTotal() === 9400, `total=${balanceTotal()}`);
 check('the apply guard cannot see it: two identities, two markers', appliedMarkers() === 2, `markers=${appliedMarkers()}`);
-console.log('\nreading: an idempotent apply is already in place, so a 5,533 shown twice came in as two documents with two');
+console.log('\nreading: an idempotent apply is already in place, so a 2,719 shown twice came in as two documents with two');
 console.log('identities. That is a publisher/identity hole, not a re-apply in the exchange loop.');
 
 console.log(`\n${pass} passed, ${fail} failed`);

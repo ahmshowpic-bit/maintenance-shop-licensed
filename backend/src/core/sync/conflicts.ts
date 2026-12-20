@@ -148,6 +148,9 @@ export async function resolveConflict(db: ADb, id: number, choice: 'local' | 're
       await db.run('INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot, synced_at = strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\')', c.tbl, c.local_id, snapshot);
     }
   }
+  // The answer must travel even when it does not change the value: the other device asked the same question about the
+  // same row, and only a change from here can close it there. One journal row, carried by the exchange that was due.
+  if (c.local_id > 0) await db.run("INSERT INTO change_log (tbl, row_id, op, actor) VALUES (?, ?, 'update', 'answer')", c.tbl, c.local_id);
   await db.run('UPDATE sync_conflict SET resolved_at = strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\'), resolution = ? WHERE id = ?', choice, id);
   // the money that was waiting on this row goes in now that it has settled
   if (c.local_id > 0) await drainDeferred(db, c.tbl, c.local_id);

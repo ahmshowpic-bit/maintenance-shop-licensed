@@ -1,6 +1,6 @@
 // The 19 Dec live failure, rebuilt from the state his two devices are actually in:
 //
-//  - the phone holds the supplier invoice, its payment and its allocation (5,283 EGP due), the computer does not (4,503);
+//  - the phone holds the supplier invoice, its payment and its allocation (2,469 EGP due), the computer does not (2,100);
 //  - the same supplier record exists on both devices under two different uids (each device created it; the merge keeps
 //    the local uid when it recognises a row, and it used to forget the uid the other device calls it by);
 //  - the phone's journal entry for that supplier was already acknowledged, so the packet that carries the invoice omits
@@ -22,9 +22,9 @@ const { fake, pc, phone } = await makeWorld();
 await claim(pc);
 await pc.db.run("INSERT INTO suppliers (name, phone) VALUES ('مورد تجريبي أ','0000000000')");
 await pc.db.run(`INSERT INTO supplier_purchases (supplier_id,item_name,quantity,unit_cost,total_cost,paid_amount)
-  VALUES (1,'رصيد سابق',1,5704300,5704300,0)`);
-await pc.db.run("INSERT INTO supplier_payments (supplier_id,amount,paid_at) VALUES (1,5254000,'2026-12-18T10:00:00.000Z')");
-await pc.db.run('INSERT INTO supplier_payment_allocations (payment_id,purchase_id,amount) VALUES (1,1,5254000)');
+  VALUES (1,'رصيد سابق',1,1200000,1200000,0)`);
+await pc.db.run("INSERT INTO supplier_payments (supplier_id,amount,paid_at) VALUES (1,990000,'2026-12-18T10:00:00.000Z')");
+await pc.db.run('INSERT INTO supplier_payment_allocations (payment_id,purchase_id,amount) VALUES (1,1,990000)');
 await pairAndBootstrap(pc, phone);
 
 const totals = async (d: typeof pc) => ({
@@ -36,8 +36,8 @@ const totals = async (d: typeof pc) => ({
 const pending = async (d: typeof pc) =>
   count(d.db, 'SELECT COUNT(*) AS n FROM change_log WHERE acked_at IS NULL AND superseded_at IS NULL');
 
-check('live starting numbers: computer 57,043 / 52,540 / 4,503',
-  JSON.stringify(await totals(pc)) === JSON.stringify({ purchases: 5704300, paid: 5254000, due: 450300 }));
+check('live starting numbers: computer 12,000 / 9,900 / 2,100',
+  JSON.stringify(await totals(pc)) === JSON.stringify({ purchases: 1200000, paid: 990000, due: 210000 }));
 
 // The phone touches the supplier (he corrected its number on the phone). Its journal entry for that row travels and is
 // acknowledged — which is exactly why later packets leave the supplier row out and name it only by uid.
@@ -60,8 +60,8 @@ await phone.db.run("INSERT INTO supplier_payments (supplier_id,amount,paid_at) V
 await phone.db.run(`INSERT INTO supplier_payment_allocations (payment_id,purchase_id,amount)
   SELECT p.id, pu.id, 100000 FROM supplier_payments p, supplier_purchases pu
   WHERE p.amount=100000 AND pu.total_cost=178000 ORDER BY p.id DESC, pu.id DESC LIMIT 1`);
-check('phone numbers are live 58,823 / 53,540 / 5,283',
-  JSON.stringify(await totals(phone)) === JSON.stringify({ purchases: 5882300, paid: 5354000, due: 528300 }));
+check('phone numbers are live 12,345 / 9,876 / 2,469',
+  JSON.stringify(await totals(phone)) === JSON.stringify({ purchases: 1234500, paid: 987600, due: 246900 }));
 
 const published = await firestoreExchange(phone.db, phone.ctx);
 check('phone publishes the invoice, payment and allocation', published.sent >= 3 && published.failed.length === 0,
@@ -73,16 +73,16 @@ check('no row is left parked on the computer',
   await count(pc.db, 'SELECT (SELECT COUNT(*) FROM sync_waiting) + (SELECT COUNT(*) FROM sync_deferred) AS n') === 0,
   JSON.stringify(await pc.db.all('SELECT tbl, remote_id, column_name FROM sync_waiting')));
 check('computer totals become the phone totals exactly',
-  JSON.stringify(await totals(pc)) === JSON.stringify({ purchases: 5882300, paid: 5354000, due: 528300 }),
+  JSON.stringify(await totals(pc)) === JSON.stringify({ purchases: 1234500, paid: 987600, due: 246900 }),
   JSON.stringify(await totals(pc)));
-check('supplier due is 5,283 EGP on the computer', (await totals(pc)).due === 528300);
+check('supplier due is 2,469 EGP on the computer', (await totals(pc)).due === 246900);
 check('the money landed exactly once',
   await count(pc.db, 'SELECT COUNT(*) AS n FROM supplier_purchases WHERE total_cost=178000') === 1
   && await count(pc.db, 'SELECT COUNT(*) AS n FROM supplier_payments WHERE amount=100000') === 1
   && await count(pc.db, 'SELECT COUNT(*) AS n FROM supplier_payment_allocations WHERE amount=100000') === 1);
 check('the supplier is not duplicated by the second uid',
   await count(pc.db, 'SELECT COUNT(*) AS n FROM suppliers') === 1);
-check('the phone keeps its own data', JSON.stringify(await totals(phone)) === JSON.stringify({ purchases: 5882300, paid: 5354000, due: 528300 }));
+check('the phone keeps its own data', JSON.stringify(await totals(phone)) === JSON.stringify({ purchases: 1234500, paid: 987600, due: 246900 }));
 
 await firestoreExchange(phone.db, phone.ctx);
 check('the phone queue settles: nothing delivered and left unconfirmed', await pending(phone) === 0, `pending=${await pending(phone)}`);
@@ -94,7 +94,7 @@ await phone.db.run("INSERT INTO change_log (tbl,row_id,op,actor) VALUES ('suppli
 await firestoreExchange(phone.db, phone.ctx);
 await firestoreExchange(pc.db, { ...pc.ctx, listenerLive: true });
 check('re-delivery does not duplicate the movement',
-  JSON.stringify(await totals(pc)) === JSON.stringify({ purchases: 5882300, paid: 5354000, due: 528300 })
+  JSON.stringify(await totals(pc)) === JSON.stringify({ purchases: 1234500, paid: 987600, due: 246900 })
   && await count(pc.db, 'SELECT COUNT(*) AS n FROM supplier_payment_allocations') === 2);
 
 // The reconcile/wait shape from the live devices: the computer opened a snapshot generation and is waiting for the
@@ -113,7 +113,7 @@ for (let i = 0; i < 3; i += 1) {
   await firestoreExchange(phone.db, phone.ctx);
 }
 check('a reconcile/wait state never locks the phone out or moves the number',
-  JSON.stringify(await totals(pc)) === JSON.stringify({ purchases: 5882300, paid: 5354000, due: 528300 }),
+  JSON.stringify(await totals(pc)) === JSON.stringify({ purchases: 1234500, paid: 987600, due: 246900 }),
   JSON.stringify(await totals(pc)));
 check('the phone is publishing again after the reconcile state', await pending(phone) === 0, `pending=${await pending(phone)}`);
 

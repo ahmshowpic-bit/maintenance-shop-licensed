@@ -69,7 +69,7 @@ svc.stopAutoRun();
 const pending = (): number => (db.prepare('SELECT COUNT(*) AS n FROM change_log WHERE sent_at IS NULL AND superseded_at IS NULL').get() as { n: number }).n;
 const queued = (): number => (db.prepare("SELECT COUNT(*) AS n FROM change_log WHERE tbl = 'customers' AND sent_at IS NULL").get() as { n: number }).n;
 
-db.prepare("INSERT INTO customers (name, phone) VALUES ('محمد مصطفى','01111245387')").run();
+db.prepare("INSERT INTO customers (name, phone) VALUES ('عميل أ','01000000011')").run();
 check('the edit is queued before anything is sent', queued() === 1, `queued=${queued()}`);
 
 // ---- the connection goes away mid-send

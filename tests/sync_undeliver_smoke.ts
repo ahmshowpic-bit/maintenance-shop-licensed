@@ -31,7 +31,7 @@ const shape = (db: typeof ph.db) => {
   return { status: r.status, deliveredAt: r.delivered_at, remaining: f ? f.remaining : null, pays };
 };
 
-ph.db.prepare("INSERT INTO customers (name, phone) VALUES ('محمد مصطفى','01111245387')").run();
+ph.db.prepare("INSERT INTO customers (name, phone) VALUES ('عميل أ','01000000011')").run();
 ph.db.prepare("INSERT INTO repairs (repair_number, device_code, code_number, customer_id, device_model, problem, labor_cost, total, status, received_at) VALUES (167,'DV-0167',167,1,'X626B','بطارية',75000,75000,'in_repair','2026-12-14T09:00:00.000Z')").run();
 await phone(); await computer();
 ph.db.prepare("UPDATE repairs SET notes = 'اتصل قبل الظهر' WHERE id = 1").run();

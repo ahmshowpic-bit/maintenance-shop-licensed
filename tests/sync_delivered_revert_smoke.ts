@@ -28,7 +28,7 @@ const status = (side: { db: { prepare: (s: string) => { get: () => unknown } } }
 const deliveredAt = (side: { db: { prepare: (s: string) => { get: () => unknown } } }): string | null => (side.db.prepare('SELECT delivered_at FROM repairs WHERE id = 1').get() as { delivered_at: string | null }).delivered_at;
 
 // the repair exists on both devices
-ph.db.prepare("INSERT INTO customers (name, phone) VALUES ('محمد مصطفى','01111245387')").run();
+ph.db.prepare("INSERT INTO customers (name, phone) VALUES ('عميل أ','01000000011')").run();
 ph.db.prepare("INSERT INTO repairs (repair_number, device_code, code_number, customer_id, device_model, problem, labor_cost, total, status, received_at) VALUES (167,'DV-0167',167,1,'X626B','بطارية',75000,75000,'in_repair','2026-12-14T09:00:00.000Z')").run();
 await phone(); await computer();
 check('the repair is on both devices', status(ph) === 'in_repair' && status(pc) === 'in_repair', `phone=${status(ph)} pc=${status(pc)}`);

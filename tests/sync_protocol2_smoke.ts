@@ -19,14 +19,14 @@ const target = { projectId: 'demo-shop', apiKey: 'unused', baseUrl: fake.url };
 // ---- the computer holds a shop, including a row it RECEIVED earlier (id_map present, journal long sent) ----
 const recoveryCode = await claim(pc);
 check('claim shows a recovery code once', recoveryCode.length >= 16, recoveryCode);
-await pc.db.run("INSERT INTO customers (name, phone) VALUES ('محمد مصطفى','01111245387'), ('سيد عبد الله','01000998877')");
+await pc.db.run("INSERT INTO customers (name, phone) VALUES ('عميل أ','01000000011'), ('عميل ب','01000998877')");
 await pc.db.run(`INSERT INTO repairs (repair_number, device_code, code_number, customer_id, device_model, problem, labor_cost, total, status, received_at)
                  VALUES (167,'DV-0167',167,1,'X626B','بطارية',75000,75000,'in_repair','2026-12-14T09:00:00.000Z')`);
 await pc.db.run("INSERT INTO items (name, name_norm, category_id, sell_price, purchase_price, quantity) VALUES ('شاشة A52','شاشة a52',1,90000,60000,0)");
 await pc.db.run("INSERT INTO stock_movements (item_id, change_qty, reason, price_at_time) VALUES (1, 5, 'opening_balance', 60000)");
 await pc.db.run("INSERT INTO repair_payments (repair_id, amount, paid_at) VALUES (1, 30000, '2026-12-14T10:00:00.000Z')");
 await pc.db.run("INSERT INTO capital_transactions (amount, kind, ref_type, ref_id, created_at) VALUES (30000,'repair_collection','repair',1,'2026-12-14T10:00:00.000Z')");
-await pc.db.run("UPDATE shop_profile SET name = 'المتخصص', phone = '01145194588' WHERE id = 1");
+await pc.db.run("UPDATE shop_profile SET name = 'المتخصص', phone = '01000000013' WHERE id = 1");
 // a customer the computer received from the old phone long ago: mapped, journal sent, never re-queued by seed
 await pc.db.run("INSERT INTO customers (name, phone) VALUES ('عميل جاي من الموبايل القديم','01000000001')");
 const receivedId = (await pc.db.get<{ id: number }>("SELECT id FROM customers WHERE phone = '01000000001'"))!.id;

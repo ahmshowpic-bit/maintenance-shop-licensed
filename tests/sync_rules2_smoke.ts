@@ -31,12 +31,12 @@ const cust = async (db: typeof pc.db): Promise<{ name: string; phone: string; de
   (await db.get("SELECT name, phone, deleted_at FROM customers WHERE id = 1")) as never;
 
 // ---- different fields both apply ----
-await pc.db.run("UPDATE customers SET name = 'محمد مصطفى' WHERE id = 1");
+await pc.db.run("UPDATE customers SET name = 'عميل أ' WHERE id = 1");
 await phone.db.run("UPDATE customers SET phone = '0122' WHERE id = 1");
 await both();
 check('different-field edits both apply on both devices',
-  (await cust(pc.db)).name === 'محمد مصطفى' && (await cust(pc.db)).phone === '0122'
-  && (await cust(phone.db)).name === 'محمد مصطفى' && (await cust(phone.db)).phone === '0122');
+  (await cust(pc.db)).name === 'عميل أ' && (await cust(pc.db)).phone === '0122'
+  && (await cust(phone.db)).name === 'عميل أ' && (await cust(phone.db)).phone === '0122');
 check('no review entries for different-field edits',
   (await reviewCount(pc.db)) === 0 && (await reviewCount(phone.db)) === 0);
 

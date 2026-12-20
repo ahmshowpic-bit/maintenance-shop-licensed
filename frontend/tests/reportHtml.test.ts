@@ -14,7 +14,7 @@ const report = (over: Partial<ReportSummary> = {}): ReportSummary => ({
   supplierDebts: [{ supplierId: 1, name: 'مورد & شركاه', outstanding: 1_512_500 }],
   ...over,
 });
-const shop = { name: 'المتخصص', phone: '01145194588', address: 'اسيوط الفتح' };
+const shop = { name: 'المتخصص', phone: '01000000013', address: 'اسيوط الفتح' };
 const now = new Date('2026-10-31T19:40:00.000Z');
 
 describe('report PDF page', () => {

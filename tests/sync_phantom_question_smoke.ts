@@ -1,5 +1,5 @@
 // Run: npx tsx tests/sync_phantom_question_smoke.ts — a question he cannot answer, because there is nothing to choose.
-// His card showed «عميل: محمد مصطفى» with two buttons and no fields at all. Both devices had touched the same customer row
+// His card showed «عميل: عميل أ» with two buttons and no fields at all. Both devices had touched the same customer row
 // without changing anything he can see (only who touched it and when), and the merge asked anyway. Now a question exists
 // only when a column he can read actually differs, and a real difference still asks with its columns named.
 import crypto from 'node:crypto';
@@ -24,7 +24,7 @@ const store = memoryStore();
 const phone = () => syncOnce(ph.adb, { device: 'android', peer: 'pc', store });
 const computer = () => syncOnce(pc.adb, { device: 'pc', peer: 'android', store });
 
-ph.db.prepare("INSERT INTO customers (name, phone) VALUES ('محمد مصطفى','01111245387')").run();
+ph.db.prepare("INSERT INTO customers (name, phone) VALUES ('عميل أ','01000000011')").run();
 await phone(); await computer();
 
 // both devices touch the customer, neither changes anything he can see
@@ -35,7 +35,7 @@ const phQ = await openConflicts(ph.adb); const pcQ = await openConflicts(pc.adb)
 check('the phone asks nothing about two identical versions', phQ.length === 0, JSON.stringify(phQ.map((c) => c.fields)));
 check('and the computer asks nothing either', pcQ.length === 0, JSON.stringify(pcQ.map((c) => c.fields)));
 check('the customer is still one row with the same details on both', ph.db.prepare('SELECT COUNT(*) AS n FROM customers').get() !== undefined
-  && (pc.db.prepare('SELECT name, phone FROM customers WHERE id = 1').get() as { name: string; phone: string }).name === 'محمد مصطفى',
+  && (pc.db.prepare('SELECT name, phone FROM customers WHERE id = 1').get() as { name: string; phone: string }).name === 'عميل أ',
   JSON.stringify(pc.db.prepare('SELECT name, phone FROM customers WHERE id = 1').get()));
 
 // and it stays quiet on the next exchanges instead of coming back as a question

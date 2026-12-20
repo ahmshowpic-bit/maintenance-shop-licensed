@@ -38,7 +38,7 @@ check('each one is attached to its own table', wrongTable.length === 0, wrongTab
 check('and each one is gated on the apply flag', noGate.length === 0, noGate.join(', ') || 'all 16');
 
 // 2. the write he did: a repair status change, inside a transaction, on a row shaped like his (no prefix, no updated_by)
-db.prepare("INSERT INTO customers (name, phone) VALUES ('محمد مصطفى','0100')").run();
+db.prepare("INSERT INTO customers (name, phone) VALUES ('عميل أ','0100')").run();
 db.prepare(`INSERT INTO repairs (repair_number, device_code, code_prefix, code_number, customer_id, labor_cost, total, status, problem, updated_by)
             VALUES (167,'DV-0167',NULL,167,1,50000,50000,'in_repair','شاشة',NULL)`).run();
 const repairId = (db.prepare('SELECT id FROM repairs ORDER BY id DESC LIMIT 1').get() as { id: number }).id;

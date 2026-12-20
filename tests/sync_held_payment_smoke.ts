@@ -32,7 +32,7 @@ const shape = (db: typeof ph.db, id: number) => {
 const deferred = (db: typeof ph.db) => (db.prepare('SELECT COUNT(*) AS n FROM sync_deferred').get() as { n: number }).n;
 
 // the repair is on both devices, nothing paid yet
-ph.db.prepare("INSERT INTO customers (name, phone) VALUES ('محمد مصطفى','01111245387')").run();
+ph.db.prepare("INSERT INTO customers (name, phone) VALUES ('عميل أ','01000000011')").run();
 ph.db.prepare("INSERT INTO repairs (repair_number, device_code, code_number, customer_id, device_model, problem, labor_cost, total, status, received_at) VALUES (167,'DV-0167',167,1,'X626B','بطارية',75000,75000,'in_repair','2026-12-14T09:00:00.000Z')").run();
 await phone(); await computer();
 check('both sides start in the workshop with the full amount owed', shape(ph.db, 1).remaining === 75000 && shape(pc.db, 1).remaining === 75000,

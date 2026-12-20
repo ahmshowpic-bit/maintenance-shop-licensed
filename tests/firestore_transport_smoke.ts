@@ -10,13 +10,13 @@ import { createFirestoreClient } from '../backend/src/core/sync/firestoreClient'
 const { check, done } = checker();
 const { fake, pc, phone } = await makeWorld();
 await claim(pc);
-await pc.db.run("INSERT INTO customers (name, phone) VALUES ('محمد مصطفى','01111245387')");
+await pc.db.run("INSERT INTO customers (name, phone) VALUES ('عميل أ','01000000011')");
 await pc.db.run(`INSERT INTO repairs (repair_number, device_code, code_number, customer_id, device_model, problem, labor_cost, total, status, received_at)
                  VALUES (167,'DV-0167',167,1,'X626B','بطارية',75000,75000,'in_repair','2026-12-14T09:00:00.000Z')`);
 await pairAndBootstrap(pc, phone);
 check('bootstrap brought the customer and the repair to the phone',
   (await count(phone.db, 'SELECT COUNT(*) AS n FROM repairs')) === 1
-  && (await count(phone.db, "SELECT COUNT(*) AS n FROM customers WHERE name = 'محمد مصطفى'")) === 1);
+  && (await count(phone.db, "SELECT COUNT(*) AS n FROM customers WHERE name = 'عميل أ'")) === 1);
 
 // phone -> computer, then computer -> phone
 await phone.db.run("UPDATE repairs SET notes = 'من الموبايل' WHERE id = 1");

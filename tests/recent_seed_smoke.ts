@@ -22,7 +22,7 @@ const o = openDatabase({ path: path.join(dir, 'shop.db'), key: crypto.randomByte
 migrate({ db: o.db, dir: path.join(process.cwd(), 'backend/src/migrations'), capabilities: { sqliteVersion: '3.50', fts5: true, fts5Trigram: true } });
 const db = new NodeADb(o.db);
 
-await db.run("INSERT INTO customers (name, phone) VALUES ('محمد مصطفى','01111245387')");
+await db.run("INSERT INTO customers (name, phone) VALUES ('عميل أ','01000000011')");
 // a row that ARRIVED from the phone, and a real local edit that has not gone out yet
 await noteRecent(db, 'customers', 1, 'update');
 await db.run("INSERT INTO customers (name, phone) VALUES ('عميل محلي','01000000000')");
@@ -32,9 +32,9 @@ check('the seed queued the rows this device already held', queued >= 2, `queued=
 const seeded = await db.all<{ seq: number }>("SELECT seq FROM change_log WHERE actor = 'seed'");
 await markSent(db, seeded.map((r) => r.seq));
 let list = await recentChanges(db);
-check('nothing from the seed is listed as having gone out', list.every((r) => r.direction !== 'out' || r.tbl !== 'customers' || r.label !== 'محمد مصطفى'),
+check('nothing from the seed is listed as having gone out', list.every((r) => r.direction !== 'out' || r.tbl !== 'customers' || r.label !== 'عميل أ'),
   list.map((r) => `${r.label}:${r.direction}`).join(','));
-check('the row that arrived still reads as an arrival', list.some((r) => r.direction === 'in' && r.label === 'محمد مصطفى'), list.map((r) => `${r.label}:${r.direction}`).join(','));
+check('the row that arrived still reads as an arrival', list.some((r) => r.direction === 'in' && r.label === 'عميل أ'), list.map((r) => `${r.label}:${r.direction}`).join(','));
 
 // a real send (a change he made, not the seed) must still show up as outgoing
 await db.run('UPDATE customers SET phone = ? WHERE name = ?', '01111245399', 'عميل محلي');

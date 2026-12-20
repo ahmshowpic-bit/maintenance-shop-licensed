@@ -5,15 +5,15 @@ import {
 } from '../src/modules/devices/lib/receiveWizard';
 
 const st = (p: Partial<WizardState> = {}): WizardState => ({ ...emptyWizard(), ...p });
-const cust = { id: 7, name: 'محمد عبدالله', phone: '01145194588' };
+const cust = { id: 7, name: 'محمد عبدالله', phone: '01000000013' };
 
 describe('phone cleaning', () => {
   it('Arabic-Indic, Persian, mixed and punctuated numbers become plain digits', () => {
-    expect(phoneDigits('٠١١٤٥١٩٤٥٨٨')).toBe('01145194588');
-    expect(phoneDigits('۰۱۱۴۵۱۹۴۵۸۸')).toBe('01145194588');
-    expect(phoneDigits('0114 519-4588')).toBe('01145194588');
-    expect(phoneDigits('+20 114 519 4588')).toBe('201145194588');
-    expect(phoneDigits('٠١١٤٥ 19٤٥٨٨')).toBe('01145194588');
+    expect(phoneDigits('٠١١٤٥١٩٤٥٨٨')).toBe('01000000013');
+    expect(phoneDigits('۰۱۱۴۵۱۹۴۵۸۸')).toBe('01000000013');
+    expect(phoneDigits('0114 519-4588')).toBe('01000000013');
+    expect(phoneDigits('+20 114 519 4588')).toBe('201000000013');
+    expect(phoneDigits('٠١١٤٥ 19٤٥٨٨')).toBe('01000000013');
     expect(phoneDigits('abc')).toBe('');
     expect(phoneDigits('')).toBe('');
   });
@@ -38,20 +38,20 @@ describe('problem chips', () => {
 describe('customer lookup rules', () => {
   const rows = [{ name: 'جزئي', phone: '0114519458' }, cust];
   it('only a WHOLE-number match counts, and only 8+ digits that finished debouncing', () => {
-    expect((findMatch('01145194588', '01145194588', rows) as { id?: number } | null)?.id).toBe(7);
+    expect((findMatch('01000000013', '01000000013', rows) as { id?: number } | null)?.id).toBe(7);
     expect(findMatch('0114519458', '0114519458', [cust])).toBeNull();            // partial number never links
     expect(findMatch('0114519', '0114519', rows)).toBeNull();                    // under 8 digits
-    expect(findMatch('01145194588', '0114519458', rows)).toBeNull();             // debounce not settled
-    expect(findMatch('01145194588', '01145194588', undefined)).toBeNull();
-    expect(findMatch('01145194588', '01145194588', [{ name: 'ar', phone: '٠١١٤٥١٩٤٥٨٨' }])).not.toBeNull();   // stored with Arabic digits
+    expect(findMatch('01000000013', '0114519458', rows)).toBeNull();             // debounce not settled
+    expect(findMatch('01000000013', '01000000013', undefined)).toBeNull();
+    expect(findMatch('01000000013', '01000000013', [{ name: 'ar', phone: '٠١١٤٥١٩٤٥٨٨' }])).not.toBeNull();   // stored with Arabic digits
   });
   it('a match fills and locks the name', () => {
-    const s = applyMatch(st({ phone: '01145194588' }), cust);
+    const s = applyMatch(st({ phone: '01000000013' }), cust);
     expect(s.name).toBe('محمد عبدالله'); expect(s.autoName).toBe('محمد عبدالله');
     expect(nameLocked(s, cust)).toBe(true); expect(nameLocked(s, null)).toBe(false);
   });
   it('number changes after an auto-filled name: ONLY the auto-filled name is cleared', () => {
-    const filled = applyMatch(st({ phone: '01145194588' }), cust);
+    const filled = applyMatch(st({ phone: '01000000013' }), cust);
     const cleared = applyMatch({ ...filled, phone: '0114519458' }, null);
     expect(cleared.name).toBe(''); expect(cleared.autoName).toBeNull();
     const typedAfter = applyMatch({ ...filled, name: 'اسم كتبته', autoName: null }, null);   // owner typed his own name
@@ -70,17 +70,17 @@ describe('customer lookup rules', () => {
     expect(toPayload(s, null).customer).toEqual({ id: 7 });
     expect(linkedIntact({ ...s, phone: '01145194589' })).toBe(false);
     expect(linkedIntact({ ...s, name: 'غيره' })).toBe(false);
-    expect(toPayload({ ...s, name: 'غيره' }, null).customer).toEqual({ name: 'غيره', phone: '01145194588' });
+    expect(toPayload({ ...s, name: 'غيره' }, null).customer).toEqual({ name: 'غيره', phone: '01000000013' });
     expect(linkedIntact({ ...s, phone: '٠١١٤٥١٩٤٥٨٨' })).toBe(true);
   });
   it('the bar: nothing under 8 digits, searching until the lookup settles, then registered / not registered / error', () => {
     const base = { match: null, debounced: '', fetching: false, failed: false };
     expect(lookupView({ ...base, s: st({ phone: '0114' }) }).kind).toBe('none');
-    expect(lookupView({ ...base, s: st({ phone: '01145194588' }), debounced: '0114519' }).kind).toBe('searching');
-    expect(lookupView({ ...base, s: st({ phone: '01145194588' }), debounced: '01145194588', fetching: true }).kind).toBe('searching');
-    expect(lookupView({ ...base, s: st({ phone: '01145194588' }), debounced: '01145194588' }).kind).toBe('not-registered');
-    expect(lookupView({ ...base, s: st({ phone: '01145194588' }), debounced: '01145194588', failed: true }).kind).toBe('error');
-    expect(lookupView({ ...base, s: st({ phone: '01145194588' }), debounced: '01145194588', match: cust })).toEqual({ kind: 'registered', name: 'محمد عبدالله' });
+    expect(lookupView({ ...base, s: st({ phone: '01000000013' }), debounced: '0114519' }).kind).toBe('searching');
+    expect(lookupView({ ...base, s: st({ phone: '01000000013' }), debounced: '01000000013', fetching: true }).kind).toBe('searching');
+    expect(lookupView({ ...base, s: st({ phone: '01000000013' }), debounced: '01000000013' }).kind).toBe('not-registered');
+    expect(lookupView({ ...base, s: st({ phone: '01000000013' }), debounced: '01000000013', failed: true }).kind).toBe('error');
+    expect(lookupView({ ...base, s: st({ phone: '01000000013' }), debounced: '01000000013', match: cust })).toEqual({ kind: 'registered', name: 'محمد عبدالله' });
   });
 });
 
@@ -96,9 +96,9 @@ describe('steps and saving', () => {
     const idle = { debounced: '', fetching: false };
     expect(saveBlock(st(), idle)).toBe(MSG.nameRequired);
     expect(saveBlock(st({ name: 'أ' }), idle)).toBeNull();
-    expect(saveBlock(st({ name: 'أ', phone: '01145194588' }), { debounced: '0114519', fetching: false })).toBe(MSG.waitSearch);
-    expect(saveBlock(st({ name: 'أ', phone: '01145194588' }), { debounced: '01145194588', fetching: true })).toBe(MSG.waitSearch);
-    expect(saveBlock(st({ name: 'أ', phone: '01145194588' }), { debounced: '01145194588', fetching: false })).toBeNull();
+    expect(saveBlock(st({ name: 'أ', phone: '01000000013' }), { debounced: '0114519', fetching: false })).toBe(MSG.waitSearch);
+    expect(saveBlock(st({ name: 'أ', phone: '01000000013' }), { debounced: '01000000013', fetching: true })).toBe(MSG.waitSearch);
+    expect(saveBlock(st({ name: 'أ', phone: '01000000013' }), { debounced: '01000000013', fetching: false })).toBeNull();
     expect(saveBlock(st({ name: 'أ', phone: '0114' }), { debounced: '', fetching: false })).toBeNull();   // short number: no search to wait for
     expect(saveBlock(wizardFor(cust), { debounced: '', fetching: false })).toBeNull();                      // linked customer: nothing to wait for
   });
@@ -115,7 +115,7 @@ describe('payload', () => {
     expect(toPayload(st({ name: 'أ', phone: '   ' }), null).customer).toEqual({ name: 'أ' });
   });
   it('registered customer: linked by id (name and phone not sent)', () => {
-    expect(toPayload(st({ name: 'محمد عبدالله', phone: '01145194588' }), 7).customer).toEqual({ id: 7 });
+    expect(toPayload(st({ name: 'محمد عبدالله', phone: '01000000013' }), 7).customer).toEqual({ id: 7 });
   });
   it('model, problem and notes are trimmed; the deposit is sent as paidNow only when above zero', () => {
     const base = st({ name: 'أ', model: ' A12 ', problem: 'شاشة + بطارية', notes: ' ملاحظة ' });

@@ -1,7 +1,7 @@
 // Pre-111 acked trapped state + digest mismatch + reconciling, WITHOUT a
 // fresh snapshot: snapshot generation already consumed, reconcile cooldown
 // recent, control bootstrapping. Digest mismatch alone must queue recovery,
-// heartbeat pending must reopen verified sync, PC lands 5,283 exactly once.
+// heartbeat pending must reopen verified sync, PC lands 2,469 exactly once.
 import { makeWorld, claim, pairAndBootstrap, count, checker } from './protocol_harness';
 import { firestoreExchange } from '../backend/src/core/sync/firestore';
 import { readControl, writeControl } from '../backend/src/core/sync/protocol';
@@ -10,11 +10,11 @@ import { syncDigest } from '../backend/src/core/sync/compare';
 const { check, done } = checker();
 const { fake, pc, phone } = await makeWorld();
 await claim(pc);
-await pc.db.run("INSERT INTO suppliers (name, phone) VALUES ('مصطفي بلو','01067666942')");
+await pc.db.run("INSERT INTO suppliers (name, phone) VALUES ('مورد تجربة','01000000012')");
 await pc.db.run(`INSERT INTO supplier_purchases (supplier_id,item_name,quantity,unit_cost,total_cost,paid_amount)
-  VALUES (1,'رصيد سابق',1,5704300,5704300,0)`);
-await pc.db.run("INSERT INTO supplier_payments (supplier_id,amount,paid_at) VALUES (1,5254000,'2026-12-18T10:00:00.000Z')");
-await pc.db.run('INSERT INTO supplier_payment_allocations (payment_id,purchase_id,amount) VALUES (1,1,5254000)');
+  VALUES (1,'رصيد سابق',1,1200000,1200000,0)`);
+await pc.db.run("INSERT INTO supplier_payments (supplier_id,amount,paid_at) VALUES (1,990000,'2026-12-18T10:00:00.000Z')");
+await pc.db.run('INSERT INTO supplier_payment_allocations (payment_id,purchase_id,amount) VALUES (1,1,990000)');
 await pairAndBootstrap(pc, phone);
 const totals = async (d: typeof pc) => ({
   purchases: await count(d.db, 'SELECT COALESCE(SUM(total_cost),0) AS n FROM supplier_purchases'),
@@ -39,9 +39,9 @@ await phone.db.run("UPDATE change_log SET acked_at = strftime('%Y-%m-%dT%H:%M:%f
 // Also strip the acked journal for the new rows: recovery must still find
 // them by uid (superseded/never-acked live shape).
 await phone.db.run("UPDATE change_log SET superseded_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE tbl IN ('supplier_purchases','supplier_payments','supplier_payment_allocations') AND actor IS NULL");
-check('pre-111 trapped: phone 5,283 due, PC 4,503, queue acked',
-  (await totals(phone)).purchases - (await totals(phone)).paid === 528300
-  && (await totals(pc)).purchases - (await totals(pc)).paid === 450300
+check('pre-111 trapped: phone 2,469 due, PC 2,100, queue acked',
+  (await totals(phone)).purchases - (await totals(phone)).paid === 246900
+  && (await totals(pc)).purchases - (await totals(pc)).paid === 210000
   && await count(phone.db, 'SELECT COUNT(*) AS n FROM change_log WHERE acked_at IS NULL AND superseded_at IS NULL') === 0);
 
 // Reconciling live shape: control bootstrapping at the SAME generation the
@@ -64,7 +64,7 @@ await firestoreExchange(pc.db, { ...pc.ctx, listenerLive: true });
 await firestoreExchange(phone.db, phone.ctx);
 check('digest mismatch queued recovery pending work',
   await count(phone.db, "SELECT COUNT(*) AS n FROM change_log WHERE actor='sync-recovery' AND acked_at IS NULL AND superseded_at IS NULL") >= 3);
-check('phone data intact before reopen', (await totals(phone)).purchases === 5882300);
+check('phone data intact before reopen', (await totals(phone)).purchases === 1234500);
 
 // PC sees pending -> reopens verified; phone publishes; PC drains once.
 await firestoreExchange(pc.db, { ...pc.ctx, listenerLive: true });
@@ -72,8 +72,8 @@ await firestoreExchange(phone.db, phone.ctx);
 await firestoreExchange(pc.db, { ...pc.ctx, listenerLive: true });
 await firestoreExchange(phone.db, phone.ctx);
 await firestoreExchange(pc.db, { ...pc.ctx, listenerLive: true });
-check('PC totals become phone totals exactly', JSON.stringify(await totals(pc)) === JSON.stringify({ purchases: 5882300, paid: 5354000 }), JSON.stringify(await totals(pc)));
-check('supplier due becomes 5,283 EGP', (await totals(pc)).purchases - (await totals(pc)).paid === 528300);
+check('PC totals become phone totals exactly', JSON.stringify(await totals(pc)) === JSON.stringify({ purchases: 1234500, paid: 987600 }), JSON.stringify(await totals(pc)));
+check('supplier due becomes 2,469 EGP', (await totals(pc)).purchases - (await totals(pc)).paid === 246900);
 check('sync_waiting empty on PC', await count(pc.db, 'SELECT COUNT(*) AS n FROM sync_waiting') === 0);
 check('no partial recovery document was published',
   ![...fake.docs.values()].some((d) => d.fields.partial === true || String(d.fields.batch ?? '').includes('"partial":true')));

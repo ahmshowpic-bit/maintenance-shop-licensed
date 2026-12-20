@@ -11,7 +11,7 @@ const { fake, pc, phone, freshPhone } = await makeWorld();
 await claim(pc);
 await pairAndBootstrap(pc, phone);
 
-await pc.db.run("INSERT INTO customers (name, phone) VALUES ('محمد','01111245387')");
+await pc.db.run("INSERT INTO customers (name, phone) VALUES ('محمد','01000000011')");
 await pc.db.run("INSERT INTO technicians (name, pin_hash) VALUES ('فني','HASHED-PIN-VALUE')");
 await pc.db.run("INSERT OR REPLACE INTO settings (key, value) VALUES ('shop_name','محل أحمد')");
 

@@ -3,8 +3,8 @@ import { readyMessage, waLink, waNumber } from '../src/lib/whatsapp';
 
 describe('waNumber', () => {
   it('turns Egyptian mobiles into the international form, whatever way they were typed', () => {
-    for (const p of ['01145194588', '+20 114 519 4588', '00201145194588', '201145194588', '1145194588', '٠١١٤٥١٩٤٥٨٨', '0114-519-4588'])
-      expect(waNumber(p)).toBe('201145194588');
+    for (const p of ['01000000013', '+20 114 519 4588', '00201000000013', '201000000013', '1145194588', '٠١١٤٥١٩٤٥٨٨', '0114-519-4588'])
+      expect(waNumber(p)).toBe('201000000013');
   });
   it('refuses what cannot be a WhatsApp number (so the button is never aimed at the wrong person)', () => {
     for (const p of [null, undefined, '', '—', '123', '0114519', '02 2345 6789 0000 0000', 'abc'])
@@ -28,8 +28,8 @@ describe('readyMessage / waLink', () => {
     expect(m).toContain('جهازك جاهز للاستلام'); expect(m).not.toContain('للاستفسار'); expect(m.endsWith('شكراً لثقتك')).toBe(true);
   });
   it('builds a WhatsApp Web link aimed at the stored number, or none', () => {
-    const l = waLink('01145194588', 'مرحبا');
-    expect(l).toBe(`https://web.whatsapp.com/send?phone=201145194588&text=${encodeURIComponent('مرحبا')}`);
+    const l = waLink('01000000013', 'مرحبا');
+    expect(l).toBe(`https://web.whatsapp.com/send?phone=201000000013&text=${encodeURIComponent('مرحبا')}`);
     expect(waLink('—', 'x')).toBeNull();
   });
 });

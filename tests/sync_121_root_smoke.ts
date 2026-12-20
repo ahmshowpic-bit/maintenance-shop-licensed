@@ -46,9 +46,9 @@ check('hidden/pre-pairing quota zero preserved',
 const { pc, phone } = await makeWorld();
 await claim(pc);
 await pc.db.run("INSERT INTO suppliers (name, phone) VALUES ('مورد','0000000000')");
-await pc.db.run("INSERT INTO supplier_purchases (supplier_id,item_name,quantity,unit_cost,total_cost,paid_amount) VALUES (1,'رصيد',1,528300,528300,0)");
+await pc.db.run("INSERT INTO supplier_purchases (supplier_id,item_name,quantity,unit_cost,total_cost,paid_amount) VALUES (1,'رصيد',1,246900,246900,0)");
 await pairAndBootstrap(pc, phone);
-check('starting supplier due 5,283 both', await due(pc) === 528300 && await due(phone) === 528300,
+check('starting supplier due 2,469 both', await due(pc) === 246900 && await due(phone) === 246900,
   `pc=${await due(pc)} phone=${await due(phone)}`);
 
 // --- A: PC bootstrapping/owing-reconcile, publishBootstrap throws, PC->phone steady still lands ---
@@ -70,12 +70,12 @@ check('PC steady supplier change publishes despite bootstrap throw', pcTickA.sen
   JSON.stringify({ sent: pcTickA.sent, failed: pcTickA.failed }));
 await phone.db.run("DELETE FROM settings WHERE key='sync_last_rest_drain_at'");
 const phoneTickA = await firestoreExchange(phone.db, phone.ctx);
-check('phone applies 5,283 -> 5,533 exactly once', await due(phone) === 553300 && await purchasesOf(phone, 25000) === 1,
+check('phone applies 2,469 -> 2,719 exactly once', await due(phone) === 271900 && await purchasesOf(phone, 25000) === 1,
   `due=${await due(phone)} read=${phoneTickA.read} errors=${phoneTickA.errors.join(' | ')}`);
 await firestoreExchange(pc.db, pc.ctx);
 await phone.db.run("DELETE FROM settings WHERE key='sync_last_rest_drain_at'");
 await firestoreExchange(phone.db, phone.ctx);
-check('repeat ticks do not duplicate supplier purchase', await due(phone) === 553300 && await purchasesOf(phone, 25000) === 1);
+check('repeat ticks do not duplicate supplier purchase', await due(phone) === 271900 && await purchasesOf(phone, 25000) === 1);
 
 // --- B: phone -> PC while bootstrap still wedged ---
 await phone.db.run("INSERT INTO supplier_purchases (supplier_id,item_name,quantity,unit_cost,total_cost,paid_amount) VALUES (1,'فاتورة هاتف',1,10000,10000,0)");

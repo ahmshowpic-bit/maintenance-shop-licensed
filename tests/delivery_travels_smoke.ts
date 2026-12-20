@@ -37,7 +37,7 @@ const shape = (db: { prepare: (s: string) => { get: (...a: unknown[]) => unknown
 };
 
 // ---- the phone creates the repair, the computer takes it
-phDb.db.prepare("INSERT INTO customers (name, phone) VALUES ('محمد مصطفى','01111245387')").run();
+phDb.db.prepare("INSERT INTO customers (name, phone) VALUES ('عميل أ','01000000011')").run();
 phDb.db.prepare("INSERT INTO repairs (repair_number, device_code, code_number, customer_id, device_model, problem, labor_cost, total, status, received_at) VALUES (167,'DV-0167',167,1,'X626B','بطارية',25000,25000,'in_repair','2026-12-14T09:00:00.000Z')").run();
 await phone(); await computer();
 const pcId = (pcDb.db.prepare("SELECT id FROM repairs WHERE device_code = 'DV-0167'").get() as { id: number }).id;
