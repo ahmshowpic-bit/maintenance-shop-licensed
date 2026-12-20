@@ -33,6 +33,7 @@ import {
 import { applyMergeBundle, snapshotOf } from './merge';
 import { attachRefUids } from './refUids';
 import { ensureInstance } from './instance';
+import { createHash } from 'node:crypto';
 import { sha256Hex } from './sha256';
 import type { FirestoreClient } from './firestoreClient';
 import { peerLastExchangeAt, sharedLastExchangeAt, peerSyncVersion, recordHeartbeat, storedBackupCoordination, storedPeerPresence, storedReconcileStatus } from './presence';
@@ -79,6 +80,8 @@ export interface BootstrapStatus {
   transferPaused?: boolean;
   reconciling?: boolean;
   reconcileState?: string | null;
+  /** Why it is in that state — «mismatch-waiting:30m», «publish-failed» — so the card can say it. */
+  reconcileReason?: string | null;
   /** daily-backup coordination: who claimed/finished today's one copy */
   backup?: BackupCoordinationState;
   /** computer only: the pairing code currently on screen, while it is valid */
@@ -237,7 +240,7 @@ export async function bootstrapStatus(db: ADb, role: DeviceRole): Promise<Bootst
     peerLastExchangeAt: peerExchangeAt,
     peerOnline: presence.peerOnline, transferPaused, lastExchangeAt: ownExchangeAt,
     sharedLastExchangeAt: sharedLastExchangeAt(ownExchangeAt, peerExchangeAt),
-    ...(await storedReconcileStatus(db, role).catch(() => ({ reconciling: false, reconcileState: null }))),
+    ...(await storedReconcileStatus(db, role).catch(() => ({ reconciling: false, reconcileState: null, reconcileReason: null }))),
     backup: await storedBackupCoordination(db).catch(() => undefined),
     pairingCode: valid ? pairingCode : null,
     pairingExpiresAt: valid ? pairingExpiresAt : null,
@@ -490,54 +493,104 @@ export interface BootstrapManifest {
  * upload travels later as an ordinary post-cutoff change and cannot leak into the snapshot. The computer's shop
  * rows are only read, never written.
  */
+
+/**
+ * The same digest as digestCanonical, over lines that were already stringified (so no row objects are held), hashed in
+ * chunks that yield: joining 45,000 lines and hashing 25 MB in one go was a 380 ms freeze on his database.
+ */
+async function digestLines(lines: string[]): Promise<string> {
+  const sorted = [...lines].sort();
+  const hash = createHash('sha256');
+  const step = 5000;
+  for (let i = 0; i < sorted.length; i += step) {
+    const part = sorted.slice(i, i + step).join('\n');
+    hash.update(i + step < sorted.length ? `${part}\n` : part);
+    if (i + step < sorted.length) await breathe();
+  }
+  return hash.digest('hex');
+}
+
+/** Lets the event loop breathe: this backend shares its only thread with the window it serves. */
+const breathe = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+/**
+ * Set when the program is closing. A staging pass that is only half done is safe to abandon: staging is generation-scoped
+ * and the manifest is written last, so the next publish starts clean. Without this the app could not close until a full
+ * snapshot of the shop had been written.
+ */
+let publishInterrupted = false;
+export function interruptBootstrapPublish(): void { publishInterrupted = true; }
+/**
+ * Build the snapshot the phone receives: every synced row in canonical form, staged, digested, packed and published.
+ *
+ * The staging touches every row of the shop, and it used to run inside ONE transaction. On his database that is seconds of
+ * a frozen window — measured 3.6 s of staging plus 3.1 s of digest over 184,000 rows, inside the only thread that serves
+ * the screen — which is the «Not Responding» he sees every few minutes. It now runs in pages with a yield to the event
+ * loop between them, and it can be interrupted when the program closes. A half-done stage is safe: staging is
+ * generation-scoped, the manifest is written last, and an interrupted publish is simply redone.
+ */
 export async function publishBootstrap(
   db: ADb, pcClient: FirestoreClient, generation: number, phoneInstance: string,
 ): Promise<BootstrapManifest> {
   const pcInstance = await ensureInstance(db);
-  const cutoffSeq = await txFor(db).run(async () => {
-    const cutoff = (await db.get<{ seq: number | null }>('SELECT MAX(seq) AS seq FROM change_log'))?.seq ?? 0;
-    await db.run('DELETE FROM sync_bootstrap_stage WHERE generation = ?', generation);
-    // Prefetch every uid and FK map once. The old staging asked the database per row per
-    // reference (attachRefUids) and inserted row by row through the synchronous driver, which
-    // froze the whole program while a snapshot staged. Same rows, same refs, batched writes.
-    // A row that somehow never got a sync_uid (trigger dropped by an old
-    // restore/wipe path) must not throw the whole snapshot away tick after
-    // tick: backfill its uid here, inside the staging transaction, and the
-    // snapshot carries it like every other row. Local only, no Firebase cost.
-    for (const tbl of MERGE_ORDER) {
-      // A row that lost its uid (an old wipe dropped the mapping) gets one DERIVED from its own identity in this
-      // database, never a fresh random value: the same row must come back with the same uid, or every snapshot tick
-      // would publish it to the other device under a new identity and the movement would be booked again.
+  const cutoff = (await db.get<{ seq: number | null }>('SELECT MAX(seq) AS seq FROM change_log'))?.seq ?? 0;
+  await db.run('DELETE FROM sync_bootstrap_stage WHERE generation = ?', generation);
+  const batch = async (sql: string, rows: unknown[][], width: number): Promise<void> => {
+    for (let i = 0; i < rows.length; i += 200) {
+      const part = rows.slice(i, i + 200);
+      await db.run(sql.replace('VALUES ?', `VALUES ${part.map(() => `(${Array(width).fill('?').join(',')})`).join(',')}`),
+        ...part.flat());
+    }
+  };
+  // A row that lost its uid (an old wipe dropped the mapping) gets one DERIVED from its own identity in this database,
+  // never a fresh random value: the same row must come back with the same uid, or every snapshot would publish it to the
+  // other device under a new identity and the movement would be booked again.
+  for (const tbl of MERGE_ORDER) {
+    // Two index counts before any scan: on a healthy database every row has its uid, and scanning 60,000 rows to discover
+    // that was itself a 400 ms block.
+    const counts = await db.get<{ rows: number; uids: number }>(
+      `SELECT (SELECT COUNT(*) FROM ${quote(tbl)}) AS rows, (SELECT COUNT(*) FROM sync_uid WHERE tbl = ?) AS uids`, tbl);
+    if ((counts?.rows ?? 0) === (counts?.uids ?? 0)) { await breathe(); continue; }
+    for (;;) {
       const missing = await db.all<{ id: number }>(`SELECT id FROM ${quote(tbl)} t
-        WHERE NOT EXISTS (SELECT 1 FROM sync_uid u WHERE u.tbl = ? AND u.local_id = t.id)`, tbl);
-      for (const row of missing) {
-        // Seeded with this device's instance as well as the row's own id: stable for every retry here, and never the
-        // same value the other device would derive for its row with the same local id (that would merge two real rows).
-        await db.run('INSERT OR IGNORE INTO sync_uid (tbl, local_id, uid) VALUES (?, ?, ?)',
-          tbl, row.id, `l-${sha256Hex(`${pcInstance}:${tbl}:${row.id}`).slice(0, 32)}`);
-      }
+        WHERE NOT EXISTS (SELECT 1 FROM sync_uid u WHERE u.tbl = ? AND u.local_id = t.id) LIMIT 2000`, tbl);
+      if (!missing.length) break;
+      await txFor(db).run(async () => {
+        for (const row of missing) {
+          // Seeded with this device's instance as well as the row's own id: stable for every retry here, and never the
+          // same value the other device would derive for its row with the same local id (that would merge two real rows).
+          await db.run('INSERT OR IGNORE INTO sync_uid (tbl, local_id, uid) VALUES (?, ?, ?)',
+            tbl, row.id, `l-${sha256Hex(`${pcInstance}:${tbl}:${row.id}`).slice(0, 32)}`);
+        }
+      });
+      await breathe();
+      if (publishInterrupted) throw new Error('BOOTSTRAP_INTERRUPTED');
     }
-    const uidOf = new Map<string, string>();
-    for (const u of await db.all<{ tbl: string; local_id: number; uid: string }>('SELECT tbl, local_id, uid FROM sync_uid')) {
-      uidOf.set(`${u.tbl}:${u.local_id}`, u.uid);
-    }
-    const fkOf = new Map<string, Awaited<ReturnType<typeof foreignKeys>>>();
-    for (const tbl of MERGE_ORDER) fkOf.set(tbl, await foreignKeys(db, tbl));
-    const stageRows: unknown[][] = [];
-    const baseRows: unknown[][] = [];
-    for (const tbl of MERGE_ORDER) {
-      const rows = await db.all<Row>(`SELECT t.* FROM ${quote(tbl)} t ORDER BY t.id`);
+  }
+  const uidOf = new Map<string, string>();
+  for (const u of await db.all<{ tbl: string; local_id: number; uid: string }>('SELECT tbl, local_id, uid FROM sync_uid')) {
+    uidOf.set(`${u.tbl}:${u.local_id}`, u.uid);
+  }
+  // One short transaction per page: no page holds the database long enough to stop the window answering.
+  for (const tbl of MERGE_ORDER) {
+    const fks = await foreignKeys(db, tbl);
+    const poly = POLYMORPHIC[tbl];
+    let lastId = 0;
+    for (;;) {
+      const rows = await db.all<Row>(`SELECT t.* FROM ${quote(tbl)} t WHERE t.id > ? ORDER BY t.id LIMIT 1000`, lastId);
+      if (!rows.length) break;
+      lastId = Number(rows[rows.length - 1]!.id);
+      const stageRows: unknown[][] = [];
+      const baseRows: unknown[][] = [];
       for (const row of rows) {
         row.__uid = uidOf.get(`${tbl}:${Number(row.id)}`) ?? null;
         if (!row.__uid) throw new Error(`row without uid in ${tbl}#${String(row.id)}`);
         const refs: Record<string, string> = {};
-        for (const fk of fkOf.get(tbl)!) {
+        for (const fk of fks) {
           const v = row[fk.column];
           if (typeof v !== 'number') continue;
           const uid = uidOf.get(`${fk.target}:${v}`);
           if (uid) refs[fk.column] = uid;
         }
-        const poly = POLYMORPHIC[tbl];
         if (poly && typeof row.ref_id === 'number') {
           const target = poly.tables[String(row[poly.typeColumn] ?? '')];
           const uid = target ? uidOf.get(`${target}:${row.ref_id}`) : undefined;
@@ -545,48 +598,58 @@ export async function publishBootstrap(
         }
         if (Object.keys(refs).length) row.__refs = refs;
         stageRows.push([generation, tbl, String(row.__uid), JSON.stringify(row)]);
-        // The staged row is the agreed baseline at the cutoff (see sync_row upsert below).
+        // The staged row is the agreed baseline at the cutoff (see the sync_row upsert below).
         baseRows.push([tbl, Number(row.id), snapshotOf(row, tbl)]);
       }
-    }
-    const batch = async (sql: string, rows: unknown[][], width: number): Promise<void> => {
-      for (let i = 0; i < rows.length; i += 200) {
-        const part = rows.slice(i, i + 200);
-        await db.run(sql.replace('VALUES ?', `VALUES ${part.map(() => `(${Array(width).fill('?').join(',')})`).join(',')}`),
-          ...part.flat());
-      }
-    };
-    await batch('INSERT INTO sync_bootstrap_stage (generation, tbl, uid, row) VALUES ?', stageRows, 4);
-    await batch(`INSERT INTO sync_row (tbl, local_id, snapshot) VALUES ?
+      await txFor(db).run(async () => {
+        await batch('INSERT INTO sync_bootstrap_stage (generation, tbl, uid, row) VALUES ?', stageRows, 4);
+        await batch(`INSERT INTO sync_row (tbl, local_id, snapshot) VALUES ?
            ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot, synced_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`, baseRows, 3);
-    await setLocal(db, { cutoff_seq: cutoff });
-    await db.run("UPDATE change_log SET acked_at = COALESCE(acked_at, strftime('%Y-%m-%dT%H:%M:%fZ','now')) WHERE seq <= ? AND superseded_at IS NULL", cutoff).catch(() => undefined);
-    return cutoff;
-  });
+      });
+      await breathe();
+      if (publishInterrupted) throw new Error('BOOTSTRAP_INTERRUPTED');
+    }
+  }
+  await setLocal(db, { cutoff_seq: cutoff });
+  await db.run("UPDATE change_log SET acked_at = COALESCE(acked_at, strftime('%Y-%m-%dT%H:%M:%fZ','now')) WHERE seq <= ? AND superseded_at IS NULL", cutoff).catch(() => undefined);
 
-  // manifest digests over the STAGED rows, in the same canonical form the phone recomputes after applying
+  // manifest digests over the STAGED rows, in the same canonical form the phone recomputes after applying. Read back in
+  // pages too: parsing and canonicalising 184,000 rows in one go is the same freeze in another coat.
   const tables: Record<string, TableDigest> = {};
-  const staged: Array<{ tbl: MergeTable; row: Row }> = [];
+  // The staged rows are kept as their JSON text, not as parsed objects: 184,000 live objects made one garbage collection
+  // show up as a half-second freeze in the middle of the publish.
+  const staged: Array<{ tbl: MergeTable; json: string }> = [];
   for (const tbl of MERGE_ORDER) {
     const fks = await foreignKeys(db, tbl);
     const fkColumns = new Set(fks.map((f) => f.column));
-    const canonical: Row[] = [];
-    const derived: Row[] = [];
-    const rows = await db.all<{ row: string }>(
-      'SELECT row FROM sync_bootstrap_stage WHERE generation = ? AND tbl = ? ORDER BY uid', generation, tbl);
-    for (const { row: json } of rows) {
-      const row = JSON.parse(json) as Row;
-      staged.push({ tbl, row });
-      const refs = (row.__refs ?? {}) as Record<string, string>;
-      canonical.push(canonicalRow(tbl, String(row.__uid), row, (column) => refs[column] ?? null, fkColumns));
-      const dcols = tbl === 'items' ? ['quantity', 'usage_count'] : tbl === 'supplier_purchases' ? ['paid_amount'] : [];
-      if (dcols.length) {
-        const d: Row = { uid: String(row.__uid) };
-        for (const c of dcols) d[c] = row[c] ?? null;
-        derived.push(d);
+    const dcols = tbl === 'items' ? ['quantity', 'usage_count'] : tbl === 'supplier_purchases' ? ['paid_amount'] : [];
+    // Kept as their JSON lines, never as live objects: the digest sorts lines anyway, and holding 60,000 parsed rows made
+    // one garbage collection show up as a half-second freeze.
+    const canonical: string[] = [];
+    const derived: string[] = [];
+    // Paged by uid: (generation, tbl, uid) is the staging table's primary key, so every page is an index seek. Paging by
+    // rowid looked tidier and scanned the whole staging table per page, because rowid is not the key of this table.
+    let lastUid = '';
+    for (;;) {
+      const rows = await db.all<{ uid: string; row: string }>(
+        'SELECT uid, row FROM sync_bootstrap_stage WHERE generation = ? AND tbl = ? AND uid > ? ORDER BY uid LIMIT 2000',
+        generation, tbl, lastUid);
+      if (!rows.length) break;
+      lastUid = rows[rows.length - 1]!.uid;
+      for (const { row: json } of rows) {
+        const row = JSON.parse(json) as Row;
+        staged.push({ tbl, json });
+        const refs = (row.__refs ?? {}) as Record<string, string>;
+        canonical.push(JSON.stringify(canonicalRow(tbl, String(row.__uid), row, (column) => refs[column] ?? null, fkColumns)));
+        if (dcols.length) {
+          const d: Row = { uid: String(row.__uid) };
+          for (const c of dcols) d[c] = row[c] ?? null;
+          derived.push(JSON.stringify(d));
+        }
       }
+      await breathe();
     }
-    tables[tbl] = { count: canonical.length, digest: digestCanonical(canonical), derivedDigest: digestCanonical(derived) };
+    tables[tbl] = { count: canonical.length, digest: await digestLines(canonical), derivedDigest: await digestLines(derived) };
   }
 
   // pack chunks in visible-first section order, each well under Firestore's 1 MiB document
@@ -597,23 +660,26 @@ export async function publishBootstrap(
   const rawTarget = compress ? CHUNK_RAW_TARGET_BYTES : CHUNK_PLAIN_TARGET_BYTES;
   type Packed = { id: string; body: string; digest: string; rows: number; sections: string[]; encoding: string };
   const chunks: Packed[] = [];
-  const pack = async (entries: Array<{ tbl: string; row: Row }>): Promise<void> => {
+  const pack = async (entries: Array<{ tbl: MergeTable; json: string }>): Promise<void> => {
     if (!entries.length) return;
-    const raw = JSON.stringify(entries);
+    await breathe();                       // one compression at a time, with the loop free in between
+    const raw = `[${entries.map((e) => `{"tbl":${JSON.stringify(e.tbl)},"row":${e.json}}`).join(',')}]`;
     const enc = await encodeChunkBody(raw, compress);
     if (utf8Bytes(enc.body) > CHUNK_MAX_STORED_BYTES && entries.length > 1) {
       const half = Math.ceil(entries.length / 2);
       await pack(entries.slice(0, half)); await pack(entries.slice(half)); return;
     }
-    const sections = [...new Set(entries.map((e) => BOOTSTRAP_SECTIONS[SECTION_OF.get(e.tbl as MergeTable) ?? 0]!.key))];
+    const sections = [...new Set(entries.map((e) => BOOTSTRAP_SECTIONS[SECTION_OF.get(e.tbl) ?? 0]!.key))];
     chunks.push({ id: `c${String(chunks.length).padStart(4, '0')}`, body: enc.body,
       digest: sha256Hex(enc.body), rows: entries.length, sections, encoding: enc.encoding });
   };
-  let current: Array<{ tbl: string; row: Row }> = []; let currentBytes = 2;
+  let current: Array<{ tbl: MergeTable; json: string }> = []; let currentBytes = 2;
+  let sized = 0;
   for (const entry of ordered) {
-    const size = utf8Bytes(JSON.stringify(entry)) + 1;
+    const size = utf8Bytes(entry.json) + entry.tbl.length + 24;
     if (current.length && currentBytes + size > rawTarget) { await pack(current); current = []; currentBytes = 2; }
     current.push(entry); currentBytes += size;
+    if (++sized % 1000 === 0) await breathe();
   }
   await pack(current);
   if (!chunks.length) chunks.push({ id: 'c0000', body: '[]', digest: sha256Hex('[]'), rows: 0, sections: [], encoding: '' });
@@ -632,12 +698,12 @@ export async function publishBootstrap(
     await putSetting(db, sentKey, chunk.digest).catch(() => undefined);
   }
   const manifest: BootstrapManifest = {
-    generation, cutoffSeq, pcInstance, phoneInstance, ready: true, createdAt: nowIso(),
+    generation, cutoffSeq: cutoff, pcInstance, phoneInstance, ready: true, createdAt: nowIso(),
     chunks: chunks.map(({ id, digest, rows, sections, encoding }) => ({ id, digest, rows, sections, encoding })), tables,
   };
   // the manifest goes last, ready: a phone that sees it can rely on every chunk already being there
   await pcClient.patchDoc(`bootstrap/${generation}`, {
-    generation, cutoffSeq, pcInstance, phoneInstance, ready: true, createdAt: manifest.createdAt,
+    generation, cutoffSeq: cutoff, pcInstance, phoneInstance, ready: true, createdAt: manifest.createdAt,
     chunks: JSON.stringify(manifest.chunks), tables: JSON.stringify(tables),
   });
   await putSetting(db, 'sync_bootstrap_chunks_total', String(chunks.length));

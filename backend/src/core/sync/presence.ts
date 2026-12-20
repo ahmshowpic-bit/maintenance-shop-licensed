@@ -50,7 +50,8 @@ const OWN_RECONCILE_PUBLISHED_KEY = 'sync_presence_own_reconcile';
 const PEER_RECONCILE_KEY = 'sync_peer_reconcile_state';
 const OWN_BACKUP_SIG_KEY = 'sync_presence_own_backup_sig';
 const PEER_SYNC_VERSION_KEY = 'sync_peer_sync_version';
-export const RECONCILE_STATE_KEY = 'sync_reconcile_state';
+export const RECONCILE_REASON_KEY = 'sync_reconcile_reason';
+const RECONCILE_STATE_KEY = 'sync_reconcile_state';
 /** shared with protocol.ts stall detection: peer return grants a fresh stall window */
 const PROGRESS_AT_KEY = 'sync_bootstrap_progress_at';
 /** Daily-backup coordination rides the heartbeat: own claim/done published, peer's stored. */
@@ -129,18 +130,21 @@ export async function peerSyncVersion(db: ADb): Promise<number> {
   return Number(await setting(db, PEER_SYNC_VERSION_KEY) ?? 0) || 0;
 }
 
-export async function setReconcileState(db: ADb, state: string | null): Promise<void> {
+export async function setReconcileState(db: ADb, state: string | null, reason: string | null = null): Promise<void> {
   await putSetting(db, RECONCILE_STATE_KEY, state ?? '');
+  // WHY it is in that state, so the card can say it instead of a spinner with no sentence behind it.
+  await putSetting(db, RECONCILE_REASON_KEY, reason ?? '').catch(() => undefined);
 }
 
 /** Visible reconcile state: own on the computer, the computer's heartbeat state on the phone. */
-export async function storedReconcileStatus(db: ADb, role: DeviceRole): Promise<{ reconciling: boolean; reconcileState: string | null }> {
+export async function storedReconcileStatus(db: ADb, role: DeviceRole): Promise<{ reconciling: boolean; reconcileState: string | null; reconcileReason: string | null }> {
   const state = (await setting(db, role === 'pc' ? RECONCILE_STATE_KEY : PEER_RECONCILE_KEY)) || null;
+  const reason = (await setting(db, RECONCILE_REASON_KEY)) || null;
   const active = state === 'waiting' || state === 'running' || state === 'error';
   if (active && (await storedPeerPresence(db)).peerOnline === false) {
-    return { reconciling: false, reconcileState: null };
+    return { reconciling: false, reconcileState: null, reconcileReason: null };
   }
-  return { reconciling: active, reconcileState: state };
+  return { reconciling: active, reconcileState: state, reconcileReason: state ? reason : null };
 }
 
 /**

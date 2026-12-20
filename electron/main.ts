@@ -44,6 +44,7 @@ import { SyncService } from '../backend/src/modules/sync/sync.service';
 import { NodeADb } from '../backend/src/core/database/adb-node';
 import { resetJournalWindow, rotateAfterRestore } from '../backend/src/core/sync/instance';
 import { sweepUnjournaled } from '../backend/src/core/sync/merge';
+import { interruptBootstrapPublish } from '../backend/src/core/sync/protocol';
 import { journalWindow } from '../backend/src/core/database/changeLog';
 import { GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, googleSecretNote } from './oauth-config';
 import { CloudBackupService } from '../backend/src/modules/settings/cloudBackup.service';
@@ -555,6 +556,9 @@ function fatal(message: string, err: unknown): void {
 if (!app.requestSingleInstanceLock()) {
   app.quit();                                                     // two instances would fight over one SQLite file
 } else {
+  // A snapshot staging pass covers every row of the shop: it is done in pages, and closing the program stops it at the
+  // next page instead of waiting for the whole shop to be written. A half-done stage is discarded on the next publish.
+  app.on('before-quit', () => interruptBootstrapPublish());
   app.on('second-instance', () => {
     if (mainWindow) { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.focus(); }
   });

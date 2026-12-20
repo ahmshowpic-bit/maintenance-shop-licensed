@@ -354,27 +354,8 @@ export class CloudBackupService {
    * change on their own (a login, a page view, a local backup) and must never count as «the shop's data changed».
    * Read-only, one pass, and cheap: no table here holds files (photos stay on the phone).
    */
-  private dataSignature(): string {
-    const h = crypto.createHash('sha256');
-    const NOISE_TABLES = new Set(['activity_log', 'security_events']);
-    const NOISE_SETTINGS = new Set(['last_manager_login_at', 'last_backup_at']);
-    // every real table, but not SQLite's own and not the FTS index (items_fts and its shadow tables mirror the items table)
-    const tables = this.db.prepare(
-      "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '%\\_fts%' ESCAPE '\\' ORDER BY name",
-    ).all() as Array<{ name: string }>;
-    for (const { name } of tables) {
-      if (NOISE_TABLES.has(name)) continue;
-      h.update(`#${name}\u0000`);
-      if (name === 'settings') {
-        const rows = this.db.prepare('SELECT key, value FROM settings ORDER BY key').all() as Array<{ key: string; value: string }>;
-        for (const r of rows) { if (!NOISE_SETTINGS.has(r.key)) h.update(`${r.key}\u0000${r.value}\u0000`); }
-        continue;
-      }
-      const rows = this.db.prepare(`SELECT * FROM "${name}"`).raw().all() as unknown[][];
-      for (const row of rows) for (const cell of row) h.update(cell === null ? '\u0001' : `\u0002${String(cell)}`).update('\u0000');
-    }
-    return h.digest('hex');
-  }
+  private async dataSignature(): Promise<string> { return dataSignature(this.db); }
+
 
   /** One backup now. `force` skips the "only if the data changed" check (the owner pressed the button). `manual` = the owner asked for it now. */
   async runNow(force: boolean, manual = false): Promise<void> {
@@ -396,7 +377,7 @@ export class CloudBackupService {
       // «only if the data changed» compares the DATA, not the database file: a login row, the last-login stamp or any other
       // bookkeeping write changes the file's bytes without touching one repair, item or customer. It runs FIRST, before the
       // integrity check and the WAL checkpoint, so a check that finds nothing new costs one read-only pass and nothing else.
-      const dataSig = this.dataSignature();
+      const dataSig = await this.dataSignature();
       if (!force && dataSig === s0.lastDataSig) {
         // nothing changed: nothing to upload, and the copy already on Drive is current. The DAY is not closed here:
         // lastSuccessDay stays as it was, so if real work happens later today, that day's one automatic copy still
@@ -619,4 +600,41 @@ export function markNewest(rows: Array<Omit<AndroidBackup, 'newest'> & { driveTi
   const t = (v: string): number => { const n = Date.parse(v); return Number.isFinite(n) ? n : -Infinity; };
   const sorted = [...rows].sort((a, b) => t(b.createdAt) - t(a.createdAt) || t(b.driveTime) - t(a.driveTime) || b.name.localeCompare(a.name));
   return sorted.map(({ driveTime: _d, ...r }, i) => ({ ...r, newest: i === 0 && t(r.createdAt) > -Infinity }));
+}
+
+/**
+ * Fingerprint of the shop's DATA (bookkeeping writes do not change it). It used to materialise every table into JS in one
+ * go: 2-3.6 seconds on his database, every 15 minutes while that day's copy was still due — a frozen window each time.
+ * It now reads a page at a time and yields between pages, so the window keeps answering while it runs. Same rows, same
+ * order, same digest as before. Exported so the responsiveness proof can time it directly.
+ */
+export async function dataSignature(db: Db): Promise<string> {
+  const h = crypto.createHash('sha256');
+  const NOISE_TABLES = new Set(['activity_log', 'security_events']);
+  const NOISE_SETTINGS = new Set(['last_manager_login_at', 'last_backup_at']);
+  // every real table, but not SQLite's own and not the FTS index (items_fts and its shadow tables mirror the items table)
+  const tables = db.prepare(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '%\\_fts%' ESCAPE '\\' ORDER BY name",
+  ).all() as Array<{ name: string }>;
+  for (const { name } of tables) {
+    if (NOISE_TABLES.has(name)) continue;
+    h.update(`#${name}\u0000`);
+    if (name === 'settings') {
+      const rows = db.prepare('SELECT key, value FROM settings ORDER BY key').all() as Array<{ key: string; value: string }>;
+      for (const r of rows) { if (!NOISE_SETTINGS.has(r.key)) h.update(`${r.key}\u0000${r.value}\u0000`); }
+      continue;
+    }
+    let lastId = 0;
+    for (;;) {
+      const rows = db.prepare(`SELECT rowid AS __rowid, * FROM "${name}" WHERE rowid > ? ORDER BY rowid LIMIT 2000`).raw().all(lastId) as unknown[][];
+      if (!rows.length) break;
+      for (const row of rows) {
+        lastId = Number(row[0]);
+        // the rowid is a paging handle, not data: it is not part of the fingerprint
+        for (let c = 1; c < row.length; c++) h.update(row[c] === null ? '\u0001' : `\u0002${String(row[c])}`).update('\u0000');
+      }
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  }
+  return h.digest('hex');
 }
