@@ -15,7 +15,7 @@ import { migrate } from '../backend/src/core/database/migrator';
 import { NodeADb } from '../backend/src/core/database/adb-node';
 import { pendingChanges } from '../backend/src/core/database/changeLog';
 import { buildPacket, applyPacket, syncOnce, memoryStore, type SyncPacket } from '../backend/src/core/sync/transport';
-import { openConflicts } from '../backend/src/core/sync/conflicts';
+import { openConflicts, resolveConflict } from '../backend/src/core/sync/conflicts';
 import { openReview } from '../backend/src/core/sync/merge';
 
 let pass = 0, fail = 0;
@@ -76,22 +76,27 @@ check('and it is still one repair, not a copy', count(A.db, 'SELECT count(*) AS 
 check('the phone does not queue it back as its own change', (await pendingChanges(a)).length === 0);
 
 // ---- gate 2: both devices edit the same field from the same base -----------------------------------------------
-// Protocol 2: no popup. The computer publishes first here, so its value wins on both devices and the phone's
-// value is written to the review log on the phone.
+// A field both devices changed is a question, never a silent replacement: the phone keeps his value, the computer
+// keeps its own, and his answer settles it on both. (DV-0156: his edit vanished with no chooser on screen.)
 A.db.prepare("UPDATE repairs SET notes = 'الشاشة اتغيرت' WHERE id = 1").run();
 B.db.prepare("UPDATE repairs SET notes = 'الشاشة والبطارية' WHERE id = 1").run();
 await syncOnce(b, { device: 'computer', peer: 'phone', store });
 await syncOnce(a, { device: 'phone', peer: 'computer', store });
 await syncOnce(b, { device: 'computer', peer: 'phone', store });
+const notesOf = (db: Database.Database) => (db.prepare('SELECT notes FROM repairs WHERE id = 1').get() as { notes: string }).notes;
 const open = await openConflicts(a);
-check('the same-field edit opens no question on the phone', open.length === 0, JSON.stringify(open.map((x) => x.tbl)));
-check('the first-published value is on both devices',
-  (A.db.prepare('SELECT notes FROM repairs WHERE id = 1').get() as { notes: string }).notes === 'الشاشة والبطارية'
-  && (B.db.prepare('SELECT notes FROM repairs WHERE id = 1').get() as { notes: string }).notes === 'الشاشة والبطارية');
+check('the same-field edit asks instead of choosing', open.length === 1 && open[0]!.reason === 'changed-here',
+  JSON.stringify(open.map((x) => [x.tbl, x.reason])));
+check('the phone keeps his own value and the computer keeps its own',
+  notesOf(A.db) === 'الشاشة اتغيرت' && notesOf(B.db) === 'الشاشة والبطارية', `phone=${notesOf(A.db)} pc=${notesOf(B.db)}`);
+if (open[0]) await resolveConflict(a, open[0].id, 'remote');   // he answers on the phone: take the computer's version
+await syncOnce(a, { device: 'phone', peer: 'computer', store });
+await syncOnce(b, { device: 'computer', peer: 'phone', store });
+check('his answer puts one value on both devices', notesOf(A.db) === 'الشاشة والبطارية' && notesOf(B.db) === 'الشاشة والبطارية',
+  `phone=${notesOf(A.db)} pc=${notesOf(B.db)}`);
 const review = await openReview(a);
-check('the losing value is in the review log, naming only the column that differed',
-  review.length === 1 && review[0]!.column === 'notes' && review[0]!.kept === 'الشاشة والبطارية' && review[0]!.lost === 'الشاشة اتغيرت',
-  JSON.stringify(review.map((e) => [e.column, e.kept, e.lost])));
+check('nothing was silently overwritten: no review entry for the field he was asked about',
+  !review.some((e) => e.column === 'notes'), JSON.stringify(review.map((e) => [e.column, e.kept, e.lost])));
 
 // ---- a real delete is named, never repeated here -----------------------------------------------------------------
 A.db.prepare("INSERT INTO customers (name) VALUES ('عميل تجربة')").run();

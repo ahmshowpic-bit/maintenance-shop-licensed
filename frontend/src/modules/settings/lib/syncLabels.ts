@@ -78,11 +78,14 @@ export const lastRunLine = (s: { last: SyncLastRun | null; problem: SyncProblem 
     // happened, that the app is retrying, and when sync last really worked — all three true. A start that never happened
     // (no readable Google link) is not being retried by anything, so it keeps the plain warning instead of promising one.
     if (problem.kind === 'skipped') return { tone: 'warning', text: `لم تكتمل آخر محاولة مزامنة: ${problem.message}` };
-    const worked = s?.bootstrap?.lastExchangeAt ? ` آخر مزامنة ناجحة: ${formatDateTime(s.bootstrap.lastExchangeAt)}.` : '';
+    const shown = s?.bootstrap?.sharedLastExchangeAt ?? s?.bootstrap?.lastExchangeAt;
+    const worked = shown ? ` آخر مزامنة ناجحة: ${formatDateTime(shown)}.` : '';
     return { tone: 'warning', text: `${problem.message} ستُعاد المحاولة تلقائيًا.${worked}` };
   }
-  if (!s?.bootstrap?.lastExchangeAt) return null; // attempts/local cycles never count; peer-activity line tells the truth
-  return { tone: 'muted', text: `آخر مزامنة: ${formatDateTime(s.bootstrap.lastExchangeAt)}.` };
+  // One time on both devices: the later of this device's exchange and the other device's, so the two cards agree.
+  const at = s?.bootstrap?.sharedLastExchangeAt ?? s?.bootstrap?.lastExchangeAt;
+  if (!at) return null; // attempts/local cycles never count; peer-activity line tells the truth
+  return { tone: 'muted', text: `آخر مزامنة: ${formatDateTime(at)}.` };
 };
 
 /** Which row the question is about, in his words: «جهاز في الإصلاح: DV-0001», «عميل: محمد». */

@@ -40,6 +40,9 @@ export const PRESENCE_CHANGE_FLOOR_MS = 15_000;
 
 const OWN_AT_KEY = 'sync_presence_own_at';
 const PEER_AT_KEY = 'sync_presence_peer_at';
+/** The peer's own last successful exchange: one shared number, read from the document it already writes. */
+const PEER_LAST_EXCHANGE_KEY = 'sync_peer_last_exchange_at';
+const OWN_LAST_EXCHANGE_KEY = 'sync_last_exchange_at';
 const PEER_READ_AT_KEY = 'sync_presence_peer_read_at';
 const OWN_DIGEST_KEY = 'sync_presence_own_digest';
 const OWN_PENDING_KEY = 'sync_presence_own_pending';
@@ -103,6 +106,20 @@ export function presenceDue(lastAt: string | null, nowMs: number, intervalMs: nu
   return Number.isNaN(at) || nowMs - at >= intervalMs;
 }
 
+/** When the PEER last exchanged successfully, as its own presence document reports it. */
+export async function peerLastExchangeAt(db: ADb): Promise<string | null> {
+  const v = await setting(db, PEER_LAST_EXCHANGE_KEY);
+  return v && !Number.isNaN(Date.parse(v)) ? v : null;
+}
+
+/** The one number both screens show: the later of this device's last exchange and the peer's. */
+export function sharedLastExchangeAt(own: string | null, peer: string | null): string | null {
+  const a = own ? Date.parse(own) : NaN;
+  const b = peer ? Date.parse(peer) : NaN;
+  if (Number.isFinite(a) && Number.isFinite(b)) return a >= b ? own : peer;
+  return Number.isFinite(a) ? own : Number.isFinite(b) ? peer : null;
+}
+
 export async function storedPeerPresence(db: ADb, nowMs: number = Date.now()): Promise<PeerPresence> {
   return peerPresence(await setting(db, PEER_AT_KEY), nowMs);
 }
@@ -163,6 +180,9 @@ export async function recordHeartbeat(
     backupDoneDay: backup.ownDoneDay ?? '', backupDoneAt: backup.ownDoneAt ?? '',
     owingDigest: digest, owingCount: owing.length,
     owingTotal: owing.reduce((sum, r) => sum + r.owed, 0), pending, reconcileState, syncVersion: SYNC_WIRE_VERSION,
+    // No extra write: the same presence document now also says when this device last exchanged successfully, which is
+    // what makes «آخر مزامنة» one number on both screens instead of two local ones that never agree.
+    lastExchangeAt: (await setting(db, OWN_LAST_EXCHANGE_KEY)) ?? '',
   }).then(() => true).catch(() => false); // presence must never break the exchange; next cycle retries
   if (ok) {
     await putSetting(db, OWN_DIGEST_KEY, digest);
@@ -195,6 +215,7 @@ export async function refreshPeerPresence(
   const seenAt = info.updateTime || info.at;
   if (!seenAt || Number.isNaN(Date.parse(seenAt))) return before;
   await putSetting(db, PEER_AT_KEY, seenAt);
+  await putSetting(db, PEER_LAST_EXCHANGE_KEY, info.lastExchangeAt ?? '');
   await putSetting(db, BACKUP_KEYS.peerClaimDay, info.backupClaimDay ?? '');
   await putSetting(db, BACKUP_KEYS.peerClaimAt, info.backupClaimAt ?? '');
   await putSetting(db, BACKUP_KEYS.peerDoneDay, info.backupDoneDay ?? '');

@@ -218,6 +218,45 @@ export async function holdRejected(db: ADb, a: { tbl: MergeTable; remoteId: numb
   return detail;
 }
 
+/**
+ * A row both devices changed, with nothing to order the two versions: neither change has been accepted by Firestore yet.
+ * The row is filed as a question and the live row is left exactly as it is, so the owner decides — never the merge.
+ * This is the window DV-0156 reported: his edit was replaced by the other device's with no question on screen.
+ */
+export async function fileChangedHere(db: ADb, a: {
+  tbl: MergeTable; remoteId: number; localId: number; peer: string | null; local: Row; remote: Row;
+}): Promise<void> {
+  await db.run(
+    `INSERT INTO sync_conflict (tbl, remote_id, local_id, reason, peer, local_row, remote_row)
+     VALUES (?, ?, ?, 'changed-here', ?, ?, ?)
+     ON CONFLICT(tbl, remote_id) DO UPDATE SET local_id = excluded.local_id, reason = 'changed-here', peer = excluded.peer,
+       local_row = excluded.local_row, remote_row = excluded.remote_row, at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+       resolved_at = NULL, resolution = NULL
+     WHERE sync_conflict.resolved_at IS NULL
+        OR sync_conflict.local_row IS NOT excluded.local_row
+        OR sync_conflict.remote_row IS NOT excluded.remote_row`,
+    a.tbl, a.remoteId, a.localId, a.peer, JSON.stringify(a.local), JSON.stringify(a.remote));
+}
+
+/**
+ * A question this device asked is settled once the two versions agree on the field he was asked about — because he
+ * answered it on the other device, or that device took his version. A question nobody can act on is noise.
+ */
+async function settleAgreedQuestion(db: ADb, tbl: string, remoteId: number, now: Row, incoming: Row): Promise<void> {
+  const q = await db.get<{ id: number; local_row: string | null; remote_row: string }>(
+    `SELECT id, local_row, remote_row FROM sync_conflict
+      WHERE tbl = ? AND remote_id = ? AND reason = 'changed-here' AND resolved_at IS NULL LIMIT 1`, tbl, remoteId);
+  if (!q) return;
+  let asked: Row = {}; let came: Row = {};
+  try { asked = q.local_row ? JSON.parse(q.local_row) as Row : {}; } catch { asked = {}; }
+  try { came = JSON.parse(q.remote_row) as Row; } catch { came = {}; }
+  const cols = [...new Set([...Object.keys(asked), ...Object.keys(came)])]
+    .filter((k) => isContentColumn(tbl, k) && !sameValue(asked[k], came[k]))
+    .filter((k) => k in incoming);
+  if (!cols.length || !cols.every((k) => sameValue(now[k], incoming[k]))) return;
+  await db.run(`UPDATE sync_conflict SET resolved_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), resolution = 'remote' WHERE id = ?`, q.id);
+}
+
 export async function reportReturnedMovement(db: ADb, a: { remoteId: number; peer: string | null; row: Row; balance: number | null }): Promise<string> {
   const qty = Number(a.row.change_qty ?? 0);
   const item = a.row.item_id === undefined ? '' : (await db.get<{ name: string }>('SELECT name FROM items WHERE id = ?', Number(a.row.item_id)))?.name ?? '';
@@ -785,6 +824,7 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
                 const apply: Row = {};
                 const appliedCols: string[] = [];
                 const keptCols: string[] = [];
+                let filedQuestion = false;
                 for (const k of candidates) {
                   if (sameValue(current[k], values[k])) continue;
                   if (tbl === 'repairs' && (k === 'delivered_at' || k === 'status') && keptDelivery(current, { ...current, [k]: values[k] })) {
@@ -805,6 +845,19 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
                   if (state && state.author === author && seq > state.seq) {
                     apply[k] = values[k]; appliedCols.push(k); continue;      // same author, later entry: sequential
                   }
+                  const mineAccepted = state?.accepted_at ?? null;
+                  // Both devices changed this field. However the two changes are ordered, the merge must not choose one
+                  // for him: his edit was replaced by the other device's with no chooser on screen (DV-0156). The row is
+                  // held as a question — migration 023's own rule, «held aside instead of being decided for the owner» —
+                  // and the live row keeps his value until he answers.
+                  if (baseKnown && !sameValue(values[k], base[k])) {
+                    if (!filedQuestion) {
+                      await fileChangedHere(db, { tbl, remoteId, localId: known, peer: author, local: current, remote: values });
+                      filedQuestion = true;
+                    }
+                    keptCols.push(k);
+                    continue;
+                  }
                   if (!baseKnown && !state) {
                     // No agreed base and no provenance (a seeded row meeting its twin): the accepted copy wins and
                     // the local value is kept in the log.
@@ -818,7 +871,6 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
                   }
                   // Same field, same base, two values: first accepted by Firestore wins on both devices. A local
                   // value Firestore has not accepted yet (accepted_at NULL) loses to one it has.
-                  const mineAccepted = state?.accepted_at ?? null;
                   const incomingWins = acceptedAt !== null && (mineAccepted === null || acceptedAt < mineAccepted)
                     || (acceptedAt === null && mineAccepted === null);
                   if (incomingWins) {
@@ -839,11 +891,20 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
                     keptCols.push(k);
                   }
                 }
+                if (filedQuestion) {
+                  // The row is a question now: nothing is written and the baseline does not move, so his value stays
+                  // his until he answers and the arrival is never treated as agreed.
+                  result.conflicts.push({ tbl, remoteId, localId: known, reason: 'changed-here' });
+                  continue;
+                }
                 const restoring = localDeleted && !remoteDeleted && baseDeleted;
                 if (appliedCols.length === 0 && !restoring) {
                   // Nothing to write. The baseline still moves to the agreed state: fields this device kept
                   // against a losing arrival are agreed now, so the next sequential edit is judged from the
                   // winner — not re-fought against the stale base.
+                  // A row that now agrees on both sides settles the question it raised here: he answered it on the
+                  // other device (or the other device took his version), and a question nobody can act on is noise.
+                  await settleAgreedQuestion(db, tbl, remoteId, current, values);
                   if (keptCols.length) {
                     const agreedRow: Row = { ...(baseline ?? current), id: known };
                     for (const k of keptCols) agreedRow[k] = current[k];
@@ -864,6 +925,9 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
                 for (const k of keptCols) agreedRow[k] = current[k];
                 if (restoring) agreedRow.deleted_at = null;
                 await setBaseline(db, tbl, known, agreedRow);
+                // The row now matches what the other device holds, so the question it raised here is settled: he answered it
+                // there (or that device took his version). A question nobody can act on any more is noise on his screen.
+                await settleAgreedQuestion(db, tbl, remoteId, { ...current, ...apply }, values);
                 await db.run('DELETE FROM sync_waiting WHERE tbl = ? AND remote_id = ?', tbl, remoteId);
                 await noteRecent(db, tbl, known, 'update');
                 result.updated[tbl] = (result.updated[tbl] ?? 0) + 1;

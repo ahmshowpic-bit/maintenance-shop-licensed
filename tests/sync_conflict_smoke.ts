@@ -1,8 +1,9 @@
 /**
- * Rows both devices changed (protocol 2): no owner question. Two gates are asserted here:
+ * Rows both devices changed (protocol 2). Two gates are asserted here:
  *   1. applying the same bundle twice duplicates no stock or cash movement;
- *   2. a same-field edit from the same base is settled by Firestore acceptance order — first accepted wins,
- *      the loser is written to the review log — while different-field edits both apply.
+ *   2. a field both devices changed is never decided by the merge: it is filed as a question and the live row keeps
+ *      his value until he answers (DV-0156: his edit was replaced with no chooser on screen); different-field edits
+ *      both apply, and a sequential edit made after seeing the agreed value applies normally.
  * Run from backend/: npx tsx ../tests-android/conflict-proof.ts
  */
 import crypto from 'node:crypto';
@@ -14,7 +15,7 @@ import { openDatabase } from '../backend/src/core/database/connection';
 import { migrate } from '../backend/src/core/database/migrator';
 import { NodeADb } from '../backend/src/core/database/adb-node';
 import { applyMergeBundle, MERGE_ORDER, openReview, type MergeBundle } from '../backend/src/core/sync/merge';
-import { openConflictCount } from '../backend/src/core/sync/conflicts';
+import { openConflictCount, openConflicts, resolveConflict } from '../backend/src/core/sync/conflicts';
 
 let pass = 0, fail = 0;
 const check = (n: string, c: boolean, x = '') => { console.log(`${c ? 'PASS' : 'FAIL'} ${n}${x ? ' — ' + x : ''}`); c ? pass++ : fail++; };
@@ -65,13 +66,17 @@ const accepted = (rows: MergeBundle['rows'], base: Record<string, unknown>, seq:
     __acceptedAt: '2026-12-17T10:00:00.000Z', __author: 'pc', __seq: seq })) },
 });
 const third = await applyMergeBundle(a, accepted(dump(B.db).rows, { labor_cost: 20000, total: 110000 }, 10));
-check('gate 2: a same-field two-sided edit opens no question', third.conflicts.length === 0 && (await openConflictCount(a)) === 0, JSON.stringify(third.conflicts));
-check('gate 2: the first-accepted value lands on the live row',
-  (A.db.prepare('SELECT labor_cost FROM repairs WHERE id = ?').get(localRepair.id) as { labor_cost: number }).labor_cost === 30000);
+check('gate 2: a same-field two-sided edit is filed as a question, not decided', third.conflicts.length === 1 && (await openConflictCount(a)) === 1, JSON.stringify(third.conflicts));
+const liveCost = () => (A.db.prepare('SELECT labor_cost FROM repairs WHERE id = ?').get(localRepair.id) as { labor_cost: number }).labor_cost;
+check('gate 2: his own value stays on the live row until he answers', liveCost() === 25000, `labor_cost=${liveCost()}`);
+const q2 = (await openConflicts(a))[0];
+check('gate 2: the question shows both versions side by side',
+  !!q2 && q2.reason === 'changed-here' && q2.fields.some((f) => f.column === 'labor_cost' && Number(f.local) === 25000 && Number(f.remote) === 30000),
+  JSON.stringify(q2?.fields ?? []));
+if (q2) await resolveConflict(a, q2.id, 'remote');
+check('gate 2: his answer lands and closes the question', liveCost() === 30000 && (await openConflictCount(a)) === 0, `labor_cost=${liveCost()}`);
 const review1 = await openReview(a);
-check('gate 2: the losing values are in the review log with both sides named',
-  review1.filter((e) => e.tbl === 'repairs').map((e) => e.column).sort().join(',') === 'labor_cost,total'
-  && review1.every((e) => e.kept !== e.lost && !/_at$/.test(e.column ?? '')),
+check('gate 2: nothing was silently overwritten behind his back', review1.filter((e) => e.tbl === 'repairs' && e.column === 'labor_cost').length === 0,
   JSON.stringify(review1.map((e) => [e.column, e.kept, e.lost])));
 
 // re-applying the same accepted edit changes nothing and logs nothing new

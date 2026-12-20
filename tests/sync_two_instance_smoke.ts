@@ -20,7 +20,7 @@ import { openDatabase } from '../backend/src/core/database/connection';
 import { migrate } from '../backend/src/core/database/migrator';
 import { NodeADb } from '../backend/src/core/database/adb-node';
 import { syncOnce, buildPacket, PacketTooLargeError, PACKET_MAX_BYTES } from '../backend/src/core/sync/transport';
-import { dismissSuspect, openConflicts, openDropped, openNotices, openSuspects } from '../backend/src/core/sync/conflicts';
+import { dismissSuspect, openConflicts, openDropped, openNotices, openSuspects, resolveConflict } from '../backend/src/core/sync/conflicts';
 import { openReview } from '../backend/src/core/sync/merge';
 import { rotateInstance, ensureInstance } from '../backend/src/core/sync/instance';
 import { DriveFolder } from './harness/drive-folder';
@@ -68,19 +68,26 @@ scenario('…and the computer catches up when it opens', 'the repair lands on th
   count(pc.db, 'SELECT count(*) AS n FROM repairs') === 2,
   `pc=${count(pc.db, 'SELECT count(*) AS n FROM repairs')}`);
 
-// ---- 2. he edits the same customer field on both devices: first published wins, loser review-logged
+// ---- 2. he edits the same customer field on both devices: a question, never a silent replacement
 phone.db.prepare("UPDATE customers SET notes = 'من الموبايل' WHERE id = 1").run();
 pc.db.prepare("UPDATE customers SET notes = 'من الكومبيوتر' WHERE id = 1").run();
 await both();
 const custNotes = (side: Instance) => (side.db.prepare('SELECT notes FROM customers WHERE id = 1').get() as { notes: string }).notes;
-scenario('the same customer edited on both devices', 'no question; both converge on the first-published value',
-  (await openConflicts(phone.adb)).length === 0 && (await openConflicts(pc.adb)).length === 0
-  && custNotes(phone) === 'من الموبايل' && custNotes(pc) === 'من الموبايل',
-  `notes phone=${custNotes(phone)} pc=${custNotes(pc)}`);
+const qPhone = await openConflicts(phone.adb); const qPc = await openConflicts(pc.adb);
+scenario('the same customer edited on both devices', 'a question on each side, neither value replaced',
+  qPhone.length === 1 && qPc.length === 1 && qPhone[0]!.reason === 'changed-here'
+  && custNotes(phone) === 'من الموبايل' && custNotes(pc) === 'من الكومبيوتر',
+  `questions phone=${qPhone.length} pc=${qPc.length} notes phone=${custNotes(phone)} pc=${custNotes(pc)}`);
 const review2 = [...await openReview(phone.adb), ...await openReview(pc.adb)];
-scenario('…and the losing value is kept in a review log', 'one entry naming the column and both values',
-  review2.some((e) => e.tbl === 'customers' && e.column === 'notes' && e.lost === 'من الكومبيوتر'),
+scenario('…and nothing was overwritten behind his back', 'no review entry for the field he is asked about',
+  !review2.some((e) => e.tbl === 'customers' && e.column === 'notes'),
   JSON.stringify(review2.map((e) => [e.column, e.kept, e.lost])));
+if (qPc[0]) await resolveConflict(pc.adb, qPc[0].id, 'remote');   // he answers on the computer: take the phone's version
+await both();
+scenario('…and his answer settles it on both devices', 'one value, no open question left',
+  custNotes(phone) === 'من الموبايل' && custNotes(pc) === 'من الموبايل'
+  && (await openConflicts(phone.adb)).length === 0 && (await openConflicts(pc.adb)).length === 0,
+  `notes phone=${custNotes(phone)} pc=${custNotes(pc)} open phone=${(await openConflicts(phone.adb)).length} pc=${(await openConflicts(pc.adb)).length}`);
 
 // ---- 3. a payment typed on both devices at the identical time: two movements, both land (uid-only dedupe)
 const at = '2026-12-13T10:00:00.000Z';

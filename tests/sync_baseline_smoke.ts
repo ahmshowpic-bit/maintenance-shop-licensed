@@ -12,7 +12,7 @@ import { openDatabase } from '../backend/src/core/database/connection';
 import { migrate } from '../backend/src/core/database/migrator';
 import { NodeADb } from '../backend/src/core/database/adb-node';
 import { syncOnce, memoryStore, type PacketStore } from '../backend/src/core/sync/transport';
-import { openConflicts } from '../backend/src/core/sync/conflicts';
+import { openConflicts, resolveConflict } from '../backend/src/core/sync/conflicts';
 import { openReview } from '../backend/src/core/sync/merge';
 import { snapshotOf, type Row } from '../backend/src/core/sync/merge';
 
@@ -82,7 +82,7 @@ const pair = (name: string) => {
     && (await openReview(p.ph.adb)).length === 0 && (await openReview(p.pc.adb)).length === 0);
 }
 
-// ---- B2. same field from the same base: first published wins here, the loser is review-logged, no question
+// ---- B2. the same field changed on both devices: the merge never picks a side, it asks, and his value stays until he answers
 {
   const p = pair('b2');
   p.newRepair(p.ph);
@@ -91,12 +91,19 @@ const pair = (name: string) => {
   p.pc.db.prepare("UPDATE repairs SET notes = 'ملاحظة الكومبيوتر' WHERE id = 1").run();
   await p.phone(); await p.computer(); await p.phone(); await p.computer();
   const notes = (side: Side) => (side.db.prepare('SELECT notes FROM repairs WHERE id = 1').get() as { notes: string | null }).notes;
-  check('B2: both devices converge on the first-published value', notes(p.ph) === 'ملاحظة الموبايل' && notes(p.pc) === 'ملاحظة الموبايل',
+  check('B2: neither device replaces the other side edit behind his back', notes(p.ph) === 'ملاحظة الموبايل' && notes(p.pc) === 'ملاحظة الكومبيوتر',
     `phone=${notes(p.ph)} pc=${notes(p.pc)}`);
-  check('B2: no owner question on either side', (await openConflicts(p.ph.adb)).length === 0 && (await openConflicts(p.pc.adb)).length === 0);
-  const review = [...await openReview(p.ph.adb), ...await openReview(p.pc.adb)];
-  check('B2: the losing value is kept in a review log', review.some((e) => e.column === 'notes' && e.lost === 'ملاحظة الكومبيوتر'),
-    JSON.stringify(review.map((e) => [e.column, e.kept, e.lost])));
+  const pcQ = await openConflicts(p.pc.adb);
+  check('B2: a question is filed, carrying both versions', pcQ.length === 1
+    && pcQ[0].fields.some((f) => f.column === 'notes' && f.local === 'ملاحظة الكومبيوتر' && f.remote === 'ملاحظة الموبايل'),
+    JSON.stringify(pcQ.map((q) => q.fields)));
+  if (pcQ[0]) await resolveConflict(p.pc.adb, pcQ[0].id, 'remote');   // he answers on the computer: take the phone's version
+  await p.phone(); await p.computer(); await p.phone(); await p.computer();
+  check('B2: his answer puts one value on both devices', notes(p.ph) === 'ملاحظة الموبايل' && notes(p.pc) === 'ملاحظة الموبايل',
+    `phone=${notes(p.ph)} pc=${notes(p.pc)}`);
+  check('B2: and no question is left open on either side',
+    (await openConflicts(p.ph.adb)).length === 0 && (await openConflicts(p.pc.adb)).length === 0,
+    `phone=${(await openConflicts(p.ph.adb)).length} pc=${(await openConflicts(p.pc.adb)).length}`);
 }
 
 // ---- C. an ack from a build without `held` behaves exactly as today

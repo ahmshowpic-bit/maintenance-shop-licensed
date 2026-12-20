@@ -40,6 +40,8 @@ export interface BootstrapStatus {
   /** phone heartbeat last seen (server-stamped) */
   peerLastSeenAt?: string | null;
   lastExchangeAt?: string | null;
+  /** the one time both devices show: the later of this device's last exchange and the other device's */
+  sharedLastExchangeAt?: string | null;
   /** true = phone heartbeat fresh, false = expired (closed/offline), null = never seen */
   peerOnline?: boolean | null;
   /** transfer waiting on the offline phone: paused, resumes by itself when it reopens */

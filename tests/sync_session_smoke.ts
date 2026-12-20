@@ -12,7 +12,7 @@ import { openDatabase } from '../backend/src/core/database/connection';
 import { migrate } from '../backend/src/core/database/migrator';
 import { NodeADb } from '../backend/src/core/database/adb-node';
 import { syncOnce } from '../backend/src/core/sync/transport';
-import { openConflicts, openNotices } from '../backend/src/core/sync/conflicts';
+import { openConflicts, openNotices, resolveConflict } from '../backend/src/core/sync/conflicts';
 import { openReview } from '../backend/src/core/sync/merge';
 import { displayDeviceCode } from '../shared/deviceCode';
 import { DriveFolder } from './harness/drive-folder';
@@ -81,20 +81,26 @@ const phoneStatus = (phone.db.prepare('SELECT status FROM repairs WHERE code_num
 check('4 the computer status change APPLIES on the phone', phoneStatus === 'ready', phoneStatus);
 check('4 and asks nothing', (await questions(phone)).length === 0, (await questions(phone)).map((c) => `${c.tbl}:${c.reason}`).join(' | ') || 'none');
 
-// ============================================================ 5. the same field on both sides: first published wins, loser logged
+// ============================================================ 5. the same field on both sides: a question, never a silent replacement
 phone.db.prepare("UPDATE repairs SET notes = 'ملاحظة الموبايل' WHERE code_number = 173").run();
 pc.db.prepare("UPDATE repairs SET notes = 'ملاحظة الكومبيوتر' WHERE code_number = 173").run();
 await round();
 const qPhone = await questions(phone);
 const qPc = await questions(pc);
 const noteOf = (side: typeof phone) => (side.db.prepare('SELECT notes FROM repairs WHERE code_number = 173').get() as { notes: string }).notes;
-check('5 the same field changed on both sides asks nothing', qPhone.length === 0 && qPc.length === 0,
+check('5 the same field changed on both sides files a question instead of choosing', qPhone.length === 1 && qPc.length === 1,
   `phone questions=${qPhone.length} pc questions=${qPc.length}`);
-check('5 both devices converge on the first-published value', noteOf(phone) === 'ملاحظة الموبايل' && noteOf(pc) === 'ملاحظة الموبايل',
+check('5 neither device replaces the other side edit', noteOf(phone) === 'ملاحظة الموبايل' && noteOf(pc) === 'ملاحظة الكومبيوتر',
   `phone=${noteOf(phone)} pc=${noteOf(pc)}`);
 const review = [...await openReview(phone.adb), ...await openReview(pc.adb)];
-check('5 the losing value is kept in a review log', review.some((e) => e.column === 'notes' && e.lost === 'ملاحظة الكومبيوتر'),
+check('5 nothing is silently written to the review log behind his back', !review.some((e) => e.column === 'notes'),
   JSON.stringify(review.map((e) => [e.column, e.kept, e.lost])));
+if (qPc[0]) await resolveConflict(pc.adb, qPc[0].id, 'remote');    // he answers on the computer: take the phone's version
+await round();
+check('5 his answer puts one value on both devices', noteOf(phone) === 'ملاحظة الموبايل' && noteOf(pc) === 'ملاحظة الموبايل',
+  `phone=${noteOf(phone)} pc=${noteOf(pc)}`);
+check('5 and both questions are closed', (await questions(phone)).length === 0 && (await questions(pc)).length === 0,
+  `phone=${(await questions(phone)).length} pc=${(await questions(pc)).length}`);
 
 // ============================================================ 6. two more exchanges with nothing new: both sides stay quiet
 const before = { phone: count(phone.db, 'SELECT COUNT(*) n FROM repairs'), pc: count(pc.db, 'SELECT COUNT(*) n FROM repairs') };

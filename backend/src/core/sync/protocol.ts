@@ -35,7 +35,7 @@ import { attachRefUids } from './refUids';
 import { ensureInstance } from './instance';
 import { sha256Hex } from './sha256';
 import type { FirestoreClient } from './firestoreClient';
-import { peerSyncVersion, recordHeartbeat, storedBackupCoordination, storedPeerPresence, storedReconcileStatus } from './presence';
+import { peerLastExchangeAt, sharedLastExchangeAt, peerSyncVersion, recordHeartbeat, storedBackupCoordination, storedPeerPresence, storedReconcileStatus } from './presence';
 import { CHUNK_MAX_STORED_BYTES, CHUNK_PLAIN_TARGET_BYTES, CHUNK_RAW_TARGET_BYTES, SYNC_WIRE_VERSION, decodeChunkBody, encodeChunkBody, utf8Bytes } from './quota';
 import type { BackupCoordinationState } from './backupCoordination';
 import { PEER_OWING_KEYS, syncDigest } from './compare';
@@ -70,6 +70,11 @@ export interface BootstrapStatus {
   peerOnline?: boolean | null;
   /** last successful actual exchange/ack with peer; attempts never advance it */
   lastExchangeAt?: string | null;
+  /** the one time both devices show: the later of this device's last exchange and the peer's */
+  sharedLastExchangeAt?: string | null;
+  /** the PEER's own last successful exchange, from its presence document: with lastExchangeAt this makes one shared
+   *  number both screens can show, instead of two local ones that never agree */
+  peerLastExchangeAt?: string | null;
   /** transfer waiting on an offline peer: paused, not sending; resumes by itself on return */
   transferPaused?: boolean;
   reconciling?: boolean;
@@ -222,10 +227,16 @@ export async function bootstrapStatus(db: ADb, role: DeviceRole): Promise<Bootst
   const pairingCode = role === 'pc' ? await setting(db, 'sync_pairing_code') : null;
   const pairingExpiresAt = role === 'pc' ? await setting(db, 'sync_pairing_expires') : null;
   const valid = pairingCode && pairingExpiresAt && pairingExpiresAt > nowIso();
+  // One number both screens can show: his requirement «وقت واحد لآخر تبادل ناجح على الجهازين».
+  // Each side reads the other's copy off the presence document it already writes, so no extra write and no extra quota.
+  const ownExchangeAt = await lastExchangeAt(db);
+  const peerExchangeAt = await peerLastExchangeAt(db).catch(() => null);
   return {
     state: local.state, generation: local.generation, detail: local.detail,
     chunksDone, chunksTotal, stalled, peerLastSeenAt: presence.peerLastSeenAt,
-    peerOnline: presence.peerOnline, transferPaused, lastExchangeAt: await lastExchangeAt(db),
+    peerLastExchangeAt: peerExchangeAt,
+    peerOnline: presence.peerOnline, transferPaused, lastExchangeAt: ownExchangeAt,
+    sharedLastExchangeAt: sharedLastExchangeAt(ownExchangeAt, peerExchangeAt),
     ...(await storedReconcileStatus(db, role).catch(() => ({ reconciling: false, reconcileState: null }))),
     backup: await storedBackupCoordination(db).catch(() => undefined),
     pairingCode: valid ? pairingCode : null,

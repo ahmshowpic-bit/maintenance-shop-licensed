@@ -1,0 +1,17 @@
+# Dependencies
+node_modules/
+frontend/node_modules/
+
+# Build output
+dist/
+build/
+frontend/dist/
+release/
+out/
+*.tsbuildinfo
+
+# Caches and local state
+.cache/
+.vite/
+coverage/
+*.log
