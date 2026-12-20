@@ -149,6 +149,9 @@ export const snapshotOf = (row: Row, tbl = ''): string =>
     .filter((k) => k !== 'snapshot' && !k.startsWith('__') && !(DERIVED[tbl as MergeTable]?.includes(k)) && k !== 'photo_count')
     .map((k) => [k, row[k] ?? null]));
 
+/** A value that says nothing at all: absence, never an edit worth reporting or a value that "lost". */
+const nothing = (v: unknown): boolean => v === null || v === undefined || v === '';
+
 /** The review log: a value that lost, kept with both sides and both authors. Never blocks, never silently drops. */
 export async function logReview(db: ADb, a: {
   tbl: string; uid?: string | null; localId?: number | null; column?: string | null; reason: string;
@@ -277,6 +280,16 @@ export async function reportHeldDelivery(db: ADb, a: { remoteId: number; peer: s
   return detail;
 }
 
+/** True when every content column of a row holds nothing: a seeded placeholder, not the owner's data. */
+function emptyRow(row: Row, tbl: string): boolean {
+  const derived = new Set<string>(DERIVED[tbl as MergeTable] ?? []);
+  for (const [k, v] of Object.entries(row)) {
+    if (k === 'id' || k.startsWith('__') || derived.has(k) || !isContentColumn(tbl, k)) continue;
+    if (!(v === null || v === undefined || v === '' || v === 0 || v === false)) return false;
+  }
+  return true;
+}
+
 /**
  * The journal is written by triggers that stay silent while `applying` is up, so a process killed mid-apply leaves a
  * window in which rows are recorded with no journal entry — invisible to sync for ever, because nothing else carries a
@@ -302,6 +315,13 @@ export async function sweepUnjournaled(db: ADb, limit = 500): Promise<{ journale
       // Two writers keep a baseline: the send path without the table, the merge with it (which drops derived columns).
       // A row is agreed when it matches EITHER form, so the sweep never re-sends a row just for how its baseline was written.
       if (before !== undefined && (before === snapshotOf(row, tbl) || before === snapshotOf(row))) continue;
+      // A row this device never agreed AND that holds nothing is not an edit: it is the empty row the schema seeds
+      // (the shop's own details start blank on every install). Publishing it told the computer every blank field was a
+      // change to zero. His words: «التطبيق كان فاضي المفروض ده ميرحش للكومبيوتر كتعارض». Absence is not a change.
+      if (before === undefined && emptyRow(row, tbl)) continue;
+      // The schema's own seed rows are on every device by construction (the nine system categories): a device that has
+      // never agreed them has nothing to say about them, and publishing them on day one is nine changes he never made.
+      if (before === undefined && tbl === 'categories' && Number(row.is_system) === 1) continue;
       await db.run("INSERT INTO change_log (tbl, row_id, op, actor) VALUES (?, ?, ?, 'sync-sweep')", tbl, id, before === undefined ? 'insert' : 'update');
       journaled++;
       if (journaled >= limit) break;
@@ -936,14 +956,18 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
                     apply[k] = values[k]; appliedCols.push(k); continue;      // same author, later entry: sequential
                   }
                   if (!baseKnown && !state) {
-                    // No agreed base and no provenance (a seeded row meeting its twin): the accepted copy wins and
-                    // the local value is kept in the log.
-                    await logReview(db, {
-                      tbl, uid: localUid, localId: known, column: k, reason: 'same-field',
-                      kept: values[k] ?? null, lost: current[k] ?? null,
-                      keptAuthor: author, lostAuthor: null, changeId: meta.__changeId ?? null,
-                    });
-                    result.reviewed = (result.reviewed ?? 0) + 1;
+                    // No agreed base and no provenance (a seeded row meeting its twin): the accepted copy wins.
+                    // A local value is only kept in the log when there IS one: a device that never held this row (a
+                    // fresh install adopting the shop's own details) has nothing to lose, and logging the absence
+                    // filled his screen with one dialog per empty field right after pairing.
+                    if (!nothing(current[k])) {
+                      await logReview(db, {
+                        tbl, uid: localUid, localId: known, column: k, reason: 'same-field',
+                        kept: values[k] ?? null, lost: current[k] ?? null,
+                        keptAuthor: author, lostAuthor: null, changeId: meta.__changeId ?? null,
+                      });
+                      result.reviewed = (result.reviewed ?? 0) + 1;
+                    }
                     apply[k] = values[k]; appliedCols.push(k); continue;
                   }
                   // Same field, same base, two values: first accepted by Firestore wins on both devices. A local
@@ -951,20 +975,24 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
                   const incomingWins = acceptedAt !== null && (mineAccepted === null || acceptedAt < mineAccepted)
                     || (acceptedAt === null && mineAccepted === null);
                   if (incomingWins) {
-                    await logReview(db, {
-                      tbl, uid: localUid, localId: known, column: k, reason: 'same-field',
-                      kept: values[k] ?? null, lost: current[k] ?? null,
-                      keptAuthor: author, lostAuthor: state?.author ?? null, changeId: meta.__changeId ?? null,
-                    });
-                    result.reviewed = (result.reviewed ?? 0) + 1;
+                    if (!nothing(current[k])) {
+                      await logReview(db, {
+                        tbl, uid: localUid, localId: known, column: k, reason: 'same-field',
+                        kept: values[k] ?? null, lost: current[k] ?? null,
+                        keptAuthor: author, lostAuthor: state?.author ?? null, changeId: meta.__changeId ?? null,
+                      });
+                      result.reviewed = (result.reviewed ?? 0) + 1;
+                    }
                     apply[k] = values[k]; appliedCols.push(k);
                   } else {
-                    await logReview(db, {
-                      tbl, uid: localUid, localId: known, column: k, reason: 'same-field',
-                      kept: current[k] ?? null, lost: values[k] ?? null,
-                      keptAuthor: state?.author ?? null, lostAuthor: author, changeId: meta.__changeId ?? null,
-                    });
-                    result.reviewed = (result.reviewed ?? 0) + 1;
+                    if (!nothing(values[k])) {
+                      await logReview(db, {
+                        tbl, uid: localUid, localId: known, column: k, reason: 'same-field',
+                        kept: current[k] ?? null, lost: values[k] ?? null,
+                        keptAuthor: state?.author ?? null, lostAuthor: author, changeId: meta.__changeId ?? null,
+                      });
+                      result.reviewed = (result.reviewed ?? 0) + 1;
+                    }
                     keptCols.push(k);
                   }
                 }
