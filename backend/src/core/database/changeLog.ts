@@ -7,11 +7,30 @@ import type { ADb } from './adb';
 
 export interface ChangeEntry { seq: number; at: string; tbl: string; rowId: number; op: 'insert' | 'update' | 'delete'; actor: string | null; docId?: string | null; rowJson?: string | null; baseJson?: string | null; wireJson?: string | null; frozenAt?: string | null }
 
-/** Runs `work` with the journal paused: rows written from another device must not be logged as local changes. */
+/**
+ * Runs `work` with the journal paused: rows written from another device must not be logged as local changes.
+ * The flag carries the moment it was raised, so a flag left behind by a killed process is DETECTABLE instead of
+ * assumed: `resetJournalWindow` clears it at startup and the sweep repairs whatever was recorded while it was up.
+ */
 export async function withJournalPaused<T>(db: ADb, work: () => Promise<T>): Promise<T> {
-  await db.run('UPDATE sync_state SET applying = 1 WHERE id = 1');
+  pausesInFlight++;
+  await db.run("UPDATE sync_state SET applying = 1, since = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 1");
   try { return await work(); }
-  finally { await db.run('UPDATE sync_state SET applying = 0 WHERE id = 1'); }
+  finally {
+    pausesInFlight--;
+    // the outermost pause closes the window; a nested one must not clear it while the outer write is still going
+    if (pausesInFlight === 0) await db.run('UPDATE sync_state SET applying = 0, since = NULL WHERE id = 1');
+  }
+}
+
+/** How many pauses this process is inside right now. A flag up with none in flight belongs to a run that died. */
+let pausesInFlight = 0;
+export const journalPauses = (): number => pausesInFlight;
+
+/** True when the journal is paused right now, and how long it has been up (null when it is not). */
+export async function journalWindow(db: ADb): Promise<{ applying: boolean; since: string | null }> {
+  const row = await db.get<{ applying: number; since: string | null }>('SELECT applying, since FROM sync_state WHERE id = 1').catch(() => undefined);
+  return { applying: row?.applying === 1, since: row?.since ?? null };
 }
 
 export async function pendingChanges(db: ADb, limit = 500): Promise<ChangeEntry[]> {

@@ -43,6 +43,8 @@ import { loadFirestoreConfig } from '../backend/src/core/sync/firestoreConfig';
 import { SyncService } from '../backend/src/modules/sync/sync.service';
 import { NodeADb } from '../backend/src/core/database/adb-node';
 import { resetJournalWindow, rotateAfterRestore } from '../backend/src/core/sync/instance';
+import { sweepUnjournaled } from '../backend/src/core/sync/merge';
+import { journalWindow } from '../backend/src/core/database/changeLog';
 import { GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, googleSecretNote } from './oauth-config';
 import { CloudBackupService } from '../backend/src/modules/settings/cloudBackup.service';
 
@@ -151,8 +153,15 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
     before: journalBefore,
     ...(journal.failed.length ? { failed: journal.failed } : {}),
   });
-  // a program closed in the middle of an exchange leaves the journal window open, which would silence every later change
+  // a program closed in the middle of an exchange leaves the journal window open, which would silence every later change.
+  // The heartbeat says when it was raised, so a stuck flag is reported with its age instead of silently disappearing.
+  const openWindow = await journalWindow(new NodeADb(db.db)).catch(() => ({ applying: false, since: null as string | null }));
   await resetJournalWindow(new NodeADb(db.db));
+  if (openWindow.applying) log('WARN', 'the journal was left paused by an earlier run; it is cleared and its window swept', openWindow);
+  // Closing the window is not enough: rows recorded while it was open have no journal entry and would stay invisible to
+  // sync for ever. The sweep journals them again, so a repair typed during a crashed exchange still reaches the phone.
+  const swept = await sweepUnjournaled(new NodeADb(db.db)).catch(() => ({ journaled: 0, scanned: 0 }));
+  if (swept.journaled) log('INFO', 'rows recorded during an interrupted apply were journaled again', swept);
   // A restore replaced this database with another machine's journal. Its sequence numbers start again and its instance id
   // is not this device's, so the queue would keep reading from a position that no longer exists and hide the new journal.
   if (hasRestoreMarker(dataDir)) {

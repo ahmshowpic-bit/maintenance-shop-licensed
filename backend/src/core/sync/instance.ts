@@ -3,6 +3,8 @@
  * no longer exists (before a reinstall or a restore) is refused instead of marking new work as delivered.
  */
 import type { ADb } from '../database/adb';
+import { journalPauses, journalWindow } from '../database/changeLog';
+import { sweepUnjournaled } from './merge';
 
 export async function ensureInstance(db: ADb): Promise<string> {
   const row = await db.get<{ instance: string | null }>('SELECT instance FROM sync_state WHERE id = 1');
@@ -35,4 +37,19 @@ export async function rotateAfterRestore(db: ADb): Promise<string> {
  */
 export async function resetJournalWindow(db: ADb): Promise<number> {
   return (await db.run('UPDATE sync_state SET applying = 0 WHERE id = 1 AND applying <> 0')).changes;
+}
+
+/**
+ * A paused journal is legitimate only while THIS process is inside the pause. If the flag is up and nothing here is
+ * applying, the run that raised it died: the window is cleared and the rows recorded while it was up are journaled
+ * again. Called before every exchange, so a stale flag can never silence the journal for a whole session.
+ */
+export async function guardJournalWindow(db: ADb, staleAfterMs = 60_000): Promise<{ cleared: boolean; since: string | null; journaled: number }> {
+  const state = await journalWindow(db);
+  if (!state.applying || journalPauses() > 0) return { cleared: false, since: state.since, journaled: 0 };
+  const ageMs = state.since ? Date.now() - Date.parse(state.since) : Number.POSITIVE_INFINITY;
+  if (Number.isFinite(ageMs) && ageMs < staleAfterMs) return { cleared: false, since: state.since, journaled: 0 };
+  await resetJournalWindow(db);
+  const { journaled } = await sweepUnjournaled(db);
+  return { cleared: true, since: state.since, journaled };
 }

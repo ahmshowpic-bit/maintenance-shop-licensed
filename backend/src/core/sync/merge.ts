@@ -272,6 +272,39 @@ export async function reportHeldDelivery(db: ADb, a: { remoteId: number; peer: s
   return detail;
 }
 
+/**
+ * The journal is written by triggers that stay silent while `applying` is up, so a process killed mid-apply leaves a
+ * window in which rows are recorded with no journal entry — invisible to sync for ever, because nothing else carries a
+ * local row (the computer publishes snapshots, the phone never does). This closes that hole from the other side: any
+ * synced row whose agreed snapshot does not match what it holds now, or that was never agreed at all, is journaled
+ * again. Idempotent: a row with a pending entry is skipped, so running it twice journals nothing twice.
+ */
+export async function sweepUnjournaled(db: ADb, limit = 500): Promise<{ journaled: number; scanned: number }> {
+  let journaled = 0, scanned = 0;
+  for (const tbl of MERGE_ORDER) {
+    if (journaled >= limit) break;
+    const rows = await db.all<Row>(`SELECT * FROM ${quote(tbl)} ORDER BY id`);
+    const agreed = new Map<number, string>();
+    for (const r of await db.all<{ local_id: number; snapshot: string }>('SELECT local_id, snapshot FROM sync_row WHERE tbl = ?', tbl)) agreed.set(Number(r.local_id), r.snapshot);
+    const pending = new Set<number>();
+    for (const r of await db.all<{ row_id: number }>(
+      'SELECT row_id FROM change_log WHERE tbl = ? AND superseded_at IS NULL AND (sent_at IS NULL OR acked_at IS NULL)', tbl)) pending.add(Number(r.row_id));
+    for (const row of rows) {
+      scanned++;
+      const id = Number(row.id);
+      if (pending.has(id)) continue;
+      const before = agreed.get(id);
+      // Two writers keep a baseline: the send path without the table, the merge with it (which drops derived columns).
+      // A row is agreed when it matches EITHER form, so the sweep never re-sends a row just for how its baseline was written.
+      if (before !== undefined && (before === snapshotOf(row, tbl) || before === snapshotOf(row))) continue;
+      await db.run("INSERT INTO change_log (tbl, row_id, op, actor) VALUES (?, ?, ?, 'sync-sweep')", tbl, id, before === undefined ? 'insert' : 'update');
+      journaled++;
+      if (journaled >= limit) break;
+    }
+  }
+  return { journaled, scanned };
+}
+
 export async function reportReturnedMovement(db: ADb, a: { remoteId: number; peer: string | null; row: Row; balance: number | null }): Promise<string> {
   const qty = Number(a.row.change_qty ?? 0);
   const item = a.row.item_id === undefined ? '' : (await db.get<{ name: string }>('SELECT name FROM items WHERE id = ?', Number(a.row.item_id)))?.name ?? '';

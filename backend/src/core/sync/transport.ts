@@ -9,6 +9,7 @@
  * A packet is only marked delivered when the other device says it applied it (its ack), never when it is merely
  * uploaded: an upload the other side never reads must not lose the change.
  */
+import { guardJournalWindow } from './instance';
 import type { ADb } from '../database/adb';
 import { markSent, pendingChanges, pruneDelivered } from '../database/changeLog';
 import { applyMergeBundle, applyRemoteDelete, MERGE_ORDER, POLYMORPHIC, snapshotOf, type MergeResult, type MergeTable, type Row } from './merge';
@@ -75,6 +76,10 @@ const ackName = (device: string): string => `sync/ack-${device}.json`;
  * device rewrite the references instead of holding the row aside.
  */
 export async function buildPacket(db: ADb, device: string, opts: { limit?: number; maxBytes?: number; peer?: string } = {}): Promise<SyncPacket | null> {
+  // Before deciding there is nothing to send: a journal window left open by a run that died is closed here, and the
+  // rows recorded while it was open are journaled again. Without this the packet is empty and the work is lost in a way
+  // no screen shows.
+  await guardJournalWindow(db).catch(() => ({ cleared: false, since: null, journaled: 0 }));
   const entries = await pendingChanges(db, opts.limit ?? 500);
   if (!entries.length) return null;
   const instance = (await db.get<{ instance: string | null }>('SELECT instance FROM sync_state WHERE id = 1'))?.instance
