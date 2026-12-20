@@ -15,3 +15,5 @@ out/
 .vite/
 coverage/
 *.log
+sync-session-conflicts.json
+shots/*.json
