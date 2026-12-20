@@ -99,10 +99,10 @@ export const rejectedLine = (c: SyncConflict): string => c.detail ?? subject(c);
 export const bootstrapLine = (b: BootstrapStatus | null | undefined): { tone: 'ok' | 'warn' | 'muted'; title: string; text: string } | null => {
   if (!b) return null;
   if (b.detail === 'waiting-phone-changes') return {
-    tone: 'muted', title: 'جارٍ المزامنة', text: '',
+    tone: 'muted', title: 'بانتظار تغييرات الهاتف', text: '',
   };
   if (b.reconciling || b.detail === 'owing-reconcile') return {
-    tone: 'muted', title: 'جارٍ المزامنة', text: '',
+    tone: 'muted', title: 'جارٍ مطابقة البيانات', text: '',
   };
   switch (b.state) {
     case 'unpaired':

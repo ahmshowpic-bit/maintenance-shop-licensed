@@ -89,3 +89,46 @@ export const driveGrantState = (s: DriveGrantSnapshot): DriveGrantState => {
   if (s.state === 'needs_reauth' || s.needsReauth === true || s.state === 'connected' || s.grantLinked === true) return 'needs_reauth';
   return 'disconnected';
 };
+
+/**
+ * The ONE state the sync card may show, computed from facts instead of assembled by the UI.
+ *
+ * He read «جارٍ المزامنة» for half an hour while no exchange was happening: the card was rendering a bootstrap detail
+ * and a `reconciling` flag as if they were progress, and the one message that explained the stall was suppressed by the
+ * pairing guard. So the state is decided here, from what actually happened last, and it is the only thing the card says:
+ *  - working: the last attempt succeeded (and nothing failed since) - the card shows when.
+ *  - trying:  an attempt is in flight right now, and nothing else.
+ *  - stalled: the newest thing that happened was a failure, or the grant is dead - the card says why and what to do.
+ *  - idle:    nothing has been attempted yet - the card says so instead of pretending.
+ */
+export type SyncTruthState = 'working' | 'trying' | 'stalled' | 'idle';
+export interface SyncTruthFacts {
+  /** an exchange attempt is genuinely in flight at this moment */
+  attempting?: boolean;
+  /** the last attempt that FINISHED, and whether it worked */
+  lastSuccessAt?: string | null;
+  lastAttemptAt?: string | null;
+  /** the failure that is still the newest thing that happened, in his words */
+  lastFailure?: { at: string; message: string } | null;
+  signedIn?: boolean;
+  grantLinked?: boolean;
+  needsReauth?: boolean;
+}
+export interface SyncTruth { state: SyncTruthState; tone: 'ok' | 'warn' | 'muted'; title: string; text: string; at: string | null }
+const truthAt = (v: string | null | undefined): number => { const t = v ? Date.parse(v) : NaN; return Number.isFinite(t) ? t : NaN; };
+export const syncTruth = (f: SyncTruthFacts): SyncTruth => {
+  const success = truthAt(f.lastSuccessAt);
+  const failure = f.lastFailure ? truthAt(f.lastFailure.at) : NaN;
+  const failedSinceSuccess = Number.isFinite(failure) && (!Number.isFinite(success) || failure >= success);
+  // 1. A dead grant is the one thing he can fix himself, and it beats everything else.
+  if (f.needsReauth === true) return { state: 'stalled', tone: 'warn', title: 'المزامنة متوقفة', text: 'انتهت جلسة حساب Google. أعد ربط الحساب من بطاقة المزامنة.', at: f.lastAttemptAt ?? null };
+  // 2. An attempt that is really running: the only time the card may say it is trying.
+  if (f.attempting === true) return { state: 'trying', tone: 'muted', title: 'جارٍ المحاولة الآن…', text: '', at: f.lastAttemptAt ?? null };
+  // 3. The newest thing that happened was a failure.
+  if (failedSinceSuccess) return { state: 'stalled', tone: 'warn', title: 'المزامنة متوقفة', text: `${f.lastFailure!.message} ستُعاد المحاولة تلقائيًا.`, at: f.lastFailure!.at };
+  // 4. A successful attempt and nothing after it.
+  if (Number.isFinite(success)) return { state: 'working', tone: 'ok', title: 'متصل ويعمل', text: '', at: f.lastSuccessAt ?? null };
+  // 5. Nothing has been attempted yet: say that, never «جارٍ».
+  if (f.signedIn === false && f.grantLinked !== true) return { state: 'idle', tone: 'warn', title: 'لم تبدأ المزامنة', text: 'اربط حساب Google من بطاقة المزامنة.', at: null };
+  return { state: 'idle', tone: 'muted', title: 'لم تبدأ المزامنة بعد', text: 'ستبدأ من نفسها عند أول تغيير.', at: null };
+};

@@ -18,7 +18,9 @@ import {
 } from '../../core/sync/protocol';
 import { markReviewSeen, openReview, resolveReviewChoice, reviewCount, type ReviewEntry } from '../../core/sync/merge';
 import { listenQueue, type QueueListener } from '../../core/sync/firestoreListen';
-import { sessionActionNeeded, visibleSessionProblem } from '../../core/sync/sessionState';
+import { recordSyncDiag } from '../../core/sync/diagnostics';
+import { sessionActionNeeded, syncTruth, visibleSessionProblem } from '../../core/sync/sessionState';
+import type { SyncTruth } from '../../core/sync/sessionState';
 import { createInstantSync, registerInstantSync } from '../../core/sync/instantSync';
 import { createSyncSupervisor, shouldTouchFirebase, SUPERVISOR_INTERVAL_MS, supervisorBackoffMs, listenerRecovery, feedMayStart, type SyncSupervisor } from '../../core/sync/supervisor';
 import type { FirebaseApp } from 'firebase/app';
@@ -77,6 +79,12 @@ export interface SyncStatus {
   grantLinked: boolean;
   /** the grant itself is dead: the one state that asks him to re-link */
   needsReauth: boolean; needsReauthAt: string | null; needsReauthEvidence: string | null; tokenRenewedAt: string | null;
+  /** true only while an exchange attempt is genuinely in flight right now */
+  attempting: boolean;
+  /** when the last attempt finished, success or failure: what tells "just failed" from "nothing has tried for an hour" */
+  lastAttemptAt: string | null;
+  /** the one state the card shows, decided here from the facts above */
+  truth: SyncTruth;
 }
 export interface SyncConflictDto {
   id: number; tbl: string; remoteId: number; localId: number; reason: 'changed-here' | 'missing-reference' | 'rejected'; at: string;
@@ -290,6 +298,21 @@ export class SyncService {
         if (!visible && p) this.problem = null;
         return visible;
       })(),
+      attempting: this.running !== null,
+      lastAttemptAt: this.lastAttemptAt,
+      truth: (() => {
+        const shown = this.problem && (!this.last || this.problem.at >= this.last.at) ? this.problem : null;
+        const grant = this.o.grantState?.() ?? { linked: false, needsReauth: false };
+        return syncTruth({
+          attempting: this.running !== null,
+          lastSuccessAt: bootstrap.lastExchangeAt,
+          lastAttemptAt: this.lastAttemptAt,
+          lastFailure: shown ? { at: shown.at, message: shown.message } : null,
+          signedIn: this.session !== null,
+          grantLinked: grant.linked || ['verified','bootstrapping','verifying'].includes(bootstrap.state) || bootstrap.generation > 0,
+          needsReauth: grant.needsReauth,
+        });
+      })(),
       signedIn: this.session !== null || ['verified','bootstrapping','verifying'].includes(bootstrap.state),
       grantLinked: (this.o.grantState?.() ?? { linked: false }).linked || ['verified','bootstrapping','verifying'].includes(bootstrap.state) || bootstrap.generation > 0,
       needsReauth: (this.o.grantState?.() ?? { needsReauth: false }).needsReauth,
@@ -327,6 +350,10 @@ export class SyncService {
   nudge(): void { this.instant.nudge(); }
 
   private supervisor: SyncSupervisor | null = null;
+  /** when the last exchange attempt finished (success or failure): the card tells "just failed" from "not trying" */
+  private lastAttemptAt: string | null = null;
+  /** what the diagnostic line needs to name the gate the attempt reached (see core/sync/diagnostics) */
+  private diag: { gate: string; bootstrap?: string; detail?: string | null; shopId?: boolean; listener?: string } = { gate: 'start' };
   startAutoRun(intervalMs = 5_000): void {
     if (!this.allowed) return;
     registerInstantSync(this.instant);
@@ -429,9 +456,14 @@ export class SyncService {
       throw new AppError('CONFLICT', 'انتهت جلسة حساب Google على هذا الحاسوب، فتوقفت المزامنة. أعد ربط الحساب من بطاقة المزامنة لتستكمل من حيث توقفت.', 409);
     }
     if (this.running) return this.running;
+    this.lastAttemptAt = new Date().toISOString();
+    const startedAt = Date.now();
+    this.diag = { gate: 'start' };
     this.running = this.exchange()
       .then((r) => {
         this.last = { at: new Date().toISOString(), sent: r.sent, received: r.received, updated: r.updated, questions: r.questions, pending: r.pending };
+        recordSyncDiag({ gate: this.diag.gate, outcome: r.failed > 0 ? 'failed' : 'ok', sent: r.sent, received: r.received, ms: Date.now() - startedAt,
+          error: r.skipped[0]?.why, bootstrap: this.diag.bootstrap, detail: this.diag.detail, shopId: this.diag.shopId, session: this.session !== null, listener: this.diag.listener });
         if (r.skipped.length) this.problem = { at: new Date().toISOString(), kind: 'error', message: failureText(new Error(r.skipped[0]!.why)), detail: r.skipped[0]!.why };
         else { this.problem = null; try { this.o.onExchangeSuccess?.(); } catch { /* bookkeeping never blocks sync */ } }
         this.offlineStreak = 0;
@@ -453,6 +485,8 @@ export class SyncService {
           this.offlineStreak += 1;
           if (this.offlineStreak < 4) throw e;
         } else this.offlineStreak = 0;
+        recordSyncDiag({ gate: this.diag.gate, outcome: 'blocked', ms: Date.now() - startedAt, error: failureDetail(e),
+          bootstrap: this.diag.bootstrap, detail: this.diag.detail, shopId: this.diag.shopId, session: this.session !== null, listener: this.diag.listener });
         this.problem = { at: new Date().toISOString(), kind: 'error', message: failureText(e), detail: failureDetail(e) };
         throw e;
       })
@@ -471,7 +505,11 @@ export class SyncService {
    */
   private async viaFirestore(): Promise<SyncRunResult | null> {
     const cfg = this.config();
-    if (!cfg) return null;
+    // Every gate below used to `return null`, which became the generic «انتهت جلسة حساب Google» and was then hidden by
+    // the pairing guard, so the card stayed on «جارٍ المزامنة» with nothing happening. Each gate now says which one it
+    // is, in words he can act on, and none of these sentences matches the session wording that guard suppresses.
+    this.diag = { gate: 'config' };
+    if (!cfg) throw new AppError('CONFLICT', 'المزامنة غير مهيأة في هذه النسخة.', 409);
     const db = this.adb();
     // Verified pairing speaks as this installation's device identity; the
     // Google shop session only names/claims the shop. A dead Google grant
@@ -480,12 +518,16 @@ export class SyncService {
     if (this.session) await this.ensureClaimed(cfg);
     else {
       const local = await localBootstrap(db).catch(() => null);
-      if (!local || !['bootstrapping','verifying','verify-failed','verified'].includes(local.state)) return null;
+      this.diag = { gate: 'pairing', bootstrap: local?.state, detail: local?.detail ?? null, shopId: !!local?.shop_id };
+      if (!local || !['bootstrapping','verifying','verify-failed','verified'].includes(local.state))
+        throw new AppError('CONFLICT', 'هذا الحاسوب غير مربوط بالهاتف، فلم تبدأ المزامنة. اربط الهاتف من بطاقة المزامنة.', 409);
       shopId = await linkedShopId(db).catch(() => null) ?? local.shop_id;
       if (shopId && !(await linkedShopId(db).catch(() => null))) await linkShop(db, shopId).catch(() => undefined);
-      if (!shopId) return null;
+      if (!shopId) throw new AppError('CONFLICT', 'لم يكتمل تعريف الحساب على هذا الحاسوب، فلم تبدأ المزامنة. اربط حساب Google من بطاقة المزامنة ثم أعد المحاولة.', 409);
+      this.diag = { ...this.diag, gate: 'identity', shopId: true };
     }
-    if (!shopId) return null;
+    if (!shopId) throw new AppError('CONFLICT', 'لم يكتمل تعريف الحساب على هذا الحاسوب، فلم تبدأ المزامنة.', 409);
+    this.diag = { ...this.diag, gate: 'exchange', shopId: true, listener: this.watchLive ? 'live' : this.watch?.health().state ?? 'none' };
     let summary: Awaited<ReturnType<typeof firestoreExchange>>;
     try {
       summary = await withDeviceClient(db, cfg, shopId, (client, identity) =>
