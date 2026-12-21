@@ -59,6 +59,11 @@ export interface CloudBackupOptions {
   migrationsDir?: string;
   /** License backup entitlement (the real program): false stops automatic AND manual cloud backups. Absent = allowed (tests/dev). */
   backupAllowed?: () => boolean;
+  /**
+   * Packs the copy (verify the database, then write the encrypted file) somewhere other than the thread that serves the
+   * screens: in the program that is a worker thread. Absent = packed inline, which is right for tests and headless runs.
+   */
+  packBackup?: (a: { dbPath: string; outPath: string; key: Buffer; password: string; now: Date }) => Promise<{ header: BackupHeader; bytes: number }>;
   now?: () => Date;
 }
 
@@ -71,7 +76,7 @@ const ANDROID_PROPS = { platform: 'android', format: 'msbak-v2' } as const;
 const HEADER_BYTES = 64 * 1024;
 interface State {
   refreshTokenEnc?: string; passwordEnc?: string; connectedAt?: string; needsReauth?: boolean; needsReauthAt?: string; needsReauthEvidence?: string; tokenRenewedAt?: string;
-  lastBackupAt?: string; lastBytes?: number; lastDbSha?: string; /** Fingerprint of the shop's DATA at the last upload (see dataSignature): bookkeeping writes do not change it. */ lastDataSig?: string; lastError?: { code: string; message: string; at: string };
+  lastBackupAt?: string; lastBytes?: number; lastDbSha?: string; /** Cheap change signal at the last comparison (see changeSignal): the full fingerprint is only read when it moved. */ lastSignal?: string; /** Fingerprint of the shop's DATA at the last upload (see dataSignature): bookkeeping writes do not change it. */ lastDataSig?: string; lastError?: { code: string; message: string; at: string };
   /** A copy that was packed and not finished uploading: its file and its Drive session are kept, so the next attempt resumes. */
   pending?: { name: string; bytes: number; dataSig: string; at: string };
   failures?: number; /** Drive file ids whose upload failed the size/header check: never listed, counted or deleted. */ badIds?: string[]; nextAttemptAt?: string; lastNoticeDay?: string; lastSuccessDay?: string; /** When the data was last compared (skip or upload): the automatic check waits CHECK_MINUTES between comparisons. */ lastCheckAt?: string;
@@ -378,17 +383,30 @@ export class CloudBackupService {
       const now = this.now();
       this.pruneStaged(staging, s0.pending?.name);
       // «only if the data changed» compares the DATA, not the database file: a login row, the last-login stamp or any other
-      // bookkeeping write changes the file's bytes without touching one repair, item or customer. It runs FIRST, before the
-      // integrity check and the WAL checkpoint, so a check that finds nothing new costs one read-only pass and nothing else.
-      const dataSig = await this.dataSignature();
-      if (!force && dataSig === s0.lastDataSig) {
-        // nothing changed: nothing to upload, and the copy already on Drive is current. The DAY is not closed here:
-        // lastSuccessDay stays as it was, so if real work happens later today, that day's one automatic copy still
-        // goes up on a later check. Only a successful upload closes the day.
-        // A copy an earlier attempt packed is now redundant: Drive already holds this data. Drop it rather than upload it.
-        if (s0.pending) { this.discardStaged(staging, s0.pending.name); this.patch({ pending: undefined, lastCheckAt: now.toISOString(), failures: 0, nextAttemptAt: undefined, lastError: undefined }); return; }
-        this.patch({ lastCheckAt: now.toISOString(), failures: 0, nextAttemptAt: undefined, lastError: undefined });
-        return;
+      // bookkeeping write changes the file's bytes without touching one repair, item or customer.
+      //
+      // A forced copy (the button, or the first copy after linking) has nothing to compare: the owner asked for it. Reading
+      // the whole database first only delayed the button by half a second, so it is skipped here and recorded after the
+      // upload instead. The automatic check asks changeSignal() first, which is three tiny queries, and only reads the whole
+      // database when something was actually written since the last comparison.
+      const signal = this.changeSignal();
+      let dataSig: string | null = null;
+      if (!force) {
+        if (signal !== null && signal === s0.lastSignal) {
+          this.patch({ lastCheckAt: now.toISOString(), lastSignal: signal, failures: 0, nextAttemptAt: undefined, lastError: undefined, ...(s0.pending ? { pending: undefined } : {}) });
+          if (s0.pending) this.discardStaged(staging, s0.pending.name);   // Drive already holds this data: the packed copy is redundant
+          return;
+        }
+        dataSig = await this.dataSignature();
+        if (dataSig === s0.lastDataSig) {
+          // nothing changed: nothing to upload, and the copy already on Drive is current. The DAY is not closed here:
+          // lastSuccessDay stays as it was, so if real work happens later today, that day's one automatic copy still
+          // goes up on a later check. Only a successful upload closes the day.
+          // A copy an earlier attempt packed is now redundant: Drive already holds this data. Drop it rather than upload it.
+          this.patch({ lastCheckAt: now.toISOString(), lastSignal: signal ?? s0.lastSignal, failures: 0, nextAttemptAt: undefined, lastError: undefined, ...(s0.pending ? { pending: undefined } : {}) });
+          if (s0.pending) this.discardStaged(staging, s0.pending.name);
+          return;
+        }
       }
       // the database must be healthy BEFORE anything is written or uploaded: a damaged database never becomes a backup (and nothing is deleted)
       this.putCoordination('backup_claim_day', backupDayOf(now.getTime()));
@@ -403,12 +421,29 @@ export class CloudBackupService {
         this.log('INFO', 'cloud backup: continuing the copy an earlier attempt packed', { name, bytes });
       } else {
         name = `pc-backup-${localStamp(now)}.msbak`; out = path.join(staging, name);
-        const check = this.db.pragma('quick_check') as Array<Record<string, string>>;
-        if (!check.every((r) => Object.values(r)[0] === 'ok')) throw cloudError('db_check_failed');
+        // The WAL is folded back into the database first, so the copy is one file and the check sees everything. It is a
+        // cheap call; the two expensive halves (verify, then write) go to the worker when there is one.
         this.db.pragma('wal_checkpoint(TRUNCATE)');
-        header = writeBackup({ dbPath: this.o.dbPath, outPath: out, key: this.o.key, password, now });
-        bytes = fs.statSync(out).size; packedSig = dataSig;
-        this.patch({ pending: { name, bytes, dataSig, at: now.toISOString() } });
+        const packInline = (): { header: BackupHeader; bytes: number } => {
+          const check = this.db.pragma('quick_check') as Array<Record<string, string>>;
+          if (!check.every((r) => Object.values(r)[0] === 'ok')) throw cloudError('db_check_failed');
+          const made = writeBackup({ dbPath: this.o.dbPath, outPath: out, key: this.o.key, password, now });
+          return { header: made, bytes: fs.statSync(out).size };
+        };
+        let made: { header: BackupHeader; bytes: number };
+        if (this.o.packBackup) {
+          try { made = await this.o.packBackup({ dbPath: this.o.dbPath, outPath: out, key: this.o.key, password, now }); }
+          catch (e) {
+            // a damaged database is the one failure the card must name exactly, so it is not reported as an internal error
+            if ((e as { code?: unknown }).code === 'db_check_failed') throw cloudError('db_check_failed');
+            // A worker that cannot run must never cost him his backup: do the work here once, and leave a line saying why.
+            this.log('WARN', 'cloud backup: the packing worker did not run, packing on the main thread', { code: String((e as { code?: unknown }).code ?? 'unknown') });
+            made = packInline();
+          }
+        } else made = packInline();
+        header = made.header; bytes = made.bytes;
+        packedSig = dataSig ?? '';
+        this.patch({ pending: { name, bytes, dataSig: packedSig, at: now.toISOString() } });
       }
       this.progress = { phase: 'uploading', percent: 0, sent: 0, total: bytes };
       await this.o.drive.upload(refresh, name, out, { ...CLOUD_PROPS }, (p: UploadProgress) => this.report('uploading', p), { sessionFile: `${out}.session` });
@@ -433,7 +468,10 @@ export class CloudBackupService {
         finally { fs.rmSync(vdir, { recursive: true, force: true }); }
       }
       this.progress = { phase: 'cleanup', percent: 100, sent: bytes, total: bytes };
-      this.patch({ lastBackupAt: now.toISOString(), lastBytes: bytes, lastDbSha: header.dbSha256, lastDataSig: packedSig, pending: undefined, lastCheckAt: now.toISOString(), lastSuccessDay: dayOf(now), failures: 0, nextAttemptAt: undefined, lastError: undefined, needsReauth: false, needsReauthAt: undefined, needsReauthEvidence: undefined, tokenRenewedAt: now.toISOString() });
+      // A forced copy skipped the comparison: record the fingerprint now, once, so tomorrow's automatic check can still
+      // say «nothing changed» without uploading. The button never waited for it.
+      if (!packedSig) packedSig = await this.dataSignature();
+      this.patch({ lastBackupAt: now.toISOString(), lastBytes: bytes, lastDbSha: header.dbSha256, lastDataSig: packedSig, lastSignal: this.changeSignal() ?? undefined, pending: undefined, lastCheckAt: now.toISOString(), lastSuccessDay: dayOf(now), failures: 0, nextAttemptAt: undefined, lastError: undefined, needsReauth: false, needsReauthAt: undefined, needsReauthEvidence: undefined, tokenRenewedAt: now.toISOString() });
       this.putCoordination('backup_done_day', backupDayOf(now.getTime()));
       this.putCoordination('backup_done_at', now.toISOString());
       this.discardStaged(staging, name);                       // verified and recorded: the staged copy and its session are done
@@ -466,6 +504,25 @@ export class CloudBackupService {
       if (manual) this.notice({ kind: 'failure', message: `تعذّر رفع النسخة الاحتياطية إلى Google Drive: ${ce.message}` });
       throw ce;
     } finally { this.running = false; this.progress = null; }
+  }
+
+  /**
+   * A cheap stand-in for the fingerprint: the journal's last sequence, and the newest stamp on the settings and shop rows.
+   * Every shop write is journaled for the sync, so if neither moved, the whole-database pass cannot come out different —
+   * and the pass costs about 650 ms on his shop, against a few milliseconds for these three queries. Null when it cannot
+   * be read: then the real pass runs, exactly as before.
+   */
+  private changeSignal(): string | null {
+    try {
+      const j = this.db.prepare('SELECT COALESCE(max(seq), 0) AS s FROM change_log').get() as { s: number };
+      const st = this.db.prepare("SELECT COALESCE(max(updated_at), '') AS u FROM settings").get() as { u: string };
+      const sp = this.db.prepare("SELECT COALESCE(max(updated_at), '') AS u FROM shop_profile").get() as { u: string };
+      // The journal covers every write the program makes, but not one made straight against the database (a repair, a
+      // migration). The files cover that: a commit always touches the write-ahead log, and a checkpoint touches the
+      // database file. Two stat() calls, and either moving means «read the whole thing».
+      const stamp = (file: string): string => { try { const f = fs.statSync(file); return `${f.size}:${f.mtimeMs}`; } catch { return '-'; } };
+      return `${j.s}|${st.u}|${sp.u}|${stamp(this.o.dbPath)}|${stamp(`${this.o.dbPath}-wal`)}`;
+    } catch { return null; }
   }
 
   /** The copy a previous attempt packed and did not finish: the same file, the same size, packed less than two days ago. */

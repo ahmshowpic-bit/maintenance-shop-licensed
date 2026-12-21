@@ -40,7 +40,8 @@ if (googleSecret) {
 
 fs.rmSync('out', { recursive: true, force: true });
 await build({
-  entryPoints: { main: 'electron/main.ts', preload: 'electron/preload.ts', 'activation-preload': 'electron/activation-preload.ts' },
+  // backup-worker is the packing thread: it runs beside the main process so a copy never freezes a screen.
+  entryPoints: { main: 'electron/main.ts', preload: 'electron/preload.ts', 'activation-preload': 'electron/activation-preload.ts', 'backup-worker': 'electron/backup-worker.ts' },
   outdir: 'out', outExtension: { '.js': '.cjs' },
   define: { __GOOGLE_OAUTH_CLIENT_SECRET__: JSON.stringify(googleSecret) },
   bundle: true, platform: 'node', format: 'cjs', target: 'node22', sourcemap: false, external, logLevel: 'info',
