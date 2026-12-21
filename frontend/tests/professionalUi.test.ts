@@ -18,12 +18,15 @@ describe('professional settings UI', () => {
   });
 });
 
-describe('single startup loading bar', () => {
-  it('keeps one splash until data is ready and no page-loader bar', () => {
+describe('PC startup screen', () => {
+  it('boots on the app\'s own background with no branded mobile splash or progress bar', () => {
     const layout = read('../src/layouts/AppLayout.tsx');
-    expect(layout).toContain('StartupSplash');
+    expect(layout).toContain('جارٍ فتح البرنامج…');
+    expect(layout).not.toContain('StartupSplash');
+    expect(layout).not.toContain('LoadingBar');
     expect(layout).not.toContain('2500');
-    if (existsSync(new URL('../src/components/PageLoader.tsx', import.meta.url))) expect(read('../src/components/PageLoader.tsx')).not.toContain('LoadingBar');
+    expect(existsSync(new URL('../src/components/StartupSplash.tsx', import.meta.url))).toBe(false);
+    expect(existsSync(new URL('../src/components/LoadingBar.tsx', import.meta.url))).toBe(false);
   });
 });
 
