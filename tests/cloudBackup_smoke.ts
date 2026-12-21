@@ -144,7 +144,7 @@ driveMode = 'disabled';
 svc.connect('1234'); assert.equal(svc.status().state, 'connecting'); await waitState(() => svc.status().state !== 'connecting');
 assert.equal(svc.status().state, 'disconnected'); assert.match(svc.status().lastError!.message, /غير مفعّلة/); assert.doesNotMatch(svc.status().lastError!.message, /api_disabled/); t('Drive API disabled -> not connected, formal reason shown, code kept out of the text');
 driveMode = 'ok';
-svc.connect('1234'); await waitState(() => svc.status().state === 'connected' && files.size === 1);
+svc.connect('1234'); await waitState(() => svc.status().state === 'connected' && files.size === 1 && !svc.status().busy);
 assert.equal(svc.status().state, 'connected'); assert.equal(svc.status().lastError, null); assert.equal(files.size, 1); t('connect -> connected and first backup uploaded');
 const [f1] = [...files.values()]; assert.match(f1!.name, /^pc-backup-2026-11-01T03-00-00\.msbak$/); assert.deepEqual(f1!.props, { app: 'fixmanager', platform: 'pc', format: 'msbak-v1' }); t('dated name + appProperties');
 const tmpf = path.join(dataDir, 'dl.msbak'); fs.writeFileSync(tmpf, f1!.data); const ex = extractBackup(tmpf, '1234', path.join(dataDir, 'out.db')); assert.equal(ex.key.equals(key), true); assert.throws(() => extractBackup(tmpf, '9999', path.join(dataDir, 'o2.db'))); t('uploaded file is a valid v1 backup: right code opens it, wrong does not');

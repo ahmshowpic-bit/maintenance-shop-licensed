@@ -30,7 +30,8 @@ export function CloudBackupCard() {
   const refresh = () => { void qc.invalidateQueries({ queryKey: KEY }); };
   const connect = useSettingsWrite((c: string) => settingsApi.cloudConnect(c), () => { toast.info('أكمل الموافقة في المتصفح.'); refresh(); });
   const setPassword = useSettingsWrite((c: string) => settingsApi.cloudSetPassword(c), () => { toast.success('تم حفظ رمز النسخة، وبدأ رفع أول نسخة إلى Google Drive.'); setCode(''); refresh(); });
-  const run = useSettingsWrite(() => settingsApi.cloudRun(), () => { toast.success('تم رفع نسخة إلى Google Drive.'); refresh(); });
+  // A finished copy changes what Drive holds, so the list is refetched once, right after it — not on every visit.
+  const run = useSettingsWrite(() => settingsApi.cloudRun(), () => { toast.success('تم رفع نسخة إلى Google Drive.'); refresh(); void qc.invalidateQueries({ queryKey: LISTS_KEY }); });
   const off = useSettingsWrite(() => settingsApi.cloudDisconnect(), () => { toast.success('تم فصل الحساب.'); refresh(); });
 
   const backupAllowed = useFeature('backup');
@@ -45,7 +46,10 @@ export function CloudBackupCard() {
   const needsCode = state === 'connected' && s?.hasBackupPassword === false;
   const cleanCode = (v: string) => v.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660)).replace(/\D/g, '').slice(0, 4);
   // the phone's backups live in the same hidden folder: listed only while the account is linked
-  const android = useQuery({ queryKey: LISTS_KEY, queryFn: driveBackupsApi.list, enabled: linked && backupAllowed !== false, staleTime: 60_000 });
+  // Opening Settings must not cost three Google calls every time: the list is a snapshot, refreshed when he presses
+  // «تحديث» or after a copy finishes, not on every visit. Thirty minutes keeps it honest without reaching the internet
+  // each time the screen opens.
+  const android = useQuery({ queryKey: LISTS_KEY, queryFn: driveBackupsApi.list, enabled: linked && backupAllowed !== false, staleTime: 30 * 60_000 });
   fetchingList.current = android.isFetching;
   // a new refresh must not start from the previous refresh's last number still sitting in the cached status
   const refreshStatus = () => { void qc.invalidateQueries({ queryKey: KEY, exact: true }); };   // exact: the Android list key starts with KEY and must not be refetched by this

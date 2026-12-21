@@ -48,6 +48,7 @@ import { interruptBootstrapPublish } from '../backend/src/core/sync/protocol';
 import { journalWindow } from '../backend/src/core/database/changeLog';
 import { GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, googleSecretNote } from './oauth-config';
 import { CloudBackupService } from '../backend/src/modules/settings/cloudBackup.service';
+import { packBackupOffThread } from './backupPack';
 
 type Profile = 'real' | 'demo';
 
@@ -178,6 +179,9 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
     ...(probe.recorded === 1 ? {} : { meaning: 'an update on this device is NOT being recorded; the exchange cannot send it' }),
   });
 
+  // The worker is a real file beside main.cjs. An unpacked build keeps it outside the archive (see asarUnpack), so the
+  // path points at the unpacked copy when this build uses one.
+  const workerFile = (): string => path.join(__dirname, 'backup-worker.cjs').replace(`${path.sep}app.asar${path.sep}`, `${path.sep}app.asar.unpacked${path.sep}`);
   const gdrive = new GoogleDrive({
     clientId: GOOGLE_CLIENT_ID, clientSecret: GOOGLE_CLIENT_SECRET,
     openUrl: (url) => shell.openExternal(url),
@@ -205,6 +209,9 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
     // Dropping the Google link drops the queue session it created: otherwise the sync card keeps saying «المستمع شغال»
     // after he pressed «فصل الحساب», and the program keeps exchanging with an account he disconnected.
     onDisconnected: () => { sync.setQueueSession(null, null, { explicitDisconnect: true }); },
+    // The copy is packed on a worker thread, never on the one that serves the screens: quick_check plus writeBackup is
+    // about half a second of synchronous work on his database, and a screen asking for a list must not wait behind it.
+    packBackup: (job) => packBackupOffThread(job, workerFile()),
     dbPath, key, stateFile: path.join(dataDir, 'cloud-backup.json'),
     seal: {
       available: () => safeStorage.isEncryptionAvailable(),
