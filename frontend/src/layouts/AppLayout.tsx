@@ -5,7 +5,6 @@ import { useCallback, useEffect, useState } from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { settingsApi } from '@/api/settings';
 import { reportsApi } from '@/api/reports';
-import { StartupSplash } from '@/components/StartupSplash';
 import { onSessionLost } from '@/api/client';
 import { AppLink } from '@/components/AppLink';
 import { installRewardSounds } from '@/modules/feedback/lib/installRewardSounds';
@@ -27,6 +26,13 @@ import { FundShortfallHost } from '@/modules/treasury/components/FundShortfallHo
 import { GlobalHotkeys } from './GlobalHotkeys';
 import { QuickActionsProvider } from './QuickActions';
 import { ShortcutsDialog } from './ShortcutsDialog';
+
+/** The PC app's own boot frame: the window's own background (nothing painted over it) with one short status line,
+ *  so the app opens on the surface the interface draws on. No branded splash, no progress bar, and no colour flash
+ *  between the window opening and the interface drawing. */
+const StartupLoading = () => (
+  <div className="flex h-full items-center justify-center text-sm font-semibold text-muted" role="status">جارٍ فتح البرنامج…</div>
+);
 
 const NAV: Array<{ to: string; label: string; icon: LucideIcon; feature?: LicenseGateName }> = [
   { to: '/', label: 'الرئيسية', icon: Home },
@@ -85,9 +91,9 @@ export function AppLayout() {
       </div>
     );
   }
-  if (!shop.data) return <StartupSplash />;
+  if (!shop.data) return <StartupLoading />;
   if (pinEnabled && role === null) return <LockScreen shopName={shopName} onUnlock={(a, al) => { setActor(a); setAlert(al); }} allowGuest />;
-  if (!bootReady) return <StartupSplash />;
+  if (!bootReady) return <StartupLoading />;
   const current: Role = role ?? 'manager';
   const modeLabel = current === 'manager' ? ROLE_LABEL.manager : actor && actor.name !== 'فني' ? `فني: ${actor.name}` : ROLE_LABEL.technician;
   if (isBlockedFor(current, pathname)) return <Navigate to="/" replace />;
