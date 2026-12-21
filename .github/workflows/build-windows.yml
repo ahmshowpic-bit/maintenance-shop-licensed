@@ -6,6 +6,11 @@ on:
         description: "Optional exact app version, for example 0.5.222"
         required: false
         type: string
+      publish_store:
+        description: "Publish the installer to AHMED-STORE for customers"
+        required: false
+        type: boolean
+        default: false
   push:
     tags: ['v*']
 permissions: { contents: write }
@@ -84,14 +89,14 @@ jobs:
       # https://github.com/ahmshowpic-bit/AHMED-STORE/releases/latest/download/AhmedPro-Repair-Setup.exe
       # needs the repo secret STORE_TOKEN (a token with "Contents: read & write" on AHMED-STORE). Skipped when the secret is not set.
       - name: Prepare store file
-        if: env.STORE_TOKEN != ''
+        if: env.STORE_TOKEN != '' && (github.event_name == 'push' || inputs.publish_store == true)
         shell: bash
         env: { STORE_TOKEN: '${{ secrets.STORE_TOKEN }}' }
         run: |
           mkdir store
           cp release/*Setup*.exe store/AhmedPro-Repair-Setup.exe
       - name: Publish to AHMED-STORE
-        if: env.STORE_TOKEN != ''
+        if: env.STORE_TOKEN != '' && (github.event_name == 'push' || inputs.publish_store == true)
         uses: softprops/action-gh-release@v2
         env: { STORE_TOKEN: '${{ secrets.STORE_TOKEN }}' }
         with:
