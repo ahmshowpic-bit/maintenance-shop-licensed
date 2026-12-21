@@ -7,7 +7,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
-import { GoogleDrive, UPLOAD_CHUNK, UPLOAD_CHUNK_MAX, UPLOAD_CHUNK_MIN } from '../electron/gdrive';
+import { GoogleDrive, UPLOAD_CHUNK, UPLOAD_CHUNK_MAX, UPLOAD_CHUNK_MIN, paceDelayMs, PACE_MAX_BPS } from '../electron/gdrive';
 
 // The chunk is the phone's size (1 MiB), never the 4 MiB that needed 560 kbps to land inside one minute.
 assert.equal(UPLOAD_CHUNK % (256 * 1024), 0);
@@ -58,13 +58,23 @@ async function fakeDrive(): Promise<Fake> {
   (f as unknown as { close(): void }).close = () => srv.close();
   return f;
 }
-const driveFor = (f: Fake, uploadTimeoutMs?: number): GoogleDrive => {
+const driveFor = (f: Fake, uploadTimeoutMs?: number, paceBps = 0): GoogleDrive => {
   const base = `http://127.0.0.1:${f.port}`;
   return new GoogleDrive({
-    clientId: 'c', clientSecret: 's', openUrl: () => undefined, ...(uploadTimeoutMs ? { uploadTimeoutMs } : {}),
+    clientId: 'c', clientSecret: 's', openUrl: () => undefined, paceBps, ...(uploadTimeoutMs ? { uploadTimeoutMs } : {}),
     endpoints: { auth: `${base}/auth`, token: `${base}/token`, revoke: `${base}/revoke`, api: `${base}/drive/v3`, upload: `${base}/upload/drive/v3` },
   });
 };
+
+// 0. Pacing: the copy may use a share of the line, never more than the ceiling, and never all of it.
+{
+  assert.equal(paceDelayMs(1024 * 1024, 100, 0), 0, 'nothing to pace before the line has shown a rate');
+  const capped = paceDelayMs(1024 * 1024, 100, 10 * 1024 * 1024);
+  assert.equal(capped, Math.round((1024 * 1024 / PACE_MAX_BPS) * 1000) - 100, 'a fast line is held to the ceiling, not to its own speed');
+  const slow = paceDelayMs(100_000, 1000, 100_000);          // a 100 KB/s line, one 100 KB chunk in one second
+  assert.ok(slow >= 600, `a slow line gets most of its time back (waited ${slow} ms for a chunk that took 1000 ms)`);
+  console.log('  ✓ pacing: a share of the measured rate, capped, never the whole line');
+}
 
 // 1. A whole upload: chunks in order, every byte identical, progress reaching 100%.
 {
@@ -78,6 +88,20 @@ const driveFor = (f: Fake, uploadTimeoutMs?: number): GoogleDrive => {
   assert.equal(f.sessions, 1, 'one resumable session');
   (f as unknown as { close(): void }).close();
   console.log('  ✓ upload: 1 MiB chunks, bytes identical, progress ends at 100%');
+}
+
+// 1b. Pacing is real: a 2 MiB copy with a 1 MB/s allowance takes about two seconds, not milliseconds.
+{
+  const f = await fakeDrive(); const drive = driveFor(f, undefined, 1024 * 1024);
+  const src = path.join(tmp, 'paced.bin'); const data = crypto.randomBytes(2 * 1024 * 1024);
+  fs.writeFileSync(src, data);
+  const started = Date.now();
+  await drive.upload('RT', 'paced.msbak', src, {}, () => undefined);
+  const took = Date.now() - started;
+  assert.ok(f.stored.equals(data), 'the paced upload still lands every byte');
+  assert.ok(took >= 1500, `a 2 MiB copy at 1 MB/s took ${took} ms, so it was held back rather than flooding the line`);
+  (f as unknown as { close(): void }).close();
+  console.log(`  ✓ a paced copy is held to its allowance (2 MiB in ${took} ms at 1 MB/s)`);
 }
 
 // 2. The line drops mid-file: the client asks Drive what it holds and continues, it does not start again at zero.
@@ -128,4 +152,4 @@ const driveFor = (f: Fake, uploadTimeoutMs?: number): GoogleDrive => {
   console.log('  ✓ download: streamed to a temp file then renamed, byte range still works');
 }
 
-console.log('ALL OK (4)'); process.exit(0);
+console.log('ALL OK (6)'); process.exit(0);

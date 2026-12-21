@@ -26,6 +26,20 @@ export const UPLOAD_CHUNK_MIN = 256 * 1024;
 export const UPLOAD_TRIES = 5;
 /** A file this small may go up in one request when Google will not open a resumable session. */
 export const MULTIPART_MAX = 4 * 1024 * 1024;
+/**
+ * A backup may use this much of the line: a share of the rate the line has already shown, and never more than a ceiling,
+ * whichever is lower. The screens, the sync listener and the backup share one uplink, and a copy that owns it makes the
+ * whole program feel like it is on a bad connection (his words: «زي ما يكون بيحمّل من الإنترنت كل مرة»). At 60% the copy
+ * still finishes, and the rest of the program keeps answering. The ceiling stops a fast line being hammered as well.
+ */
+export const PACE_SHARE = 0.6;
+export const PACE_MAX_BPS = 2 * 1024 * 1024;
+/** How long to wait after a chunk of `bytes` that took `elapsedMs`, to hold the long-run rate at the target. */
+export const paceDelayMs = (bytes: number, elapsedMs: number, bestBps: number, ceilingBps = PACE_MAX_BPS): number => {
+  if (!(bytes > 0) || !(bestBps > 0) || !(ceilingBps > 0)) return 0;
+  const target = Math.min(bestBps * PACE_SHARE, ceilingBps);
+  return Math.max(0, Math.round((bytes / target) * 1000 - elapsedMs));
+};
 /** The slowest line worth waiting for: 16 KB/s (about 130 kbps). Every chunk gets three times the time that needs. */
 const MIN_RATE_BPS = 16 * 1024;
 const chunkWindow = (bytes: number): number => Math.max(120_000, Math.min(15 * 60_000, Math.ceil((bytes / MIN_RATE_BPS) * 1000 * 3)));
@@ -62,6 +76,8 @@ export interface GDriveOptions {
   endpoints?: Endpoints; timeoutMs?: number;
   /** Overrides the per-chunk window (tests). The shipped default grows with the chunk, from two minutes up. */
   uploadTimeoutMs?: number;
+  /** Bytes per second the copy may use (0 = no pacing). Omitted: a share of the measured rate, capped at PACE_MAX_BPS. */
+  paceBps?: number;
   /** Non-secret diagnostics only (step names, Google error codes, HTTP status). */
   log?: (message: string, extra?: Record<string, string | number>) => void;
 }
@@ -247,7 +263,7 @@ export class GoogleDrive implements CloudDrive {
    * holds after a dropped connection, continue from there. This is that behaviour, and the session URI is kept in a file
    * next to the backup so the retry fifteen minutes later resumes too, instead of packing and sending 77 MB again.
    */
-  async upload(refresh: string, name: string, filePath: string, props: Record<string, string>, onProgress?: (p: { sent: number; total: number }) => void, opts?: { sessionFile?: string }): Promise<void> {
+  async upload(refresh: string, name: string, filePath: string, props: Record<string, string>, onProgress?: (p: { sent: number; total: number }) => void, opts?: { sessionFile?: string; paceBps?: number }): Promise<void> {
     const size = fs.statSync(filePath).size;
     const sessionFile = opts?.sessionFile;
     const meta = JSON.stringify({ name, parents: ['appDataFolder'], appProperties: props });
@@ -284,6 +300,10 @@ export class GoogleDrive implements CloudDrive {
     const fd = fs.openSync(filePath, 'r');
     let chunk = UPLOAD_CHUNK;
     let failures = 0;
+    // The best rate this attempt has seen. Pacing is relative to it, so a slow line is shared rather than owned, and a
+    // fast line is capped: either way the copy leaves most of the connection to the screens and the sync.
+    let bestRate = 0;
+    const pace = opts?.paceBps ?? this.o.paceBps;
     try {
       while (offset < size) {
         const n = Math.min(chunk, size - offset);
@@ -300,10 +320,16 @@ export class GoogleDrive implements CloudDrive {
           } else if (res.status === 401) { this.access = null; throw cloudError('token_401'); }
           else throw await this.driveFailure(res, 'upload');
           const ms = Math.max(Date.now() - started, 1);
-          if ((n * 1000) / ms > 512 * 1024 && chunk < UPLOAD_CHUNK_MAX) chunk = Math.min(UPLOAD_CHUNK_MAX, chunk * 2);
+          const rate = (n * 1000) / ms;
+          if (rate > bestRate) bestRate = rate;
+          if (rate > 512 * 1024 && chunk < UPLOAD_CHUNK_MAX) chunk = Math.min(UPLOAD_CHUNK_MAX, chunk * 2);
           failures = 0;
           if (sessionFile) writeSession(sessionFile, { url, name, size });
           try { onProgress?.({ sent: offset, total: size }); } catch { /* the card is gone: keep uploading */ }
+          if (pace !== 0) {                                                     // hold back the part of the line the rest of the program needs
+            const wait = paceDelayMs(n, ms, bestRate, pace && pace > 0 ? pace : PACE_MAX_BPS);
+            if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+          }
         } catch (e) {
           const ce = e instanceof CloudError ? e : cloudError('upload_incomplete');
           if (ce.code.startsWith('drive_') || ce.code === 'quota' || ce.code === 'api_disabled' || ce.code === 'insufficient_scope' || ce.code === 'upload_incomplete') throw ce;
