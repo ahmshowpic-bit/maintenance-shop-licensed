@@ -7,6 +7,7 @@ import type { KeyringRecord } from '../../core/database/keyManager';
 import { stageRestore } from '../../core/database/restore';
 import { AppError } from '../../core/errors';
 import { ANDROID_BACKUP_NAME, readBackupHeader, writeBackup, type BackupHeader } from './backupFormat';
+import { slimBackupCopy } from '../../core/database/backupSlim';
 import { CloudError, cloudError, cloudText, type CloudDrive, type CloudFile, type UploadProgress } from './cloudDrive';
 import { backupDayOf, decideDailyBackup, emptyBackupCoordination, type BackupCoordinationState } from '../../../../shared/backupCoordination';
 
@@ -427,7 +428,8 @@ export class CloudBackupService {
         const packInline = (): { header: BackupHeader; bytes: number } => {
           const check = this.db.pragma('quick_check') as Array<Record<string, string>>;
           if (!check.every((r) => Object.values(r)[0] === 'ok')) throw cloudError('db_check_failed');
-          const made = writeBackup({ dbPath: this.o.dbPath, outPath: out, key: this.o.key, password, now });
+          const made = writeBackup({ dbPath: this.o.dbPath, outPath: out, key: this.o.key, password, now,
+            slim: (copyPath) => slimBackupCopy(copyPath, this.o.key) });
           return { header: made, bytes: fs.statSync(out).size };
         };
         let made: { header: BackupHeader; bytes: number };

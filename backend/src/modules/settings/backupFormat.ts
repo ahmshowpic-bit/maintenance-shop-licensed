@@ -29,6 +29,9 @@ export interface BackupHeaderV1 {
   kdf: BackupKdf;
   wrap: { iv: string; tag: string; data: string };
   dbBytes: number; dbSha256: string;
+  /** Written by a build that leaves the sync bookkeeping out of the copy (backupSlim.ts). Older builds ignore it:
+   *  the file is a complete database either way, so a v1 reader restores it unchanged. */
+  slim?: boolean;
 }
 export interface BackupHeaderV2 {
   v: 2; createdAt: string;
@@ -82,11 +85,31 @@ function eachChunk(file: string, fn: (buf: Buffer) => void): number {
   } finally { fs.closeSync(fd); }
 }
 
+export interface WriteBackupOptions {
+  dbPath: string; outPath: string; key: Buffer; password: string; now?: Date;
+  /**
+   * Runs on a private copy of the database before it is packed, and is what keeps the sync bookkeeping out of the
+   * backup (see core/database/backupSlim.ts). The copy is deleted afterwards; the live database is only read.
+   */
+  slim?: (copyPath: string) => unknown;
+}
+
 /** Writes `outPath` atomically (temp file + rename). The caller must have checkpointed the WAL so shop.db is complete. */
-export function writeBackup(a: { dbPath: string; outPath: string; key: Buffer; password: string; now?: Date }): BackupHeader {
+export function writeBackup(a: WriteBackupOptions): BackupHeader {
   if (a.key.length !== 32) throw new AppError('KEY_UNAVAILABLE', 'تعذّر فتح النسخة الاحتياطية.', 500);
+  fs.mkdirSync(path.dirname(a.outPath), { recursive: true });
+  // A copy we can edit: the backup carries the shop, not this device's sync history.
+  const copyPath = `${a.outPath}.db.tmp`;
+  let source = a.dbPath;
+  if (a.slim) { fs.copyFileSync(a.dbPath, copyPath); a.slim(copyPath); source = copyPath; }
+  try {
+    return packBackup({ ...a, source });
+  } finally { if (source === copyPath) fs.rmSync(copyPath, { force: true }); }
+}
+
+function packBackup(a: WriteBackupOptions & { source: string }): BackupHeader {
   const hash = crypto.createHash('sha256');
-  const dbBytes = eachChunk(a.dbPath, (b) => hash.update(b));
+  const dbBytes = eachChunk(a.source, (b) => hash.update(b));
 
   const kdf: BackupKdf = { name: 'scrypt', ...SCRYPT, salt: b64(crypto.randomBytes(16)) };
   const iv = crypto.randomBytes(12);
@@ -95,16 +118,16 @@ export function writeBackup(a: { dbPath: string; outPath: string; key: Buffer; p
   const header: BackupHeaderV1 = {
     v: 1, createdAt: (a.now ?? new Date()).toISOString(), kdf,
     wrap: { iv: b64(iv), tag: b64(cipher.getAuthTag()), data: b64(data) }, dbBytes, dbSha256: hash.digest('hex'),
+    ...(a.slim ? { slim: true } : {}),
   };
 
   const headerBytes = Buffer.from(JSON.stringify(header), 'utf8');
   const len = Buffer.alloc(4); len.writeUInt32BE(headerBytes.length);
   const tmp = `${a.outPath}.tmp`;
-  fs.mkdirSync(path.dirname(a.outPath), { recursive: true });
   const out = fs.openSync(tmp, 'w');
   try {
     fs.writeSync(out, Buffer.concat([MAGIC, len, headerBytes]));
-    const copied = eachChunk(a.dbPath, (b) => { fs.writeSync(out, b); });
+    const copied = eachChunk(a.source, (b) => { fs.writeSync(out, b); });
     if (copied !== dbBytes) throw new AppError('INTERNAL_ERROR', 'تغيّرت البيانات أثناء النسخ. أعد المحاولة.', 500);
     fs.fsyncSync(out);
   } catch (e) { fs.closeSync(out); fs.rmSync(tmp, { force: true }); throw e; }

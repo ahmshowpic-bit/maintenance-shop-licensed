@@ -7,7 +7,7 @@
 import { Worker } from 'node:worker_threads';
 import type { BackupHeader } from '../backend/src/modules/settings/backupFormat';
 
-export interface PackJob { dbPath: string; outPath: string; key: Buffer; password: string; now: Date }
+export interface PackJob { dbPath: string; outPath: string; key: Buffer; password: string; now: Date; slim?: boolean }
 export interface PackResult { header: BackupHeader; bytes: number }
 
 /**
@@ -30,7 +30,7 @@ export function packBackupOffThread(job: PackJob, workerFile: string, opts?: { t
     const timer = setTimeout(() => finish(() => reject(Object.assign(new Error('pack_timeout'), { code: 'pack_timeout' }))), timeoutMs);
     try {
       worker = new Worker(workerFile, {
-        workerData: { dbPath: job.dbPath, outPath: job.outPath, key: Array.from(job.key), password: job.password, now: job.now.toISOString() },
+        workerData: { dbPath: job.dbPath, outPath: job.outPath, key: Array.from(job.key), password: job.password, now: job.now.toISOString(), slim: job.slim === true },
         ...(opts?.execArgv ? { execArgv: opts.execArgv } : {}),
       });
     } catch (e) { clearTimeout(timer); reject(e); return; }

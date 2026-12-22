@@ -13,8 +13,9 @@ import { parentPort, workerData } from 'node:worker_threads';
 import fs from 'node:fs';
 import { openDatabase } from '../backend/src/core/database/connection';
 import { writeBackup, type BackupHeader } from '../backend/src/modules/settings/backupFormat';
+import { slimBackupCopy } from '../backend/src/core/database/backupSlim';
 
-export interface PackJob { dbPath: string; outPath: string; key: number[]; password: string; now: string }
+export interface PackJob { dbPath: string; outPath: string; key: number[]; password: string; now: string; slim?: boolean }
 export interface PackResult { header: BackupHeader; bytes: number }
 
 /** Reads the database with a second, read-only connection: the live one belongs to the program and is not touched here. */
@@ -26,7 +27,9 @@ function pack(job: PackJob): PackResult {
     // a damaged database never becomes a backup, and nothing on Drive is deleted for one
     if (!check.every((r) => Object.values(r)[0] === 'ok')) throw Object.assign(new Error('db_check_failed'), { code: 'db_check_failed' });
   } finally { probe.close(); }
-  const header = writeBackup({ dbPath: job.dbPath, outPath: job.outPath, key, password: job.password, now: new Date(job.now) });
+  // Same rule as the local copy: the shop travels, the sync bookkeeping does not.
+  const header = writeBackup({ dbPath: job.dbPath, outPath: job.outPath, key, password: job.password, now: new Date(job.now),
+    ...(job.slim === false ? {} : { slim: (copyPath: string) => slimBackupCopy(copyPath, key) }) });
   return { header, bytes: fs.statSync(job.outPath).size };
 }
 
