@@ -12,7 +12,7 @@
 import { parentPort, workerData } from 'node:worker_threads';
 import fs from 'node:fs';
 import { openDatabase } from '../backend/src/core/database/connection';
-import { writeBackup, type BackupHeader } from '../backend/src/modules/settings/backupFormat';
+import { writeBackupV3, type BackupHeader } from '../backend/src/modules/settings/backupFormat';
 import { slimBackupCopy } from '../backend/src/core/database/backupSlim';
 
 export interface PackJob { dbPath: string; outPath: string; key: number[]; password: string; now: string; slim?: boolean }
@@ -28,8 +28,8 @@ function pack(job: PackJob): PackResult {
     if (!check.every((r) => Object.values(r)[0] === 'ok')) throw Object.assign(new Error('db_check_failed'), { code: 'db_check_failed' });
   } finally { probe.close(); }
   // Same rule as the local copy: the shop travels, the sync bookkeeping does not.
-  const header = writeBackup({ dbPath: job.dbPath, outPath: job.outPath, key, password: job.password, now: new Date(job.now),
-    ...(job.slim === false ? {} : { slim: (copyPath: string) => slimBackupCopy(copyPath, key) }) });
+  const header = writeBackupV3({ dbPath: job.dbPath, outPath: job.outPath, key, password: job.password, now: new Date(job.now),
+    slim: (copyPath: string) => slimBackupCopy(copyPath, key, { plaintext: true }) });
   return { header, bytes: fs.statSync(job.outPath).size };
 }
 

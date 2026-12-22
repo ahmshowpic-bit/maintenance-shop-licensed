@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { AppError } from '../../core/errors';
 
 /**
@@ -33,6 +34,26 @@ export interface BackupHeaderV1 {
    *  the file is a complete database either way, so a v1 reader restores it unchanged. */
   slim?: boolean;
 }
+/**
+ * v3 (shared with the phone): the payload is the PLAINTEXT database image, gzipped, then AES-256-GCM'd with the
+ * password-derived key. Same container, same scrypt parameters, same header fields the phone writes — so either
+ * platform can read a file the other wrote. About a third of the size of the encrypted-copy form, because a
+ * SQLCipher file is ciphertext and does not compress at all.
+ */
+export interface BackupHeaderV3 {
+  v: 3; createdAt: string;
+  kdf: BackupKdf;
+  codec: 'gzip';
+  wrap: { iv: string; tag: string };
+  /** the plaintext database image, before gzip */
+  rawBytes: number;
+  /** the ciphertext, after gzip */
+  dbBytes: number; dbSha256: string;
+  platform?: 'pc' | 'android';
+  schemaVersion?: number;
+  slim?: boolean;
+}
+
 export interface BackupHeaderV2 {
   v: 2; createdAt: string;
   kdf: BackupKdf;
@@ -41,7 +62,7 @@ export interface BackupHeaderV2 {
   /** What the phone says its schema was. A hint only: the real version is MAX(version) in schema_migrations. */
   schemaVersion?: number;
 }
-export type BackupHeader = BackupHeaderV1 | BackupHeaderV2;
+export type BackupHeader = BackupHeaderV1 | BackupHeaderV2 | BackupHeaderV3;
 export const isAndroidBackup = (h: BackupHeader): h is BackupHeaderV2 => h.v === 2;
 
 /** Names this program accepts. This program writes backup-*; the Android app writes android-backup-*. */
@@ -156,6 +177,10 @@ export function readBackupHeader(file: string): { header: BackupHeader; dataOffs
       return { header: raw as unknown as BackupHeaderV1, dataOffset: 12 + hlen };
     }
     if (raw.v === 2 && raw.platform === 'android') return { header: raw as unknown as BackupHeaderV2, dataOffset: 12 + hlen };
+    const v3 = raw as unknown as BackupHeaderV3;
+    if (v3.v === 3 && v3.codec === 'gzip' && v3.wrap && typeof v3.wrap.iv === 'string' && Number.isInteger(v3.rawBytes)) {
+      return { header: v3, dataOffset: 12 + hlen };
+    }
     throw new AppError('VALIDATION_ERROR', 'إصدار النسخة غير مدعوم', 422);
   } finally { fs.closeSync(fd); }
 }
@@ -175,9 +200,15 @@ const damaged = (h: BackupHeader): AppError => (h.v === 2
   ? new AppError('VALIDATION_ERROR', 'الملف تالف أو ناقص. نزّل نسخة الهاتف من جديد.', 422)
   : new AppError('VALIDATION_ERROR', 'النسخة الاحتياطية تالفة أو ناقصة', 422));
 
-/** Checks the password/PIN and the integrity of the database bytes, writes them to `outPath`, and returns the database key. */
-export function extractBackup(file: string, password: string, outPath: string): { key: Buffer; header: BackupHeader } {
+/**
+ * Checks the password/PIN and the integrity of the database bytes, writes them to `outPath`, and returns the database key.
+ *
+ * A v3 file carries a PLAINTEXT image, so there is no key inside it: `key` is null and the caller must give the staged
+ * copy a key of this device's own before it is used (see restore.ts).
+ */
+export function extractBackup(file: string, password: string, outPath: string): { key: Buffer | null; header: BackupHeader } {
   const { header, dataOffset } = readBackupHeader(file);
+  if (header.v === 3) return { key: null, header, ...extractV3(file, header, password, outPath) };
   const key = header.v === 1 ? unwrapKey(header, password) : deriveAndroidKey(header.kdf, password);
   const size = fs.statSync(file).size - dataOffset;
   if (size !== header.dbBytes) throw damaged(header);
@@ -199,4 +230,60 @@ export function extractBackup(file: string, password: string, outPath: string): 
   if (hash.digest('hex') !== header.dbSha256) { fs.rmSync(tmp, { force: true }); throw damaged(header); }
   fs.renameSync(tmp, outPath);
   return { key, header };
+}
+
+/** v3 payload: ciphertext of the gzipped plaintext image. */
+function extractV3(file: string, header: BackupHeaderV3, password: string, outPath: string): { header: BackupHeader } {
+  const size = fs.statSync(file).size - (12 + Buffer.byteLength(JSON.stringify(header)));
+  if (size !== header.dbBytes) throw new AppError('VALIDATION_ERROR', 'النسخة الاحتياطية تالفة أو ناقصة', 422);
+  const cipher = fs.readFileSync(file).subarray(12 + Buffer.byteLength(JSON.stringify(header)));
+  if (crypto.createHash('sha256').update(cipher).digest('hex') !== header.dbSha256) {
+    throw new AppError('VALIDATION_ERROR', 'النسخة الاحتياطية تالفة (فشل فحص السلامة)', 422);
+  }
+  let plain: Buffer;
+  try {
+    const d = crypto.createDecipheriv('aes-256-gcm', derive(password, header.kdf), Buffer.from(header.wrap.iv, 'base64'));
+    d.setAuthTag(Buffer.from(header.wrap.tag, 'base64'));
+    plain = zlib.gunzipSync(Buffer.concat([d.update(cipher), d.final()]));
+  } catch { throw new AppError('VALIDATION_ERROR', 'كلمة مرور النسخة الاحتياطية غير صحيحة', 422); }
+  if (plain.length !== header.rawBytes) throw new AppError('VALIDATION_ERROR', 'النسخة الاحتياطية تالفة (فشل فحص السلامة)', 422);
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
+  const tmp = `${outPath}.tmp`;
+  fs.writeFileSync(tmp, plain);
+  fs.renameSync(tmp, outPath);
+  return { header };
+}
+
+/**
+ * Writes a v3 .msbak: the copy is slimmed (backupSlim.ts), turned into a PLAINTEXT image, gzipped and then encrypted
+ * with the password-derived key. Byte-compatible with the phone's writer.
+ */
+export function writeBackupV3(a: WriteBackupOptions): BackupHeaderV3 {
+  fs.mkdirSync(path.dirname(a.outPath), { recursive: true });
+  const imagePath = `${a.outPath}.db.tmp`;
+  fs.copyFileSync(a.dbPath, imagePath);
+  let plain: Buffer;
+  try {
+    if (a.slim) a.slim(imagePath);
+    else throw new AppError('INTERNAL_ERROR', 'v3 needs a plaintext image', 500);
+    plain = fs.readFileSync(imagePath);
+  } finally { fs.rmSync(imagePath, { force: true }); }
+  const packed = zlib.gzipSync(plain, { level: 9 });
+  const kdf: BackupKdf = { name: 'scrypt', ...SCRYPT, salt: b64(crypto.randomBytes(16)) };
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', derive(a.password, kdf), iv);
+  const body = Buffer.concat([cipher.update(packed), cipher.final()]);
+  const header: BackupHeaderV3 = {
+    v: 3, createdAt: (a.now ?? new Date()).toISOString(), kdf, codec: 'gzip',
+    wrap: { iv: b64(iv), tag: b64(cipher.getAuthTag()) },
+    rawBytes: plain.length, dbBytes: body.length,
+    dbSha256: crypto.createHash('sha256').update(body).digest('hex'),
+    platform: 'pc', ...(a.slim ? { slim: true } : {}),
+  };
+  const headerBytes = Buffer.from(JSON.stringify(header), 'utf8');
+  const len = Buffer.alloc(4); len.writeUInt32BE(headerBytes.length);
+  const tmp = `${a.outPath}.tmp`;
+  fs.writeFileSync(tmp, Buffer.concat([MAGIC, len, headerBytes, body]));
+  fs.renameSync(tmp, a.outPath);
+  return header;
 }

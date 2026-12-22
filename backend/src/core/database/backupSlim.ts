@@ -54,7 +54,7 @@ export interface SlimReport {
  * Any failure here fails the backup: a copy we could not slim is not silently shipped whole, and nothing on disk is
  * touched because the caller only reads this file.
  */
-export function slimBackupCopy(copyPath: string, key: Buffer): SlimReport {
+export function slimBackupCopy(copyPath: string, key: Buffer, opts: { plaintext?: boolean } = {}): SlimReport {
   const bytesBefore = fs.statSync(copyPath).size;
   const rows: Record<string, number> = {};
   const db = new Database(copyPath);
@@ -75,6 +75,8 @@ export function slimBackupCopy(copyPath: string, key: Buffer): SlimReport {
     });
     wipe();
     db.pragma('wal_checkpoint(TRUNCATE)');
+    // A v3 backup carries the image in the clear (gzipped and encrypted afterwards), so the key comes off here.
+    if (opts.plaintext) db.pragma(`rekey = ''`);
     db.exec('VACUUM');
     vacuumed = true;
   } finally { db.close(); }

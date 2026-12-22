@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3-multiple-ciphers';
@@ -79,7 +80,11 @@ export function stageRestore(a: {
   fs.mkdirSync(dir, { recursive: true });
   try {
     const staged = path.join(dir, STAGED_DB);
-    const { key, header }: { key: Buffer; header: BackupHeader } = extractBackup(a.backupFile, a.password, staged);   // wrong password/PIN or damaged file throw here
+    const extracted = extractBackup(a.backupFile, a.password, staged);   // wrong password/PIN or damaged file throw here
+    const header: BackupHeader = extracted.header;
+    // v3 carries the image in the clear, so there is no key inside it: this device gives the staged copy one of its own,
+    // and that key is what the keyring seals below. Nothing about the file's contents changes.
+    const key: Buffer = extracted.key ?? keyStagedImage(staged);
     const android = header.v === 2;
     let stagedVersion = 0;
     // the restored database must really open with the key from the backup and be intact
@@ -141,6 +146,20 @@ export function stageRestore(a: {
     fs.rmSync(dir, { recursive: true, force: true });
     throw e;
   }
+}
+
+/**
+ * A v3 backup's image is plaintext. Encrypt it with a fresh 32-byte key before anything opens it, so the rest of the
+ * restore path (and the database this device ends up with) behaves exactly like every other restore.
+ */
+function keyStagedImage(pathToDb: string): Buffer {
+  const key = crypto.randomBytes(32);
+  const db = new Database(pathToDb);
+  try {
+    db.pragma(`cipher = 'sqlcipher'`);
+    db.pragma(`rekey = "x'${key.toString('hex')}'"`);
+  } finally { db.close(); }
+  return key;
 }
 
 export interface ApplyResult { applied: boolean; preRestoreDb?: string; error?: string }

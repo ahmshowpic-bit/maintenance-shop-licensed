@@ -9,7 +9,7 @@ import type { SettingsRepository } from '../../core/database/coreRepositories';
 import type { KeyringRecord } from '../../core/database/keyManager';
 import { stageRestore } from '../../core/database/restore';
 import { AppError } from '../../core/errors';
-import { ANDROID_BACKUP_NAME, ANY_BACKUP_NAME, BACKUP_NAME, extractBackup, readBackupHeader, writeBackup } from './backupFormat';
+import { ANDROID_BACKUP_NAME, ANY_BACKUP_NAME, BACKUP_NAME, extractBackup, readBackupHeader, writeBackupV3 } from './backupFormat';
 import { slimBackupCopy } from '../../core/database/backupSlim';
 
 export interface BackupOptions {
@@ -52,8 +52,8 @@ export class BackupService {
     // make shop.db complete on disk (single-user app: nothing writes while this synchronous copy runs)
     this.db.pragma('wal_checkpoint(TRUNCATE)');
     // The copy carries the shop, not this device's sync bookkeeping (backupSlim.ts): the journal alone was ~92% of it.
-    const header = writeBackup({ dbPath: this.opts.dbPath, outPath: out, key: this.opts.key, password, now,
-      slim: (copyPath) => slimBackupCopy(copyPath, this.opts.key) });
+    const header = writeBackupV3({ dbPath: this.opts.dbPath, outPath: out, key: this.opts.key, password, now,
+      slim: (copyPath) => slimBackupCopy(copyPath, this.opts.key, { plaintext: true }) });
     this.settings.set('last_backup_at', header.createdAt);
     return { name, size: fs.statSync(out).size, createdAt: header.createdAt };
   }
