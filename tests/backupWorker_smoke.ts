@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { openDatabase } from '../backend/src/core/database/connection';
 import { FileKeyringStore, KeyManager, SafeStorageKeyProvider, type SafeStorageLike } from '../backend/src/core/database/keyManager';
 import { migrate } from '../backend/src/core/database/migrator';
-import { writeBackup, readBackupHeader } from '../backend/src/modules/settings/backupFormat';
+import { writeBackup, readBackupHeader, extractBackup } from '../backend/src/modules/settings/backupFormat';
 import { packBackupOffThread } from '../electron/backupPack';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -44,7 +44,15 @@ const worker = path.join(here, '../electron/backup-worker.ts');
 const out = path.join(dir, 'pc-backup-2026-12-21T10-00-00.msbak');
 const packed = await packBackupOffThread({ dbPath, outPath: out, key, password: '1234', now: new Date('2026-12-21T10:00:00Z') }, worker, { execArgv: process.execArgv });
 assert.equal(packed.bytes, fs.statSync(out).size, 'the reported size is the file on disk');
-assert.equal(packed.header.dbBytes, dbBytes, 'the header describes the database that was packed');
+// A v3 file carries the gzipped plaintext image, so its dbBytes is the ciphertext length, not the database file size:
+// the contract is that header + payload is exactly the file, and that the payload opens back into the database.
+assert.equal(packed.header.v, 3, 'the worker writes the compressed container');
+assert.equal(packed.header.dbBytes + 12 + Buffer.byteLength(JSON.stringify(packed.header)), packed.bytes, 'the header describes the file that was written');
+const stagedCopy = path.join(dir, 'unpacked.db');
+const back = extractBackup(out, '1234', stagedCopy);
+assert.equal(back.key, null, 'a v3 file carries no wrapped key');
+assert.equal(fs.statSync(stagedCopy).size, (packed.header as { rawBytes: number }).rawBytes, 'the payload unpacks to the image it describes');
+void dbBytes;
 const read = readBackupHeader(out);
 assert.equal(read.header.dbSha256, packed.header.dbSha256, 'the copy opens with the header the worker returned');
 assert.equal(read.header.dbBytes, packed.header.dbBytes);
