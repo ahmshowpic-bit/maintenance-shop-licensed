@@ -208,7 +208,7 @@ const damaged = (h: BackupHeader): AppError => (h.v === 2
  */
 export function extractBackup(file: string, password: string, outPath: string): { key: Buffer | null; header: BackupHeader } {
   const { header, dataOffset } = readBackupHeader(file);
-  if (header.v === 3) return { key: null, header, ...extractV3(file, header, password, outPath) };
+  if (header.v === 3) { extractV3(file, header, password, outPath); return { key: null, header }; }
   const key = header.v === 1 ? unwrapKey(header, password) : deriveAndroidKey(header.kdf, password);
   const size = fs.statSync(file).size - dataOffset;
   if (size !== header.dbBytes) throw damaged(header);
@@ -233,7 +233,7 @@ export function extractBackup(file: string, password: string, outPath: string): 
 }
 
 /** v3 payload: ciphertext of the gzipped plaintext image. */
-function extractV3(file: string, header: BackupHeaderV3, password: string, outPath: string): { header: BackupHeader } {
+function extractV3(file: string, header: BackupHeaderV3, password: string, outPath: string): void {
   const size = fs.statSync(file).size - (12 + Buffer.byteLength(JSON.stringify(header)));
   if (size !== header.dbBytes) throw new AppError('VALIDATION_ERROR', 'النسخة الاحتياطية تالفة أو ناقصة', 422);
   const cipher = fs.readFileSync(file).subarray(12 + Buffer.byteLength(JSON.stringify(header)));
@@ -251,7 +251,6 @@ function extractV3(file: string, header: BackupHeaderV3, password: string, outPa
   const tmp = `${outPath}.tmp`;
   fs.writeFileSync(tmp, plain);
   fs.renameSync(tmp, outPath);
-  return { header };
 }
 
 /**
@@ -278,7 +277,7 @@ export function writeBackupV3(a: WriteBackupOptions): BackupHeaderV3 {
     wrap: { iv: b64(iv), tag: b64(cipher.getAuthTag()) },
     rawBytes: plain.length, dbBytes: body.length,
     dbSha256: crypto.createHash('sha256').update(body).digest('hex'),
-    platform: 'pc', ...(a.slim ? { slim: true } : {}),
+    platform: 'pc', slim: true,
   };
   const headerBytes = Buffer.from(JSON.stringify(header), 'utf8');
   const len = Buffer.alloc(4); len.writeUInt32BE(headerBytes.length);
