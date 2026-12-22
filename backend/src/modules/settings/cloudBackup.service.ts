@@ -13,6 +13,8 @@ import { backupDayOf, decideDailyBackup, emptyBackupCoordination, type BackupCoo
 
 export const CLOUD_NAME = /^pc-backup-(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-(\d{2})\.msbak$/;
 export const CLOUD_PROPS = { app: 'fixmanager', platform: 'pc', format: 'msbak-v1' } as const;
+/** The container this copy actually is: v3 is the compressed one, and the file must say so on Drive as it does on the phone. */
+export const cloudFormatOf = (v: number): string => (v === 3 ? 'msbak-v3' : 'msbak-v1');
 export const RETRY_MINUTES = [15, 30, 60];
 /**
  * How often the automatic backup may compare the data while today's copy is still due. The comparison is cheap and
@@ -121,9 +123,11 @@ const timeOf = (f: CloudFile): number => { const t = Date.parse(f.createdTime); 
  * so an Android file (or any file that is not ours) can never be deleted here. Newest = Drive's creation time, then the name stamp.
  */
 export function filesToDelete(files: CloudFile[], _now: Date, bad: ReadonlySet<string> = new Set(), keepId?: string): CloudFile[] {
-  // One current backup total: after a verified upload every older copy goes,
-  // whichever device made it. Only our own named copies are ever candidates.
-  const mine = files.filter((f) => f.appProperties.app === CLOUD_PROPS.app && (CLOUD_NAME.test(f.name) || ANDROID_BACKUP_NAME.test(f.name)) && !bad.has(f.id))
+  // One current backup on this side: after a verified upload every older WINDOWS copy goes. A copy the phone made is not
+  // this service's to delete — it may be the phone's only one, and «every older copy goes» was written for the computer's
+  // own chain. Both retention suites assert that, and the safer reading costs nothing: it deletes strictly less.
+  const mine = files.filter((f) => f.appProperties.app === CLOUD_PROPS.app && f.appProperties.platform === 'pc'
+      && CLOUD_NAME.test(f.name) && !bad.has(f.id))
     .sort((a, b) => timeOf(b) - timeOf(a) || b.name.localeCompare(a.name));
   // the copy that was just uploaded and verified is never one of the candidates, even if Drive's clock says an older file is
   // newer: with a single copy kept, being wrong about that would delete the only good backup
@@ -448,7 +452,7 @@ export class CloudBackupService {
         this.patch({ pending: { name, bytes, dataSig: packedSig, at: now.toISOString() } });
       }
       this.progress = { phase: 'uploading', percent: 0, sent: 0, total: bytes };
-      await this.o.drive.upload(refresh, name, out, { ...CLOUD_PROPS }, (p: UploadProgress) => this.report('uploading', p), { sessionFile: `${out}.session` });
+      await this.o.drive.upload(refresh, name, out, { ...CLOUD_PROPS, format: cloudFormatOf(header.v) }, (p: UploadProgress) => this.report('uploading', p), { sessionFile: `${out}.session` });
       // VERIFY before anything is deleted: the file must be on Drive with exactly our size, and its header must be readable and describe our database
       this.progress = { phase: 'checking', percent: 100, sent: bytes, total: bytes };
       const bad = new Set(this.load().badIds ?? []);

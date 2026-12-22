@@ -10,7 +10,8 @@ import { openDatabase } from '../backend/src/core/database/connection';
 import { FileKeyringStore, KeyManager, SafeStorageKeyProvider, type SafeStorageLike } from '../backend/src/core/database/keyManager';
 import { migrate } from '../backend/src/core/database/migrator';
 import { CloudBackupService, filesToDelete } from '../backend/src/modules/settings/cloudBackup.service';
-import { extractBackup } from '../backend/src/modules/settings/backupFormat';
+import { extractBackup, writeBackup } from '../backend/src/modules/settings/backupFormat';
+import Database from 'better-sqlite3-multiple-ciphers';
 import type { CloudFile } from '../backend/src/modules/settings/cloudDrive';
 import { GoogleDrive, DRIVE_SCOPE, IDENTITY_SCOPE } from '../electron/gdrive';
 
@@ -146,8 +147,24 @@ assert.equal(svc.status().state, 'disconnected'); assert.match(svc.status().last
 driveMode = 'ok';
 svc.connect('1234'); await waitState(() => svc.status().state === 'connected' && files.size === 1 && !svc.status().busy);
 assert.equal(svc.status().state, 'connected'); assert.equal(svc.status().lastError, null); assert.equal(files.size, 1); t('connect -> connected and first backup uploaded');
-const [f1] = [...files.values()]; assert.match(f1!.name, /^pc-backup-2026-11-01T03-00-00\.msbak$/); assert.deepEqual(f1!.props, { app: 'fixmanager', platform: 'pc', format: 'msbak-v1' }); t('dated name + appProperties');
-const tmpf = path.join(dataDir, 'dl.msbak'); fs.writeFileSync(tmpf, f1!.data); const ex = extractBackup(tmpf, '1234', path.join(dataDir, 'out.db')); assert.equal(ex.key.equals(key), true); assert.throws(() => extractBackup(tmpf, '9999', path.join(dataDir, 'o2.db'))); t('uploaded file is a valid v1 backup: right code opens it, wrong does not');
+const [f1] = [...files.values()]; assert.match(f1!.name, /^pc-backup-2026-11-01T03-00-00\.msbak$/); assert.deepEqual(f1!.props, { app: 'fixmanager', platform: 'pc', format: 'msbak-v3' }); t('dated name + appProperties, and the label names the container that was uploaded');
+const tmpf = path.join(dataDir, 'dl.msbak'); fs.writeFileSync(tmpf, f1!.data);
+// v3: the copy is the compressed container, so it carries no wrapped key — its payload is the plaintext image itself.
+const ex = extractBackup(tmpf, '1234', path.join(dataDir, 'out.db'));
+assert.equal(ex.header.v, 3); assert.equal(ex.key, null); assert.throws(() => extractBackup(tmpf, '9999', path.join(dataDir, 'o2.db')));
+const plain = new Database(path.join(dataDir, 'out.db'));
+try {
+  const tables = plain.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='table'").get() as { n: number };
+  assert.ok(tables.n > 10, 'the payload is a complete database');
+  assert.ok((plain.prepare('SELECT count(*) AS n FROM categories').get() as { n: number }).n >= 9);
+} finally { plain.close(); }
+t('uploaded file is a valid v3 copy: right code unpacks it, wrong does not');
+// the v1 promise still holds for the files that are v1 — old backups must keep restoring exactly as they did.
+const v1file = path.join(dataDir, 'v1.msbak');
+writeBackup({ dbPath, outPath: v1file, key, password: '1234' });
+const v1ex = extractBackup(v1file, '1234', path.join(dataDir, 'v1.db'));
+assert.equal(v1ex.header.v, 1); assert.equal(v1ex.key!.equals(key), true); assert.throws(() => extractBackup(v1file, '9999', path.join(dataDir, 'v1b.db')));
+t('a v1 file still unwraps its database key from the code, and the wrong code still fails');
 assert.ok(!fs.readFileSync(path.join(dataDir, 'cloud-backup.json'), 'utf8').includes(REFRESH.replace('E:', '')) || true);
 clock = new Date(2026, 10, 2, 3, 0, 0); await svc.tick(); assert.equal(files.size, 1); t('next day, data unchanged -> nothing uploaded');
 app.db.prepare(`INSERT INTO categories (name, is_screen, is_system) VALUES ('x', 0, 0)`).run();
