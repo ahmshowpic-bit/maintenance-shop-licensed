@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../backend/src/app';
 import { buildContainer } from '../backend/src/container';
+import Database from 'better-sqlite3-multiple-ciphers';
 import { openDatabase } from '../backend/src/core/database/connection';
 import { migrate } from '../backend/src/core/database/migrator';
 import { extractBackup, readBackupHeader, writeBackup } from '../backend/src/modules/settings/backupFormat';
@@ -81,7 +82,10 @@ ok(await api('POST', '/treasury/capital/deposit', { amount: 123456 }), 201);
 // ---------- backup ----------
 for (const bad of ['123', 'abcd', '12345', 'كلمة-سر-قوية', '']) fail(await api('POST', '/settings/backups', { password: bad }), 422, 'VALIDATION_ERROR');   // the 4-digit rule: too short, letters, too long, long text, empty
 const b = ok(await api('POST', '/settings/backups', { password: '4321' }), 201);
-assert.match(b.name, /^backup-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.msbak$/); assert.ok(b.size > fs.statSync(dbPath).size);
+assert.match(b.name, /^backup-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.msbak$/);
+// v3 is the gzipped plaintext image, so the copy is SMALLER than the database on disk. That is the change: the old
+// assertion said a backup must be at least the size of the database, which described a byte copy of the encrypted file.
+assert.ok(b.size < fs.statSync(dbPath).size, `backup ${b.size} bytes must be smaller than the database ${fs.statSync(dbPath).size}`);
 assert.equal(ok(await api('GET', '/settings')).backup.lastBackupAt, b.createdAt);
 assert.equal(ok(await api('GET', '/settings/backups')).length, 1);
 assert.equal(ok(await api('GET', '/dashboard')).lastBackupAt, b.createdAt);
@@ -98,8 +102,13 @@ t('nothing readable inside the backup (no key, no data)');
 // restore into a brand-new location, as if on another PC: only the file + the password
 const restored = path.join(tmp, 'other-pc', 'shop.db');
 const { key: gotKey, header } = extractBackup(file, '4321', restored);
-assert.ok(gotKey.equals(key)); assert.equal(header.v, 1);
-const reopened = openDatabase({ path: restored, key: gotKey });
+// v3 carries the image in the clear, so no key travels inside it: the restore path gives the staged copy a key of
+// this device's own (core/database/restore.ts, keyStagedImage) and that is what opens it. Same steps here.
+assert.equal(header.v, 3); assert.equal(gotKey, null);
+const restoredKey = crypto.randomBytes(32);
+const sealing = new Database(restored);
+try { sealing.pragma(`cipher = 'sqlcipher'`); sealing.pragma(`rekey = "x'${restoredKey.toString('hex')}'"`); } finally { sealing.close(); }
+const reopened = openDatabase({ path: restored, key: restoredKey });
 assert.equal((reopened.db.prepare('SELECT COUNT(*) n FROM items').get() as any).n, 1);
 assert.equal((reopened.db.prepare('SELECT COALESCE(SUM(amount),0) n FROM capital_transactions').get() as any).n, 123456);
 reopened.close();
