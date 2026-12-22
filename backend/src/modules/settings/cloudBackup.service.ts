@@ -123,11 +123,10 @@ const timeOf = (f: CloudFile): number => { const t = Date.parse(f.createdTime); 
  * so an Android file (or any file that is not ours) can never be deleted here. Newest = Drive's creation time, then the name stamp.
  */
 export function filesToDelete(files: CloudFile[], _now: Date, bad: ReadonlySet<string> = new Set(), keepId?: string): CloudFile[] {
-  // One current backup on this side: after a verified upload every older WINDOWS copy goes. A copy the phone made is not
-  // this service's to delete — it may be the phone's only one, and «every older copy goes» was written for the computer's
-  // own chain. Both retention suites assert that, and the safer reading costs nothing: it deletes strictly less.
-  const mine = files.filter((f) => f.appProperties.app === CLOUD_PROPS.app && f.appProperties.platform === 'pc'
-      && CLOUD_NAME.test(f.name) && !bad.has(f.id))
+  // One current backup for the ACCOUNT: after a verified upload every older copy goes, whichever device made it.
+  // The owner's decision, in his words: «ده مش عيب ده توزيع ادوار بدل ما الاتنين يعملوا نسخ متكرر» — one copy, and the
+  // older one is removed even when the phone wrote it. Only our own named copies are ever candidates.
+  const mine = files.filter((f) => f.appProperties.app === CLOUD_PROPS.app && (CLOUD_NAME.test(f.name) || ANDROID_BACKUP_NAME.test(f.name)) && !bad.has(f.id))
     .sort((a, b) => timeOf(b) - timeOf(a) || b.name.localeCompare(a.name));
   // the copy that was just uploaded and verified is never one of the candidates, even if Drive's clock says an older file is
   // newer: with a single copy kept, being wrong about that would delete the only good backup

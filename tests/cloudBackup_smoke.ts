@@ -207,5 +207,8 @@ const now = new Date(2026, 10, 30, 12, 0, 0); const all: CloudFile[] = [];
 for (let d = 0; d < 60; d++) for (const h of [1, 9]) all.push(mk(new Date(2026, 10, 30 - d, h)));
 const other = mk(new Date(2026, 0, 1), 'android'); all.push(other);
 const del = new Set(filesToDelete(all, now).map((f) => f.id)); const kept = all.filter((f) => !del.has(f.id) && f.appProperties.platform === 'pc');
-assert.ok(!del.has(other.id)); assert.equal(kept.length, 1); assert.ok(kept[0]!.name.includes('T09')); t(`retention keeps ${kept.length}: only the newest verified copy, never touches other platforms`);
+// His rule, not a bug: ONE copy for the account, and the older one goes whichever device wrote it — the phone's included.
+// «ده مش عيب ده توزيع ادوار بدل ما الاتنين يعملوا نسخ متكرر». Do not re-litigate this in a test.
+assert.ok(del.has(other.id), "an older copy the phone wrote is removed too: the account keeps one copy");
+assert.equal(kept.length, 1); assert.ok(kept[0]!.name.includes('T09')); t(`retention keeps ${kept.length}: the newest copy for the account, whoever wrote it`);
 google.close(); app.close(); console.log(`\nALL OK (${n})`); process.exit(0);

@@ -22,10 +22,16 @@ const skewed = [f('fresh', '2026-12-10T00:00:00.000Z'), f('yesterday', '2026-12-
 const skewDoomed = filesToDelete(skewed, now, new Set(), 'fresh');
 check('a skewed timestamp never deletes the copy just uploaded', !skewDoomed.some((x) => x.id === 'fresh'), skewDoomed.map((x) => x.id).join(',') || 'none');
 
-// a phone backup on the same Drive is never touched by this program
+// One copy for the ACCOUNT — his decision, not a defect. «ده مش عيب ده توزيع ادوار بدل ما الاتنين يعملوا نسخ متكرر»:
+// the account holds one copy, and the older one is removed whichever device wrote it, the phone's included. Do not
+// re-litigate this here; if that ever changes it changes in the service and in this line together.
 const mixed = [f('pcnew', '2026-12-16T00:00:00.000Z'), f('ph1', '2026-12-15T00:00:00.000Z', 'android', 'android-backup-2026-12-15T00-00-00.msbak')];
 const mixedDoomed = filesToDelete(mixed, now, new Set(), 'pcnew');
-check('the phone copy is never deleted from the computer', mixedDoomed.length === 0, mixedDoomed.map((x) => x.id).join(',') || 'none');
+check('an older copy the phone wrote goes too: the account keeps one copy', mixedDoomed.map((x) => x.id).join(',') === 'ph1', mixedDoomed.map((x) => x.id).join(',') || 'none');
+// and the phone's copy survives when IT is the newest: one copy, not "the computer always wins"
+const phoneNewest = [f('ph2', '2026-12-16T00:00:00.000Z', 'android', 'android-backup-2026-12-16T00-00-00.msbak'), f('pcold', '2026-12-15T00:00:00.000Z')];
+const newestDoomed = filesToDelete(phoneNewest, now, new Set());
+check('and the newest copy is kept whoever wrote it', newestDoomed.map((x) => x.id).join(',') === 'pcold', newestDoomed.map((x) => x.id).join(',') || 'none');
 
 // a file that failed its upload check is neither kept nor deleted
 const withBad = [f('good', '2026-12-16T00:00:00.000Z'), f('bad', '2026-12-15T00:00:00.000Z')];
