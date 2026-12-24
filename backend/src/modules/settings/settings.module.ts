@@ -102,7 +102,7 @@ export function createSettingsModule(deps: { db: Db; backup?: BackupOptions }): 
   r.get('/staff/activity', validate(S.activity), h((_req, res) => { const { query } = valid<typeof S.activity>(res); ok(res, staff.activity({ actor: query.actor, limit: query.limit })); }));
   r.put('/staff/:id', validate(S.staffUpdate), h((_req, res) => { const { params, body } = valid<typeof S.staffUpdate>(res); ok(res, staff.update(params.id, body)); }));
   r.get('/backups', h((_req, res) => ok(res, need().list())));
-  r.post('/backups', validate(S.create), h((_req, res) => ok(res, need().create(valid<typeof S.create>(res).body.password), {}, 201)));
+  r.post('/backups', validate(S.create), h(async (_req, res) => ok(res, await need().create(valid<typeof S.create>(res).body.password), {}, 201)));
   r.post('/backups/import', h(async (req, res) => {
     const len = Number(req.headers['content-length']);
     ok(res, await need().importFile(req, Number.isFinite(len) ? len : null), {}, 201);

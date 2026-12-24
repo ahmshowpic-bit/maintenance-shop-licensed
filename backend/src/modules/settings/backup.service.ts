@@ -9,7 +9,7 @@ import type { SettingsRepository } from '../../core/database/coreRepositories';
 import type { KeyringRecord } from '../../core/database/keyManager';
 import { stageRestore } from '../../core/database/restore';
 import { AppError } from '../../core/errors';
-import { ANDROID_BACKUP_NAME, ANY_BACKUP_NAME, BACKUP_NAME, extractBackup, readBackupHeader, sweepBackupParts, writeBackupV3 } from './backupFormat';
+import { ANDROID_BACKUP_NAME, ANY_BACKUP_NAME, BACKUP_NAME, extractBackup, readBackupHeader, sweepBackupParts, writeBackupV3, type BackupHeader } from './backupFormat';
 import { slimBackupCopy } from '../../core/database/backupSlim';
 
 export interface BackupOptions {
@@ -20,6 +20,11 @@ export interface BackupOptions {
   onRestoreStaged?: () => void;
   /** The shipped migrations folder: the staged backup's schema_migrations is compared with it before the swap is prepared. */
   migrationsDir?: string;
+  /**
+   * Packs the copy (fold the log, verify the database, write the encrypted file) somewhere other than the thread that serves
+   * the screens: in the program that is a worker thread. Absent = packed inline, which is right for tests and headless runs.
+   */
+  packBackup?: (a: { dbPath: string; outPath: string; key: Buffer; password: string; now: Date }) => Promise<{ header: BackupHeader; bytes: number; checkpoint?: string }>;
 }
 export interface BackupInfo { name: string; size: number; createdAt: string }
 
@@ -48,18 +53,34 @@ export class BackupService {
     }).sort((a, b) => b.name.localeCompare(a.name));
   }
 
-  create(password: string, now: Date = new Date()): BackupInfo {
+  async create(password: string, now: Date = new Date()): Promise<BackupInfo> {
     if (!PASSWORD_PATTERN.test(password)) throw new AppError('VALIDATION_ERROR', 'كلمة المرور يجب أن تكون 4 أرقام فقط', 422);
     const name = `backup-${now.toISOString().slice(0, 19).replace(/:/g, '-')}.msbak`;
     const out = path.join(this.opts.dir, name);
     if (fs.existsSync(out)) throw new AppError('CONFLICT', 'تم أخذ نسخة في نفس الثانية. أعد المحاولة بعد لحظة.', 409);
-    // make shop.db complete on disk (single-user app: nothing writes while this synchronous copy runs)
-    this.db.pragma('wal_checkpoint(TRUNCATE)');
-    // The copy carries the shop, not this device's sync bookkeeping (backupSlim.ts): the journal alone was ~92% of it.
-    const header = writeBackupV3({ dbPath: this.opts.dbPath, outPath: out, key: this.opts.key, password, now,
-      slim: (copyPath) => slimBackupCopy(copyPath, this.opts.key, { plaintext: true }) });
-    this.settings.set('last_backup_at', header.createdAt);
-    return { name, size: fs.statSync(out).size, createdAt: header.createdAt };
+    // Everything expensive — folding the write-ahead log, the health check, the copy and its encryption — runs on the packing
+    // worker when the program has one: this is the button he presses, and the screen that shows its result must not stop
+    // answering while 77 MB is written. What the copy guarantees is unchanged: the bytes go to `<name>.part` and only a
+    // complete, readable file gets a backup's name (backupFormat.ts), and the container is the same v3 file the phone reads.
+    const packInline = (): { header: BackupHeader; bytes: number } => {
+      // make shop.db complete on disk (single-user app: nothing writes while this synchronous copy runs)
+      this.db.pragma('wal_checkpoint(TRUNCATE)');
+      // The copy carries the shop, not this device's sync bookkeeping (backupSlim.ts): the journal alone was ~92% of it.
+      const header = writeBackupV3({ dbPath: this.opts.dbPath, outPath: out, key: this.opts.key, password, now,
+        slim: (copyPath) => slimBackupCopy(copyPath, this.opts.key, { plaintext: true }) });
+      return { header, bytes: fs.statSync(out).size };
+    };
+    let made: { header: BackupHeader; bytes: number };
+    if (this.opts.packBackup) {
+      try { made = await this.opts.packBackup({ dbPath: this.opts.dbPath, outPath: out, key: this.opts.key, password, now }); }
+      catch {
+        // A worker that cannot run must never cost him his copy: do it here once, exactly as this button always did. The
+        // copy's own header still proves its bytes, so a fallback here is the old behaviour, not a weaker one.
+        made = packInline();
+      }
+    } else made = packInline();
+    this.settings.set('last_backup_at', made.header.createdAt);
+    return { name, size: made.bytes, createdAt: made.header.createdAt };
   }
 
   private pathOf(name: string): string {

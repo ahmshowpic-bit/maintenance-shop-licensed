@@ -49,7 +49,7 @@ import { journalWindow } from '../backend/src/core/database/changeLog';
 import { GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, googleSecretNote } from './oauth-config';
 import { CloudBackupService } from '../backend/src/modules/settings/cloudBackup.service';
 import { closeNotice, keepAliveExpired, shouldFinishWorkFirst, trayLabel } from './backgroundMode';
-import { packBackupOffThread } from './backupPack';
+import { packBackupOffThread, signatureOffThread } from './backupPack';
 
 type Profile = 'real' | 'demo';
 
@@ -222,6 +222,10 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
     // The copy is packed on a worker thread, never on the one that serves the screens: quick_check plus writeBackup is
     // about half a second of synchronous work on his database, and a screen asking for a list must not wait behind it.
     packBackup: (job) => packBackupOffThread(job, workerFile()),
+    // The «did the data change» fingerprint is 279 ms of row walking on his shop, and it sits in front of every automatic
+    // copy: it is read on the same worker, so the window is not held while it runs. A worker that cannot answer falls back
+    // to reading it inline (the service does that itself), so the gate never fails open.
+    dataSignature: () => signatureOffThread({ dbPath, key }, workerFile()),
     dbPath, key, stateFile: path.join(dataDir, 'cloud-backup.json'),
     seal: {
       available: () => safeStorage.isEncryptionAvailable(),
@@ -308,6 +312,9 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
   syncRef = sync;                        // so the quit path can stop the five-second exchange
   const c = buildContainer({ db: db.db, capabilities: db.capabilities, strictDrawer: true, cloud, sync, hasFeature: (f) => license.hasFeature(f), backup: {
       dbPath, dir: path.join(dataDir, 'backups'), key, migrationsDir: path.join(__dirname, 'migrations'),
+      // The local copy is packed on the same worker as the Drive one: folding the log, verifying the database and writing
+      // 77 MB are the same work, and none of it belongs on the thread that serves the screens.
+      packBackup: (job) => packBackupOffThread(job, workerFile()),
       sealKey: (k) => keys.sealExisting(k),
       onRestoreStaged: () => { setTimeout(() => { app.relaunch(); app.quit(); }, 800); },   // restart: the swap happens before the database opens
     },
@@ -570,6 +577,10 @@ function createWindow(profile: Profile, license: LicenseService): void {
     return { action: 'deny' };
   });
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(`${APP_ORIGIN}/`)) e.preventDefault(); });
+  // The first automatic cloud check starts from the window's own signal, never from a blind timer at launch: it is armed
+  // here and fires no earlier than a minute into the run (CloudBackupService.windowReady). The minute interval still runs
+  // on its own, so a start into the tray without a window keeps its copy.
+  win.webContents.once('did-finish-load', () => { try { cloudRef?.windowReady(); } catch { /* the interval still fires */ } });
   void win.loadURL(`${APP_ORIGIN}/index.html`);
 }
 

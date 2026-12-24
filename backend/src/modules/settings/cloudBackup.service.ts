@@ -10,6 +10,9 @@ import { ANDROID_BACKUP_NAME, plainArabicDigits, readBackupHeader, sweepBackupPa
 import { slimBackupCopy } from '../../core/database/backupSlim';
 import { CloudError, cloudError, cloudText, type CloudDrive, type CloudFile, type UploadProgress } from './cloudDrive';
 import { backupDayOf, decideDailyBackup, emptyBackupCoordination, type BackupCoordinationState } from '../../../../shared/backupCoordination';
+import { dataSignature } from './dataSignature';
+/** The gate that decides whether a copy is needed, in its own module so the packing worker can run it too. */
+export { dataSignature };
 
 export const CLOUD_NAME = /^pc-backup-(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-(\d{2})\.msbak$/;
 export const CLOUD_PROPS = { app: 'fixmanager', platform: 'pc', format: 'msbak-v1' } as const;
@@ -38,12 +41,20 @@ export const STOPPED_RETRY_MS = 24 * 3_600_000;
  * data changed since the last uploaded copy. A manual backup («انسخ الآن», the first copy right after linking, or the
  * first copy right after choosing the backup code) can be made at any time and is never blocked by the gate; a
  * successful manual copy also satisfies that day, so the automatic one does not repeat it later the same day. If the
- * program was closed when a day's copy became due, the next launch catches up (the first tick runs seconds after
- * start). A failed automatic attempt does NOT close the day: it retries after 15 / 30 / 60 minutes until one copy
+ * program was closed when a day's copy became due, the next launch catches up: the first check is armed by the window's own
+ * signal and never comes earlier than a minute into the run (FIRST_CHECK_MS, windowReady()). A failed automatic attempt does
+ * NOT close the day: it retries after 15 / 30 / 60 minutes until one copy
  * succeeds, and that single success closes the day — retries can never turn into several successful uploads a day.
  * Drive is a backup only here: nothing in this service reads or writes sync packets.
  */
 export const CHECK_MINUTES = 15;
+/**
+ * The earliest moment the first automatic check of a run may start. It used to be ten seconds, blind, which fired while the
+ * screens were still opening the database and drawing their first lists: the check then competed with them for the same file
+ * on the same thread. A minute in, the program is settled — the window has loaded, the lists have been drawn, the sync has
+ * had its first turn — and the copy runs behind him instead of in front of him.
+ */
+export const FIRST_CHECK_MS = 60_000;
 /**
  * Windows backups kept on Drive: exactly one. His instruction: a daily copy that replaces the previous one, so Drive never
  * accumulates a history he did not ask for. The upload is verified before anything is deleted, so the old copy is only
@@ -85,7 +96,18 @@ export interface CloudBackupOptions {
    * Packs the copy (verify the database, then write the encrypted file) somewhere other than the thread that serves the
    * screens: in the program that is a worker thread. Absent = packed inline, which is right for tests and headless runs.
    */
-  packBackup?: (a: { dbPath: string; outPath: string; key: Buffer; password: string; now: Date }) => Promise<{ header: BackupHeader; bytes: number }>;
+  packBackup?: (a: { dbPath: string; outPath: string; key: Buffer; password: string; now: Date }) => Promise<{ header: BackupHeader; bytes: number; checkpoint?: string }>;
+  /**
+   * Reads the shop's data fingerprint somewhere other than the thread that serves the screens (the packing worker does it).
+   * The fingerprint is the gate that decides whether a copy is needed at all, so a failure here is never «no change»: the
+   * service falls back to reading it inline, exactly as it always did. Absent = inline.
+   */
+  dataSignature?: () => Promise<string>;
+  /**
+   * How long into the run the first automatic check may start (default FIRST_CHECK_MS). Only for tests: the program never
+   * sets it. The check itself is armed by the window's own signal, never by a blind timer — see windowReady().
+   */
+  firstCheckMs?: number;
   now?: () => Date;
 }
 
@@ -160,6 +182,10 @@ export function filesToDelete(files: CloudFile[], _now: Date, bad: ReadonlySet<s
 
 export class CloudBackupService {
   private connecting = false; private running = false; private timer: NodeJS.Timeout | null = null;
+  /** When start() ran: the first automatic check is measured from here, so it can never come earlier than FIRST_CHECK_MS in. */
+  private startedAt: number | null = null;
+  /** The one armed first check (see windowReady()); null before the window said it had loaded, and once it fired. */
+  private firstCheckTimer: NodeJS.Timeout | null = null;
   /** True until the first automatic check of this run: an owed upload is finished at once then, and not again on every tick. */
   private firstCheck = true;
   /** bumped on disconnect: a connect still in flight must not resurrect a link he just dropped */
@@ -387,7 +413,16 @@ export class CloudBackupService {
    * change on their own (a login, a page view, a local backup) and must never count as «the shop's data changed».
    * Read-only, one pass, and cheap: no table here holds files (photos stay on the phone).
    */
-  private async dataSignature(): Promise<string> { return dataSignature(this.db); }
+  private async dataSignature(): Promise<string> {
+    if (!this.o.dataSignature) return dataSignature(this.db);
+    try { return await this.o.dataSignature(); }
+    catch (e) {
+      // Never fail open (a missed copy) and never fail closed (an upload on every check): if the worker cannot answer, the
+      // fingerprint is read here, on this thread, exactly as before.
+      this.log('WARN', 'cloud backup: the fingerprint worker did not answer, reading it on the main thread', { code: String((e as { code?: unknown })?.code ?? 'unknown') });
+      return dataSignature(this.db);
+    }
+  }
 
 
   /** One backup now. `force` skips the "only if the data changed" check (the owner pressed the button). `manual` = the owner asked for it now. */
@@ -451,17 +486,19 @@ export class CloudBackupService {
         this.log('INFO', 'cloud backup: continuing the copy an earlier attempt packed', { name, bytes });
       } else {
         name = `pc-backup-${localStamp(now)}.msbak`; out = path.join(staging, name);
-        // The WAL is folded back into the database first, so the copy is one file and the check sees everything. It is a
-        // cheap call; the two expensive halves (verify, then write) go to the worker when there is one.
-        this.db.pragma('wal_checkpoint(TRUNCATE)');
+        // Nothing expensive runs here any more: folding the write-ahead log, the health check and writing the file all
+        // happen on the packing worker when the program has one (electron/backup-worker.ts). The inline path below keeps
+        // the fold on this thread, which is only reached by a build without a worker or after one failed to run.
         const packInline = (): { header: BackupHeader; bytes: number } => {
+          // The WAL is folded back into the database first, so the copy is one file and the check sees everything.
+          this.db.pragma('wal_checkpoint(TRUNCATE)');
           const check = this.db.pragma('quick_check') as Array<Record<string, string>>;
           if (!check.every((r) => Object.values(r)[0] === 'ok')) throw cloudError('db_check_failed');
           const made = writeBackupV3({ dbPath: this.o.dbPath, outPath: out, key: this.o.key, password, now,
             slim: (copyPath) => slimBackupCopy(copyPath, this.o.key, { plaintext: true }) });
           return { header: made, bytes: fs.statSync(out).size };
         };
-        let made: { header: BackupHeader; bytes: number };
+        let made: { header: BackupHeader; bytes: number; checkpoint?: string };
         if (this.o.packBackup) {
           try { made = await this.o.packBackup({ dbPath: this.o.dbPath, outPath: out, key: this.o.key, password, now }); }
           catch (e) {
@@ -470,6 +507,11 @@ export class CloudBackupService {
             // A worker that cannot run must never cost him his backup: do the work here once, and leave a line saying why.
             this.log('WARN', 'cloud backup: the packing worker did not run, packing on the main thread', { code: String((e as { code?: unknown }).code ?? 'unknown') });
             made = packInline();
+          }
+          // A log that could not be folded is recorded, not repeated to him: the copy is complete either way (the worker
+          // takes a snapshot when the fold is blocked), and only the freshness of the file could differ.
+          if (made.checkpoint && made.checkpoint !== 'ok') {
+            this.log('WARN', 'cloud backup: the write-ahead log could not be folded before the copy', { outcome: made.checkpoint });
           }
         } else made = packInline();
         header = made.header; bytes = made.bytes;
@@ -779,10 +821,33 @@ export class CloudBackupService {
       // sit in the staging folder for two days.
       const swept = sweepBackupParts(path.join(path.dirname(this.o.stateFile), 'cloud-staging'));
       if (swept) this.log('INFO', 'cloud backup: removed half-written copies from an earlier run', { files: swept });
-      this.timer = setInterval(() => { void this.tick(); }, 60_000); this.timer.unref?.(); setTimeout(() => { void this.tick(); }, 10_000).unref?.();
+      this.startedAt = Date.now();
+      this.timer = setInterval(() => { void this.tick(); }, 60_000); this.timer.unref?.();
     }
   }
-  stop(): void { if (this.timer) clearInterval(this.timer); this.timer = null; }
+  /**
+   * The window has finished loading: the first automatic check of this run may now be armed.
+   *
+   * The check used to be a blind ten-second timer started with the program, so it landed while the screens were still opening
+   * the database and drawing their first lists. Now it starts from the window's own signal (electron/main.ts calls this on
+   * did-finish-load) and never earlier than FIRST_CHECK_MS into the run, whichever of the two comes last. Called again — a
+   * second window, a reload — it does nothing, so there is still exactly one first check. The minute interval keeps running
+   * on its own, so a start that never loads a window (into the tray) still gets its copy. Returns how long it waited, so the
+   * proof in tests/backupOffMainThread_smoke.ts can assert it instead of sleeping a minute.
+   */
+  windowReady(): number {
+    if (this.firstCheckTimer) return 0;
+    const floor = this.o.firstCheckMs ?? FIRST_CHECK_MS;
+    const wait = Math.max(0, (this.startedAt ?? Date.now()) + floor - Date.now());
+    this.firstCheckTimer = setTimeout(() => { this.firstCheckTimer = null; void this.tick(); }, wait);
+    this.firstCheckTimer.unref?.();
+    this.log('INFO', 'cloud backup: the first automatic check is armed', { inSeconds: Math.round(wait / 1000) });
+    return wait;
+  }
+  stop(): void {
+    if (this.timer) clearInterval(this.timer); this.timer = null;
+    if (this.firstCheckTimer) clearTimeout(this.firstCheckTimer); this.firstCheckTimer = null;
+  }
 }
 
 /**
@@ -794,49 +859,4 @@ export function markNewest(rows: Array<Omit<AndroidBackup, 'newest'> & { driveTi
   const t = (v: string): number => { const n = Date.parse(v); return Number.isFinite(n) ? n : -Infinity; };
   const sorted = [...rows].sort((a, b) => t(b.createdAt) - t(a.createdAt) || t(b.driveTime) - t(a.driveTime) || b.name.localeCompare(a.name));
   return sorted.map(({ driveTime: _d, ...r }, i) => ({ ...r, newest: i === 0 && t(r.createdAt) > -Infinity }));
-}
-
-/**
- * Fingerprint of the shop's DATA (bookkeeping writes do not change it). It used to materialise every table into JS in one
- * go: 2-3.6 seconds on his database, every 15 minutes while that day's copy was still due — a frozen window each time.
- * It now reads a page at a time and yields between pages, so the window keeps answering while it runs. Same rows, same
- * order, same digest as before. Exported so the responsiveness proof can time it directly.
- */
-export async function dataSignature(db: Db): Promise<string> {
-  const h = crypto.createHash('sha256');
-  const NOISE_TABLES = new Set(['activity_log', 'security_events']);
-  // Bookkeeping stamps, never the shop's data. The backup's own coordination rows (claim / done, its own and the phone's
-  // through the presence heartbeat) are written BY a backup: counting them made the next day's check see a change that
-  // was only the last backup's own footprint, so a copy went up every day whether or not he had touched anything.
-  const NOISE_SETTINGS = new Set([
-    'last_manager_login_at', 'last_backup_at',
-    'backup_claim_day', 'backup_claim_at', 'backup_done_day', 'backup_done_at',
-    'backup_peer_claim_day', 'backup_peer_claim_at', 'backup_peer_done_day', 'backup_peer_done_at',
-    'sync_presence_own_at', 'sync_presence_peer_at',
-  ]);
-  // every real table, but not SQLite's own and not the FTS index (items_fts and its shadow tables mirror the items table)
-  const tables = db.prepare(
-    "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '%\\_fts%' ESCAPE '\\' ORDER BY name",
-  ).all() as Array<{ name: string }>;
-  for (const { name } of tables) {
-    if (NOISE_TABLES.has(name)) continue;
-    h.update(`#${name}\u0000`);
-    if (name === 'settings') {
-      const rows = db.prepare('SELECT key, value FROM settings ORDER BY key').all() as Array<{ key: string; value: string }>;
-      for (const r of rows) { if (!NOISE_SETTINGS.has(r.key)) h.update(`${r.key}\u0000${r.value}\u0000`); }
-      continue;
-    }
-    let lastId = 0;
-    for (;;) {
-      const rows = db.prepare(`SELECT rowid AS __rowid, * FROM "${name}" WHERE rowid > ? ORDER BY rowid LIMIT 2000`).raw().all(lastId) as unknown[][];
-      if (!rows.length) break;
-      for (const row of rows) {
-        lastId = Number(row[0]);
-        // the rowid is a paging handle, not data: it is not part of the fingerprint
-        for (let c = 1; c < row.length; c++) h.update(row[c] === null ? '\u0001' : `\u0002${String(row[c])}`).update('\u0000');
-      }
-      await new Promise((resolve) => setImmediate(resolve));
-    }
-  }
-  return h.digest('hex');
 }
