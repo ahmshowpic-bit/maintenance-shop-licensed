@@ -27,7 +27,7 @@ import type { FirebaseApp } from 'firebase/app';
 import { failureDetail, failureKind, failureText } from '../../core/sync/failureText';
 import { owingCustomers, tableCounts, type ComparePayload } from '../../core/sync/compare';
 import { pruneQueue } from '../../core/sync/prune';
-import { firestoreExchange, quotaSupervisorState } from '../../core/sync/firestore';
+import { firestoreExchange, PASS_BUDGET_MS, quotaSupervisorState } from '../../core/sync/firestore';
 import { pruneRecent, recentChanges, type RecentChange } from '../../core/sync/recent';
 import { detectDuplicates, openDuplicates, type DuplicatePair } from '../../core/sync/duplicates';
 import {
@@ -471,7 +471,10 @@ export class SyncService {
         // full-table scan twelve times a minute through the synchronous driver — the program
         // felt heavy/hung. It only has new input when rows arrived, plus once per session
         // so the banner still shows on open.
-        if (r.received > 0 || !this.duplicatesScanned) {
+        // The scan reads every repair through the synchronous driver. It runs only when a pass finished inside its
+        // budget: a pass that overran already used the thread it shares with the window, and the scan can wait for the
+        // next one — `duplicatesScanned` stays false, so it is not forgotten.
+        if (Date.now() - startedAt <= PASS_BUDGET_MS && (r.received > 0 || !this.duplicatesScanned)) {
           this.duplicatesScanned = true;
           void detectDuplicates(this.adb()).catch(() => undefined);
         }

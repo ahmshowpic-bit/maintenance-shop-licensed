@@ -162,6 +162,18 @@ async function recoverFrozenCollision(
   return recovered;
 }
 
+/**
+ * How long ONE exchange pass may occupy the thread it runs on.
+ *
+ * Every batch it publishes and every document it applies is synchronous work on that thread — JSON, hashing, SQLite
+ * through the synchronous driver — and the queue is durable, so stopping early costs nothing: the change log keeps what
+ * was not sent, the drain cursor keeps what was not applied, and the next pass continues. This used to be 15 seconds of
+ * publishing plus 15 seconds of draining per pass, which is what the owner felt as the program hanging the moment the
+ * internet was on («اي عمليه بعملها وانت فاتح نت علي الكومبيوتر بيعلق»). A pass now stops after this much, and the
+ * five-second tick (or the nudge that follows a save) picks the rest up.
+ */
+export const PASS_BUDGET_MS = 250;
+
 export async function publishPending(
   db: ADb, ctx: ExchangeContext, generation: number, budgetMs = 8000, failed: PublishFailure[] = [],
 ): Promise<number> {
@@ -839,10 +851,10 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
   }
 
   let sent = preSent;
-  const budget = Date.now() + 15_000;
+  const budget = Date.now() + PASS_BUDGET_MS;
   for (; !steadyPublishDone;) {
     const before = failed.length;
-    const n = await contain('publish', () => publishPending(db, ctx, control!.generation, 6000, failed), 0);
+    const n = await contain('publish', () => publishPending(db, ctx, control!.generation, PASS_BUDGET_MS, failed), 0);
     sent += n;
     if (n === 0 || failed.length > before || Date.now() > budget) break;
   }
