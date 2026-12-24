@@ -35,7 +35,8 @@ const r1 = migrate({ db, dir: migDir, capabilities: caps });
 assert.equal(r1.applied.length, migFiles.length); assert.equal(r1.currentVersion, newest);
 assert.equal(migrate({ db, dir: path.join(here, '../backend/src/migrations'), capabilities: caps }).applied.length, 0);
 const r2 = migrate({ db: new ShimDb() as any, dir: path.join(here, '../backend/src/migrations'), capabilities: { ...caps, fts5Trigram: false } });
-assert.deepEqual(r2.skipped, ['007_search_fts.sql']);   // optional FTS skipped without trigram support
+// optional FTS skipped without trigram support: the inventory index (007) and the repairs index (060)
+assert.deepEqual(r2.skipped, ['007_search_fts.sql', '060_repairs_search_fts.sql']);
 
 // ---- wiring
 const tx = new TransactionManager(db);
