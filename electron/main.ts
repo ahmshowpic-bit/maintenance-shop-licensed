@@ -5,7 +5,7 @@
  *   -> local API on 127.0.0.1:<random port> guarded by a random session token -> app://shop protocol (serves frontend/dist)
  *   -> sandboxed window whose preload receives { apiBaseUrl, apiToken }.
  */
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, Notification, powerMonitor, protocol, safeStorage, session, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, Notification, powerMonitor, protocol, safeStorage, session, shell, Tray } from 'electron';
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -48,6 +48,7 @@ import { interruptBootstrapPublish } from '../backend/src/core/sync/protocol';
 import { journalWindow } from '../backend/src/core/database/changeLog';
 import { GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, googleSecretNote } from './oauth-config';
 import { CloudBackupService } from '../backend/src/modules/settings/cloudBackup.service';
+import { closeNotice, keepAliveExpired, shouldFinishWorkFirst, trayLabel } from './backgroundMode';
 import { packBackupOffThread } from './backupPack';
 
 type Profile = 'real' | 'demo';
@@ -93,6 +94,15 @@ let reportsRef: { dashboard(now: Date, month?: string): Promise<{ treasury: { mo
 let wipeSessionKeys: (() => void) | null = null;
 let resumeSessionKeys: (() => void) | null = null;
 let booting = true;     // true until the main window exists: closing the activation window must not quit the app
+
+/* ---- a window closed while a copy is running (see electron/backgroundMode.ts) ---- */
+/** The cloud backup of this run: the tray path asks it whether a copy is running. */
+let cloudRef: CloudBackupService | null = null;
+let tray: Tray | null = null;
+/** Set while a closed window keeps the program alive for a running copy. */
+let keepAlive: { startedAt: number; timer: NodeJS.Timeout } | null = null;
+/** True once the program is on its way out: a close after that is not deferred. */
+let quitting = false;
 
 function log(level: string, message: string, extra?: unknown): void {
   try {
@@ -227,12 +237,15 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
     // program restarts so the swap happens before the database opens (same path as a local backup).
     sealKey: (k) => keys.sealExisting(k),
     onRestoreStaged: () => { setTimeout(() => { app.relaunch(); app.quit(); }, 800); },
+    // The running copy ended: a window that was closed for it quits now (backgroundMode.ts).
+    onIdle: () => copyEnded(),
     migrationsDir: path.join(__dirname, 'migrations'),
     // backup entitlement: no automatic/manual cloud copy without it — except
     // the clock/quarantine view-only state, where saving the data is a rescue
     backupAllowed: () => license.hasFeature('backup') || license.status().state === 'clock',
   });
   log('INFO', `cloud backup: client secret ${GOOGLE_CLIENT_SECRET ? 'is in this build' : 'is MISSING from this build'}${googleSecretNote()}`);
+  cloudRef = cloud;
   cloud.start();
   // also try right after the PC wakes, unlocks, or the window comes to the front (tick() itself decides if a backup is due today)
   try { powerMonitor.on('resume', () => { void cloud.tick(); }); powerMonitor.on('unlock-screen', () => { void cloud.tick(); }); } catch { /* ignore */ }
@@ -537,6 +550,12 @@ function createWindow(profile: Profile, license: LicenseService): void {
   });
   mainWindow = win;
   win.on('closed', () => { mainWindow = null; });
+  // A copy that was started finishes even if the window is closed: the program stays in the tray with the copy's stage on
+  // it, and quits by itself when the copy ends (backgroundMode.ts). With nothing running the window closes the program,
+  // exactly as it always did.
+  win.on('close', (e) => {
+    if (shouldFinishWorkFirst({ busy: cloudRef?.isBusy() === true, quitting })) { e.preventDefault(); finishWorkThenQuit(); }
+  });
   // the page sets document.title to the shop name; we show it in the title bar and keep the demo marker
   win.on('page-title-updated', (e, t) => {
     e.preventDefault();
@@ -554,6 +573,65 @@ function createWindow(profile: Profile, license: LicenseService): void {
   void win.loadURL(`${APP_ORIGIN}/index.html`);
 }
 
+/** The tray tooltip: the copy's stage and percentage, the same words the card uses. */
+function trayTooltip(): string { return `${PRODUCT} — ${trayLabel(cloudRef?.status().progress ?? null)}`; }
+
+function showWindow(): void {
+  cancelKeepAlive();
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show(); mainWindow.focus();
+}
+
+function showTray(): void {
+  if (tray) return;
+  try {
+    const icon = nativeImage.createFromPath(WINDOW_ICON());
+    tray = new Tray(icon.isEmpty() ? nativeImage.createEmpty() : icon);
+    tray.setToolTip(trayTooltip());
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: 'افتح FixManager', click: () => showWindow() },
+      { type: 'separator' },
+      // Nothing is lost by leaving now: the packed copy and the Drive session are on disk, and the next launch finishes
+      // the upload from the byte Google holds.
+      { label: 'إغلاق الآن', click: () => quitApp() },
+    ]));
+    tray.on('double-click', () => showWindow());
+  } catch (e) { log('WARN', 'tray: could not be created', { detail: String((e as Error)?.message ?? 'unknown') }); }
+}
+function hideTray(): void { try { tray?.destroy(); } catch { /* ignore */ } tray = null; }
+function cancelKeepAlive(): void { if (keepAlive) { clearInterval(keepAlive.timer); keepAlive = null; } hideTray(); }
+function quitApp(): void { quitting = true; cancelKeepAlive(); app.quit(); }
+
+/**
+ * The window was closed while a copy is running: hide it, put the copy on a tray icon and quit by itself when the copy ends.
+ * Bounded by KEEPALIVE_MAX_MS so a copy stuck on a dead line cannot keep the program running forever.
+ */
+function finishWorkThenQuit(): void {
+  if (keepAlive) return;
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.hide();
+  showTray();
+  try { new Notification({ title: PRODUCT, body: closeNotice() }).show(); } catch { /* a notification is never required */ }
+  const startedAt = Date.now();
+  const timer = setInterval(() => {
+    if (tray) tray.setToolTip(trayTooltip());
+    const busy = cloudRef?.isBusy() === true;
+    if (!busy || keepAliveExpired(startedAt, Date.now())) {
+      log('INFO', busy ? 'close: keep-alive expired, quitting (the copy resumes on the next launch)' : 'close: the copy ended, quitting');
+      quitApp();
+    }
+  }, 5_000);
+  timer.unref?.();
+  keepAlive = { startedAt, timer };
+  log('INFO', 'close: window closed while a copy runs; staying in the tray until it ends');
+}
+
+/** A running copy ended (cloud.onIdle): a window closed for it quits now, after the notice has been read. */
+function copyEnded(): void {
+  if (!keepAlive) return;
+  setTimeout(() => { if (keepAlive) quitApp(); }, 1_500);
+}
+
 function fatal(message: string, err: unknown): void {
   log('FATAL', message, err);
   dialog.showErrorBox(TITLE, `${message}\n\nأعد تشغيل البرنامج. إذا تكرر الخطأ، تواصل مع الدعم وأرسل ملف سجل الأخطاء:\n${logFile}`);
@@ -565,9 +643,11 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   // A snapshot staging pass covers every row of the shop: it is done in pages, and closing the program stops it at the
   // next page instead of waiting for the whole shop to be written. A half-done stage is discarded on the next publish.
-  app.on('before-quit', () => interruptBootstrapPublish());
+  app.on('before-quit', () => { quitting = true; interruptBootstrapPublish(); });
   app.on('second-instance', () => {
-    if (mainWindow) { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.focus(); }
+    // a second launch is him asking for the window back: leave the tray and the waiting-to-quit state
+    if (mainWindow) { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.show(); mainWindow.focus(); }
+    cancelKeepAlive();
   });
 
   app.whenReady().then(async () => {

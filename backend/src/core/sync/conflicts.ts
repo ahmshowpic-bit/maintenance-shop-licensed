@@ -83,11 +83,6 @@ export interface WaitingRow { tbl: string; remoteId: number; column: string | nu
  * apply by themselves once the row they need is here. The card shows how many are waiting so a transfer that is incomplete
  * is never invisible.
  */
-export async function openWaiting(db: ADb, limit = 100): Promise<WaitingRow[]> {
-  return (await db.all<WaitingRow>(
-    'SELECT tbl, remote_id AS remoteId, column_name AS column, peer, at, tries FROM sync_waiting ORDER BY id DESC LIMIT ?', limit));
-}
-
 export const waitingCount = async (db: ADb): Promise<number> =>
   (await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM sync_waiting'))?.n ?? 0;
 

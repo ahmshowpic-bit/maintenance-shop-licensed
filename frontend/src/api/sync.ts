@@ -95,14 +95,6 @@ export interface SyncDropped {
 /** The exchange with the phone. It runs by itself when the program opens; these read the result and take his answers. */
 export interface SyncCompareTable { tbl: string; rows: number; deleted: number; duplicates: number }
 export interface SyncCompareOwing { uid: string | null; name: string; repairs: number; billed: number; paid: number; owed: number }
-export interface SyncCompare {
-  device: string; at: string; month: string;
-  money: { profit: number; drawer: number; stockValue: number; customerRemaining: number; supplierDue: number };
-  tables: SyncCompareTable[];
-  owing?: SyncCompareOwing[];
-  queue: { pending: number; conflicts: number; notices: number; dropped: number; rejected: number; waiting?: number };
-}
-
 /** One line of the sync diagnostic recorder (core/sync/diagnostics). Counts and gate names, never personal data. */
 export interface SyncDiagLine {
   at: string; gate: string; outcome: 'ok' | 'blocked' | 'failed' | 'idle';

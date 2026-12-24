@@ -6,4 +6,3 @@ export type IsoDateTime = string;
 export interface ApiMeta { page?: number; pageSize?: number; total?: number; [k: string]: unknown }
 export interface ApiOk<T> { success: true; data: T; meta?: ApiMeta }
 export interface ApiErr { success: false; error: { code: string; message: string; details?: unknown } }
-export type ApiResponse<T> = ApiOk<T> | ApiErr;

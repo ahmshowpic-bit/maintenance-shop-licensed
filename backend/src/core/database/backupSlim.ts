@@ -82,7 +82,3 @@ export function slimBackupCopy(copyPath: string, key: Buffer, opts: { plaintext?
   } finally { db.close(); }
   return { bytesBefore, bytesAfter: fs.statSync(copyPath).size, rows, vacuumed };
 }
-
-/** Which tables a backup image leaves out — shared with the export path so both sides agree. */
-export const isBackupExcludedTable = (name: string): boolean =>
-  (BACKUP_EXCLUDED_TABLES as readonly string[]).includes(name);

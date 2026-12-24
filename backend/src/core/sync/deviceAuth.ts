@@ -77,18 +77,6 @@ export async function deviceIdentity(db: ADb, target: FirestoreTarget, force = f
   return { uid: out.uid, token: out.token };
 }
 
-/** Forget the cached token (tests, identity rotation after restore). The stored refresh token is untouched. */
-export function forgetDeviceToken(): void { cached = null; }
-
-/** A queue client speaking as this device, addressed at the linked shop. */
-export async function deviceClient(db: ADb, target: FirestoreTarget, shopId: string): Promise<FirestoreClient> {
-  const identity = await deviceIdentity(db, target);
-  const client = createFirestoreClient(target);
-  client.setShopId(shopId);
-  client.useToken(identity.token, identity.uid);
-  return client;
-}
-
 /** Run work with the device client; one forced token refresh and retry on a 401, then the error stands. */
 export async function withDeviceClient<T>(
   db: ADb, target: FirestoreTarget, shopId: string,

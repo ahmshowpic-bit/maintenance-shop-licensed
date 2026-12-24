@@ -50,10 +50,3 @@ export const failureText = (e: unknown): string => {
     }
   }
 };
-
-/**
- * How long to wait before the next attempt. A dropped connection is retried soon and then backs off so a long outage does
- * not hammer the network: 5s, 10s, 20s, 40s, then every 60s. A success resets it to the base.
- */
-export const retryDelayMs = (failures: number, baseMs = 5_000, capMs = 60_000): number =>
-  failures <= 0 ? baseMs : Math.min(baseMs * 2 ** Math.min(failures - 1, 5), capMs);

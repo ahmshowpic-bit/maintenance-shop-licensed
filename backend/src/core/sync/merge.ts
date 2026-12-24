@@ -129,8 +129,6 @@ export const visibleDifference = (a: Row, b: Row, tbl = ''): string[] =>
     .sort()
     .filter((k) => !sameValue(a[k], b[k]));
 
-export const sameContent = (x: Row, y: Row, tbl = ''): boolean => visibleDifference(x, y, tbl).length === 0;
-
 /** The agreed version of a row, by column, read back from the snapshot this device keeps for it. */
 export const agreedValues = (snapshot: string): Record<string, unknown> => {
   try {
@@ -440,16 +438,6 @@ export async function applyRemoteDelete(
     }
   });
   return reviewed ? 'reviewed' : 'applied';
-}
-
-/** Records "the other device deleted this" for the owner to see. Kept for legacy notices; merge no longer files these. */
-export async function noteDeletedElsewhere(db: ADb, tbl: string, remoteId: number, localId: number | null): Promise<void> {
-  await db.run(
-    `INSERT INTO sync_notice (tbl, remote_id, local_id, kind) VALUES (?, ?, ?, 'deleted-elsewhere')
-     ON CONFLICT(tbl, remote_id, kind) DO UPDATE SET local_id = COALESCE(excluded.local_id, sync_notice.local_id),
-       at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-     WHERE sync_notice.resolved_at IS NULL`,
-    tbl, remoteId, localId);
 }
 
 const keptDelivery = (current: Row, values: Row): boolean =>

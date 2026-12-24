@@ -90,6 +90,9 @@ export function CloudBackupCard() {
         ? `آخر نسخة: ${formatDateTime(s.backupCoordination.peerDoneAt)}.`
         : ''}</p> : null}
       {s?.lastError && !needsCode && !(renewalBeatsFlag && /تسجيل الدخول|ربط حساب|انتهت جلسة|إعادة الربط/.test(s.lastError.message)) ? <p role="alert" className="rounded-lg bg-warning-soft px-3 py-1.5 text-sm text-warning">⚠️ {userErrorText(s.lastError.message, 'تعذّر النسخ الاحتياطي إلى Google Drive.')}</p> : null}
+      {/* A failure a retry cannot change stops the automatic copy (PERMANENT_FAILURES in the service). Saying so once is
+          what keeps the app from repeating the same attempt every hour and saying nothing new. */}
+      {s?.stopped && !needsCode ? <p role="status" className="rounded-lg bg-warning-soft px-3 py-1.5 text-sm text-warning">⏸️ النسخ التلقائي متوقف حتى تُحل المشكلة. بعد إصلاح السبب اضغط «انسخ الآن».</p> : null}
       {prog ? (
         <div role="progressbar" aria-label={prog.label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={prog.percent ?? undefined} className="space-y-1">
           <div className="h-2 w-full overflow-hidden rounded-full bg-border">

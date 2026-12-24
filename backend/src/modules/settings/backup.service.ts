@@ -9,7 +9,7 @@ import type { SettingsRepository } from '../../core/database/coreRepositories';
 import type { KeyringRecord } from '../../core/database/keyManager';
 import { stageRestore } from '../../core/database/restore';
 import { AppError } from '../../core/errors';
-import { ANDROID_BACKUP_NAME, ANY_BACKUP_NAME, BACKUP_NAME, extractBackup, readBackupHeader, writeBackupV3 } from './backupFormat';
+import { ANDROID_BACKUP_NAME, ANY_BACKUP_NAME, BACKUP_NAME, extractBackup, readBackupHeader, sweepBackupParts, writeBackupV3 } from './backupFormat';
 import { slimBackupCopy } from '../../core/database/backupSlim';
 
 export interface BackupOptions {
@@ -32,7 +32,11 @@ export const PASSWORD_PATTERN = /^\d{4}$/;
 export const MAX_IMPORT_BYTES = 4 * 1024 * 1024 * 1024;
 
 export class BackupService {
-  constructor(private readonly db: Db, private readonly opts: BackupOptions, private readonly settings: SettingsRepository) {}
+  constructor(private readonly db: Db, private readonly opts: BackupOptions, private readonly settings: SettingsRepository) {
+    // A copy is written as <name>.part and renamed only when it is complete (backupFormat.ts), so a program killed in the
+    // middle of one leaves a part, never a half file wearing a backup's name. Those parts are swept here, once, at start.
+    sweepBackupParts(this.opts.dir);
+  }
 
   get dir(): string { return this.opts.dir; }
 

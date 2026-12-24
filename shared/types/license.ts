@@ -62,4 +62,3 @@ export interface LicenseStatus {
   /** how many licenses were issued to this device so far (1 = first activation) */
   activations: number | null;
 }
-export interface ActivateBody { code: string }
