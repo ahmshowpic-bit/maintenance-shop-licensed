@@ -108,6 +108,11 @@ check('merging the same pair twice is refused', !!refused, refused || 'it went t
 //    (never /devices) — a client that guesses the prefix gets «المسار غير موجود» and the merge never happens.
 phDb.db.prepare("INSERT INTO repairs (repair_number, device_code, code_number, customer_id, device_model, problem, labor_cost, total, status, received_at) VALUES (20,'DV-0020',20,1,'x689','بطارية',40000,40000,'in_repair','2026-10-18T09:00:00.000Z')").run();
 phDb.db.prepare("INSERT INTO repairs (repair_number, device_code, code_number, customer_id, device_model, problem, labor_cost, total, status, received_at) VALUES (21,'DV-0021',21,1,'x689','بطارية',40000,40000,'in_repair','2026-10-18T09:00:00.000Z')").run();
+// Same rule as the first pair: two rows are one record only when they carry one identity, never because they look alike.
+// DV-0020 and DV-0021 are identical in name, model, fault and price, so the old field match paired them; under the rule
+// this branch enforces they are two operations and no pair exists. The plant below is what makes them one record.
+const uid20 = (phDb.db.prepare("SELECT u.uid FROM sync_uid u JOIN repairs r ON r.id = u.local_id WHERE u.tbl = 'repairs' AND r.device_code = 'DV-0020'").get() as { uid: string }).uid;
+phDb.db.prepare("INSERT INTO sync_uid_peer (tbl, uid, local_id) SELECT 'repairs', ?, id FROM repairs WHERE device_code = 'DV-0021'").run(uid20);
 await detectDuplicates(ph);
 const second = (await openDuplicates(ph)).find((p) => [p.aLabel, p.bLabel].includes('DV-0020'))!;
 check('a second pair is open for the route check', !!second, second ? `${second.aLabel}/${second.bLabel}` : 'none');
