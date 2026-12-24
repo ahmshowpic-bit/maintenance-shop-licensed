@@ -35,12 +35,17 @@ pc.db.prepare("INSERT INTO repair_payments (repair_id, amount, paid_at) VALUES (
 await phone(); await computer(); await phone();
 check('both copies are on the phone now', (ph.db.prepare('SELECT COUNT(*) AS n FROM repairs WHERE deleted_at IS NULL').get() as { n: number }).n === 2, `${(ph.db.prepare('SELECT COUNT(*) AS n FROM repairs WHERE deleted_at IS NULL').get() as { n: number }).n} rows`);
 
+// Two copies typed separately carry two identities, so looking alike is not a duplicate: the banner is only for a
+// record that is genuinely present twice under one identity from the change log.
+const before = await detectDuplicates(ph.adb);
+check('two copies typed separately are not called a duplicate', before === 0 && (await openDuplicates(ph.adb)).length === 0, `${before} open`);
+const firstUid = (ph.db.prepare("SELECT uid FROM sync_uid WHERE tbl = 'repairs' ORDER BY local_id LIMIT 1").get() as { uid: string }).uid;
+ph.db.prepare("INSERT INTO sync_uid_peer (tbl, uid, local_id) SELECT 'repairs', ?, id FROM repairs ORDER BY id DESC LIMIT 1").run(firstUid);
 const found = await detectDuplicates(ph.adb);
-check('the pair is found on the phone', found === 1, `${found} open`);
+check('the pair is found on the phone when both rows carry one identity', found === 1, `${found} open`);
 const pairs = await openDuplicates(ph.adb);
 check('and it names both codes as he reads them', pairs.length === 1 && !!pairs[0]!.aLabel && !!pairs[0]!.bLabel && pairs[0]!.aLabel !== pairs[0]!.bLabel, pairs.map((p) => `${p.aLabel}/${p.bLabel}`).join(', '));
 check('it says who it is about', pairs[0]?.customer === 'جوزيف', pairs[0]?.customer ?? 'none');
-check('and it is an exact match, not a guess', pairs[0]?.score === 'exact', pairs[0]?.score ?? 'none');
 
 // the phone number is on the other copy's customer: the plan carries it across, it is not lost with the duplicate
 const plan = await planDuplicate(ph.adb, pairs[0]!.id);
@@ -65,7 +70,7 @@ check('nothing was merged or deleted', (ph.db.prepare('SELECT COUNT(*) AS n FROM
 // a repair that is not the same one is not paired: different fault
 ph.db.prepare("INSERT INTO repairs (repair_number, device_code, code_number, customer_id, device_model, problem, labor_cost, total, status, received_at) VALUES (10,'DV-0010',10,1,'x689','بطارية',80000,80000,'ready','2026-10-17T09:00:00.000Z')").run();
 const other = await detectDuplicates(ph.adb);
-check('a different fault is not a duplicate', other === 0, `${other} open`);
+check('a repair that is not the same record is never paired, whatever it looks like', other === 0, `${other} open`);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -9,14 +9,17 @@ import { userErrorText } from '@/lib/userError';
 import { useFeature } from '@/modules/license/hooks/useLicense';
 
 /**
- * «فيه عمليتين متشابهين»: the same repair entered on both devices, so it exists twice with two codes and the money
+ * «وصلت العملية نفسها مرتين»: one record that carries one identity from the change log, present twice on this device,
+ * so the money recorded against it is split between the copies. It is never shown for two operations that merely look
+ * alike: in a repair shop the same walk-in name, model and price repeat all day, and merging deletes one of them.
+ * The same repair entered on both devices, so it exists twice with two codes and the money
  * recorded against it is split between them. Nothing is folded behind his back — the banner names both codes, and he
  * either merges them or leaves them. A pair he leaves is never raised again.
  */
 /** The list has one line per pair, so the count is the number of pairs on screen — not the number of repairs behind
  * them, which reads as four rows when he can see two. One pair is still the two operations he recognises. */
 const heading = (pairs: number): string =>
-  pairs === 1 ? 'توجد عمليتان متشابهتان' : pairs === 2 ? 'يوجد زوجان متشابهان' : `توجد ${pairs} أزواج متشابهة`;
+  pairs === 1 ? 'وصلت العملية نفسها مرتين' : pairs === 2 ? 'وصلت عمليتان مرتين لكل منهما' : `وصلت ${pairs} عمليات أكثر من مرة`;
 
 function MergeConfirm({ busy, onYes, onNo }: { busy: boolean; onYes: () => void; onNo: () => void }) {
   return (
@@ -75,7 +78,8 @@ export function DuplicateBanner() {
         <Layers size={16} aria-hidden="true" />{heading(pairs.length)}
       </h2>
       <p className="mt-1 text-xs leading-6 text-muted">
-        سُجلت العملية نفسها مرتين: مرة من الهاتف ومرة من الحاسوب. راجعهما وقرر: دمجهما في عملية واحدة أو إبقاؤهما كما هما.
+        العملية نفسها موجودة مرتين على هذا الجهاز بنفس الهوية، والمال المسجل عليها موزّع بينهما. راجعهما وقرر: دمجهما في
+        عملية واحدة أو إبقاؤهما كما هما. عمليتان مختلفتان متشابهتان في الاسم أو الموديل أو العطل لا تظهران هنا أبدًا.
       </p>
       <ul className="mt-2 space-y-3">
         {pairs.map((p) => (

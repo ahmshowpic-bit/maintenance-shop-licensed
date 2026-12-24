@@ -30,7 +30,11 @@ addRepair(1); addRepair(2);
 const before = await openDuplicates(db);
 check('reading the list does not scan: a new pair is not there until an exchange runs', before.length === 0, JSON.stringify(before));
 await detectDuplicates(db);
-check('the scan, run once, finds the pair', (await openDuplicates(db)).length === 1);
+// Two repairs with the same customer, model and fault are two jobs, not a duplicate: only one identity makes a pair.
+check('the scan does not pair two operations that merely look alike', (await openDuplicates(db)).length === 0);
+o.db.prepare("INSERT INTO sync_uid_peer (tbl, uid, local_id) SELECT 'repairs', uid, 2 FROM sync_uid WHERE tbl = 'repairs' AND local_id = 1").run();
+await detectDuplicates(db);
+check('the scan, run once, finds a pair that carries one identity', (await openDuplicates(db)).length === 1);
 check('reading again costs nothing and changes nothing', (await openDuplicates(db)).length === 1);
 check('the scan index exists', n("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'index' AND name = 'ix_repairs_dup_scan'") === 1);
 
