@@ -146,6 +146,9 @@ export function SyncCard() {
   const lh = status.data?.listener;
   const why = status.data?.listenerWhy;
   const syncLine = ((): { text: string; tone: 'ok' | 'warn' } | null => {
+    // The engine runs on its own thread; when it has not answered in time the program is fine and the truth on this
+    // card is the last one it had. Saying so is the difference between «معلّق» and «متأخر».
+    if (status.data?.workerStalled) return { text: 'المزامنة متأخرة قليلًا؛ البرنامج يعمل بشكل طبيعي والبيانات تُحفظ على هذا الحاسوب.', tone: 'warn' };
     if (lh?.state === 'live') return { text: 'المزامنة تعمل.', tone: 'ok' };
     if (lh?.state === 'attaching') return { text: 'جارٍ الاتصال بالمزامنة…', tone: 'ok' };
     if (lh?.state === 'error') {

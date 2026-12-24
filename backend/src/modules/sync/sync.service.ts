@@ -72,6 +72,9 @@ export interface SyncStatus {
   last: SyncLastRun | null;
   /** null when the last attempt was fine; set when it was skipped or failed, so the card says it instead of staying silent */
   problem: SyncProblem | null;
+  /** Set by the program when the engine's thread has not answered in time: the card says the sync is late instead of
+   *  showing a stale truth as if it were current. Never set by the engine itself. */
+  workerStalled?: boolean;
   /** a live Google session exists on this computer; false = disconnected, sync stopped until he reconnects */
   signedIn: boolean;
   sessionActionNeeded: boolean;

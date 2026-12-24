@@ -40,7 +40,8 @@ import { FileLicenseStorage } from './license-storage';
 import { readDeviceId, readHardwareFingerprint } from './machine-id';
 import { GoogleDrive } from './gdrive';
 import { loadFirestoreConfig } from '../backend/src/core/sync/firestoreConfig';
-import { SyncService } from '../backend/src/modules/sync/sync.service';
+import { createSyncHost } from './syncHost';
+import { registerInstantSync } from '../backend/src/core/sync/instantSync';
 import { NodeADb } from '../backend/src/core/database/adb-node';
 import { resetJournalWindow, rotateAfterRestore } from '../backend/src/core/sync/instance';
 import { sweepUnjournaled } from '../backend/src/core/sync/merge';
@@ -191,7 +192,9 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
 
   // The worker is a real file beside main.cjs. An unpacked build keeps it outside the archive (see asarUnpack), so the
   // path points at the unpacked copy when this build uses one.
-  const workerFile = (): string => path.join(__dirname, 'backup-worker.cjs').replace(`${path.sep}app.asar${path.sep}`, `${path.sep}app.asar.unpacked${path.sep}`);
+  // The two worker files ship beside main.cjs and are unpacked from the asar (see package.json), so each is started from
+  // the unpacked copy when this build uses one.
+  const workerFile = (name: string): string => path.join(__dirname, name).replace(`${path.sep}app.asar${path.sep}`, `${path.sep}app.asar.unpacked${path.sep}`);
   const gdrive = new GoogleDrive({
     clientId: GOOGLE_CLIENT_ID, clientSecret: GOOGLE_CLIENT_SECRET,
     openUrl: (url) => shell.openExternal(url),
@@ -202,26 +205,52 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
   // Logs hold only step names and Google error codes: never tokens, the client secret or response bodies.
   // The sync recorder writes one capped file in the app's own data directory. Nothing leaves this machine.
   configureSyncDiag({ filePath: path.join(dataDir, 'sync-diagnostics.log') });
+  /**
+   * The exchange runs on its own thread (electron/sync-worker.ts). Everything the window does — a save, a screen asking
+   * for the card — is a message to it, and nothing waits: a write commits locally and returns, a status read answers from
+   * the last known truth if the worker is busy. That is the owner's own design: «خلي البرنامج يشتغل اوف لاين واول ما
+   * العمليه تتحفظ يبعت للمزامنه في الخلفيه عشان البرنامج متجمدش».
+   */
+  const syncHost = createSyncHost({
+    workerFile: workerFile('sync-worker.cjs'),
+    dbPath, key,
+    allowed: license.status().state === 'active' && license.hasFeature('sync'),
+    strictDrawer: true,
+    // The Google grant belongs to this process (it owns the Drive link). The engine asks for a signed-in session when it
+    // needs one; the id_token comes from the stored grant, with no prompt and no token kept here.
+    idToken: async () => {
+      const refresh = cloudRef?.storedRefreshToken() ?? null;
+      if (!refresh) return null;
+      try { return await gdrive.idTokenFromRefresh(refresh); } catch { return null; }
+    },
+    onExchangeSuccess: () => { try { cloudRef?.clearNeedsReauth(); } catch { /* ignore */ } },
+    log: (level, message, extra) => log(level, `sync worker: ${message}`, extra),
+  });
+  // Every committed sync-worthy write reaches the engine: backend/src/app.ts already calls this after a successful
+  // mutation, and here that call becomes one message to the worker's thread. Money and ordinary edits are the same to
+  // the engine — it coalesces a burst and never runs two exchanges at once — so both paths nudge.
+  registerInstantSync({ nudge: () => syncHost.nudge(), flush: () => syncHost.nudge(), stop: () => undefined, runs: () => 0 });
+  /** The licence gate travels with every change of state: view-only, expired or quarantined never exchanges. */
+  const pushSyncAllowed = (): void => { syncHost.setAllowed(license.status().state === 'active' && license.hasFeature('sync')); };
+  /** The Drive link's truth, so a dead grant is one re-link on both cards. */
+  const pushSyncGrant = (): void => { try { syncHost.setGrant({ linked: cloudRef?.storedRefreshToken() !== null, ...(cloudRef?.reauthState() ?? { needsReauth: false }) }); } catch { /* ignore */ } };
   const cloud = new CloudBackupService(db.db, {
     // the same Google consent signs the queue in: the id_token becomes a signed-in queue client, and from then on the
     // exchange and the listener use it instead of a password in the config
     onSignedIn: async (idToken: string) => {
       if (license.quarantined || !license.hasFeature('sync')) return;   // view-only / sync not in license: no sync session is created
-      const cfg = loadFirestoreConfig();
-      if (!cfg) throw new Error('no firebase config in this build');
-      const { signInQueueWithIdToken } = await import('../backend/src/core/sync/firebaseSession');
-      const session = await signInQueueWithIdToken(cfg, idToken, () => { sync.sessionDied(); });
-      cloud.clearNeedsReauth();
-      sync.setQueueSession(session.client, session.idToken, { app: session.app });
-      sync.startAutoRun(5_000); // reconnecting resumes the exchange; disconnect stopped it
-      log('INFO', 'queue: signed in with the Google consent', { uid: session.uid.slice(0, 6) });
+      // The engine signs in on its own thread with this consent; nothing about the session stays in this process.
+      syncHost.setQueueSession(idToken);
+      pushSyncAllowed();
+      pushSyncGrant();
+      log('INFO', 'queue: the Google consent was handed to the sync engine');
     },
     // Dropping the Google link drops the queue session it created: otherwise the sync card keeps saying «المستمع شغال»
     // after he pressed «فصل الحساب», and the program keeps exchanging with an account he disconnected.
-    onDisconnected: () => { sync.setQueueSession(null, null, { explicitDisconnect: true }); },
+    onDisconnected: () => { syncHost.setQueueSession(null); pushSyncGrant(); },
     // The copy is packed on a worker thread, never on the one that serves the screens: quick_check plus writeBackup is
     // about half a second of synchronous work on his database, and a screen asking for a list must not wait behind it.
-    packBackup: (job) => packBackupOffThread(job, workerFile()),
+    packBackup: (job) => packBackupOffThread(job, workerFile('backup-worker.cjs')),
     dbPath, key, stateFile: path.join(dataDir, 'cloud-backup.json'),
     seal: {
       available: () => safeStorage.isEncryptionAvailable(),
@@ -247,12 +276,13 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
   log('INFO', `cloud backup: client secret ${GOOGLE_CLIENT_SECRET ? 'is in this build' : 'is MISSING from this build'}${googleSecretNote()}`);
   cloudRef = cloud;
   cloud.start();
+  pushSyncAllowed();
+  pushSyncGrant();
   // also try right after the PC wakes, unlocks, or the window comes to the front (tick() itself decides if a backup is due today)
   try { powerMonitor.on('resume', () => { void cloud.tick(); }); powerMonitor.on('unlock-screen', () => { void cloud.tick(); }); } catch { /* ignore */ }
   app.on('browser-window-focus', () => { void cloud.tick(); });
   // Drive is backup only; the exchange with the phone is Firestore, fenced per device identity
   // a dropped payment he says was real is recorded through the same path a typed payment takes, so the ledger follows it
-  let devices: { addPayment(id: number, a: { amount: number; note?: string | null; paidAt?: string }): unknown } | null = null;
   /**
    * The one account session, restored from the stored Google grant — the same grant Drive
    * backup uses, so the two can never diverge into «Drive connected, sync unlinked».
@@ -260,25 +290,25 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
    * A truly dead grant marks the link needs-reauth so every card agrees on one re-link.
    */
   let restoreInFlight: Promise<boolean> | null = null;
+  /**
+   * The account session, from the stored Google grant — the same grant Drive backup uses, so the two can never diverge
+   * into «Drive connected, sync unlinked». The engine does the sign-in on its own thread; this only proves the grant is
+   * alive and hands over the id_token. A truly dead grant marks the link needs-reauth so both cards agree on one re-link.
+   */
   const restoreQueueSession = (): Promise<boolean> => {
     restoreInFlight ??= (async (): Promise<boolean> => {
       try {
-        if (license.quarantined || !license.hasFeature('sync')) return false;   // view-only / sync not in license: the stored grant restores nothing
+        if (license.quarantined || !license.hasFeature('sync')) return false;
         const refresh = cloud.storedRefreshToken();
         if (!refresh) return false;
-        const cfg = loadFirestoreConfig();
-        if (!cfg) return false;
         const idToken = await gdrive.idTokenFromRefresh(refresh);
-        cloud.clearNeedsReauth(); // refresh succeeded: grant is alive even if no id_token came back
-        if (!idToken) return false; // grant alive but no id_token this time: retry silently, never demand re-link
-        if (!cloud.storedRefreshToken() || license.quarantined || !license.hasFeature('sync')) return false; // disconnected/quarantined mid-restore
-        const { signInQueueWithIdToken } = await import('../backend/src/core/sync/firebaseSession');
-        const session = await signInQueueWithIdToken(cfg, idToken, () => { sync.sessionDied(); });
+        cloud.clearNeedsReauth();                 // the refresh worked: the grant is alive even if no id_token came back
+        if (!idToken) return false;               // alive but no id_token this time: retry silently, never demand re-link
         if (!cloud.storedRefreshToken() || license.quarantined || !license.hasFeature('sync')) return false;
-        cloud.clearNeedsReauth();
-        sync.setQueueSession(session.client, session.idToken, { app: session.app });
-        sync.startAutoRun(5_000);
-        log('INFO', 'queue: session restored from the stored Google grant, with no prompt', { uid: session.uid.slice(0, 6) });
+        syncHost.setQueueSession(idToken);
+        pushSyncAllowed();
+        pushSyncGrant();
+        log('INFO', 'queue: the stored Google grant was handed to the sync engine, with no prompt');
         return true;
       } catch (e) {
         const detail = String((e as { code?: unknown })?.code ?? (e as Error)?.message ?? e);
@@ -289,30 +319,14 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
     })();
     return restoreInFlight;
   };
-  const sync = new SyncService({
-    db: db.db, device: 'pc', peer: 'android',
-    syncAllowed: () => license.status().state === 'active' && license.hasFeature('sync'),   // view-only (expired/clock/quarantined) never exchanges
-    restoreSession: restoreQueueSession,
-    grantState: () => ({ linked: cloud.storedRefreshToken() !== null, ...cloud.reauthState() }),
-    onExchangeSuccess: () => cloud.clearNeedsReauth(),
-    addPayment: (repairId, a) => {
-      if (!devices) return null;
-      devices.addPayment(repairId, { amount: a.amount, note: a.note, paidAt: a.paidAt });
-      const row = db.db.prepare('SELECT id FROM repair_payments WHERE repair_id = ? AND paid_at = ? ORDER BY id DESC LIMIT 1').get(repairId, a.paidAt) as { id: number } | undefined;
-      return row?.id ?? null;
-    },
-    // the comparison reads the home screen's own figures from the same service, so the two cannot disagree. The container is
-    // built a few lines below, so this resolves it at call time rather than at construction.
-    dashboard: (month?: string) => Promise.resolve(reportsRef!.dashboard(new Date(), month)),
-  });
-  syncRef = sync;                        // so the quit path can stop the five-second exchange
+  const sync = syncHost.service;          // every call on it travels to the engine's own thread
+  syncRef = { stopAutoRun: () => syncHost.dispose() };   // the quit path stops the engine's thread
   const c = buildContainer({ db: db.db, capabilities: db.capabilities, strictDrawer: true, cloud, sync, hasFeature: (f) => license.hasFeature(f), backup: {
       dbPath, dir: path.join(dataDir, 'backups'), key, migrationsDir: path.join(__dirname, 'migrations'),
       sealKey: (k) => keys.sealExisting(k),
       onRestoreStaged: () => { setTimeout(() => { app.relaunch(); app.quit(); }, 800); },   // restart: the swap happens before the database opens
     },
   });
-  devices = c.services.devices as unknown as typeof devices;
   reportsRef = c.services.reports as unknown as typeof reportsRef;
   // From here the session keys are reachable: license tamper evidence wipes them, recovery restores the sync one.
   wipeSessionKeys = () => { c.services.staff.clearSessions(); sync.wipeSessionKeys(); };
@@ -832,8 +846,8 @@ if (!app.requestSingleInstanceLock()) {
         .catch(() => undefined);
     };
     heal();
-    mainWindow?.on('focus', () => { license.refresh(); heal(); });
-    setInterval(() => { license.refresh(); heal(); }, 3_600_000).unref();   // keeps the clock marker fresh; expiry itself is re-evaluated on every request
+    mainWindow?.on('focus', () => { license.refresh(); pushSyncAllowed(); pushSyncGrant(); heal(); });
+    setInterval(() => { license.refresh(); pushSyncAllowed(); pushSyncGrant(); heal(); }, 3_600_000).unref();   // keeps the clock marker fresh; expiry itself is re-evaluated on every request
   }).catch((e) => fatal('خطأ غير متوقع أثناء التشغيل.', e));
 
   app.on('window-all-closed', () => { if (!booting) app.quit(); });

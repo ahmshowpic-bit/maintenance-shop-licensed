@@ -68,6 +68,8 @@ export interface SyncStatus {
   sessionActionNeeded?: boolean;
   grantLinked?: boolean;
   needsReauth?: boolean; needsReauthAt?: string | null; needsReauthEvidence?: string | null; tokenRenewedAt?: string | null;
+  /** The engine has not answered in time: the program is fine, this card is showing the last truth it had. */
+  workerStalled?: boolean;
 }
 /** A movement that was returned: which movement, which quantity, which device, and what the balance was. */
 export interface SyncReport { id: number; tbl: string; remoteId: number; peer: string | null; detail: string; at: string }

@@ -106,8 +106,9 @@ export function createSyncHost(o: SyncHostOptions): SyncHost {
     setQueueSession: (client: unknown, idToken?: string | null) => { if (idToken) o.idToken = async () => idToken; },
     noteSkipped: () => undefined,
     status: async () => {
-      try { const s = await call<SyncStatus>('status', []); return s; }
-      catch (e) { if (cache) return cache; throw e; }               // the card draws the last truth, never a freeze
+      try { const s = await call<SyncStatus>('status', []); return { ...s, workerStalled: false }; }
+      // the card draws the last truth it has, marked as late, instead of waiting for a thread that is not answering
+      catch (e) { if (cache) return { ...cache, workerStalled: true }; throw e; }
     },
   };
   const service = new Proxy({}, {
