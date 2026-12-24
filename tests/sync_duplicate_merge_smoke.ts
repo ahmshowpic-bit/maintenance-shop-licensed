@@ -42,8 +42,12 @@ await phone(); await computer(); await phone();
 const c = buildContainer({ db: phDb.db, capabilities: phDb.capabilities });
 const devices = c.services.devices;
 
+// Two copies typed separately carry two identities, so they are NOT a duplicate. This proof is about the merge
+// machinery, so it plants the one thing that makes two rows the same record: a shared identity from the change log.
+const firstUid = (phDb.db.prepare("SELECT uid FROM sync_uid WHERE tbl = 'repairs' ORDER BY local_id LIMIT 1").get() as { uid: string }).uid;
+phDb.db.prepare("INSERT INTO sync_uid_peer (tbl, uid, local_id) SELECT 'repairs', ?, id FROM repairs ORDER BY id DESC LIMIT 1").run(firstUid);
 const found = await detectDuplicates(ph);
-check('the pair is found on the phone', found === 1, `${found} open`);
+check('the pair is found on the phone once the two rows carry one identity', found === 1, `${found} open`);
 const pair = (await openDuplicates(ph))[0]!;
 const codes = [pair.aLabel, pair.bLabel];
 check('both codes are the ones he sees', codes.includes('DV-0009') && codes.includes('DV-0173'), codes.join(' / '));

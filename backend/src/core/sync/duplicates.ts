@@ -1,12 +1,16 @@
 /**
- * The same repair, entered on both devices.
+ * Two rows that are provably the same operation, and nothing else.
  *
- * Every device numbers its own repairs from its own counter, and the exchange matches a row by the identity that device
- * gave it. So one repair typed on the phone and again on the computer becomes two rows with two codes — DV-0009 and
- * DV-0173 for the same customer, device and fault — and the money recorded against it is split between them.
+ * This used to pair repairs by what they looked like: the same customer name, the same model and the same fault, with
+ * a date and a price only deciding whether the pair was "exact" or "close". In his shop that fires all day. A walk-in
+ * counter has the same name («عميل طياري»), the same model and the same fixed price over and over, so two real jobs
+ * months apart were shown as one operation, with a button that DELETES one of them and reverses its money. He found it
+ * himself: MB-0193 from 24/12 and DV-0078 from 05/11 offered as duplicates.
  *
- * Nothing here merges anything. This only looks, records what it found, and answers the screen: he asked to be told
- * about it as a banner when the app opens, and to decide himself. A pair he leaves is never raised again.
+ * The rule now: two operations are the same operation only when they carry the same identity from the change log, the
+ * uid this device gave the row and the uids the other device knows it by. Fields are never evidence. A pair that merely
+ * resembles another is not shown at all, and nothing here merges anything by itself: it records what it found and the
+ * owner decides. A pair he leaves is never raised again.
  */
 import type { ADb } from '../database/adb';
 import { displayDeviceCode } from '../../../../shared/deviceCode';
@@ -36,34 +40,71 @@ interface Row {
 }
 
 /**
- * Looks for pairs and records them. Idempotent: a pair already known keeps its row and its decision, so a pair he left
- * does not come back. Returns how many pairs are still open for him.
+ * Every name one repair row answers to: the uid this device gave it, and every uid the other device knows it by.
+ * The change log is what makes two rows the same record; nothing else does.
  */
-export async function detectDuplicates(db: ADb): Promise<number> {
-  const rows = await db.all<Row>(
-    `SELECT r.id, r.customer_id, r.device_model, r.problem, r.total, r.received_at, r.device_code, r.code_prefix, r.code_number,
-            c.name AS customer_name
-       FROM repairs r LEFT JOIN customers c ON c.id = r.customer_id
-      WHERE r.deleted_at IS NULL`);
-  const groups = new Map<string, Row[]>();
-  for (const r of rows) {
-    const key = `${norm(r.customer_name)}|${norm(r.device_model)}|${norm(r.problem)}`;
-    // a repair with no customer or no fault cannot be told apart from another one; it is never paired on a guess
-    if (!norm(r.customer_name) || !norm(r.problem)) continue;
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key)!.push(r);
+async function identitiesOf(db: ADb): Promise<Map<number, Set<string>>> {
+  const map = new Map<number, Set<string>>();
+  const add = (localId: number, uid: string): void => {
+    if (!uid) return;
+    if (!map.has(localId)) map.set(localId, new Set());
+    map.get(localId)!.add(uid);
+  };
+  for (const r of await db.all<{ local_id: number; uid: string }>(
+    "SELECT local_id, uid FROM sync_uid WHERE tbl = 'repairs'").catch(() => [])) add(Number(r.local_id), r.uid);
+  for (const r of await db.all<{ local_id: number; uid: string }>(
+    "SELECT local_id, uid FROM sync_uid_peer WHERE tbl = 'repairs'").catch(() => [])) add(Number(r.local_id), r.uid);
+  return map;
+}
+
+/** The pairs that share one identity: the only pairs that may ever be called the same operation. */
+async function provenPairs(db: ADb): Promise<Array<[number, number]>> {
+  const live = new Set((await db.all<{ id: number }>('SELECT id FROM repairs WHERE deleted_at IS NULL')).map((r) => Number(r.id)));
+  const byUid = new Map<string, number[]>();
+  for (const [id, uids] of await identitiesOf(db)) {
+    if (!live.has(id)) continue;
+    for (const uid of uids) {
+      const list = byUid.get(uid) ?? [];
+      if (!list.includes(id)) list.push(id);
+      byUid.set(uid, list);
+    }
   }
-  for (const list of groups.values()) {
-    if (list.length < 2) continue;
-    for (let i = 0; i < list.length; i++) {
-      for (let j = i + 1; j < list.length; j++) {
-        const a = list[i]!, b = list[j]!;
-        const exact = day(a.received_at) === day(b.received_at) && Number(a.total) === Number(b.total);
-        const [lo, hi] = a.id < b.id ? [a.id, b.id] : [b.id, a.id];
-        await db.run('INSERT OR IGNORE INTO sync_duplicate (tbl, a_id, b_id, score) VALUES (?, ?, ?, ?)',
-          'repairs', lo, hi, exact ? 'exact' : 'close');
+  const seen = new Set<string>();
+  const out: Array<[number, number]> = [];
+  for (const ids of byUid.values()) {
+    if (ids.length < 2) continue;
+    const sorted = [...ids].sort((a, b) => a - b);
+    for (let i = 0; i < sorted.length; i++) {
+      for (let j = i + 1; j < sorted.length; j++) {
+        const key = `${sorted[i]}:${sorted[j]}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push([sorted[i]!, sorted[j]!]);
       }
     }
+  }
+  return out;
+}
+
+/**
+ * Looks for pairs and records them. Idempotent: a pair already known keeps its row and its decision, so a pair he left
+ * does not come back. Pairs recorded by the older rule, which paired on a name, a model and a fault, are closed here:
+ * they were never duplicates. Returns how many pairs are still open for him.
+ */
+export async function detectDuplicates(db: ADb): Promise<number> {
+  const proven = new Set((await provenPairs(db)).map(([a, b]) => `${a}:${b}`));
+  for (const [a, b] of await provenPairs(db)) {
+    await db.run('INSERT OR IGNORE INTO sync_duplicate (tbl, a_id, b_id, score) VALUES (?, ?, ?, ?)', 'repairs', a, b, 'exact');
+  }
+  const open = await db.all<{ id: number; a_id: number; b_id: number }>(
+    "SELECT id, a_id, b_id FROM sync_duplicate WHERE tbl = 'repairs' AND decided_at IS NULL");
+  for (const p of open) {
+    const key = `${Math.min(Number(p.a_id), Number(p.b_id))}:${Math.max(Number(p.a_id), Number(p.b_id))}`;
+    if (proven.has(key)) continue;
+    // An OPEN pair that carries no shared identity is a pair the older rule guessed at: he never answered it, so it is
+    // removed rather than marked «left». Removing it also leaves the row free for a real identity to be recorded later,
+    // which a decided row would block. A pair HE answered is never touched here.
+    await db.run('DELETE FROM sync_duplicate WHERE id = ? AND decided_at IS NULL', p.id);
   }
   return duplicateCount(db);
 }
@@ -75,8 +116,15 @@ export const duplicateCount = async (db: ADb): Promise<number> =>
 export async function openDuplicates(db: ADb, limit = 20): Promise<DuplicatePair[]> {
   const pairs = await db.all<{ id: number; a_id: number; b_id: number; score: 'exact' | 'close'; at: string }>(
     'SELECT id, a_id, b_id, score, at FROM sync_duplicate WHERE decided_at IS NULL AND tbl = ? ORDER BY id DESC LIMIT ?', 'repairs', limit);
+  // Belt and braces: a pair is shown only while it still carries one identity, whatever put it in the table.
+  const proven = new Set((await provenPairs(db)).map(([a, b]) => `${a}:${b}`));
   const out: DuplicatePair[] = [];
   for (const p of pairs) {
+    const key = `${Math.min(Number(p.a_id), Number(p.b_id))}:${Math.max(Number(p.a_id), Number(p.b_id))}`;
+    if (!proven.has(key)) {
+      await db.run('DELETE FROM sync_duplicate WHERE id = ? AND decided_at IS NULL', p.id);
+      continue;
+    }
     const a = await db.get<Row>('SELECT id, device_code, code_prefix, code_number, customer_id FROM repairs WHERE id = ? AND deleted_at IS NULL', p.a_id);
     const b = await db.get<Row>('SELECT id, device_code, code_prefix, code_number, customer_id FROM repairs WHERE id = ? AND deleted_at IS NULL', p.b_id);
     // one of the two is gone (deleted here, or folded): the pair is answered, not shown
