@@ -76,13 +76,6 @@ export function normalizeParams(sql: string, args: unknown[]): { sql: string; va
   return { sql: out, values };
 }
 
-/** Guard used by every ledger/money write: compound operations MUST be inside one transaction. */
-export function assertInAsyncTransaction(db: ADb, operation: string): void {
-  if (db.txDepth <= 0) {
-    throw new AppError('TRANSACTION_REQUIRED', `${operation} must run inside AsyncTxManager.run()`, 500);
-  }
-}
-
 /**
  * Single-connection async unit of work. All connection use is serialized through one promise queue,
  * which preserves the desktop's single-connection semantics:

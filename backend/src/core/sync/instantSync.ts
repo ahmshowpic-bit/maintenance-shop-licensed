@@ -67,8 +67,6 @@ export function createInstantSync(o: {
 let current: InstantSync | null = null;
 export function registerInstantSync(s: InstantSync | null): void { current?.stop(); current = s; }
 export function nudgeInstantSync(urgent = false): void { if (urgent) current?.flush(); else current?.nudge(); }
-export function flushInstantSync(): void { current?.flush(); }
-
 /** Money-moving mutations flush the batch at once; ordinary edits coalesce. */
 export function isFinancialMutation(method: string, path: string): boolean {
   if (!isSyncWorthyMutation(method, path)) return false;

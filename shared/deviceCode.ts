@@ -41,9 +41,3 @@ export function deviceCodeNumber(raw: string): number | null {
 }
 
 /** Every stored shape that number may have, the local prefix first: what a lookup must try. */
-export function deviceCodeCandidates(raw: string, localPrefix: DeviceCodePrefix): string[] {
-  const n = deviceCodeNumber(raw);
-  if (n === null) return [latinDigits(raw.trim().toUpperCase())];
-  const order: DeviceCodePrefix[] = [localPrefix, LEGACY_PREFIX, ...DEVICE_CODE_PREFIXES.filter((p) => p !== localPrefix && p !== LEGACY_PREFIX)];
-  return [...new Set(order)].map((p) => formatDeviceCode(n, p));
-}

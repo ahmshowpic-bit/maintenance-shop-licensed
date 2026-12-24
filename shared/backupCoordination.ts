@@ -58,7 +58,3 @@ export function decideDailyBackup(args: {
 }
 
 /** Who is expected to upload next, for the status line. */
-export function backupResponsible(role: 'pc' | 'android', peerOnline: boolean | null): 'pc' | 'android' {
-  if (role === 'pc') return 'pc';
-  return peerOnline === false ? 'android' : 'pc';
-}

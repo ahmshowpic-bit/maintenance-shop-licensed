@@ -63,8 +63,6 @@ export interface BackupHeaderV2 {
   schemaVersion?: number;
 }
 export type BackupHeader = BackupHeaderV1 | BackupHeaderV2 | BackupHeaderV3;
-export const isAndroidBackup = (h: BackupHeader): h is BackupHeaderV2 => h.v === 2;
-
 /** Names this program accepts. This program writes backup-*; the Android app writes android-backup-*. */
 export const BACKUP_NAME = /^backup-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.msbak$/;
 export const ANDROID_BACKUP_NAME = /^android-backup-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.msbak$/;

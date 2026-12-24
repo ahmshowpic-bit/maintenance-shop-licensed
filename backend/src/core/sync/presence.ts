@@ -69,16 +69,6 @@ export async function storedBackupCoordination(db: ADb): Promise<BackupCoordinat
   }
   return out;
 }
-/** Claim today's upload (before uploading) / record it done (after verified upload). */
-export async function recordBackupClaim(db: ADb, day: string, atIso: string): Promise<void> {
-  await putSetting(db, BACKUP_KEYS.ownClaimDay, day); await putSetting(db, BACKUP_KEYS.ownClaimAt, atIso);
-  await putSetting(db, OWN_AT_KEY, ''); // force the next tick to publish the claim at once
-}
-export async function recordBackupDone(db: ADb, day: string, atIso: string): Promise<void> {
-  await putSetting(db, BACKUP_KEYS.ownDoneDay, day); await putSetting(db, BACKUP_KEYS.ownDoneAt, atIso);
-  await putSetting(db, OWN_AT_KEY, '');
-}
-
 const setting = async (db: ADb, key: string): Promise<string | null> =>
   (await db.get<{ value: string }>('SELECT value FROM settings WHERE key = ?', key))?.value ?? null;
 const putSetting = async (db: ADb, key: string, value: string): Promise<void> => {
