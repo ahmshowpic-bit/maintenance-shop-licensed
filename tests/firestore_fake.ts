@@ -33,10 +33,13 @@ export async function fakeFirestore(opts: { enforceRules?: boolean } = {}): Prom
   /** Accept the connection and never answer: the network that is present but silent, which is what freezes a program that
    *  runs its exchange on the thread that draws the window. */
   hang: { value: boolean };
+  /** When set, a device sign-up returns this uid, so the engine's own identity matches a control record a test planted. */
+  signUpAs: { value: string | null };
 }> {
   const docs = new Map<string, FakeDoc>();
   const failNext = { value: false };
   const hang = { value: false };
+  const signUpAs = { value: null as string | null };
   const enforce = opts.enforceRules === true;
 
   const controlOf = (shopId: string): Fields | undefined => docs.get(`shops/${shopId}/control/state`)?.fields;
@@ -141,6 +144,12 @@ export async function fakeFirestore(opts: { enforceRules?: boolean } = {}): Prom
       const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown> : {};
       const send = (status: number, payload: unknown): void => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(payload)); };
       if (hang.value) return;                       // accepted, read, never answered
+      // Device identity: the engine signs a device in with a refresh token instead of a password. Enough of the shape
+      // for the client to get a token; the uid becomes the bearer the documents path already understands.
+      if (/accounts:signUp|securetoken\.googleapis\.com\/v1\/token/.test(req.url ?? '')) {
+        const uid = signUpAs.value ?? `device-${docs.size + 1}`;
+        return send(200, { idToken: uid, refreshToken: `rt-${uid}`, localId: uid, expiresIn: '3600', user_id: uid });
+      }
       if (failNext.value) { failNext.value = false; return send(503, { error: { message: 'offline' } }); }
       const uid = String(req.headers.authorization ?? '').replace(/^Bearer\s+/i, '') || 'owner';
       const url = req.url ?? '';
@@ -254,5 +263,5 @@ export async function fakeFirestore(opts: { enforceRules?: boolean } = {}): Prom
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
   const port = (server.address() as AddressInfo).port;
-  return { url: `http://127.0.0.1:${port}/v1`, docs, failNext, hang, close: async () => { await new Promise<void>((r) => server.close(() => r())); } };
+  return { url: `http://127.0.0.1:${port}/v1`, docs, failNext, hang, signUpAs, close: async () => { await new Promise<void>((r) => server.close(() => r())); } };
 }

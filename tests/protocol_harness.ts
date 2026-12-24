@@ -74,6 +74,20 @@ export async function pairAndBootstrap(pc: Device, phone: Device): Promise<void>
   await firestoreExchange(pc.db, pc.ctx);       // see ack, mark verified, prune chunks
 }
 
+/** A device on a database this caller created, for tests that need the file path (the sync engine's worker opens it). */
+export function makeDevice(dir: string, role: DeviceRole, uid: string, shopId = SHOP, key: Buffer = crypto.randomBytes(32)): Device {
+  const opened = openDatabase({ path: path.join(dir, `${role}-${uid}.db`), key });
+  migrate({ db: opened.db, dir: path.join(process.cwd(), 'backend/src/migrations'), capabilities: { sqliteVersion: '3.50', fts5: true, fts5Trigram: true } });
+  const db = new NodeADb(opened.db);
+  const client = createFirestoreClient({ projectId: 'demo-shop', apiKey: 'unused', baseUrl: process.env.FM_FAKE_URL ?? '' });
+  client.setShopId(shopId);
+  client.useToken(uid, uid);
+  const shopClient = createFirestoreClient({ projectId: 'demo-shop', apiKey: 'unused', baseUrl: process.env.FM_FAKE_URL ?? '' });
+  shopClient.setShopId(shopId);
+  shopClient.useToken(shopId, shopId);
+  return { role, db, uid, client, shopClient, ctx: { role, client, deviceUid: uid } };
+}
+
 export const count = async (db: NodeADb, sql: string, ...args: unknown[]): Promise<number> =>
   ((await db.get<{ n: number }>(sql, ...args))?.n ?? 0);
 
