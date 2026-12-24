@@ -400,7 +400,10 @@ export async function applyRemoteDelete(
     });
     return 'reviewed';
   }
-  const base: Record<string, unknown> | null = meta.__base?.fields ? { ...meta.__base.fields } : await baselineOf(db, tbl, localId);
+  // The state this device agreed with the peer, not the handful of columns a partial delete happened to carry:
+  // a local edit to a column the document never mentioned is still an edit that must be kept in the review log.
+  const base: Record<string, unknown> | null = await baselineOf(db, tbl, localId)
+    ?? (meta.__base?.fields ? { ...meta.__base.fields } : null);
   if (base) {
     // Base reference values travel as uids; translate them to this device's ids before comparing/reverting,
     // otherwise a hard delete of a row with references tries to write a uid into a foreign-key column.
@@ -478,45 +481,28 @@ async function noteSuspectDuplicate(db: ADb, tbl: string, localId: number, value
      ON CONFLICT(tbl, local_id, other_id) DO NOTHING`, tbl, other.id, localId, amount, a, b);
 }
 
-async function parentHeld(db: ADb, tbl: string, localId: number): Promise<boolean> {
-  return !!(await db.get<{ x: number }>(
-    'SELECT 1 AS x FROM sync_conflict WHERE tbl = ? AND local_id = ? AND resolved_at IS NULL LIMIT 1', tbl, localId));
-}
-
-async function heldParentOf(
-  db: ADb, fks: Array<{ column: string; target: string }>,
-  poly: { typeColumn: string; tables: Record<string, string> } | undefined,
-  values: Row,
-): Promise<{ tbl: string; id: number } | null> {
-  const candidates: Array<{ tbl: string; id: number }> = [];
-  for (const fk of fks) {
-    const value = values[fk.column];
-    if (value === null || value === undefined || value === '') continue;
-    candidates.push({ tbl: fk.target, id: Number(value) });
-  }
-  if (poly) {
-    const target = poly.tables[String(values[poly.typeColumn] ?? '')];
-    const value = values.ref_id;
-    if (target && value !== null && value !== undefined && value !== '') candidates.push({ tbl: target, id: Number(value) });
-  }
-  for (const c of candidates) {
-    if (!Number.isInteger(c.id)) continue;
-    if (await parentHeld(db, c.tbl, c.id)) return c;
-  }
-  return null;
-}
-
+/**
+ * A row whose parent is already on this device applies, whatever is in question on that parent.
+ *
+ * It used to wait in sync_deferred while any sync_conflict was open on the parent, which parked every payment of a
+ * repair whose note was disputed: the money was real, the repair existed, and the row sat invisible on the phone
+ * while the shop read a smaller total. A question is about a field; a movement is an event that already happened.
+ * The only thing that may hold a row now is a parent that has NOT arrived (sync_waiting), which resolves itself.
+ * `sync_deferred` is kept so rows an older build parked are still drained.
+ */
 export async function drainDeferred(db: ADb, parentTbl: string, parentLocalId: number): Promise<MergeResult | null> {
   const waiting = await db.all<{ tbl: string; row: string }>(
     'SELECT tbl, row FROM sync_deferred WHERE parent_tbl = ? AND parent_local_id = ? ORDER BY id', parentTbl, parentLocalId);
   if (!waiting.length) return null;
-  await db.run('DELETE FROM sync_deferred WHERE parent_tbl = ? AND parent_local_id = ?', parentTbl, parentLocalId);
   const rows: Partial<Record<MergeTable, Row[]>> = {};
   for (const w of waiting) {
     const tbl = w.tbl as MergeTable;
     (rows[tbl] ??= []).push(JSON.parse(w.row) as Row);
   }
-  return await applyMergeBundle(db, { from: 'deferred', rows });
+  // Apply first, then clear: a throw leaves the parked rows where they are instead of dropping them.
+  const out = await applyMergeBundle(db, { from: 'deferred', rows });
+  await db.run('DELETE FROM sync_deferred WHERE parent_tbl = ? AND parent_local_id = ?', parentTbl, parentLocalId);
+  return out;
 }
 
 export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<MergeResult> {
@@ -686,20 +672,6 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
                   }
                 }
 
-                // A delivered repair lands even while its customer row is in question: the delivery already happened,
-                // and deferring it behind an opinion is what lost the 28th record.
-                const deliveryEvent = tbl === 'repairs' && (values.status === 'delivered' || !!values.delivered_at);
-                const heldParent = deliveryEvent ? null : await heldParentOf(db, fks, poly, values);
-                const mustWait = async (): Promise<boolean> => {
-                  if (!heldParent) return false;
-                  await db.run(
-                    `INSERT INTO sync_deferred (tbl, remote_id, parent_tbl, parent_local_id, row) VALUES (?, ?, ?, ?, ?)
-                     ON CONFLICT(tbl, remote_id) DO UPDATE SET parent_local_id = excluded.parent_local_id, row = excluded.row`,
-                    tbl, remoteId, heldParent.tbl, heldParent.id, JSON.stringify({ ...remote, __tbl: tbl }));
-                  result.deferred.push({ tbl, remoteId, parent: heldParent.tbl });
-                  return true;
-                };
-
                 const uid = typeof meta.__uid === 'string' && meta.__uid ? meta.__uid : undefined;
                 const byUid = uid ? await lookupUid(tbl, uid) : undefined;
                 if (byUid) await remember(tbl, remoteId, byUid);
@@ -775,7 +747,6 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
                       values.repair_number = await allocate('repair_number', (n) => n, 'repair_number');
                   }
                   const keys = Object.keys(values);
-                  if (await mustWait()) continue;
                   const info = await db.run(`INSERT INTO ${quote(tbl)} (${keys.map(quote).join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`, ...keys.map((k) => values[k] as never));
                   const localId = Number(info.lastId);
                   await remember(tbl, remoteId, localId);
@@ -838,12 +809,20 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
 
                 // Deletes: a versioned tombstone, judged against the base — never against either clock.
                 if (remoteDeleted && !localDeleted) {
-                  const concurrent = contentCols.filter((k) => k in base && !sameValue(current[k], base[k]));
+                  // What changed HERE since the two devices agreed, measured against this device's own agreed baseline.
+                  // A tombstone usually travels as a partial change (its reference and deleted_at), so judging by the
+                  // columns it carried missed every local edit: the edit stayed in the row and was written into the
+                  // baseline as agreed, the two devices then held different bases, and the owner's later deliberate
+                  // restore read as a fresh disagreement instead of a restore. `base` is still the fallback for a row
+                  // this device never agreed.
+                  const agreedBase: Record<string, unknown> = { ...(baseline ?? base) };
+                  const concurrent = Object.keys(current)
+                    .filter((k) => isContentColumn(tbl, k) && k in agreedBase && !sameValue(current[k], agreedBase[k]));
                   // the tombstone wins and the row returns to its base values, so both devices hold the same deleted
                   // record; the concurrent edit itself is preserved in the review log below, never lost
                   const revert = concurrent.map((k) => `${quote(k)} = ?`).join(', ');
                   await db.run(`UPDATE ${quote(tbl)} SET deleted_at = ?${revert ? `, ${revert}` : ''} WHERE id = ?`,
-                    String(values.deleted_at), ...concurrent.map((k) => base[k] as never), known);
+                    String(values.deleted_at), ...concurrent.map((k) => agreedBase[k] as never), known);
                   if (concurrent.length) {
                     await logReview(db, {
                       tbl, uid: localUid, localId: known, reason: 'delete-vs-edit', kept: '(deleted)',
@@ -1029,7 +1008,6 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
                   result.unchanged++;
                   continue;
                 }
-                if (await mustWait()) continue;
                 const sets = appliedCols.map((k) => `${quote(k)} = ?`);
                 if (restoring) sets.push('deleted_at = NULL');
                 await db.run(`UPDATE ${quote(tbl)} SET ${sets.join(', ')} WHERE id = ?`,

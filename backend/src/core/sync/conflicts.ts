@@ -5,7 +5,7 @@
  */
 import type { ADb } from '../database/adb';
 import { withJournalPaused } from '../database/changeLog';
-import { DERIVED, drainDeferred, isConnectionFailure, snapshotOf, withBalanceGuardsLifted, type Row } from './merge';
+import { DERIVED, agreedValues, drainDeferred, isConnectionFailure, snapshotOf, withBalanceGuardsLifted, type Row } from './merge';
 import type { MergeTable } from './canonical';
 import { rejectionDetail } from './syncWords';
 import { sha256Hex } from './sha256';
@@ -48,7 +48,10 @@ export function differingFields(local: Row | null, remote: Row | null, tbl = '')
   // other device's arithmetic over ours.
   const computed = new Set<string>(DERIVED[tbl as MergeTable] ?? []);
   const a = content(local), b = content(remote);
-  const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => k !== 'id' && !computed.has(k)).sort();
+  // Only the columns the arriving change actually carries. An edit travels as the fields it touched, while the row
+  // kept here is whole: comparing the two lists made a one-field edit ask about a dozen columns he never touched
+  // (the device type, the parts total, the photo count). What the other device did not send, it did not change.
+  const keys = [...new Set(Object.keys(b))].filter((k) => k !== 'id' && !computed.has(k)).sort();
   return keys.filter((k) => String(a[k] ?? '') !== String(b[k] ?? '')).map((k) => ({ column: k, local: a[k] ?? null, remote: b[k] ?? null }));
 }
 
@@ -88,8 +91,13 @@ export async function openWaiting(db: ADb, limit = 100): Promise<WaitingRow[]> {
     'SELECT tbl, remote_id AS remoteId, column_name AS column, peer, at, tries FROM sync_waiting ORDER BY id DESC LIMIT ?', limit));
 }
 
+/**
+ * Rows that have not landed yet: the ones whose parent has not arrived, plus any an older build parked in
+ * sync_deferred behind an owner question (money used to wait there, invisibly, which is what this count now shows).
+ */
 export const waitingCount = async (db: ADb): Promise<number> =>
-  (await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM sync_waiting'))?.n ?? 0;
+  (await db.get<{ n: number }>(
+    'SELECT (SELECT COUNT(*) FROM sync_waiting) + (SELECT COUNT(*) FROM sync_deferred) AS n'))?.n ?? 0;
 
 export const openConflictCount = async (db: ADb): Promise<number> =>
   (await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM sync_conflict WHERE resolved_at IS NULL'))?.n ?? 0;
@@ -152,11 +160,23 @@ export async function resolveConflict(db: ADb, id: number, choice: 'local' | 're
   const rejected = choice === 'local' ? snapshotOf(JSON.parse(c.remote_row) as Row) : null;
   await db.run('INSERT INTO sync_agreed (tbl, local_id, rejected) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET at = strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\'), rejected = excluded.rejected', c.tbl, c.local_id, rejected);
   await db.run(`UPDATE ${quote(c.tbl)} SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`, c.local_id).catch(() => undefined);
-  if (c.local_row) {
-    const row = await db.get<Row>(`SELECT * FROM ${quote(c.tbl)} WHERE id = ?`, c.local_id);
-    if (row) {
-      const snapshot = JSON.stringify(Object.keys(row).sort().map((k) => [k, row[k] ?? null]));
-      await db.run('INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot, synced_at = strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\')', c.tbl, c.local_id, snapshot);
+  // The answer has to reach the other device as a VALUE it can act on, not as an empty change. The base it publishes
+  // is the losing side's value for each column he decided, so the peer reads it as the ordinary sequential change it
+  // is: where it still holds the winner nothing is written and its question closes, where it holds the loser the
+  // winner is applied and its question closes. (The old code wrote the ANSWERED row into sync_row first, so the
+  // publisher computed "no fields changed" and sent a document that named nothing: the peer's copy of the question
+  // could never close, and every payment of that row stayed parked behind it for ever.)
+  if (c.local_row && (choice === 'local' || choice === 'remote')) {
+    const lost = (column: string): unknown => (choice === 'remote' ? here?.[column] : there[column]);
+    const disputed = differingFields(here, there, c.tbl).map((f) => f.column)
+      .filter((k) => k !== 'id' && /^[a-z_]+$/.test(k));
+    const stored = await db.get<{ snapshot: string }>('SELECT snapshot FROM sync_row WHERE tbl = ? AND local_id = ?', c.tbl, c.local_id);
+    const agreedBase: Record<string, unknown> = stored ? agreedValues(stored.snapshot) : {};
+    for (const column of disputed) agreedBase[column] = lost(column) ?? null;
+    agreedBase.id = c.local_id;
+    if (Object.keys(agreedBase).length > 1) {
+      await db.run('INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot, synced_at = strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\')',
+        c.tbl, c.local_id, snapshotOf(agreedBase, c.tbl));
     }
   }
   // The answer must travel even when it does not change the value: the other device asked the same question about the

@@ -359,6 +359,18 @@ export function SyncCard() {
 
       {q.isError ? <p className="mt-3 text-sm text-muted">تعذّرت قراءة قائمة الأسئلة. أعد فتح الإعدادات أو حاول لاحقًا.</p> : null}
 
+      {/* Rows that have not landed yet. Money no longer waits behind a question, so this is the one case left: the
+          record a row points at has not arrived. It was invisible before, which is how a payment could sit on one
+          device and never show on the other without a word on screen. */}
+      {(status.data?.waiting ?? 0) > 0 ? (
+        <div className="mt-4 rounded-xl border border-border p-3">
+          <h3 className="flex items-center gap-2 text-sm font-bold">
+            {status.data?.waiting === 1 ? 'سطر واحد في الانتظار' : status.data?.waiting === 2 ? 'سطران في الانتظار' : `${status.data?.waiting ?? 0} أسطر في الانتظار`}
+          </h3>
+          <p className="mt-1 text-xs leading-6 text-muted">لم يصل السجل الذي تشير إليه بعد. تُطبَّق تلقائيًا عند وصوله، ولا تحتاج منك شيئًا.</p>
+        </div>
+      ) : null}
+
       {(dropped.data ?? []).length ? (
         <div className="mt-4">
           <h3 className="flex items-center gap-2 text-sm font-bold"><TriangleAlert size={16} aria-hidden="true" />دفعات متكررة</h3>
