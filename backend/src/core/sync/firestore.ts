@@ -895,10 +895,12 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
       // retry here; conflict resolution is not the only way a parent settles
       // (snapshot/reconcile can settle it), and stranded deferred money was
       // otherwise held forever behind an already-advanced cursor.
+      // Anything an older build parked behind an owner question is money or stock that already happened: a question
+      // no longer holds a row, so every parked row is retried here on the first exchange after the update, whatever
+      // state that question is in. (The drain used to skip parents whose question was still open, which is exactly
+      // the state the old build left behind, so those rows never came back.)
       const deferredParents = await db.all<{ parent_tbl: string; parent_local_id: number }>(
-        `SELECT DISTINCT parent_tbl, parent_local_id FROM sync_deferred d
-          WHERE NOT EXISTS (SELECT 1 FROM sync_conflict c
-                             WHERE c.tbl = d.parent_tbl AND c.local_id = d.parent_local_id AND c.resolved_at IS NULL)`)
+        'SELECT DISTINCT parent_tbl, parent_local_id FROM sync_deferred')
         .catch(() => []);
       for (const dp of deferredParents) {
         const drained = await drainDeferred(db, dp.parent_tbl, dp.parent_local_id).catch(() => null);
