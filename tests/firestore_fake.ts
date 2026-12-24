@@ -30,9 +30,13 @@ const stamp = (): string => {
 
 export async function fakeFirestore(opts: { enforceRules?: boolean } = {}): Promise<{
   url: string; docs: Map<string, FakeDoc>; close(): Promise<void>; failNext: { value: boolean };
+  /** Accept the connection and never answer: the network that is present but silent, which is what freezes a program that
+   *  runs its exchange on the thread that draws the window. */
+  hang: { value: boolean };
 }> {
   const docs = new Map<string, FakeDoc>();
   const failNext = { value: false };
+  const hang = { value: false };
   const enforce = opts.enforceRules === true;
 
   const controlOf = (shopId: string): Fields | undefined => docs.get(`shops/${shopId}/control/state`)?.fields;
@@ -136,6 +140,7 @@ export async function fakeFirestore(opts: { enforceRules?: boolean } = {}): Prom
     req.on('end', () => {
       const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown> : {};
       const send = (status: number, payload: unknown): void => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(payload)); };
+      if (hang.value) return;                       // accepted, read, never answered
       if (failNext.value) { failNext.value = false; return send(503, { error: { message: 'offline' } }); }
       const uid = String(req.headers.authorization ?? '').replace(/^Bearer\s+/i, '') || 'owner';
       const url = req.url ?? '';
@@ -249,5 +254,5 @@ export async function fakeFirestore(opts: { enforceRules?: boolean } = {}): Prom
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
   const port = (server.address() as AddressInfo).port;
-  return { url: `http://127.0.0.1:${port}/v1`, docs, failNext, close: async () => { await new Promise<void>((r) => server.close(() => r())); } };
+  return { url: `http://127.0.0.1:${port}/v1`, docs, failNext, hang, close: async () => { await new Promise<void>((r) => server.close(() => r())); } };
 }

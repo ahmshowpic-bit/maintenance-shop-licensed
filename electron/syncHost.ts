@@ -20,6 +20,8 @@ export interface SyncHostOptions {
   log?: (level: string, message: string, extra?: Record<string, string | number>) => void;
   /** How long a screen's question may wait for the worker before it is answered with the cached value. */
   callTimeoutMs?: number;
+  /** Passed to the Worker (a test runs the TypeScript source through tsx; the program runs the built .cjs). */
+  workerExecArgv?: string[];
 }
 
 export interface SyncHost {
@@ -68,6 +70,7 @@ export function createSyncHost(o: SyncHostOptions): SyncHost {
     if (worker) return;
     worker = new Worker(o.workerFile, {
       workerData: { dbPath: o.dbPath, key: Array.from(o.key), allowed: o.allowed, ...(o.strictDrawer !== undefined ? { strictDrawer: o.strictDrawer } : {}) },
+      ...(o.workerExecArgv ? { execArgv: o.workerExecArgv } : {}),
     });
     worker.on('message', (m: Record<string, unknown>) => {
       const type = String(m.type ?? '');
@@ -113,6 +116,8 @@ export function createSyncHost(o: SyncHostOptions): SyncHost {
       return (...args: unknown[]) => call(prop, args);
     },
   }) as unknown as SyncService;
+
+  start();       // the engine runs from the moment the program opens, exactly as the in-process one did
 
   return {
     service,

@@ -55,7 +55,8 @@
     ],
     "asarUnpack": [
       "**/node_modules/better-sqlite3-multiple-ciphers/**",
-      "out/backup-worker.cjs"
+      "out/backup-worker.cjs",
+      "out/sync-worker.cjs"
     ],
     "npmRebuild": true,
     "electronFuses": {
