@@ -72,6 +72,10 @@ const b64 = (b: Buffer): string => b.toString('base64');
 const derive = (secret: string, h: BackupKdf): Buffer =>
   crypto.scryptSync(secret.normalize('NFKC'), Buffer.from(h.salt, 'base64'), 32, { N: h.N, r: h.r, p: h.p, maxmem: MAXMEM });
 
+/** Arabic-Indic digits (٠-٩) typed on an Arabic keyboard become ASCII, the form the phone and the file use. One helper:
+ *  the backup code is checked in three places (the card, the service, a Drive restore) and they must agree exactly. */
+export const plainArabicDigits = (v: string): string => v.replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660));
+
 /** Android PIN: exactly 4 digits. Arabic-Indic (٠-٩) and Persian (۰-۹) digits are accepted; leading zeros are kept. */
 export function normalizePin(input: string): string {
   let out = '';

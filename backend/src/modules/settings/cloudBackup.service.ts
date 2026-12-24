@@ -6,7 +6,7 @@ import type { Db } from '../../core/database/connection';
 import type { KeyringRecord } from '../../core/database/keyManager';
 import { stageRestore } from '../../core/database/restore';
 import { AppError } from '../../core/errors';
-import { ANDROID_BACKUP_NAME, readBackupHeader, sweepBackupParts, writeBackupV3, type BackupHeader } from './backupFormat';
+import { ANDROID_BACKUP_NAME, plainArabicDigits, readBackupHeader, sweepBackupParts, writeBackupV3, type BackupHeader } from './backupFormat';
 import { slimBackupCopy } from '../../core/database/backupSlim';
 import { CloudError, cloudError, cloudText, type CloudDrive, type CloudFile, type UploadProgress } from './cloudDrive';
 import { backupDayOf, decideDailyBackup, emptyBackupCoordination, type BackupCoordinationState } from '../../../../shared/backupCoordination';
@@ -132,7 +132,7 @@ const kb = (bytes: number): string => `${Math.max(1, Math.round(bytes / 1024))} 
 export const localStamp = (d: Date): string => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}`;
 const dayOf = (d: Date): string => localStamp(d).slice(0, 10);
 /** The backup code is exactly 4 digits. Arabic digits (٠١٢٣) are accepted and stored in their plain form, so the code that encrypts a copy is the same one a restore accepts. */
-const normalizeCode = (code: string): string => code.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660));
+const normalizeCode = (code: string): string => plainArabicDigits(code);
 const dateFromName = (n: string): Date | null => { const m = CLOUD_NAME.exec(n); return m ? new Date(+m[1]!, +m[2]! - 1, +m[3]!, +m[4]!, +m[5]!, +m[6]!) : null; };
 
 /** Our Windows files on Drive (app=fixmanager, platform=pc, our name), without the ones that failed the upload check. */
@@ -756,7 +756,7 @@ export class CloudBackupService {
     const isWindows = !!file && pcFiles([file], new Set(s.badIds ?? [])).length === 1;
     const isAndroid = !!file && file.appProperties.platform === ANDROID_PROPS.platform && ANDROID_BACKUP_NAME.test(file.name);
     if (!file || (kind === 'windows' ? !isWindows : !isAndroid)) throw new AppError('NOT_FOUND', 'النسخة غير موجودة على Google Drive.', 404);
-    const password = kind === 'windows' ? pin.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660)) : pin;   // Arabic digits are accepted for both
+    const password = kind === 'windows' ? plainArabicDigits(pin) : pin;   // Arabic digits are accepted for both
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fm-drive-'));
     const tmp = path.join(dir, file.name);
     this.running = true; this.progress = { phase: 'downloading', percent: 0, sent: 0, total: file.size };
