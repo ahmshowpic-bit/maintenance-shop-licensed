@@ -191,18 +191,12 @@ export class CloudBackupService {
   }
   private patch(p: Partial<State>): State { const s = { ...this.load(), ...p }; this.save(s); return s; }
   private token(s: State): string { return this.o.seal.dec(s.refreshTokenEnc as string); }
-  /**
-   * Legacy name, kept only because electron/main.ts still calls it as a plain «is Google linked on this PC?» check
-   * before starting the Firestore exchange. It hands the stored link to nobody for Drive purposes: Drive sync packets
-   * are gone, and this service never reads or writes them. Null when Google is not linked on this PC.
-   */
-  tokenForSync(): string | null {
+  /** The stored Google link, for the launch path that signs the queue back in with no prompt. Null when not linked. */
+  storedRefreshToken(): string | null {
     const s = this.load();
     if (!s.refreshTokenEnc) return null;
     try { return this.token(s); } catch { return null; }
   }
-  /** The stored Google link, for the launch path that signs the queue back in with no prompt. Null when not linked. */
-  storedRefreshToken(): string | null { return this.tokenForSync(); }
   /** The stored grant itself is dead (revoked/expired refresh): every card must agree it
    *  needs one re-link, instead of Drive saying connected while sync says unlinked. */
   markNeedsReauth(evidence = 'invalid_grant'): void {
