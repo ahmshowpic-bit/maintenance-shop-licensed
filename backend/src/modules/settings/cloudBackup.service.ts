@@ -6,7 +6,7 @@ import type { Db } from '../../core/database/connection';
 import type { KeyringRecord } from '../../core/database/keyManager';
 import { stageRestore } from '../../core/database/restore';
 import { AppError } from '../../core/errors';
-import { ANDROID_BACKUP_NAME, readBackupHeader, writeBackupV3, type BackupHeader } from './backupFormat';
+import { ANDROID_BACKUP_NAME, readBackupHeader, sweepBackupParts, writeBackupV3, type BackupHeader } from './backupFormat';
 import { slimBackupCopy } from '../../core/database/backupSlim';
 import { CloudError, cloudError, cloudText, type CloudDrive, type CloudFile, type UploadProgress } from './cloudDrive';
 import { backupDayOf, decideDailyBackup, emptyBackupCoordination, type BackupCoordinationState } from '../../../../shared/backupCoordination';
@@ -16,6 +16,20 @@ export const CLOUD_PROPS = { app: 'fixmanager', platform: 'pc', format: 'msbak-v
 /** The container this copy actually is: v3 is the compressed one, and the file must say so on Drive as it does on the phone. */
 export const cloudFormatOf = (v: number): string => (v === 3 ? 'msbak-v3' : 'msbak-v1');
 export const RETRY_MINUTES = [15, 30, 60];
+/**
+ * Failures a retry cannot change: the build has no Google client secret, Google disabled the Drive API for the project, the
+grant lacks the scope, Drive is full, the database itself failed its own check. The automatic copy stops and the card says
+what to do, instead of repeating the same attempt every hour forever. One quiet probe a day is still made, so the state
+heals by itself the moment the cause is gone (space freed, app updated) — see tick(). Everything not listed here is worth
+another attempt (a dropped line, a timeout, a Drive session Google forgot) and keeps its 15/30/60 minute marker.
+ */
+export const PERMANENT_FAILURES: ReadonlySet<string> = new Set([
+  'no_secret', 'secret_is_client_id', 'invalid_client', 'redirect_uri_mismatch', 'no_refresh_token', 'seal_unavailable',
+  'api_disabled', 'insufficient_scope', 'quota', 'db_check_failed', 'no_download',
+]);
+export const isPermanentFailure = (code: string): boolean => PERMANENT_FAILURES.has(code);
+/** How long a stopped automatic copy waits before one quiet probe of the same failure. */
+export const STOPPED_RETRY_MS = 24 * 3_600_000;
 /**
  * How often the automatic backup may compare the data while today's copy is still due. The comparison is cheap and
  * read-only; the UPLOAD is what the daily gate limits (see tick()).
@@ -55,6 +69,11 @@ export interface CloudBackupOptions {
   onFailureNotice?: (message: string) => void;
   /** Called after a MANUAL backup (the button, or the first one right after linking): success or failure. */
   onNotice?: (n: CloudNotice) => void;
+  /**
+   * Called when a running copy ends, however it ended. The window may be closed under a copy (see electron/backgroundMode.ts):
+   * the program stays alive in the tray until this fires, then quits — so a copy that was started always finishes first.
+   */
+  onIdle?: () => void;
   /** Restoring an Android backup from Drive: seal the phone backup's key for THIS Windows user and restart after staging. */
   sealKey?: (key: Buffer) => KeyringRecord;
   onRestoreStaged?: () => void;
@@ -83,12 +102,16 @@ interface State {
   /** A copy that was packed and not finished uploading: its file and its Drive session are kept, so the next attempt resumes. */
   pending?: { name: string; bytes: number; dataSig: string; at: string };
   failures?: number; /** Drive file ids whose upload failed the size/header check: never listed, counted or deleted. */ badIds?: string[]; nextAttemptAt?: string; lastNoticeDay?: string; lastSuccessDay?: string; /** When the data was last compared (skip or upload): the automatic check waits CHECK_MINUTES between comparisons. */ lastCheckAt?: string;
+  /** Set by a failure a retry cannot change (PERMANENT_FAILURES): automatic copies stop until he acts or a day passes. */
+  stopped?: { code: string; message: string; at: string };
 }
 export type CloudStatus = {
   state: 'disconnected' | 'connecting' | 'connected' | 'needs_reauth'; busy: boolean;
   /** True when the 4-digit backup code is saved. A linked account without it (the sign-in path) cannot back up yet: the card asks for the code instead of showing a dead «انسخ الآن» button. The code itself never leaves the server. */
   hasBackupPassword: boolean;
   lastBackupAt: string | null; lastBytes: number | null; count: number | null; androidCount: number | null; lastError: { code: string; message: string } | null;
+  /** The automatic copy has stopped on a failure a retry cannot change; the card says why and what to do. */
+  stopped: { code: string; message: string; at: string } | null;
   /** Live progress of the running backup (null when nothing is running). */
   progress: { phase: 'packing' | 'uploading' | 'downloading' | 'verifying' | 'listing' | 'checking' | 'cleanup'; percent: number; sent: number; total: number } | null;
   /** who claimed/finished today's one copy, and whether the phone is present */
@@ -245,6 +268,7 @@ export class CloudBackupService {
       state: this.connecting ? 'connecting' : !linked ? 'disconnected' : s.needsReauth ? 'needs_reauth' : 'connected', busy: this.running,
       hasBackupPassword: !!s.passwordEnc,
       lastBackupAt: s.lastBackupAt ?? null, lastBytes: s.lastBytes ?? null, count: this.count, androidCount: this.androidCount, lastError: s.lastError ? { code: s.lastError.code, message: s.lastError.message } : null,
+      stopped: s.stopped ?? null,
       progress: this.running || this.listing ? this.progress : null,
       backupCoordination: this.coordination(), peerOnline: this.peerOnline(), ...this.reauthState(),
     };
@@ -252,6 +276,8 @@ export class CloudBackupService {
 
   /** A Windows notification for a manual backup only: the owner asked for it and should see how it ended. */
   private notice(n: CloudNotice): void { try { this.o.onNotice?.(n); } catch { /* ignore */ } }
+  /** True while a copy or upload is running: a window closed under it is kept alive until it ends (see backgroundMode). */
+  isBusy(): boolean { return this.running; }
 
   private fail(e: unknown, step: string): CloudError {
     let ce: CloudError;
@@ -379,6 +405,9 @@ export class CloudBackupService {
     if (this.running) return;
     this.running = true;
     this.progress = { phase: 'packing', percent: 0, sent: 0, total: 0 };
+    // He asked for this copy (the button, or the first one after linking): a stop recorded by a failure is no longer an
+    // obstacle — this attempt is the answer to it.
+    if (manual && s0.stopped) this.patch({ stopped: undefined, failures: 0, nextAttemptAt: undefined });
     // The copy lives in a folder of its own next to the state file, not in a throwaway temp dir: an upload that is
     // interrupted keeps its bytes and its Drive session, and the next attempt continues from the byte Google holds.
     const staging = path.join(path.dirname(this.o.stateFile), 'cloud-staging');
@@ -476,7 +505,7 @@ export class CloudBackupService {
       // A forced copy skipped the comparison: record the fingerprint now, once, so tomorrow's automatic check can still
       // say «nothing changed» without uploading. The button never waited for it.
       if (!packedSig) packedSig = await this.dataSignature();
-      this.patch({ lastBackupAt: now.toISOString(), lastBytes: bytes, lastDbSha: header.dbSha256, lastDataSig: packedSig, lastSignal: this.changeSignal() ?? undefined, pending: undefined, lastCheckAt: now.toISOString(), lastSuccessDay: dayOf(now), failures: 0, nextAttemptAt: undefined, lastError: undefined, needsReauth: false, needsReauthAt: undefined, needsReauthEvidence: undefined, tokenRenewedAt: now.toISOString() });
+      this.patch({ lastBackupAt: now.toISOString(), lastBytes: bytes, lastDbSha: header.dbSha256, lastDataSig: packedSig, lastSignal: this.changeSignal() ?? undefined, pending: undefined, lastCheckAt: now.toISOString(), lastSuccessDay: dayOf(now), failures: 0, nextAttemptAt: undefined, stopped: undefined, lastError: undefined, needsReauth: false, needsReauthAt: undefined, needsReauthEvidence: undefined, tokenRenewedAt: now.toISOString() });
       this.putCoordination('backup_done_day', backupDayOf(now.getTime()));
       this.putCoordination('backup_done_at', now.toISOString());
       this.discardStaged(staging, name);                       // verified and recorded: the staged copy and its session are done
@@ -495,7 +524,15 @@ export class CloudBackupService {
       const s = this.load(); const failures = (s.failures ?? 0) + 1;
       const wait = RETRY_MINUTES[Math.min(failures - 1, RETRY_MINUTES.length - 1)]!;
       const revoked = RELINK_CODES.has(ce.code);
-      const patch: Partial<State> = { failures, nextAttemptAt: new Date(this.now().getTime() + wait * 60_000).toISOString(), lastError: { code: ce.code, message: ce.message, at: this.now().toISOString() }, ...(revoked ? { needsReauth: true, needsReauthAt: this.now().toISOString(), needsReauthEvidence: ce.code } : {}) };
+      const permanent = isPermanentFailure(ce.code);
+      const at = this.now().toISOString();
+      const patch: Partial<State> = {
+        failures, lastError: { code: ce.code, message: ce.message, at },
+        // Worth retrying: the 15/30/60 minute marker stays. Not worth retrying: no marker, one stop recorded instead.
+        nextAttemptAt: permanent ? undefined : new Date(this.now().getTime() + wait * 60_000).toISOString(),
+        ...(permanent ? { stopped: { code: ce.code, message: ce.message, at } } : {}),
+        ...(revoked ? { needsReauth: true, needsReauthAt: at, needsReauthEvidence: ce.code } : {}),
+      };
       // First automatic network failure (typically the startup fetch_failed that heals in
       // seconds): retry quietly in 2 minutes, no error on the card and no toast. Only a
       // repeated failure, or a manual backup he asked for, surfaces.
@@ -508,7 +545,7 @@ export class CloudBackupService {
       this.patch(patch);
       if (manual) this.notice({ kind: 'failure', message: `تعذّر رفع النسخة الاحتياطية إلى Google Drive: ${ce.message}` });
       throw ce;
-    } finally { this.running = false; this.progress = null; }
+    } finally { this.running = false; this.progress = null; try { this.o.onIdle?.(); } catch { /* the caller's own business */ } }
   }
 
   /**
@@ -532,7 +569,7 @@ export class CloudBackupService {
 
   /** The copy a previous attempt packed and did not finish: the same file, the same size, packed less than two days ago. */
   private staged(s: State, dir: string): { name: string; out: string; bytes: number } | null {
-    const p = s.pending;
+    const p = s.pending ?? this.adoptStaged(dir);
     if (!p || !CLOUD_NAME.test(p.name ?? '')) return null;
     const out = path.join(dir, p.name);
     try {
@@ -541,6 +578,31 @@ export class CloudBackupService {
       if (Date.now() - Date.parse(p.at) > 2 * 24 * 3_600_000) { this.discardStaged(dir, p.name); return null; }   // stale: pack fresh
       return { name: p.name, out, bytes: p.bytes };
     } catch { return null; }
+  }
+  /**
+   * A copy that was packed and whose record never reached the state file (the program died between the finished file and the
+   * bookkeeping line). The file itself is the proof: it must read as a complete copy — a readable header and exactly the bytes
+   * that header describes — or it is left for pruneStaged. Adopting it is what makes a restart in the middle of an upload cost
+   * the bytes already on Drive and not a second 77 MB pack.
+   */
+  private adoptStaged(dir: string): State['pending'] | null {
+    let names: string[];
+    try { names = fs.readdirSync(dir).filter((n) => CLOUD_NAME.test(n)); } catch { return null; }
+    let best: State['pending'] | null = null;
+    for (const name of names) {
+      const out = path.join(dir, name);
+      try {
+        const st = fs.statSync(out);
+        const { header, dataOffset } = readBackupHeader(out);
+        if (st.size !== dataOffset + header.dbBytes) continue;                 // half a file: not a copy
+        if (!best || Date.parse(header.createdAt) > Date.parse(best.at)) best = { name, bytes: st.size, dataSig: '', at: header.createdAt };
+      } catch { /* not a copy: leave it to pruneStaged */ }
+    }
+    if (best) {
+      this.patch({ pending: best });
+      this.log('INFO', 'cloud backup: adopted a copy an earlier run packed', { name: best.name, bytes: best.bytes });
+    }
+    return best;
   }
   /** Removes a staged copy and the Drive session that belonged to it. Best effort: a leftover file is only disk space. */
   private discardStaged(dir: string, name?: string): void {
@@ -592,21 +654,31 @@ export class CloudBackupService {
     if (s.needsReauth) return skip('needs reauth');
     if (this.running || this.connecting) return;
     const now = this.now();
+    // A failure a retry cannot change stops the automatic copy: repeating it every hour would never end and would keep
+    // telling him the same thing. One quiet probe a day keeps the door open for the cause disappearing on its own.
+    if (s.stopped) {
+      const at = Date.parse(s.stopped.at);
+      if (!Number.isFinite(at) || now.getTime() - at < STOPPED_RETRY_MS) return skip(`stopped: ${s.stopped.code}`);
+      this.patch({ stopped: undefined });
+    }
+    // A copy an earlier run packed and did not finish uploading is the first thing done after launch: its bytes are the
+    // ones Google's session already holds, so the daily gate, the comparison interval and the retry wait do not apply.
+    const owed = !!s.pending;
     // The daily gate: a copy already succeeded today (automatic, manual, or the first one after linking / choosing the
     // code), so no second automatic upload today however much the data changes. `>=` also covers a clock set backwards:
     // manual backup still works, the automatic one waits for the calendar to pass that day again. This is the normal
     // state for most of the day, so it returns quietly instead of logging every minute.
     const doneDay = this.lastSuccessDay(s);
-    if (doneDay !== null && doneDay >= dayOf(now)) return;
+    if (!owed && doneDay !== null && doneDay >= dayOf(now)) return;
     // One daily copy per account: skip when the phone already did today's or
     // holds a fresh claim; a stale claim expires and the computer covers.
     const decision = decideDailyBackup({ role: 'pc', nowMs: now.getTime(), peerOnline: this.peerOnline(), state: this.coordination() });
-    if (decision.action === 'skip') return;
+    if (!owed && decision.action === 'skip') return;
     // Still due. A pending retry keeps its own 15/30/60 minute time, checked before the comparison interval; a failure
     // does not stamp lastCheckAt, or the retry would wait for a whole interval on top of its own wait.
-    if (s.nextAttemptAt && now.getTime() < Date.parse(s.nextAttemptAt)) return skip('waiting for retry time');
-    if (s.lastCheckAt && now.getTime() - Date.parse(s.lastCheckAt) < CHECK_MINUTES * 60_000) return;
-    this.log('INFO', 'cloud backup: auto check starting');
+    if (!owed && s.nextAttemptAt && now.getTime() < Date.parse(s.nextAttemptAt)) return skip('waiting for retry time');
+    if (!owed && s.lastCheckAt && now.getTime() - Date.parse(s.lastCheckAt) < CHECK_MINUTES * 60_000) return;
+    this.log('INFO', owed ? 'cloud backup: finishing the copy an earlier run started' : 'cloud backup: auto check starting');
     try { await this.runNow(false); } catch { /* already recorded */ }
   }
   get onRestoreStaged(): (() => void) | undefined { return this.o.onRestoreStaged; }
@@ -698,7 +770,15 @@ export class CloudBackupService {
   restoreAndroid(id: string, pin: string): Promise<{ staged: true; name: string }> { return this.restoreFromDrive('android', id, pin); }
   restoreWindows(id: string, pin: string): Promise<{ staged: true; name: string }> { return this.restoreFromDrive('windows', id, pin); }
 
-  start(): void { if (!this.timer) { this.timer = setInterval(() => { void this.tick(); }, 60_000); this.timer.unref?.(); setTimeout(() => { void this.tick(); }, 10_000).unref?.(); } }
+  start(): void {
+    if (!this.timer) {
+      // Half-written copies from a run that was killed are swept once at start: they are never read, and they would only
+      // sit in the staging folder for two days.
+      const swept = sweepBackupParts(path.join(path.dirname(this.o.stateFile), 'cloud-staging'));
+      if (swept) this.log('INFO', 'cloud backup: removed half-written copies from an earlier run', { files: swept });
+      this.timer = setInterval(() => { void this.tick(); }, 60_000); this.timer.unref?.(); setTimeout(() => { void this.tick(); }, 10_000).unref?.();
+    }
+  }
   stop(): void { if (this.timer) clearInterval(this.timer); this.timer = null; }
 }
 

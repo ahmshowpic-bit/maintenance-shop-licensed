@@ -144,17 +144,55 @@ function packBackup(a: WriteBackupOptions & { source: string }): BackupHeader {
 
   const headerBytes = Buffer.from(JSON.stringify(header), 'utf8');
   const len = Buffer.alloc(4); len.writeUInt32BE(headerBytes.length);
-  const tmp = `${a.outPath}.tmp`;
-  const out = fs.openSync(tmp, 'w');
-  try {
-    fs.writeSync(out, Buffer.concat([MAGIC, len, headerBytes]));
-    const copied = eachChunk(a.source, (b) => { fs.writeSync(out, b); });
-    if (copied !== dbBytes) throw new AppError('INTERNAL_ERROR', 'تغيّرت البيانات أثناء النسخ. أعد المحاولة.', 500);
-    fs.fsyncSync(out);
-  } catch (e) { fs.closeSync(out); fs.rmSync(tmp, { force: true }); throw e; }
-  fs.closeSync(out);
-  fs.renameSync(tmp, a.outPath);
+  commitPart(a.outPath, (part) => {
+    const out = fs.openSync(part, 'w');
+    try {
+      fs.writeSync(out, Buffer.concat([MAGIC, len, headerBytes]));
+      const copied = eachChunk(a.source, (b) => { fs.writeSync(out, b); });
+      if (copied !== dbBytes) throw new AppError('INTERNAL_ERROR', 'تغيّرت البيانات أثناء النسخ. أعد المحاولة.', 500);
+      fs.fsyncSync(out);
+    } finally { fs.closeSync(out); }
+  }, (part, size) => {
+    if (size !== 12 + headerBytes.length + dbBytes) throw new AppError('INTERNAL_ERROR', 'النسخة لم تكتمل. أعد المحاولة.', 500);
+    const back = readBackupHeader(part).header;
+    if (back.dbBytes !== dbBytes || back.dbSha256 !== header.dbSha256) throw new AppError('INTERNAL_ERROR', 'النسخة لم تكتمل. أعد المحاولة.', 500);
+  });
   return header;
+}
+
+/**
+ * Writes a copy under its real name only once it is complete and can be read back.
+ *
+ * The bytes go to `<out>.part` and are flushed to the disk; the header is then read from that same file and compared with
+ * what was written. Only a part that passes is renamed to the real name. A program that dies in the middle of a copy leaves
+ * a `.part` behind — which every list and every reader ignores — instead of a half file wearing a backup's name, and the
+ * next run packs again from scratch. The same rule holds for the phone's files, so both platforms behave alike.
+ */
+function commitPart(outPath: string, write: (part: string) => void, check: (part: string, size: number) => void): void {
+  const part = `${outPath}.part`;
+  try {
+    write(part);
+    const fd = fs.openSync(part, 'r+');
+    try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    check(part, fs.statSync(part).size);
+    fs.renameSync(part, outPath);
+  } catch (e) { fs.rmSync(part, { force: true }); throw e; }
+}
+
+/**
+ * Deletes half-written copies (`*.part`, `*.tmp`) an earlier run left in a backups or staging folder. Only files older than
+ * `maxAgeMs`, so a copy another part of the program is writing right now is never touched. Returns how many were removed.
+ */
+export function sweepBackupParts(dir: string, maxAgeMs = 3_600_000, now = Date.now()): number {
+  let removed = 0;
+  let names: string[];
+  try { names = fs.readdirSync(dir); } catch { return 0; }
+  for (const n of names) {
+    if (!n.endsWith('.part') && !n.endsWith('.tmp')) continue;
+    const f = path.join(dir, n);
+    try { if (now - fs.statSync(f).mtimeMs >= maxAgeMs) { fs.rmSync(f, { force: true }); removed++; } } catch { /* gone already */ }
+  }
+  return removed;
 }
 
 export function readBackupHeader(file: string): { header: BackupHeader; dataOffset: number } {
@@ -281,8 +319,11 @@ export function writeBackupV3(a: WriteBackupOptions): BackupHeaderV3 {
   };
   const headerBytes = Buffer.from(JSON.stringify(header), 'utf8');
   const len = Buffer.alloc(4); len.writeUInt32BE(headerBytes.length);
-  const tmp = `${a.outPath}.tmp`;
-  fs.writeFileSync(tmp, Buffer.concat([MAGIC, len, headerBytes, body]));
-  fs.renameSync(tmp, a.outPath);
+  const whole = Buffer.concat([MAGIC, len, headerBytes, body]);
+  commitPart(a.outPath, (part) => { fs.writeFileSync(part, whole); }, (part, size) => {
+    if (size !== whole.length) throw new AppError('INTERNAL_ERROR', 'النسخة لم تكتمل. أعد المحاولة.', 500);
+    const back = readBackupHeader(part).header;
+    if (back.v !== 3 || back.dbBytes !== header.dbBytes || back.dbSha256 !== header.dbSha256) throw new AppError('INTERNAL_ERROR', 'النسخة لم تكتمل. أعد المحاولة.', 500);
+  });
   return header;
 }

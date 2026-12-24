@@ -17,6 +17,8 @@ export interface CloudProgress { phase: 'packing' | 'uploading' | 'downloading' 
 export interface CloudBackupStatus {
   state: 'disconnected' | 'connecting' | 'connected' | 'needs_reauth'; busy: boolean;
   lastBackupAt: IsoDateTime | null; lastBytes: number | null; count: number | null; androidCount: number | null; lastError: { code: string; message: string } | null;
+  /** Set when the automatic copy stopped on a failure a retry cannot change: the card says so instead of repeating it. */
+  stopped?: { code: string; message: string; at: string } | null;
   /** Filled while a backup is running, so the card can draw a real progress bar. */
   progress: CloudProgress | null;
   needsReauthAt?: string | null; needsReauthEvidence?: string | null; tokenRenewedAt?: string | null;
