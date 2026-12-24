@@ -25,7 +25,7 @@ another attempt (a dropped line, a timeout, a Drive session Google forgot) and k
  */
 export const PERMANENT_FAILURES: ReadonlySet<string> = new Set([
   'no_secret', 'secret_is_client_id', 'invalid_client', 'redirect_uri_mismatch', 'no_refresh_token', 'seal_unavailable',
-  'api_disabled', 'insufficient_scope', 'quota', 'db_check_failed', 'no_download',
+  'insufficient_scope', 'db_check_failed', 'no_download',
 ]);
 export const isPermanentFailure = (code: string): boolean => PERMANENT_FAILURES.has(code);
 /** How long a stopped automatic copy waits before one quiet probe of the same failure. */
@@ -160,6 +160,8 @@ export function filesToDelete(files: CloudFile[], _now: Date, bad: ReadonlySet<s
 
 export class CloudBackupService {
   private connecting = false; private running = false; private timer: NodeJS.Timeout | null = null;
+  /** True until the first automatic check of this run: an owed upload is finished at once then, and not again on every tick. */
+  private firstCheck = true;
   /** bumped on disconnect: a connect still in flight must not resurrect a link he just dropped */
   private linkGeneration = 0;
   private count: number | null = null;          // Windows backups on Drive
@@ -449,7 +451,8 @@ export class CloudBackupService {
       const kept = this.staged(s0, staging);
       let name: string; let out: string; let bytes: number; let packedSig: string; let header: BackupHeader;
       if (kept) {
-        name = kept.name; out = kept.out; bytes = kept.bytes; packedSig = s0.pending!.dataSig;
+        // the data signature travels WITH the copy (a copy adopted from disk has none recorded: it is read again after upload)
+        name = kept.name; out = kept.out; bytes = kept.bytes; packedSig = kept.dataSig;
         header = readBackupHeader(out).header;
         this.log('INFO', 'cloud backup: continuing the copy an earlier attempt packed', { name, bytes });
       } else {
@@ -568,7 +571,7 @@ export class CloudBackupService {
   }
 
   /** The copy a previous attempt packed and did not finish: the same file, the same size, packed less than two days ago. */
-  private staged(s: State, dir: string): { name: string; out: string; bytes: number } | null {
+  private staged(s: State, dir: string): { name: string; out: string; bytes: number; dataSig: string } | null {
     const p = s.pending ?? this.adoptStaged(dir);
     if (!p || !CLOUD_NAME.test(p.name ?? '')) return null;
     const out = path.join(dir, p.name);
@@ -576,7 +579,7 @@ export class CloudBackupService {
       const st = fs.statSync(out);
       if (st.size !== p.bytes) return null;
       if (Date.now() - Date.parse(p.at) > 2 * 24 * 3_600_000) { this.discardStaged(dir, p.name); return null; }   // stale: pack fresh
-      return { name: p.name, out, bytes: p.bytes };
+      return { name: p.name, out, bytes: p.bytes, dataSig: p.dataSig };
     } catch { return null; }
   }
   /**
@@ -676,7 +679,13 @@ export class CloudBackupService {
     if (!owed && decision.action === 'skip') return;
     // Still due. A pending retry keeps its own 15/30/60 minute time, checked before the comparison interval; a failure
     // does not stamp lastCheckAt, or the retry would wait for a whole interval on top of its own wait.
-    if (!owed && s.nextAttemptAt && now.getTime() < Date.parse(s.nextAttemptAt)) return skip('waiting for retry time');
+    // Still due. A pending retry keeps its own 15/30/60 minute time, checked before the comparison interval; a failure
+    // does not stamp lastCheckAt, or the retry would wait for a whole interval on top of its own wait. The ONE exception
+    // is the first check after launch with a copy already packed: the program was closed, not the line — that copy is
+    // finished at once, and the backoff applies from then on.
+    const launch = this.firstCheck;
+    this.firstCheck = false;
+    if (s.nextAttemptAt && !(owed && launch) && now.getTime() < Date.parse(s.nextAttemptAt)) return skip('waiting for retry time');
     if (!owed && s.lastCheckAt && now.getTime() - Date.parse(s.lastCheckAt) < CHECK_MINUTES * 60_000) return;
     this.log('INFO', owed ? 'cloud backup: finishing the copy an earlier run started' : 'cloud backup: auto check starting');
     try { await this.runNow(false); } catch { /* already recorded */ }
