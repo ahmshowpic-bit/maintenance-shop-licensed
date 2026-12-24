@@ -49,6 +49,8 @@ export function createSyncHost(o: SyncHostOptions): SyncHost {
   let lastAnswerAt = Date.now();
   let started = false;
   let autoRunning = false;
+  /** Restarts after a worker that died on its own, so a transient failure is not a silent sync for the rest of the day. */
+  let restarts = 0;
   const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
 
   const post = (m: Record<string, unknown>): void => { try { worker?.postMessage(m); } catch { /* a dead worker is reported by lastStatus/stalled */ } };
@@ -82,7 +84,7 @@ export function createSyncHost(o: SyncHostOptions): SyncHost {
         else p.reject(new Error(String(m.error ?? 'sync failed')));
         return;
       }
-      if (type === 'ready') { started = true; lastAnswerAt = Date.now(); log('INFO', 'sync worker ready'); return; }
+      if (type === 'ready') { started = true; restarts = 0; lastAnswerAt = Date.now(); log('INFO', 'sync worker ready'); return; }
       if (type === 'need-session') { void o.idToken().then((t) => post({ type: 'session', idToken: t })).catch(() => post({ type: 'session', idToken: null })); return; }
       if (type === 'clear-reauth') { try { o.onExchangeSuccess?.(); } catch { /* ignore */ } return; }
       if (type === 'fatal') { log('ERROR', 'sync worker failed to start', { error: String(m.error ?? '') }); return; }
@@ -90,9 +92,17 @@ export function createSyncHost(o: SyncHostOptions): SyncHost {
     worker.on('error', (e) => { log('ERROR', 'sync worker error', { detail: String((e as Error)?.message ?? '') }); });
     worker.on('exit', (code) => {
       log(code === 0 ? 'INFO' : 'WARN', 'sync worker exited', { code });
-      worker = null; started = false; autoRunning = false;
+      worker = null; started = false;
       for (const [, p] of pending) { clearTimeout(p.timer); p.reject(new Error('sync worker exited')); }
       pending.clear();
+      // A worker that dies on its own is retried a few times with a growing wait; after that the failure stands and the
+      // card says it (status has no answer to give). Never a silent sync, never a spin.
+      if (code !== 0 && restarts < 3) {
+        restarts += 1;
+        const wait = restarts * 5_000;
+        log('WARN', 'sync worker will be restarted', { in: wait, attempt: restarts });
+        const t = setTimeout(() => start(), wait); t.unref?.();
+      }
     });
     log('INFO', 'sync worker starting');
   };

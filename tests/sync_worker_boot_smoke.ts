@@ -43,6 +43,19 @@ host.nudge();
 check('a nudge is a message, not a wait', Date.now() - t2 < 50, `${Date.now() - t2} ms`);
 
 host.dispose();
+
+// A worker that cannot load at all must not leave the card silent: status has no answer to give, the card shows its
+// «تعذّرت قراءة حالة المزامنة» line, and the program keeps working.
+const broken = createSyncHost({
+  workerFile: path.join(tmp, 'there-is-no-such-worker.cjs'), dbPath, key, allowed: true,
+  idToken: async () => null, callTimeoutMs: 2_000,
+  log: () => { /* the failure is expected here */ },
+});
+let saidSomething = false;
+try { await broken.service.status(); } catch { saidSomething = true; }
+check('a worker that cannot load is a visible failure, not dead silence', saidSomething);
+broken.dispose();
+check('and the program still works without it', main.db.prepare('SELECT count(*) AS n FROM customers').get() !== undefined);
 main.close();
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

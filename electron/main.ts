@@ -86,6 +86,8 @@ let runtime: { apiBaseUrl: string; apiToken: string } | null = null;
 let logFile = '';
 /** The sync service of this run, so the quit path can stop its timer. Set where the service is created. */
 let syncRef: { stopAutoRun(): void } | null = null;
+/** Pushes the licence gate and the Drive-link truth into the sync engine; set once the engine exists. */
+let pushSyncState: (() => void) | null = null;
 /** the reports service, for «مقارنة الجهازين»: assigned with the container, read at call time */
 let reportsRef: { dashboard(now: Date, month?: string): Promise<{ treasury: { monthProfit: number; capital: number }; stock: { inventoryValue: number }; repairs: { outstanding: number }; suppliers: { outstanding: number } }> } | null = null;
 /** License quarantine hooks, filled in by startBackend once the staff/sync services exist: tamper evidence
@@ -234,6 +236,7 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
   const pushSyncAllowed = (): void => { syncHost.setAllowed(license.status().state === 'active' && license.hasFeature('sync')); };
   /** The Drive link's truth, so a dead grant is one re-link on both cards. */
   const pushSyncGrant = (): void => { try { syncHost.setGrant({ linked: cloudRef?.storedRefreshToken() !== null, ...(cloudRef?.reauthState() ?? { needsReauth: false }) }); } catch { /* ignore */ } };
+  pushSyncState = () => { pushSyncAllowed(); pushSyncGrant(); };
   const cloud = new CloudBackupService(db.db, {
     // the same Google consent signs the queue in: the id_token becomes a signed-in queue client, and from then on the
     // exchange and the listener use it instead of a password in the config
@@ -846,8 +849,8 @@ if (!app.requestSingleInstanceLock()) {
         .catch(() => undefined);
     };
     heal();
-    mainWindow?.on('focus', () => { license.refresh(); pushSyncAllowed(); pushSyncGrant(); heal(); });
-    setInterval(() => { license.refresh(); pushSyncAllowed(); pushSyncGrant(); heal(); }, 3_600_000).unref();   // keeps the clock marker fresh; expiry itself is re-evaluated on every request
+    mainWindow?.on('focus', () => { license.refresh(); pushSyncState?.(); heal(); });
+    setInterval(() => { license.refresh(); pushSyncState?.(); heal(); }, 3_600_000).unref();   // keeps the clock marker fresh; expiry itself is re-evaluated on every request
   }).catch((e) => fatal('خطأ غير متوقع أثناء التشغيل.', e));
 
   app.on('window-all-closed', () => { if (!booting) app.quit(); });

@@ -359,6 +359,9 @@ export function SyncCard() {
       {line ? <p className={`mt-2 text-xs leading-6 ${line.tone === 'warning' ? 'text-warning' : 'text-muted'}`}>{line.text}</p> : null}
 
       {syncLine ? <p className={`mt-2 text-xs leading-6 ${syncLine.tone === 'warn' ? 'text-warning' : 'text-muted'}`}>{syncLine.text}</p> : null}
+      {/* No status at all is not "idle": the engine could not be reached on this computer. Saying nothing here would leave
+          him believing sync is fine while nothing is leaving the shop. */}
+      {status.isError && !status.data ? <p role="alert" className="mt-2 text-xs leading-6 text-danger">تعذّرت قراءة حالة المزامنة. البرنامج يعمل والبيانات تُحفظ على هذا الحاسوب؛ أعد تشغيل البرنامج، وإن تكرر أرسل ملف السجل.</p> : null}
 
       {q.isError ? <p className="mt-3 text-sm text-muted">تعذّرت قراءة قائمة الأسئلة. أعد فتح الإعدادات أو حاول لاحقًا.</p> : null}
 
