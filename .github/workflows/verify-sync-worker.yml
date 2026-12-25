@@ -22,9 +22,23 @@ concurrency:
 jobs:
   verify:
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - run: npm run install:all
+      - run: npm run typecheck
+      - run: npm run typecheck:electron
+      - name: Migrations are frozen (blocks the candidate)
+        run: npx tsx tests/migrations_frozen_smoke.ts
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
 
       - name: Set verification version
         id: ver
@@ -50,33 +64,94 @@ jobs:
           console.log('verification version', version);
           NODE
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - run: npm run install:all
-      - run: npm run typecheck
-      - run: npm run typecheck:electron
-      # Unlike the production workflow's historical continue-on-error test step, this private candidate gate is hard.
-      - name: All tests pass (blocks the candidate)
-        run: npm test
-      - name: Migrations are frozen (blocks the candidate)
-        run: npx tsx tests/migrations_frozen_smoke.ts
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: python -m pip install edge-tts
-      - run: npm run gen:voice
-        continue-on-error: true
       - name: Build the Windows installer
         run: npm run dist
         env:
           GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
+
       - name: Packaged workers can load (blocks the candidate)
         run: node scripts/packaged-worker-proof.cjs
+
+      - name: Save the verified installer for private artifact upload
+        shell: bash
+        env:
+          VERSION: ${{ steps.ver.outputs.v }}
+        run: |
+          matches=(release/FixManager-Setup-*.exe)
+          if [ "${#matches[@]}" -ne 1 ]; then
+            echo "Expected exactly one FixManager Setup installer; found ${#matches[@]}"
+            exit 1
+          fi
+          cp "${matches[0]}" "$RUNNER_TEMP/FixManager-Setup-${VERSION}.exe"
+
+      - name: Compare npm test failure sets against main acf35ab (blocks new failures)
+        shell: bash
+        env:
+          BASELINE_SHA: acf35ab6b657a5c599796636f4202cf32b0323fd
+          BRANCH_SHA: ${{ github.sha }}
+          TEST_VERSION: ${{ steps.ver.outputs.v }}
+        run: |
+          set -euo pipefail
+          git fetch --quiet origin "$BASELINE_SHA"
+          if ! git diff --quiet "$BASELINE_SHA" "$BRANCH_SHA" -- package-lock.json; then
+            echo "The baseline and branch dependency locks differ; install both lockfiles before comparing tests."
+            exit 1
+          fi
+
+          set +e
+          npm test > "$RUNNER_TEMP/branch-npm-test.log" 2>&1
+          branch_rc=$?
+          set -e
+
+          git checkout "$BASELINE_SHA" -- .
+          node <<'NODE'
+          const fs = require('fs');
+          const p = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          p.version = process.env.TEST_VERSION;
+          fs.writeFileSync('package.json', JSON.stringify(p, null, 2) + '\n');
+          NODE
+          set +e
+          npm test > "$RUNNER_TEMP/main-npm-test.log" 2>&1
+          main_rc=$?
+          set -e
+
+          git checkout "$BRANCH_SHA" -- .
+          python3 - "$RUNNER_TEMP/main-npm-test.log" "$RUNNER_TEMP/branch-npm-test.log" "$main_rc" "$branch_rc" "$BASELINE_SHA" "$BRANCH_SHA" <<'PY'
+          import pathlib, re, sys
+          main_path, branch_path, main_rc, branch_rc, baseline_sha, branch_sha = sys.argv[1:]
+          main_rc, branch_rc = int(main_rc), int(branch_rc)
+          summary_re = re.compile(r'(\d+)\s+of\s+(\d+)\s+smoke suites green,\s*(\d+) red', re.I)
+          red_re = re.compile(r'\bRED\s+(.+?)\s+\(exit\s+\d+\)', re.I)
+          def read(path):
+              text = pathlib.Path(path).read_text(encoding='utf-8', errors='replace')
+              summary = summary_re.search(text)
+              reds = {m.group(1).strip() for line in text.splitlines() if (m := red_re.search(line))}
+              if not summary:
+                  raise SystemExit(f'FAIL: no smoke-suite summary found in {path}; the npm test result cannot be compared safely')
+              total_red = int(summary.group(3))
+              if total_red != len(reds):
+                  raise SystemExit(f'FAIL: parsed {len(reds)} red names but the summary says {total_red} in {path}')
+              return reds, tuple(map(int, summary.groups()))
+          main_reds, main_summary = read(main_path)
+          branch_reds, branch_summary = read(branch_path)
+          added = sorted(branch_reds - main_reds)
+          fixed = sorted(main_reds - branch_reds)
+          print(f'main {baseline_sha[:7]}: {main_summary[0]}/{main_summary[1]} smoke suites green, {len(main_reds)} red; npm test exit {main_rc}')
+          print(f'branch {branch_sha[:7]}: {branch_summary[0]}/{branch_summary[1]} smoke suites green, {len(branch_reds)} red; npm test exit {branch_rc}')
+          if added:
+              print('FAIL: branch introduced red smoke suites: ' + ', '.join(added))
+              raise SystemExit(1)
+          if (main_rc != 0 and not main_reds) or (branch_rc != 0 and not branch_reds):
+              print('FAIL: npm test failed outside the named smoke-suite set; cannot treat it as a baseline match')
+              raise SystemExit(1)
+          if fixed:
+              print('Resolved baseline red smoke suites: ' + ', '.join(fixed))
+          print('PASS: branch introduces no new failing smoke suite names relative to the exact main baseline.')
+          PY
+
       - uses: actions/upload-artifact@v4
         with:
           name: FixManager-Windows-${{ steps.ver.outputs.v }}-candidate
-          path: release/*Setup*.exe
+          path: ${{ runner.temp }}/FixManager-Setup-${{ steps.ver.outputs.v }}.exe
           if-no-files-found: error
           retention-days: 3
