@@ -13,6 +13,9 @@
  * commits and never waits for this thread; if this thread is stuck on the network, the program is unaffected and the
  * failure is recorded where the card can show it.
  *
+ * This file is a thin host: the engine itself is built by electron/syncEngine.ts, the same factory the main process uses
+ * when it has to run the engine itself because this thread could not start (electron/syncHost.ts).
+ *
  * What crosses the boundary, and nothing else:
  *  - licence gate (allowed) and the Google session, both pushed by the main process;
  *  - a nudge after a committed write (fire and forget);
@@ -23,9 +26,7 @@
  */
 import { parentPort, workerData } from 'node:worker_threads';
 import { openDatabase, type AppDatabase } from '../backend/src/core/database/connection';
-import { buildContainer } from '../backend/src/container';
-import { SyncService } from '../backend/src/modules/sync/sync.service';
-import { loadFirestoreConfig } from '../backend/src/core/sync/firestoreConfig';
+import { createSyncEngine, type SyncEngine } from './syncEngine';
 
 export interface SyncWorkerStart {
   dbPath: string; key: number[];
@@ -47,10 +48,8 @@ const start = workerData as SyncWorkerStart;
 const send = (m: Record<string, unknown>): void => { parentPort?.postMessage(m); };
 
 let db: AppDatabase | null = null;
-let sync: SyncService | null = null;
-let allowed = start.allowed;
-let grant: { linked: boolean; needsReauth: boolean; needsReauthAt?: string | null; needsReauthEvidence?: string | null; tokenRenewedAt?: string | null } = { linked: false, needsReauth: false };
-/** The session the main process handed over; a sign-in it could not restore is asked for once, never in a loop. */
+let engine: SyncEngine | null = null;
+/** A sign-in the main process could not restore is asked for once, never in a loop. */
 let sessionIdToken: string | null = null;
 let sessionAsked = false;
 let sessionWaiter: ((v: string | null) => void) | null = null;
@@ -63,76 +62,54 @@ function sessionFromMain(): Promise<string | null> {
   return new Promise((resolve) => { sessionWaiter = resolve; setTimeout(() => { if (sessionWaiter) { sessionWaiter(null); sessionWaiter = null; } }, 20_000); });
 }
 
-function build(): void {
+try {
   db = openDatabase({ path: start.dbPath, key: Buffer.from(start.key) });
-  const c = buildContainer({
+  engine = createSyncEngine({
     db: db.db, capabilities: db.capabilities,
+    allowed: start.allowed,
     strictDrawer: start.strictDrawer ?? true,
-    hasFeature: () => true,          // the licence gate for sync itself is the `allowed` flag below
-  });
-  sync = new SyncService({
-    db: db.db, device: 'pc', peer: 'android',
-    syncAllowed: () => allowed,
-    // A remote payment is written here, on this thread's connection, exactly as a typed one is.
-    addPayment: (repairId, a) => {
-      c.services.devices.addPayment(repairId, { amount: a.amount, note: a.note, paidAt: a.paidAt });
-      const row = db!.db.prepare('SELECT id FROM repair_payments WHERE repair_id = ? AND paid_at = ? ORDER BY id DESC LIMIT 1').get(repairId, a.paidAt) as { id: number } | undefined;
-      return row?.id ?? null;
-    },
-    firebase: () => loadFirestoreConfig(),
-    grantState: () => grant,
+    idToken: () => sessionFromMain(),
     onExchangeSuccess: () => send({ type: 'clear-reauth' }),
-    dashboard: async (month?: string) => c.services.reports.dashboard(new Date(), month),
-    // The Google grant belongs to the main process (it owns the Drive link). Ask it for a signed-in session when the
-    // engine needs one; it answers once per request and never blocks the window.
-    restoreSession: async () => {
-      const idToken = await sessionFromMain();
-      if (!idToken) return false;
-      const cfg = loadFirestoreConfig();
-      if (!cfg) return false;
-      const { signInQueueWithIdToken } = await import('../backend/src/core/sync/firebaseSession');
-      const s = await signInQueueWithIdToken(cfg, idToken, () => sync?.sessionDied());
-      sync!.setQueueSession(s.client, s.idToken, { app: s.app });
-      return true;
-    },
   });
-  sync.startAutoRun(5_000);
   send({ type: 'ready' });
+} catch (e) {
+  // The main process hears this and runs the engine itself instead (electron/syncHost.ts), so a worker that cannot
+  // build here costs the owner nothing but a line in the log.
+  send({ type: 'fatal', error: (e as Error)?.message ?? 'sync worker failed to start' });
 }
 
 parentPort?.on('message', (m: FromMain) => {
-  if (!sync || !db) { if (m.type !== 'stop') return; }
+  if (!engine || !db) { if (m.type !== 'stop') return; }
   switch (m.type) {
     case 'nudge':
       // One running exchange at most, one owed: instantSync already coalesces, and this only wakes it.
-      sync?.nudge();
+      engine?.service.nudge();
       return;
     case 'allowed':
-      allowed = m.value;
-      if (!allowed) sync?.stopAutoRun(); else sync?.startAutoRun(5_000);
+      engine?.setAllowed(m.value);
       return;
     case 'grant':
-      grant = { linked: m.linked, needsReauth: m.needsReauth, needsReauthAt: m.needsReauthAt ?? null, needsReauthEvidence: m.needsReauthEvidence ?? null, tokenRenewedAt: m.tokenRenewedAt ?? null };
+      engine?.setGrant({
+        linked: m.linked, needsReauth: m.needsReauth,
+        needsReauthAt: m.needsReauthAt ?? null, needsReauthEvidence: m.needsReauthEvidence ?? null, tokenRenewedAt: m.tokenRenewedAt ?? null,
+      });
       return;
     case 'session':
       sessionIdToken = m.idToken;
       if (sessionWaiter) { const w = sessionWaiter; sessionWaiter = null; w(m.idToken); }
       return;
     case 'call': {
-      const fn = (sync as unknown as Record<string, unknown>)[m.method];
+      const target = engine?.service as unknown as Record<string, unknown> | undefined;
+      const fn = target?.[m.method];
       if (typeof fn !== 'function') { send({ type: 'result', id: m.id, ok: false, error: `no method ${m.method}` }); return; }
-      Promise.resolve((fn as (...a: unknown[]) => unknown).apply(sync, m.args))
+      Promise.resolve((fn as (...a: unknown[]) => unknown).apply(engine?.service, m.args))
         .then((value) => send({ type: 'result', id: m.id, ok: true, value }))
         .catch((e: unknown) => send({ type: 'result', id: m.id, ok: false, error: (e as Error)?.message ?? 'failed' }));
       return;
     }
     case 'stop':
-      try { sync?.stopAutoRun(); sync?.stopWatch(); } catch { /* leaving anyway */ }
+      try { engine?.stop(); } catch { /* leaving anyway */ }
       try { db?.close(); } catch { /* leaving anyway */ }
       process.exit(0);
   }
 });
-
-try { build(); } catch (e) {
-  send({ type: 'fatal', error: (e as Error)?.message ?? 'sync worker failed to start' });
-}

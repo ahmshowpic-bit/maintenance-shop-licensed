@@ -149,6 +149,9 @@ export function SyncCard() {
     // The engine runs on its own thread; when it has not answered in time the program is fine and the truth on this
     // card is the last one it had. Saying so is the difference between «معلّق» and «متأخر».
     if (status.data?.workerStalled) return { text: 'المزامنة متأخرة قليلًا؛ البرنامج يعمل بشكل طبيعي والبيانات تُحفظ على هذا الحاسوب.', tone: 'warn' };
+    // The engine could not start on its own thread, so it runs inside the program: sync works, the window may feel slower
+    // while an exchange is running. Said only in that mode — the normal mode needs no line.
+    if (status.data?.engineMode === 'in-process') return { text: 'المزامنة تعمل داخل البرنامج لأنها تعذّرت في الخلفية؛ المزامنة شغالة والبيانات تُحفظ، لكن البرنامج قد يتباطأ قليلًا وقت المزامنة.', tone: 'warn' };
     if (lh?.state === 'live') return { text: 'المزامنة تعمل.', tone: 'ok' };
     if (lh?.state === 'attaching') return { text: 'جارٍ الاتصال بالمزامنة…', tone: 'ok' };
     if (lh?.state === 'error') {

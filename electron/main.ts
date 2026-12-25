@@ -41,6 +41,7 @@ import { readDeviceId, readHardwareFingerprint } from './machine-id';
 import { GoogleDrive } from './gdrive';
 import { loadFirestoreConfig } from '../backend/src/core/sync/firestoreConfig';
 import { createSyncHost } from './syncHost';
+import { backupWorkerFile, syncWorkerFile } from './workerPath';
 import { registerInstantSync } from '../backend/src/core/sync/instantSync';
 import { NodeADb } from '../backend/src/core/database/adb-node';
 import { resetJournalWindow, rotateAfterRestore } from '../backend/src/core/sync/instance';
@@ -192,11 +193,8 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
     ...(probe.recorded === 1 ? {} : { meaning: 'an update on this device is NOT being recorded; the exchange cannot send it' }),
   });
 
-  // The worker is a real file beside main.cjs. An unpacked build keeps it outside the archive (see asarUnpack), so the
-  // path points at the unpacked copy when this build uses one.
-  // The two worker files ship beside main.cjs and are unpacked from the asar (see package.json), so each is started from
-  // the unpacked copy when this build uses one.
-  const workerFile = (name: string): string => path.join(__dirname, name).replace(`${path.sep}app.asar${path.sep}`, `${path.sep}app.asar.unpacked${path.sep}`);
+  // Where each worker is started from, and why the two answers differ: electron/workerPath.ts owns that rule (and
+  // scripts/packaged-worker-proof.cjs checks every worker's requires against it for every build).
   const gdrive = new GoogleDrive({
     clientId: GOOGLE_CLIENT_ID, clientSecret: GOOGLE_CLIENT_SECRET,
     openUrl: (url) => shell.openExternal(url),
@@ -214,8 +212,10 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
    * العمليه تتحفظ يبعت للمزامنه في الخلفيه عشان البرنامج متجمدش».
    */
   const syncHost = createSyncHost({
-    workerFile: workerFile('sync-worker.cjs'),
+    workerFile: syncWorkerFile(__dirname, 'sync-worker.cjs'),
     dbPath, key,
+    // The fallback engine runs on this connection, the way the engine did before it had a thread.
+    local: { db: db.db, capabilities: db.capabilities },
     allowed: license.status().state === 'active' && license.hasFeature('sync'),
     strictDrawer: true,
     // The Google grant belongs to this process (it owns the Drive link). The engine asks for a signed-in session when it
@@ -227,6 +227,9 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
     },
     onExchangeSuccess: () => { try { cloudRef?.clearNeedsReauth(); } catch { /* ignore */ } },
     log: (level, message, extra) => log(level, `sync worker: ${message}`, extra),
+    // Which host the engine ended up in, said once in the log: a fallback that nobody can see is how 0.5.230 stayed
+    // invisible until the owner sent screenshots.
+    onMode: (mode, reason) => log(mode === 'worker' ? 'INFO' : 'WARN', `sync engine host: ${mode}${reason ? ` (${reason})` : ''}`),
   });
   // Every committed sync-worthy write reaches the engine: backend/src/app.ts already calls this after a successful
   // mutation, and here that call becomes one message to the worker's thread. Money and ordinary edits are the same to
@@ -253,11 +256,11 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
     onDisconnected: () => { syncHost.setQueueSession(null); pushSyncGrant(); },
     // The copy is packed on a worker thread, never on the one that serves the screens: quick_check plus writeBackup is
     // about half a second of synchronous work on his database, and a screen asking for a list must not wait behind it.
-    packBackup: (job) => packBackupOffThread(job, workerFile('backup-worker.cjs')),
+    packBackup: (job) => packBackupOffThread(job, backupWorkerFile(__dirname, 'backup-worker.cjs')),
     // The «did the data change» fingerprint is 279 ms of row walking on his shop, and it sits in front of every automatic
     // copy: it is read on the same worker, so the window is not held while it runs. A worker that cannot answer falls back
     // to reading it inline (the service does that itself), so the gate never fails open.
-    dataSignature: () => signatureOffThread({ dbPath, key }, workerFile('backup-worker.cjs')),
+    dataSignature: () => signatureOffThread({ dbPath, key }, backupWorkerFile(__dirname, 'backup-worker.cjs')),
     dbPath, key, stateFile: path.join(dataDir, 'cloud-backup.json'),
     seal: {
       available: () => safeStorage.isEncryptionAvailable(),
@@ -332,7 +335,7 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
       dbPath, dir: path.join(dataDir, 'backups'), key, migrationsDir: path.join(__dirname, 'migrations'),
       // The local copy is packed on the same worker as the Drive one: folding the log, verifying the database and writing
       // 77 MB are the same work, and none of it belongs on the thread that serves the screens.
-      packBackup: (job) => packBackupOffThread(job, workerFile('backup-worker.cjs')),
+      packBackup: (job) => packBackupOffThread(job, backupWorkerFile(__dirname, 'backup-worker.cjs')),
       sealKey: (k) => keys.sealExisting(k),
       onRestoreStaged: () => { setTimeout(() => { app.relaunch(); app.quit(); }, 800); },   // restart: the swap happens before the database opens
     },

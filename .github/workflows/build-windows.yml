@@ -76,6 +76,11 @@ jobs:
       # the Google Drive backup needs the Desktop client secret INSIDE the build: a repository secret is only visible to a step that maps it here
       - run: npm run dist
         env: { GOOGLE_OAUTH_CLIENT_SECRET: '${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}' }
+      # The gate 0.5.230 needed: the packaged sync worker existed and its bytes matched, and it still threw
+      # «Cannot find module 'express'» on the owner's machine because it was started from app.asar.unpacked. This checks
+      # every top-level require of every packaged worker against the exact directory the app starts it from. Blocks the build.
+      - name: Packaged workers can load (blocks the build)
+        run: node scripts/packaged-worker-proof.cjs
       - id: ver
         shell: bash
         run: echo "v=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"

@@ -19,6 +19,7 @@ main.db.prepare("INSERT INTO customers (name) VALUES ('من الشاشة')").run
 const host = createSyncHost({
   workerFile: path.join(process.cwd(), 'electron/sync-worker.ts'),
   dbPath, key, allowed: true, idToken: async () => null,
+  local: { db: main.db, capabilities: main.capabilities },
   workerExecArgv: ['--import', 'tsx'],
   callTimeoutMs: 20_000,
   log: (level, message) => { if (level !== 'INFO') console.log(`  worker log: ${message}`); },
@@ -44,16 +45,21 @@ check('a nudge is a message, not a wait', Date.now() - t2 < 50, `${Date.now() - 
 
 host.dispose();
 
-// A worker that cannot load at all must not leave the card silent: status has no answer to give, the card shows its
-// «تعذّرت قراءة حالة المزامنة» line, and the program keeps working.
+// A worker that cannot load must not leave the shop without sync: the engine is built in this process instead, the card
+// is told it is the fallback, and the program keeps working. This is the 0.5.230 case — a worker that threw on its first
+// require and left the owner with no exchange at all.
 const broken = createSyncHost({
   workerFile: path.join(tmp, 'there-is-no-such-worker.cjs'), dbPath, key, allowed: true,
-  idToken: async () => null, callTimeoutMs: 2_000,
+  local: { db: main.db, capabilities: main.capabilities },
+  idToken: async () => null, callTimeoutMs: 2_000, readyTimeoutMs: 3_000,
   log: () => { /* the failure is expected here */ },
 });
-let saidSomething = false;
-try { await broken.service.status(); } catch { saidSomething = true; }
-check('a worker that cannot load is a visible failure, not dead silence', saidSomething);
+let fallbackStatus: Awaited<ReturnType<typeof broken.service.status>> | null = null;
+try { fallbackStatus = await broken.service.status(); } catch { /* handled by the checks below */ }
+check('a worker that cannot load still leaves a working engine', !!fallbackStatus);
+check('and the card is told it is the fallback', fallbackStatus?.engineMode === 'in-process', String(fallbackStatus?.engineMode));
+check('the fallback answers a real status', typeof fallbackStatus?.pending === 'number');
+check('the host reports the fallback mode', broken.engineMode() === 'in-process');
 broken.dispose();
 check('and the program still works without it', main.db.prepare('SELECT count(*) AS n FROM customers').get() !== undefined);
 main.close();
