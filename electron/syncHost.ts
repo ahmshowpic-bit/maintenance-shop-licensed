@@ -79,6 +79,18 @@ export function createSyncHost(o: SyncHostOptions): SyncHost {
   let workerError = '';
   let readyTimer: NodeJS.Timeout | null = null;
   const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
+  /** Initial API reads wait until either the worker is ready or the in-process fallback is established. */
+  let initialHostSettled = false;
+  const initialHostWaiters: Array<() => void> = [];
+  const settleInitialHost = (): void => {
+    if (initialHostSettled) return;
+    initialHostSettled = true;
+    for (const resolve of initialHostWaiters.splice(0)) resolve();
+  };
+  const waitForInitialHost = (): Promise<void> => {
+    if (initialHostSettled) return Promise.resolve();
+    return new Promise((resolve) => initialHostWaiters.push(resolve));
+  };
 
   const post = (m: Record<string, unknown>): void => { try { worker?.postMessage(m); } catch { /* a dead worker is reported by lastStatus/stalled */ } };
 
@@ -101,6 +113,8 @@ export function createSyncHost(o: SyncHostOptions): SyncHost {
       // The engine itself cannot be built here either: that is a real failure and the card must say it.
       log('ERROR', 'sync engine: could not start in the main process either', { error: String((e as Error)?.message ?? e) });
     }
+    // The mode log is written before queued API reads are released, so the card and app.log agree about the host.
+    settleInitialHost();
   };
 
   const call = <T>(method: string, args: unknown[]): Promise<T> => new Promise<T>((resolve, reject) => {
@@ -117,19 +131,26 @@ export function createSyncHost(o: SyncHostOptions): SyncHost {
   });
 
   /** One door for every call: the engine in this process when it took over, the worker otherwise. */
-  const invoke = <T>(method: string, args: unknown[]): Promise<T> => {
+  const invoke = async <T>(method: string, args: unknown[]): Promise<T> => {
+    if (!engine && !initialHostSettled) await waitForInitialHost();
     if (!engine) return call<T>(method, args);
     const fn = (engine.service as unknown as Record<string, unknown>)[method];
     if (typeof fn !== 'function') return Promise.reject(new Error(`no method ${method}`));
-    try { return Promise.resolve((fn as (...a: unknown[]) => unknown).apply(engine.service, args) as T); } catch (e) { return Promise.reject(e as Error); }
+    try { return await Promise.resolve((fn as (...a: unknown[]) => unknown).apply(engine.service, args) as T); } catch (e) { return Promise.reject(e as Error); }
   };
 
   const start = (): void => {
     if (worker || engine) return;
-    worker = new Worker(o.workerFile, {
-      workerData: { dbPath: o.dbPath, key: Array.from(o.key), allowed: o.allowed, ...(o.strictDrawer !== undefined ? { strictDrawer: o.strictDrawer } : {}) },
-      ...(o.workerExecArgv ? { execArgv: o.workerExecArgv } : {}),
-    });
+    try {
+      worker = new Worker(o.workerFile, {
+        workerData: { dbPath: o.dbPath, key: Array.from(o.key), allowed: o.allowed, ...(o.strictDrawer !== undefined ? { strictDrawer: o.strictDrawer } : {}) },
+        ...(o.workerExecArgv ? { execArgv: o.workerExecArgv } : {}),
+      });
+    } catch (e) {
+      workerError = String((e as Error)?.message ?? e);
+      startInProcess(workerError || 'sync worker could not be constructed');
+      return;
+    }
     started = false;
     // A thread that loads but never says it is ready is as useless as one that cannot load, and it would keep the card
     // guessing forever: after this wait the engine runs here instead.
@@ -156,6 +177,7 @@ export function createSyncHost(o: SyncHostOptions): SyncHost {
         if (readyTimer) { clearTimeout(readyTimer); readyTimer = null; }
         log('INFO', 'sync worker ready');
         try { o.onMode?.('worker'); } catch { /* ignore */ }
+        settleInitialHost();
         return;
       }
       if (type === 'need-session') { void o.idToken().then((t) => post({ type: 'session', idToken: t })).catch(() => post({ type: 'session', idToken: null })); return; }
@@ -206,6 +228,7 @@ export function createSyncHost(o: SyncHostOptions): SyncHost {
     setQueueSession: (client: unknown, idToken?: string | null) => { if (engine) { engine.setQueueSession(idToken ?? null); return; } if (idToken) o.idToken = async () => idToken; },
     noteSkipped: () => undefined,
     status: async () => {
+      if (!engine && !initialHostSettled) await waitForInitialHost();
       // The fallback answers directly: same engine, same numbers, only slower because it shares this thread.
       if (engine) {
         const s = await engine.service.status();
@@ -236,6 +259,7 @@ export function createSyncHost(o: SyncHostOptions): SyncHost {
     stalled: () => !engine && started && Date.now() - lastAnswerAt > timeoutMs,
     engineMode: () => (engine ? 'in-process' : 'worker'),
     dispose: () => {
+      settleInitialHost();
       if (readyTimer) { clearTimeout(readyTimer); readyTimer = null; }
       if (engine) { engine.stop(); engine = null; }
       post({ type: 'stop' });
