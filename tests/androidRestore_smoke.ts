@@ -21,9 +21,14 @@ import { deriveAndroidKey, normalizePin, readBackupHeader, writeBackup, type Bac
 const here = path.dirname(fileURLToPath(import.meta.url));
 const migrationsDir = path.join(here, '../backend/src/migrations');
 const PIN = '0420';
-const PIN_SHA_018 = '874374aa6851b407203296a8fa775fa3cfd724a7156acc6c13a513b2278c1a31';
-/** The newest migration this build carries (053_sync_protocol2.sql). */
-const PIN_SHA_MAX = '99e1f2b29b671d5304c958a8bfe9a01eca0c3ac5dcc8ce9963062e1a5da99dd3';
+/**
+ * Nothing about the schema is pinned here, on purpose. This suite used to hold the newest migration's checksum and the number
+ * 53 as constants; 054..059 shipped and the pins stayed, so the assertions below quietly stopped covering the newest
+ * migration and the Android-restore path ran unguarded for four releases without a single red. The ceiling and the checksums
+ * are now read from the files this build actually ships, so they cannot go stale. The other half of that guard — a shipped
+ * migration is frozen and may never be edited — lives where it belongs, in tests/migrations_frozen_smoke.ts and
+ * backend/src/migrations/checksums.json.
+ */
 let passed = 0; const t = (s: string) => { passed++; console.log(`  ✓ ${s}`); };
 const tmp = (p: string): string => fs.mkdtempSync(path.join(os.tmpdir(), p));
 const count = (db: Db, sql: string): number => (db.prepare(sql).get() as { n: number }).n;
@@ -102,9 +107,26 @@ assert.equal(read.header.v, 2);
 assert.equal(read.header.v === 2 && read.header.platform, 'android');
 assert.equal(read.header.v === 2 && read.header.schemaVersion, 18);
 assert.equal(fs.statSync(v2).size, read.dataOffset + read.header.dbBytes);
-// the newest migration this build carries is the same file the phone carries, byte for byte
-assert.equal(loadMigrationFiles(migrationsDir).find((m) => m.version === APP_SCHEMA_MAX)!.checksum, PIN_SHA_MAX);
-assert.equal(APP_SCHEMA_MAX, 53);
+// The ceiling is what this build ships, not a number written down here: the newest file is APP_SCHEMA_MAX, and the set is
+// ordered and free of duplicates (a renumbered or duplicated migration is what actually breaks a restore).
+const shipped = loadMigrationFiles(migrationsDir);
+const ceiling = shipped[shipped.length - 1]!;
+assert.equal(ceiling.version, APP_SCHEMA_MAX, `the newest shipped migration is ${ceiling.version}, and APP_SCHEMA_MAX must say so`);
+assert.ok(shipped.length >= 18, 'this build ships at least the 18 the phone sample is built on');
+assert.equal(new Set(shipped.map((m) => m.version)).size, shipped.length, 'no two migrations claim the same version');
+for (let i = 1; i < shipped.length; i++) assert.ok(shipped[i]!.version > shipped[i - 1]!.version, 'the shipped set is in order');
+// The phone's file carries, in its own schema_migrations, exactly the checksums this build ships — that is the comparison the
+// restore path makes before it stages anything, so this is a real phone sample and not one this program would refuse.
+const phoneCheck = openDatabase({ path: phone.dbPath, key: pinKey, readonly: true });
+const recorded = phoneCheck.db.prepare('SELECT version, name, checksum FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; checksum: string }>;
+phoneCheck.close();
+assert.equal(recorded[recorded.length - 1]!.version, 18, 'the phone sample is at 018');
+assert.equal(recorded.length, shipped.filter((m) => m.version <= 18).length, 'it carries every migration this build ships up to 018');
+for (const r of recorded) {
+  const mine = shipped.find((m) => m.version === r.version);
+  assert.ok(mine, `migration ${r.version} on the phone is one this build ships`);
+  assert.equal(r.checksum, mine.checksum, `migration ${r.version} is byte-identical on the phone and in this build`);
+}
 assert.equal(normalizePin('٠٤٢٠'), PIN);                                                                        // Arabic-Indic digits
 t('the phone\'s v2 file is read: platform android, schema 18, size matches, and 018 here is byte-identical to the phone\'s');
 

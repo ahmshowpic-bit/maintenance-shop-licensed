@@ -152,7 +152,6 @@ function packBackup(a: WriteBackupOptions & { source: string }): BackupHeader {
       fs.writeSync(out, Buffer.concat([MAGIC, len, headerBytes]));
       const copied = eachChunk(a.source, (b) => { fs.writeSync(out, b); });
       if (copied !== dbBytes) throw new AppError('INTERNAL_ERROR', 'تغيّرت البيانات أثناء النسخ. أعد المحاولة.', 500);
-      fs.fsyncSync(out);
     } finally { fs.closeSync(out); }
   }, (part, size) => {
     if (size !== 12 + headerBytes.length + dbBytes) throw new AppError('INTERNAL_ERROR', 'النسخة لم تكتمل. أعد المحاولة.', 500);
@@ -165,17 +164,24 @@ function packBackup(a: WriteBackupOptions & { source: string }): BackupHeader {
 /**
  * Writes a copy under its real name only once it is complete and can be read back.
  *
- * The bytes go to `<out>.part` and are flushed to the disk; the header is then read from that same file and compared with
- * what was written. Only a part that passes is renamed to the real name. A program that dies in the middle of a copy leaves
- * a `.part` behind — which every list and every reader ignores — instead of a half file wearing a backup's name, and the
- * next run packs again from scratch. The same rule holds for the phone's files, so both platforms behave alike.
+ * The bytes go to `<out>.part`; the header is then read from that same file and compared with what was written. Only a part
+ * that passes is renamed to the real name. A program that dies in the middle of a copy leaves a `.part` behind — which every
+ * list and every reader ignores — instead of a half file wearing a backup's name, and the next run packs again from scratch.
+ * The same rule holds for the phone's files, so both platforms behave alike.
+ *
+ * No fsync, on purpose. Flushing a 77 MB file to the platter is seconds of a blocked thread on his machine (more with a
+ * virus scanner reading the new file), and it bought nothing these checks do not: a program that is killed leaves the whole
+ * file in the operating system's cache, which writes it out; the read-back below already proves the file is complete before
+ * it gets a name. What is given up is power-cut durability inside the few seconds after a copy: the OS may not have written
+ * all of its cache when the power goes, so the NEWEST file can come out short. The restore path covers exactly that case —
+ * it re-reads the header, checks the payload size and the sha256 of the bytes against it, and refuses a file that does not
+ * match with «النسخة الاحتياطية تالفة أو ناقصة» instead of restoring half a shop. The previous copy and the copy on Drive
+ * are untouched, and the next run writes a new one, so the cost of a power cut here is one unusable newest copy that says so.
  */
 function commitPart(outPath: string, write: (part: string) => void, check: (part: string, size: number) => void): void {
   const part = `${outPath}.part`;
   try {
     write(part);
-    const fd = fs.openSync(part, 'r+');
-    try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
     check(part, fs.statSync(part).size);
     fs.renameSync(part, outPath);
   } catch (e) { fs.rmSync(part, { force: true }); throw e; }
