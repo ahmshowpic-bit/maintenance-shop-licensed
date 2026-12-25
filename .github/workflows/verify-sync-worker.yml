@@ -1,0 +1,81 @@
+name: verify-sync-worker
+
+on:
+  push:
+    branches:
+      - fix/sync-worker-resolution
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Optional exact version for the Windows verification build"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-sync-worker-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set verification version
+        id: ver
+        shell: bash
+        env:
+          RUN: ${{ github.run_number }}
+          VERSION_OVERRIDE: ${{ github.event.inputs.version || '' }}
+        run: |
+          node <<'NODE'
+          const fs = require('fs');
+          const p = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          const override = (process.env.VERSION_OVERRIDE || '').trim();
+          const [major, minor, currentPatch] = p.version.split('.');
+          const automaticPatch = Math.max(Number(process.env.RUN), Number(currentPatch) + 1);
+          const version = override || `${major}.${minor}.${automaticPatch}`;
+          if (!/^\d+\.\d+\.\d+$/.test(version)) {
+            console.error('Expected a major.minor.patch version.');
+            process.exit(1);
+          }
+          p.version = version;
+          fs.writeFileSync('package.json', JSON.stringify(p, null, 2) + '\n');
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `v=${version}\n`);
+          console.log('verification version', version);
+          NODE
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - run: npm run install:all
+      - run: npm run typecheck
+      - run: npm run typecheck:electron
+      # Unlike the production workflow's historical continue-on-error test step, this private candidate gate is hard.
+      - name: All tests pass (blocks the candidate)
+        run: npm test
+      - name: Migrations are frozen (blocks the candidate)
+        run: npx tsx tests/migrations_frozen_smoke.ts
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install edge-tts
+      - run: npm run gen:voice
+        continue-on-error: true
+      - name: Build the Windows installer
+        run: npm run dist
+        env:
+          GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
+      - name: Packaged workers can load (blocks the candidate)
+        run: node scripts/packaged-worker-proof.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FixManager-Windows-${{ steps.ver.outputs.v }}-candidate
+          path: release/*Setup*.exe
+          if-no-files-found: error
+          retention-days: 3
