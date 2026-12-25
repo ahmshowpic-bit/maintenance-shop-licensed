@@ -10,6 +10,7 @@ on:
         description: "Optional exact version for the Windows verification build"
         required: false
         type: string
+        default: '0.5.231'
 
 permissions:
   contents: read
@@ -30,7 +31,7 @@ jobs:
         shell: bash
         env:
           RUN: ${{ github.run_number }}
-          VERSION_OVERRIDE: ${{ github.event.inputs.version || '' }}
+          VERSION_OVERRIDE: ${{ github.event.inputs.version || '0.5.231' }}
         run: |
           node <<'NODE'
           const fs = require('fs');
