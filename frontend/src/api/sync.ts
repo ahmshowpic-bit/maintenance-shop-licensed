@@ -1,4 +1,9 @@
 import { request } from './client';
+import type { AxiosRequestConfig } from 'axios';
+
+// The first sync read waits for the worker's ready signal or the 20-second in-process fallback.
+// Leave time for that decision and the reply so Settings does not show a startup error too early.
+const syncRequest = <T>(config: AxiosRequestConfig) => request<T>({ ...config, timeout: 30_000 });
 
 export interface SyncSkipped { tbl: string; remoteId: number; why: string }
 export interface SyncRunResult {
@@ -107,39 +112,39 @@ export interface SyncDiagLine {
 }
 
 export const syncApi = {
-  status: async () => (await request<SyncStatus>({ method: 'GET', url: '/sync' })).data,
+  status: async () => (await syncRequest<SyncStatus>({ method: 'GET', url: '/sync' })).data,
   /** «تشخيص المزامنة»: the recorder's last lines, and its switch */
-  diag: async () => (await request<{ enabled: boolean; lines: SyncDiagLine[] }>({ method: 'GET', url: '/sync/diag' })).data,
-  diagFlag: async (on: boolean) => (await request<{ enabled: boolean }>({ method: 'POST', url: '/sync/diag/flag', data: { on } })).data,
-  diagClear: async () => (await request<{ cleared: true; enabled: boolean }>({ method: 'POST', url: '/sync/diag/clear', data: {} })).data,  review: async () => (await request<SyncReviewEntry[]>({ method: 'GET', url: '/sync/review' })).data,
-  reviewResolve: async (id: number, choice: 'kept' | 'lost') => (await request<{ resolved: true }>({ method: 'POST', url: `/sync/review/${id}/resolve`, data: { choice } })).data,
-  conflicts: async () => (await request<SyncConflict[]>({ method: 'GET', url: '/sync/conflicts' })).data,
+  diag: async () => (await syncRequest<{ enabled: boolean; lines: SyncDiagLine[] }>({ method: 'GET', url: '/sync/diag' })).data,
+  diagFlag: async (on: boolean) => (await syncRequest<{ enabled: boolean }>({ method: 'POST', url: '/sync/diag/flag', data: { on } })).data,
+  diagClear: async () => (await syncRequest<{ cleared: true; enabled: boolean }>({ method: 'POST', url: '/sync/diag/clear', data: {} })).data,  review: async () => (await syncRequest<SyncReviewEntry[]>({ method: 'GET', url: '/sync/review' })).data,
+  reviewResolve: async (id: number, choice: 'kept' | 'lost') => (await syncRequest<{ resolved: true }>({ method: 'POST', url: `/sync/review/${id}/resolve`, data: { choice } })).data,
+  conflicts: async () => (await syncRequest<SyncConflict[]>({ method: 'GET', url: '/sync/conflicts' })).data,
   /** what the exchange returned rather than applied: a movement that lost, in his words */
-  reports: async () => (await request<SyncReport[]>({ method: 'GET', url: '/sync/reports' })).data,
-  reportsSeen: async () => (await request<{ seen: number }>({ method: 'POST', url: '/sync/reports/seen' })).data,
-  notices: async () => (await request<SyncNotice[]>({ method: 'GET', url: '/sync/notices' })).data,
-  dropped: async () => (await request<SyncDropped[]>({ method: 'GET', url: '/sync/dropped' })).data,
-  duplicates: async () => (await request<SyncDuplicate[]>({ method: 'GET', url: '/sync/duplicates' })).data,
+  reports: async () => (await syncRequest<SyncReport[]>({ method: 'GET', url: '/sync/reports' })).data,
+  reportsSeen: async () => (await syncRequest<{ seen: number }>({ method: 'POST', url: '/sync/reports/seen' })).data,
+  notices: async () => (await syncRequest<SyncNotice[]>({ method: 'GET', url: '/sync/notices' })).data,
+  dropped: async () => (await syncRequest<SyncDropped[]>({ method: 'GET', url: '/sync/dropped' })).data,
+  duplicates: async () => (await syncRequest<SyncDuplicate[]>({ method: 'GET', url: '/sync/duplicates' })).data,
   /** «ادمجهم»: the two copies become one, and the answer says exactly what moved and what was reversed. */
   mergeDuplicate: async (id: number) =>
-    (await request<MergeDuplicateResult>({ method: 'POST', url: `/repairs/duplicates/${id}/merge` })).data,
+    (await syncRequest<MergeDuplicateResult>({ method: 'POST', url: `/repairs/duplicates/${id}/merge` })).data,
   /** «سيبهم»: the pair is answered and never raised again; nothing is changed. */
   leaveDuplicate: async (id: number) =>
-    (await request<{ left: true }>({ method: 'POST', url: `/repairs/duplicates/${id}/leave` })).data,
+    (await syncRequest<{ left: true }>({ method: 'POST', url: `/repairs/duplicates/${id}/leave` })).data,
   resolve: async (id: number, choice: 'local' | 'remote' | 'dropped') =>
-    (await request<{ resolved: true }>({ method: 'POST', url: '/sync/conflicts/resolve', data: { id, choice } })).data,
+    (await syncRequest<{ resolved: true }>({ method: 'POST', url: '/sync/conflicts/resolve', data: { id, choice } })).data,
   resolveNotice: async (id: number, choice: 'deleted-here' | 'kept') =>
-    (await request<{ resolved: true }>({ method: 'POST', url: '/sync/notices/resolve', data: { id, choice } })).data,
+    (await syncRequest<{ resolved: true }>({ method: 'POST', url: '/sync/notices/resolve', data: { id, choice } })).data,
   dismissSuspect: async (id: number) =>
-    (await request<{ dismissed: true }>({ method: 'POST', url: '/sync/dropped/dismiss', data: { id } })).data,
+    (await syncRequest<{ dismissed: true }>({ method: 'POST', url: '/sync/dropped/dismiss', data: { id } })).data,
   restoreDropped: async (id: number) =>
-    (await request<{ createdId: number }>({ method: 'POST', url: '/sync/dropped/restore', data: { id } })).data,
+    (await syncRequest<{ createdId: number }>({ method: 'POST', url: '/sync/dropped/restore', data: { id } })).data,
   /** Show a pairing code for a new phone. The old phone is cut off the moment the code appears. */
   startPairing: async () =>
-    (await request<{ code: string; expiresAt: string }>({ method: 'POST', url: '/sync/pairing/code' })).data,
+    (await syncRequest<{ code: string; expiresAt: string }>({ method: 'POST', url: '/sync/pairing/code' })).data,
   /** Recovery after a format, with the offline code he wrote down. A new code then appears once in the status. */
   recover: async (code: string) =>
-    (await request<{ generation: number }>({ method: 'POST', url: '/sync/recovery', data: { code } })).data,
+    (await syncRequest<{ generation: number }>({ method: 'POST', url: '/sync/recovery', data: { code } })).data,
   /** He wrote the one-time recovery code down: stop showing it. */
   confirmRecoverySaved: async () =>
-    (await request<{ ok: true }>({ method: 'POST', url: '/sync/recovery/saved' })).data,};
+    (await syncRequest<{ ok: true }>({ method: 'POST', url: '/sync/recovery/saved' })).data,};

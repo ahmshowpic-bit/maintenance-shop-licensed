@@ -57,10 +57,26 @@ const broken = createSyncHost({
 let fallbackStatus: Awaited<ReturnType<typeof broken.service.status>> | null = null;
 try { fallbackStatus = await broken.service.status(); } catch { /* handled by the checks below */ }
 check('a worker that cannot load still leaves a working engine', !!fallbackStatus);
-check('and the card is told it is the fallback', fallbackStatus?.engineMode === 'in-process', String(fallbackStatus?.engineMode));
+check('a status read while the worker is starting answers from the fallback', fallbackStatus?.engineMode === 'in-process', String(fallbackStatus?.engineMode));
 check('the fallback answers a real status', typeof fallbackStatus?.pending === 'number');
 check('the host reports the fallback mode', broken.engineMode() === 'in-process');
 broken.dispose();
+
+// A worker that loads but never announces ready is not safe to leave the Settings card waiting on its 8-second RPC timeout.
+// The first status read is held until the ready timeout hands the engine over, so no transient red error is shown.
+const silentWorker = path.join(tmp, 'silent-worker.cjs');
+fs.writeFileSync(silentWorker, 'setInterval(() => {}, 1000);\n');
+const waiting = createSyncHost({
+  workerFile: silentWorker, dbPath, key, allowed: true,
+  local: { db: main.db, capabilities: main.capabilities },
+  idToken: async () => null, callTimeoutMs: 1_000, readyTimeoutMs: 150,
+  log: () => { /* the readiness timeout is expected here */ },
+});
+let earlyStatus: Awaited<ReturnType<typeof waiting.service.status>> | null = null;
+try { earlyStatus = await waiting.service.status(); } catch { /* the checks below prove whether it settled correctly */ }
+check('a status read waits for a silent worker to fall back instead of erroring', earlyStatus?.engineMode === 'in-process', String(earlyStatus?.engineMode));
+check('the silent-worker fallback returns a real status', typeof earlyStatus?.pending === 'number');
+waiting.dispose();
 check('and the program still works without it', main.db.prepare('SELECT count(*) AS n FROM customers').get() !== undefined);
 main.close();
 console.log(`\n${pass} passed, ${fail} failed`);
