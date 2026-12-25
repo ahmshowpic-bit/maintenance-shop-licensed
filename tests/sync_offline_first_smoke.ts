@@ -34,6 +34,8 @@ check('the pair is verified before anything hangs', true);
 const worker = path.join(process.cwd(), 'electron/sync-worker.ts');
 const startHost = (): ReturnType<typeof createSyncHost> => createSyncHost({
   workerFile: worker, dbPath, key, allowed: true, strictDrawer: false,
+  // the window's connection, used only if the worker cannot start: this proof is about the worker's own thread
+  local: { db: pc.db, capabilities: { sqliteVersion: '', fts5: true, fts5Trigram: true } },
   idToken: async () => null, workerExecArgv: ['--import', 'tsx'], callTimeoutMs: 8_000,
   log: (level, message) => { if (level !== 'INFO') console.log(`  worker: ${message}`); },
 });

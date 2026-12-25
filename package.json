@@ -13,6 +13,7 @@
     "build:ui": "npm --prefix frontend run build",
     "build:main": "node scripts/build-main.mjs",
     "typecheck:electron": "tsc -p electron/tsconfig.json",
+    "proof:packaged": "node scripts/packaged-worker-proof.cjs",
     "build": "npm run build:ui && npm run build:main",
     "start": "npm run build && electron .",
     "dist": "npm run build && electron-builder --win --x64 --publish never"
