@@ -1,0 +1,251 @@
+name: verify-sync-ledger-close-0235
+
+on:
+  push:
+    branches:
+      - fix/sync-facts-errors-0235
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-sync-ledger-close-0235-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-and-candidate:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - run: npm run install:all
+      - run: npm run typecheck
+      - run: npm run typecheck:electron
+      - name: Migrations are frozen (blocks the candidate)
+        run: npx tsx tests/migrations_frozen_smoke.ts
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Set candidate version
+        id: version
+        shell: bash
+        run: |
+          node <<'NODE'
+          const fs = require('fs');
+          const version = '0.5.235';
+          const p = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          p.version = version;
+          fs.writeFileSync('package.json', JSON.stringify(p, null, 2) + '\n');
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `v=${version}\n`);
+          console.log('candidate version', version);
+          NODE
+
+      - name: Compare npm test failure sets against main acf35ab (blocks new failures)
+        shell: bash
+        env:
+          BASELINE_SHA: acf35ab6b657a5c599796636f4202cf32b0323fd
+          BRANCH_SHA: ${{ github.sha }}
+          TEST_VERSION: 0.5.235
+        run: |
+          set -euo pipefail
+          git fetch --quiet origin "$BASELINE_SHA"
+          if ! git diff --quiet "$BASELINE_SHA" "$BRANCH_SHA" -- package-lock.json; then
+            echo "The baseline and branch dependency locks differ; install both lockfiles before comparing tests."
+            exit 1
+          fi
+
+          set +e
+          npm test > "$RUNNER_TEMP/branch-npm-test.log" 2>&1
+          branch_rc=$?
+          set -e
+
+          git checkout "$BASELINE_SHA" -- .
+          node <<'NODE'
+          const fs = require('fs');
+          const p = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          p.version = process.env.TEST_VERSION;
+          fs.writeFileSync('package.json', JSON.stringify(p, null, 2) + '\n');
+          NODE
+          set +e
+          npm test > "$RUNNER_TEMP/main-npm-test.log" 2>&1
+          main_rc=$?
+          set -e
+
+          git checkout "$BRANCH_SHA" -- .
+          python3 - "$RUNNER_TEMP/main-npm-test.log" "$RUNNER_TEMP/branch-npm-test.log" "$main_rc" "$branch_rc" "$BASELINE_SHA" "$BRANCH_SHA" <<'PY'
+          import pathlib, re, sys
+          main_path, branch_path, main_rc, branch_rc, baseline_sha, branch_sha = sys.argv[1:]
+          main_rc, branch_rc = int(main_rc), int(branch_rc)
+          summary_re = re.compile(r'(\d+)\s+of\s+(\d+)\s+smoke suites green(?:,\s*(\d+) red)?', re.I)
+          red_re = re.compile(r'^RED\s+(.+?)\s+\(exit\s+\d+\)$', re.I)
+          def read(path):
+              text = pathlib.Path(path).read_text(encoding='utf-8', errors='replace')
+              summary = summary_re.search(text)
+              reds = {m.group(1).strip() for line in text.splitlines() if (m := red_re.search(line.strip()))}
+              if not summary:
+                  raise SystemExit(f'FAIL: no smoke-suite summary found in {path}; the npm test result cannot be compared safely')
+              total_red = int(summary.group(3) or 0)
+              if total_red != len(reds):
+                  raise SystemExit(f'FAIL: parsed {len(reds)} red names but the summary says {total_red} in {path}')
+              return reds, tuple(int(v or 0) for v in summary.groups())
+          main_reds, main_summary = read(main_path)
+          branch_reds, branch_summary = read(branch_path)
+          added = sorted(branch_reds - main_reds)
+          fixed = sorted(main_reds - branch_reds)
+          print(f'main {baseline_sha[:7]}: {main_summary[0]}/{main_summary[1]} smoke suites green, {len(main_reds)} red; names={sorted(main_reds)}; npm test exit {main_rc}')
+          print(f'branch {branch_sha[:7]}: {branch_summary[0]}/{branch_summary[1]} smoke suites green, {len(branch_reds)} red; names={sorted(branch_reds)}; npm test exit {branch_rc}')
+          if added:
+              print('FAIL: branch introduced red smoke suites: ' + ', '.join(added))
+              raise SystemExit(1)
+          if (main_rc != 0 and not main_reds) or (branch_rc != 0 and not branch_reds):
+              print('FAIL: npm test failed outside the named smoke-suite set; cannot treat it as a baseline match')
+              raise SystemExit(1)
+          if fixed:
+              print('Resolved baseline red smoke suites: ' + ', '.join(fixed))
+          print('PASS: branch introduces no new failing smoke suite names relative to the exact main baseline.')
+          PY
+
+      - name: Set version for packaging
+        shell: bash
+        run: |
+          node <<'NODE'
+          const fs = require('fs');
+          const p = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          p.version = '0.5.235';
+          fs.writeFileSync('package.json', JSON.stringify(p, null, 2) + '\n');
+          NODE
+
+      - name: Sync worker boot smoke (no customer license)
+        run: npx tsx tests/sync_worker_boot_smoke.ts
+
+      - name: Build Windows installer
+        run: npm run dist
+        env:
+          GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
+
+      - name: Packaged workers can load (blocks the candidate)
+        run: node scripts/packaged-worker-proof.cjs
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FixManager-Windows-0.5.235-candidate
+          path: release/FixManager-Setup-*.exe
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Prepare exact candidate asset
+        id: localasset
+        shell: bash
+        run: |
+          set -euo pipefail
+          matches=(release/FixManager-Setup-*.exe)
+          if [[ "${#matches[@]}" -ne 1 ]]; then
+            echo "Expected exactly one FixManager Setup installer; found ${#matches[@]}"
+            exit 1
+          fi
+          mkdir -p store
+          cp "${matches[0]}" store/AhmedPro-Repair-Setup.exe
+          local_sha=$(sha256sum store/AhmedPro-Repair-Setup.exe | awk '{print $1}')
+          local_size=$(stat -c '%s' store/AhmedPro-Repair-Setup.exe)
+          echo "local installer bytes=$local_size sha256=$local_sha"
+          echo "sha=$local_sha" >> "$GITHUB_OUTPUT"
+          echo "size=$local_size" >> "$GITHUB_OUTPUT"
+
+      - name: Confirm candidate tag is unused (no overwrite)
+        shell: bash
+        env:
+          STORE_TOKEN: ${{ secrets.STORE_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$STORE_TOKEN" ]]; then
+            echo "::error::STORE_TOKEN is required for the authorized prerelease candidate."
+            exit 1
+          fi
+          for endpoint in \
+            'releases/tags/repair-v0.5.235' \
+            'git/ref/tags/repair-v0.5.235'; do
+            code=$(curl --silent --show-error --location --max-time 45 \
+              --output "$RUNNER_TEMP/store-preflight.json" --write-out '%{http_code}' \
+              -H "Authorization: Bearer $STORE_TOKEN" -H 'Accept: application/vnd.github+json' \
+              "https://api.github.com/repos/ahmshowpic-bit/store/$endpoint")
+            if [[ "$code" != 404 ]]; then
+              echo "::error::Expected unused tag/release (HTTP 404) for $endpoint, got HTTP $code. Refusing to overwrite."
+              exit 1
+            fi
+          done
+          echo 'Candidate tag and release are unused.'
+
+      - name: Publish prerelease candidate to lowercase store (never latest)
+        uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.STORE_TOKEN }}
+        with:
+          repository: ahmshowpic-bit/store
+          token: ${{ secrets.STORE_TOKEN }}
+          target_commitish: main
+          tag_name: repair-v0.5.235
+          name: FixManager Windows 0.5.235 candidate
+          body: Test candidate for the sync fixes. This is a prerelease and is not offered by the in-app updater.
+          prerelease: true
+          make_latest: 'false'
+          files: store/AhmedPro-Repair-Setup.exe
+
+      - name: Read back and verify the published candidate bytes
+        shell: bash
+        env:
+          STORE_TOKEN: ${{ secrets.STORE_TOKEN }}
+          LOCAL_SHA: ${{ steps.localasset.outputs.sha }}
+          LOCAL_SIZE: ${{ steps.localasset.outputs.size }}
+        run: |
+          set -euo pipefail
+          curl --silent --show-error --fail --location --max-time 45 \
+            -H "Authorization: Bearer $STORE_TOKEN" -H 'Accept: application/vnd.github+json' \
+            'https://api.github.com/repos/ahmshowpic-bit/store/releases/tags/repair-v0.5.235' \
+            -o "$RUNNER_TEMP/store-candidate.json"
+          python3 - "$RUNNER_TEMP/store-candidate.json" <<'PY'
+          import json, sys, urllib.parse
+          d = json.load(open(sys.argv[1], encoding='utf-8'))
+          assert d.get('tag_name') == 'repair-v0.5.235'
+          assert d.get('draft') is False and d.get('prerelease') is True
+          assets = [a for a in d.get('assets', []) if a.get('name') == 'AhmedPro-Repair-Setup.exe']
+          assert len(assets) == 1, f'expected one installer asset, got {len(assets)}'
+          a = assets[0]
+          assert a.get('size', 0) >= 5 * 1024 * 1024
+          assert isinstance(a.get('digest'), str) and a['digest'].startswith('sha256:')
+          u = urllib.parse.urlsplit(a.get('browser_download_url', ''))
+          assert u.scheme == 'https' and u.netloc == 'github.com' and '/repos/' not in u.path
+          print('release=' + d['html_url'])
+          print('asset=' + a['browser_download_url'])
+          print('size=' + str(a['size']))
+          print('digest=' + a['digest'])
+          open('candidate-asset-url.txt', 'w', encoding='utf-8').write(a['browser_download_url'])
+          open('candidate-asset-digest.txt', 'w', encoding='utf-8').write(a['digest'])
+          open('candidate-asset-size.txt', 'w', encoding='utf-8').write(str(a['size']))
+          PY
+          asset_url=$(cat candidate-asset-url.txt)
+          curl --silent --show-error --fail --location --max-time 240 \
+            --output "$RUNNER_TEMP/FixManager-Windows-0.5.235-downloaded.exe" \
+            --write-out 'direct download HTTP=%{http_code} bytes=%{size_download}\n' "$asset_url"
+          actual_size=$(stat -c '%s' "$RUNNER_TEMP/FixManager-Windows-0.5.235-downloaded.exe")
+          actual_sha=$(sha256sum "$RUNNER_TEMP/FixManager-Windows-0.5.235-downloaded.exe" | awk '{print $1}')
+          expected_sha=$(sed 's/^sha256://' candidate-asset-digest.txt)
+          expected_size=$(cat candidate-asset-size.txt)
+          [[ "$actual_size" == "$expected_size" ]]
+          [[ "$actual_sha" == "$expected_sha" ]]
+          [[ "$actual_size" == "$LOCAL_SIZE" ]]
+          [[ "$actual_sha" == "$LOCAL_SHA" ]]
+          {
+            echo '## Verified Windows 0.5.235 prerelease candidate'
+            echo
+            echo "- Direct installer: $asset_url"
+            echo "- Bytes: $actual_size"
+            echo "- SHA-256: $actual_sha"
+            echo '- Release remains prerelease; `store/version.json` was not changed.'
+          } >> "$GITHUB_STEP_SUMMARY"

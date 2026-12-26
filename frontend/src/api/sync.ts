@@ -106,9 +106,10 @@ export interface SyncCompareTable { tbl: string; rows: number; deleted: number; 
 export interface SyncCompareOwing { uid: string | null; name: string; repairs: number; billed: number; paid: number; owed: number }
 /** One line of the sync diagnostic recorder (core/sync/diagnostics). Counts and gate names, never personal data. */
 export interface SyncDiagLine {
-  at: string; gate: string; outcome: 'ok' | 'blocked' | 'failed' | 'idle';
+  at: string; gate: string; outcome: 'ok' | 'ok-with-errors' | 'blocked' | 'failed' | 'idle';
   sent?: number; received?: number; bytes?: number; ms?: number; error?: string;
   bootstrap?: string; detail?: string | null; shopId?: boolean; session?: boolean; listener?: string;
+  closedWaiting?: number; openWaiting?: number; waitingCandidates?: number; waitingResolved?: number;
 }
 
 export const syncApi = {

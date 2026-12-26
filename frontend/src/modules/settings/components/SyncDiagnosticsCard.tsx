@@ -73,10 +73,11 @@ export function SyncDiagnosticsCard() {
             {lines.length === 0 ? <p className="text-muted">لا يوجد سجل بعد.</p> : lines.slice().reverse().map((l, i) => (
               <p key={`${l.at}-${i}`} className="whitespace-pre-wrap break-words">
                 <span className="text-muted">{l.at.slice(11, 19)}</span>{' '}
-                <span className={l.outcome === 'ok' ? 'text-green-600' : l.outcome === 'blocked' || l.outcome === 'failed' ? 'text-warning' : 'text-muted'}>{l.outcome}</span>{' '}
+                <span className={l.outcome === 'ok' ? 'text-green-600' : l.outcome === 'blocked' || l.outcome === 'failed' || l.outcome === 'ok-with-errors' ? 'text-warning' : 'text-muted'}>{l.outcome}</span>{' '}
                 <span className="font-bold">{l.gate}</span>
                 {l.sent !== undefined ? ` sent=${l.sent} recv=${l.received ?? 0}` : ''}
                 {l.ms !== undefined ? ` ${l.ms}ms` : ''}
+                {l.closedWaiting !== undefined || l.openWaiting !== undefined ? ` waiting-closed=${l.closedWaiting ?? 0} waiting-open=${l.openWaiting ?? 0} waiting-resolved=${l.waitingResolved ?? 0}/${l.waitingCandidates ?? 0}` : ''}
                 {l.bootstrap ? ` boot=${l.bootstrap}${l.detail ? `/${l.detail}` : ''}` : ''}
                 {l.error ? ` — ${l.error}` : ''}
               </p>

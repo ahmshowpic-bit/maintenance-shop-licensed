@@ -33,6 +33,7 @@ import { peerSyncVersion, recordHeartbeat, refreshPeerPresence, setReconcileStat
 import { BATCH_MAX_BYTES, BATCH_MAX_CHANGES, SYNC_WIRE_VERSION, utf8Bytes } from './quota';
 import { maybeReconcileOwing } from './reconcile';
 import { owingDigest, syncDigest, PEER_OWING_KEYS } from './compare';
+import { captureWaitingCloseCandidates, closeAlreadyPresentWaiting, type WaitingCloseCandidate, type WaitingCloseResult } from './waitingClose';
 import {
   advanceBaselinesFromAck, approvePairingIfAny, checkBootstrapAck, downloadBootstrap, localBootstrap, queueDigestRecovery, resendTrapped, recordLastExchange,
   pollPairingApproval, pruneQueue, publishBootstrap, readControl, readManifest, refreshPhoneProgress, writeAck, writeControl, handleBootstrapRetryRequest,
@@ -53,6 +54,7 @@ export interface FirestoreRunSummary {
   errors: string[];
   state: BootstrapState;
   detail: string | null;
+  waitingClose?: WaitingCloseResult;
 }
 
 export interface ExchangeContext {
@@ -618,6 +620,15 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
   const failed: PublishFailure[] = [];
   const errors: string[] = [];
   const local = await localBootstrap(db);
+  let waitingCloseCandidates: WaitingCloseCandidate[] | null = null;
+  if (ctx.role === 'pc') {
+    try {
+      const done = await db.get<{ value: string }>('SELECT value FROM settings WHERE key = ?', 'sync_waiting_close_v1_complete');
+      if (!done) waitingCloseCandidates = await captureWaitingCloseCandidates(db);
+    } catch { /* older schema or an unreadable queue: do not close anything */ }
+  }
+  let waitingClose: WaitingCloseResult | undefined;
+  let closeEligible = false;
   const summary = (partial: Partial<FirestoreRunSummary>): FirestoreRunSummary => ({
     sent: 0, received: 0, acknowledged: 0, applied: null, read: 0, failed, errors,
     state: local.state, detail: local.detail, ...partial,
@@ -911,6 +922,10 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
       await db.run(`INSERT INTO settings (key, value) VALUES ('sync_last_rest_drain_read', ?)
                     ON CONFLICT(key) DO UPDATE SET value = excluded.value`, String(read)).catch(() => undefined);
     }
+    // Capture a candidate set before the exchange, but don't touch it yet. This attempt is eligible only after its
+    // verified peer drain has completed without a contained or publish error; final closure waits until the whole tick.
+    closeEligible = ctx.role === 'pc' && peerReady && !!peerInstance && drainDue
+      && waitingCloseCandidates !== null && waitingCloseCandidates.length > 0 && !errors.length && !failed.length;
     const heldAfter = Number((await db.get<{ n: number }>(
       'SELECT (SELECT COUNT(*) FROM sync_waiting WHERE closed_at IS NULL) + (SELECT COUNT(*) FROM sync_deferred) AS n').catch(() => null))?.n ?? 0);
     if (heldAfter > 0) {
@@ -930,7 +945,10 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
         if (drained) { if (!applied) applied = drained; else mergeInto(applied, drained); }
       }
       const waitingBefore = await db.all<{ row: string }>('SELECT row FROM sync_waiting WHERE closed_at IS NULL').catch(() => []);
-      const retry = await applyMergeBundle(db, { from: peer, rows: {} }).catch(() => null);
+      const skipWaiting = closeEligible && waitingCloseCandidates
+        ? new Set(waitingCloseCandidates.map((row) => `${row.tbl}:${row.remoteId}`))
+        : undefined;
+      const retry = await applyMergeBundle(db, { from: peer, rows: {} }, { skipWaiting }).catch(() => null);
       if (retry) {
         if (!applied) applied = retry; else mergeInto(applied, retry);
         const stillWaiting = new Set((await db.all<{ tbl: string; remote_id: number }>('SELECT tbl, remote_id FROM sync_waiting WHERE closed_at IS NULL').catch(() => []))
@@ -984,6 +1002,13 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
     await recordHeartbeat(db, ctx.client, ctx.role).catch(() => undefined);
   }
 
+  // Commit the one-time closure only after the full successful peer tick, and before exposing the completion result.
+  // Candidate rows were skipped by the ordinary retry above, so a failed exchange cannot apply an unproven duplicate.
+  if (closeEligible && waitingCloseCandidates !== null && !errors.length && !failed.length
+      && !applied?.skipped.length && !applied?.rejected?.length) {
+    try { waitingClose = await closeAlreadyPresentWaiting(db, waitingCloseCandidates); }
+    catch (e) { errors.push(`close-waiting: ${e instanceof Error ? e.message : String(e)}`); }
+  }
   const after = await localBootstrap(db);
   const sum = (m: Record<string, number> | undefined): number => Object.values(m ?? {}).reduce((s, n) => s + n, 0);
   const received = sum(applied?.inserted) + sum(applied?.updated);
@@ -995,7 +1020,7 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
   if (ctx.role === 'pc' && control.phoneState === 'verified') schedulePcPrune(db, ctx.client, control);
   return {
     sent, received, acknowledged: ackAdvanced + ackedPeer, applied, read, failed, errors,
-    state: after.state, detail: after.detail,
+    state: after.state, detail: after.detail, ...(waitingClose ? { waitingClose } : {}),
   };
 }
 

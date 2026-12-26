@@ -6,7 +6,7 @@ import path from 'node:path';
 import { openDatabase } from '../backend/src/core/database/connection';
 import { migrate } from '../backend/src/core/database/migrator';
 import { NodeADb } from '../backend/src/core/database/adb-node';
-import { syncDiagFacts } from '../backend/src/core/sync/diagnostics';
+import { recordSyncDiag, syncDiagFacts, syncDiagText } from '../backend/src/core/sync/diagnostics';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sync-diag-facts-'));
 const opened = openDatabase({ path: path.join(tmp, 'shop.db'), key: crypto.randomBytes(32) });
@@ -49,8 +49,16 @@ try {
   assert.ok(text.includes('تقارير غير معروضة: 1'), text);
   assert.ok(text.includes('حركات الدرج=1 | مجموع الدرج=250'), text);
   assert.ok(text.includes('حركات الأرباح=1 | مجموع الأرباح=200'), text);
+  assert.ok(text.includes('capital_transactions (amount | kind | created_at):'), text);
+  assert.ok(text.includes('  250 | "deposit" | "2026-12-20T10:00:00.000Z"'), text);
+  assert.ok(text.includes('profit_transactions (amount | kind | created_at):'), text);
+  assert.ok(text.includes('repair_payments (repair uid | amount | paid_at | deleted_at):'), text);
+  assert.ok(text.includes('stock_movements (item uid | change_qty | reason | created_at):'), text);
   assert.ok(text.includes('"capital_transactions" | صفوف=1'), text);
+  assert.ok(text.includes('صفوف مغلقة كموجودة مسبقًا: 0'), text);
   assert.equal(after, before, 'diagnostics must remain read-only');
+  recordSyncDiag({ gate: 'exchange', outcome: 'ok-with-errors', error: 'drain: unavailable', closedWaiting: 4, openWaiting: 2 });
+  assert.match(syncDiagText(), /exchange \| ok-with-errors.*waiting-closed=4 waiting-open=2.*err=drain: unavailable/);
   console.log('PASS sync diagnostics export includes queue facts, ledger amounts, rejected/deferred/report counts, table totals and performs no writes');
 } finally {
   opened.close();

@@ -45,6 +45,13 @@ export interface SyncRunResult {
   skipped: SyncSkipped[];
   /** publish failures + contained step failures this run (Android parity) */
   failed: number;
+  /** contained steps that failed while the exchange continued, with step names */
+  containedErrors?: string[];
+  publishFailed?: number;
+  closedWaiting?: number;
+  openWaiting?: number;
+  waitingCandidates?: number;
+  waitingResolved?: number;
 }
 /** What the exchange at start actually did. Kept in memory: the program runs it once per opening, so this is that run. */
 export interface SyncLastRun { at: string; sent: number; received: number; updated: number; questions: number; pending: number }
@@ -503,8 +510,11 @@ export class SyncService {
     this.running = this.exchange()
       .then((r) => {
         this.last = { at: new Date().toISOString(), sent: r.sent, received: r.received, updated: r.updated, questions: r.questions, pending: r.pending };
-        recordSyncDiag({ gate: this.diag.gate, outcome: r.failed > 0 ? 'failed' : 'ok', sent: r.sent, received: r.received, ms: Date.now() - startedAt,
-          error: r.skipped[0]?.why, bootstrap: this.diag.bootstrap, detail: this.diag.detail, shopId: this.diag.shopId, session: this.session !== null, listener: this.diag.listener });
+        const outcome = r.containedErrors?.length && !r.publishFailed ? 'ok-with-errors' : r.failed > 0 ? 'failed' : 'ok';
+        recordSyncDiag({ gate: this.diag.gate, outcome, sent: r.sent, received: r.received, ms: Date.now() - startedAt,
+          error: r.containedErrors?.join(' | ') || r.skipped[0]?.why, bootstrap: this.diag.bootstrap, detail: this.diag.detail,
+          closedWaiting: r.closedWaiting, openWaiting: r.openWaiting, waitingCandidates: r.waitingCandidates, waitingResolved: r.waitingResolved,
+          shopId: this.diag.shopId, session: this.session !== null, listener: this.diag.listener });
         if (r.skipped.length) this.problem = { at: new Date().toISOString(), kind: 'error', message: failureText(new Error(r.skipped[0]!.why)), detail: r.skipped[0]!.why };
         else { this.problem = null; try { this.o.onExchangeSuccess?.(); } catch { /* bookkeeping never blocks sync */ } }
         this.offlineStreak = 0;
@@ -677,6 +687,14 @@ export class SyncService {
         ...(applied?.skipped ?? []).map((s) => ({ tbl: s.tbl, remoteId: s.remoteId, why: s.why })),
       ],
       failed,
+      containedErrors: summary.errors,
+      publishFailed: summary.failed.length,
+      ...(summary.waitingClose ? {
+        closedWaiting: summary.waitingClose.closed,
+        openWaiting: summary.waitingClose.openCandidates,
+        waitingCandidates: summary.waitingClose.candidates,
+        waitingResolved: summary.waitingClose.resolvedCandidates,
+      } : {}),
     };
   }
 

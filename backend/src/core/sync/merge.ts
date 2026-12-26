@@ -54,6 +54,7 @@ const NATURAL_KEY: Partial<Record<MergeTable, string>> = { categories: 'name', d
 const SINGLETON: Partial<Record<MergeTable, number>> = { shop_profile: 1 };
 
 export interface MergeBundle { from: string; rows: Partial<Record<MergeTable, Row[]>> }
+export interface MergeOptions { skipWaiting?: ReadonlySet<string> }
 export interface MergeConflict { tbl: MergeTable; remoteId: number; localId: number; reason: 'changed-here' | 'missing-reference' | 'rejected'; column?: string }
 export interface MergeResult {
   inserted: Record<string, number>; updated: Record<string, number>; deduped: Record<string, number>;
@@ -493,7 +494,7 @@ export async function drainDeferred(db: ADb, parentTbl: string, parentLocalId: n
   return out;
 }
 
-export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<MergeResult> {
+export async function applyMergeBundle(db: ADb, bundle: MergeBundle, options: MergeOptions = {}): Promise<MergeResult> {
   const result: MergeResult = {
     inserted: {}, updated: {}, deduped: {}, unchanged: 0, conflicts: [], skipped: [], deferred: [], rejected: [], reviewed: 0,
   };
@@ -584,6 +585,7 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
         if (bundle.from !== 'deferred') {
           const waiting = await db.all<{ tbl: string; remote_id: number; row: string }>('SELECT tbl, remote_id, row FROM sync_waiting WHERE closed_at IS NULL ORDER BY id');
           for (const w of waiting) {
+            if (options.skipWaiting?.has(`${w.tbl}:${w.remote_id}`)) continue;
             const tbl = w.tbl as MergeTable;
             if (!MERGE_ORDER.includes(tbl)) continue;
             const rows = (bundle.rows[tbl] ??= []);

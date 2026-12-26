@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import type { ADb } from '../database/adb';
 import { tableCounts } from './compare';
 
-export type SyncDiagOutcome = 'ok' | 'blocked' | 'failed' | 'idle';
+export type SyncDiagOutcome = 'ok' | 'ok-with-errors' | 'blocked' | 'failed' | 'idle';
 export interface SyncDiagLine {
   at: string;
   /** which named step it reached or was blocked by: config, pairing, identity, exchange, licence, backoff, idle */
@@ -31,6 +31,10 @@ export interface SyncDiagLine {
   shopId?: boolean;
   session?: boolean;
   listener?: string;
+  closedWaiting?: number;
+  openWaiting?: number;
+  waitingCandidates?: number;
+  waitingResolved?: number;
 }
 const MAX_LINES = 200;                 // in memory
 const MAX_FILE_BYTES = 128 * 1024;     // on disk
@@ -73,6 +77,7 @@ const format = (l: SyncDiagLine): string => {
   if (l.ms !== undefined) bits.push(`${l.ms}ms`);
   if (l.sent !== undefined || l.received !== undefined) bits.push(`sent=${l.sent ?? 0} recv=${l.received ?? 0}`);
   if (l.bytes !== undefined) bits.push(`bytes=${l.bytes}`);
+  if (l.closedWaiting !== undefined || l.openWaiting !== undefined) bits.push(`waiting-closed=${l.closedWaiting ?? 0} waiting-open=${l.openWaiting ?? 0} waiting-resolved=${l.waitingResolved ?? 0}/${l.waitingCandidates ?? 0}`);
   bits.push(`boot=${l.bootstrap ?? '?'}${l.detail ? `/${l.detail}` : ''}`);
   bits.push(`shop=${l.shopId === undefined ? '?' : l.shopId ? 'yes' : 'no'} session=${l.session === undefined ? '?' : l.session ? 'yes' : 'no'}`);
   if (l.listener) bits.push(`listener=${l.listener}`);
@@ -188,6 +193,32 @@ export async function syncDiagFacts(db: ADb): Promise<string> {
     lines.push(`حركات الدرج=${Number(money?.capital_rows ?? 0)} | مجموع الدرج=${Number(money?.drawer ?? 0)}`);
     lines.push(`حركات الأرباح=${Number(money?.profit_rows ?? 0)} | مجموع الأرباح=${Number(money?.profit ?? 0)}`);
 
+    const capitalRows = await db.all<{ amount: number; kind: string; created_at: string }>(
+      'SELECT amount, kind, created_at FROM capital_transactions ORDER BY ABS(amount) DESC, amount DESC, kind, created_at');
+    lines.push('capital_transactions (amount | kind | created_at):');
+    lines.push(...(capitalRows.length ? capitalRows.map((r) => `  ${Number(r.amount)} | ${show(r.kind)} | ${show(r.created_at)}`) : ['  لا يوجد']));
+
+    const profitRows = await db.all<{ amount: number; kind: string; created_at: string }>(
+      'SELECT amount, kind, created_at FROM profit_transactions ORDER BY ABS(amount) DESC, amount DESC, kind, created_at');
+    lines.push('profit_transactions (amount | kind | created_at):');
+    lines.push(...(profitRows.length ? profitRows.map((r) => `  ${Number(r.amount)} | ${show(r.kind)} | ${show(r.created_at)}`) : ['  لا يوجد']));
+
+    const paymentRows = await db.all<{ repair_uid: string | null; amount: number; paid_at: string; deleted_at: string | null }>(
+      `SELECT (SELECT u.uid FROM sync_uid u WHERE u.tbl = 'repairs' AND u.local_id = p.repair_id) AS repair_uid,
+              p.amount, p.paid_at, p.deleted_at FROM repair_payments p
+        ORDER BY repair_uid, p.amount, p.paid_at, p.deleted_at`);
+    lines.push('repair_payments (repair uid | amount | paid_at | deleted_at):');
+    lines.push(...(paymentRows.length ? paymentRows.map((r) => `  ${show(r.repair_uid)} | ${Number(r.amount)} | ${show(r.paid_at)} | ${show(r.deleted_at)}`) : ['  لا يوجد']));
+
+    const stockRows = await db.all<{ item_uid: string | null; change_qty: number; reason: string; created_at: string }>(
+      `SELECT (SELECT u.uid FROM sync_uid u WHERE u.tbl = 'items' AND u.local_id = m.item_id) AS item_uid,
+              m.change_qty, m.reason, m.created_at FROM stock_movements m
+        ORDER BY item_uid, m.change_qty, m.reason, m.created_at`);
+    lines.push('stock_movements (item uid | change_qty | reason | created_at):');
+    lines.push(...(stockRows.length ? stockRows.map((r) => `  ${show(r.item_uid)} | ${Number(r.change_qty)} | ${show(r.reason)} | ${show(r.created_at)}`) : ['  لا يوجد']));
+
+    lines.push(`صفوف مغلقة كموجودة مسبقًا: ${Number((await db.get<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM sync_waiting WHERE closed_reason = 'already-present'"))?.n ?? 0)}`);
     lines.push('عدد الصفوف في جداول المزامنة:');
     const tables = await tableCounts(db);
     lines.push(...tables.map((r) => `  ${show(r.tbl)} | صفوف=${r.rows} | محذوفة=${r.deleted} | مجموعات مكررة=${r.duplicates}`));
