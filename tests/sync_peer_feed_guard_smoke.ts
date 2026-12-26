@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createPeerFeedHealthGuard, PEER_FEED_QUIET_MS, shouldTouchFirebase } from '../backend/src/core/sync/supervisor';
+import { createPeerFeedHealthGuard, createPeerFeedRestartGuard, PEER_FEED_QUIET_MS, PEER_FEED_REBUILD_COOLDOWN_MS, shouldTouchFirebase } from '../backend/src/core/sync/supervisor';
 
 const idle = {
   verified: true, listenerLive: true, pending: 0, peerPending: 0, waiting: 0,
@@ -22,5 +22,12 @@ assert.equal(guard({ ...sample, peerAt: new Date(base + 60_000).toISOString(), n
 assert.equal(guard({ ...sample, peerAt: new Date(base + 120_000).toISOString(), now: base + 140_000 }), true, 'two minutes plus two probes and advancing heartbeat mark the feed quiet');
 assert.equal(guard({ ...sample, peerAt: new Date(base + 120_000).toISOString(), delivered: 1, now: base + 145_000 }), false, 'a delivered row resets quiet detection');
 assert.equal(guard({ ...sample, peerAt: new Date(base + 120_000).toISOString(), delivered: 1, peerPending: 2, now: base + 150_000 }), false, 'reported peer work suppresses the no-work feed guard');
+
+const restart = createPeerFeedRestartGuard();
+assert.equal(restart({ ...sample, peerAt: new Date(base + 10_000).toISOString(), now: base + 20_000 }), false, 'restart guard shares the sustained quiet predicate');
+assert.equal(restart({ ...sample, peerAt: new Date(base + 60_000).toISOString(), now: base + 80_000 }), false, 'restart guard waits for quiet interval');
+assert.equal(restart({ ...sample, peerAt: new Date(base + 120_000).toISOString(), now: base + 140_000 }), true, 'first sustained quiet window allows a restart');
+assert.equal(restart({ ...sample, peerAt: new Date(base + 130_000).toISOString(), now: base + 145_000 }), false, 'restart cooldown blocks repeated restarts');
+assert.equal(restart({ ...sample, peerAt: new Date(base + 600_000).toISOString(), now: base + 140_000 + PEER_FEED_REBUILD_COOLDOWN_MS }), true, 'restart is allowed again after the ten-minute cooldown');
 assert.equal(PEER_FEED_QUIET_MS, 120_000);
 console.log('PASS peer-work gate opens only on work, and silent-feed guard requires advancing heartbeats, two minutes, two probes and no delivery');

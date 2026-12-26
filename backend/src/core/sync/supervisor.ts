@@ -92,6 +92,19 @@ export function createPeerFeedHealthGuard(): (probe: PeerFeedProbe) => boolean {
   };
 }
 
+/** Add a ten-minute cooldown to the sustained quiet-feed predicate. */
+export function createPeerFeedRestartGuard(): (probe: PeerFeedProbe) => boolean {
+  const quiet = createPeerFeedHealthGuard();
+  let lastRestartAt: number | null = null;
+  return (probe) => {
+    if (!quiet(probe)) return false;
+    const now = probe.now ?? Date.now();
+    if (lastRestartAt !== null && now - lastRestartAt < PEER_FEED_REBUILD_COOLDOWN_MS) return false;
+    lastRestartAt = now;
+    return true;
+  };
+}
+
 /**
  * Listener recovery is state-independent: unpaired/fenced/verify-failed must still
  * clean up a dead feed and restart it (applying stays fenced by listenerMayApply),

@@ -22,7 +22,7 @@ import { recordSyncDiag, syncDiagFacts } from '../../core/sync/diagnostics';
 import { sessionActionNeeded, syncTruth, visibleSessionProblem } from '../../core/sync/sessionState';
 import type { SyncTruth } from '../../core/sync/sessionState';
 import { createInstantSync, registerInstantSync } from '../../core/sync/instantSync';
-import { createPeerFeedHealthGuard, createSyncSupervisor, shouldTouchFirebase, SUPERVISOR_INTERVAL_MS, PEER_FEED_REBUILD_COOLDOWN_MS, supervisorBackoffMs, listenerRecovery, feedMayStart, type SyncSupervisor } from '../../core/sync/supervisor';
+import { createPeerFeedRestartGuard, createSyncSupervisor, shouldTouchFirebase, SUPERVISOR_INTERVAL_MS, supervisorBackoffMs, listenerRecovery, feedMayStart, type SyncSupervisor } from '../../core/sync/supervisor';
 import { refreshPeerPresence } from '../../core/sync/presence';
 import type { FirebaseApp } from 'firebase/app';
 import { failureDetail, failureKind, failureText } from '../../core/sync/failureText';
@@ -147,9 +147,8 @@ export class SyncService {
   private lastRestoreAt = 0;
   /** Bounded peer-heartbeat read for the closed exchange gate. */
   private lastPresenceAt = 0;
-  private peerFeedHealth = createPeerFeedHealthGuard();
+  private peerFeedHealth = createPeerFeedRestartGuard();
   private peerFeedRebuildRequested = false;
-  private lastPeerFeedRestartAt = 0;
 
   setQueueSession(client: FirestoreClient | null, idToken: string | null = null, opts?: { explicitDisconnect?: boolean; app?: FirebaseApp | null }): void {
     this.session = client;
@@ -434,15 +433,13 @@ export class SyncService {
         const peerPending = Number((await db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'sync_peer_pending'").catch(() => null))?.value ?? 0);
         const peerAt = (await db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'sync_peer_at'").catch(() => null))?.value ?? null;
         const listenerHealth = this.watch?.health();
-        const quietFeedDetected = !!listenerHealth && listenerHealth.state === 'live' && this.peerFeedHealth({
-          peerAt, lastExchangeAt: boot?.lastExchangeAt ?? null, listenerLastAt: listenerHealth.lastAt,
-          delivered: listenerHealth.delivered, peerPending, now: Date.now(),
-        });
         const now = Date.now();
-        const peerFeedQuiet = quietFeedDetected && now - this.lastPeerFeedRestartAt >= PEER_FEED_REBUILD_COOLDOWN_MS;
+        const peerFeedQuiet = !!listenerHealth && listenerHealth.state === 'live' && this.peerFeedHealth({
+          peerAt, lastExchangeAt: boot?.lastExchangeAt ?? null, listenerLastAt: listenerHealth.lastAt,
+          delivered: listenerHealth.delivered, peerPending, now,
+        });
         if (peerFeedQuiet) {
           this.peerFeedRebuildRequested = true;
-          this.lastPeerFeedRestartAt = now;
           recordSyncDiag({ gate: 'listener', outcome: 'blocked', bootstrap: boot?.state,
             detail: `feed quiet while peer advanced; peerAt=${new Date(Date.parse(peerAt!)).toISOString()}; lastExchangeAt=${new Date(Date.parse(boot!.lastExchangeAt!)).toISOString()}` });
         }
