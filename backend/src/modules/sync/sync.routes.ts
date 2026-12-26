@@ -13,6 +13,7 @@ const S = {
   notice: { body: z.strictObject({ id: z.number().int().positive(), choice: z.enum(['deleted-here', 'kept']) }) },
   dropped: { body: z.strictObject({ id: z.number().int().positive() }) },
   recover: { body: z.strictObject({ code: z.string().min(8).max(64) }) },
+  compareResend: { body: z.strictObject({ rows: z.array(z.strictObject({ tbl: z.string().min(1).max(80), rowUid: z.string().min(1).max(128) })).max(500) }) },
 } as const;
 
 /** Mounted at /api/sync. The exchange with the phone: what is waiting, the run, and his answers. */
@@ -40,6 +41,14 @@ export function createSyncRouter(svc: SyncService): Router {
       throw new AppError('CONFLICT', failureText(e), 502);
     }
   }));
+  r.get('/compare-resend', h(async (req, res) => {
+    const sessionId = typeof req.query.session === 'string' ? req.query.session : '';
+    if (!sessionId) throw new AppError('VALIDATION_ERROR', 'أدخل معرّف جلسة المقارنة.', 422);
+    ok(res, await svc.compareResendRead(sessionId));
+  }));
+  r.post('/compare-resend/session', h(async (_req, res) => ok(res, await svc.compareResendCreate())));
+  r.post('/compare-resend/:session/publish', h(async (req, res) => ok(res, await svc.compareResendPublish(String(req.params.session ?? '')))));
+  r.post('/compare-resend/resend', validate(S.compareResend), h(async (_req, res) => ok(res, await svc.compareResendRows(valid<typeof S.compareResend>(res).body.rows))));
   r.get('/recent', h(async (_req, res) => ok(res, await svc.recent())));
   r.get('/duplicates', h(async (_req, res) => ok(res, await svc.duplicates())));
   r.get('/conflicts', h(async (_req, res) => ok(res, await svc.conflicts())));

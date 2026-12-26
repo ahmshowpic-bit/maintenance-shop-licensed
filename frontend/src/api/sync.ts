@@ -103,6 +103,10 @@ export interface SyncDropped {
 
 /** The exchange with the phone. It runs by itself when the program opens; these read the result and take his answers. */
 export interface SyncCompareTable { tbl: string; rows: number; deleted: number; duplicates: number }
+export interface SyncCompareRow { rowUid: string; tuple: Record<string, string | number | null>; displayName?: string }
+export type SyncCompareLists = Record<'capital_transactions' | 'profit_transactions' | 'repair_payments' | 'stock_movements', SyncCompareRow[]>;
+export interface SyncCompareSession { sessionId: string; generation: number; device: 'pc' | 'android'; own: SyncCompareLists; peer: SyncCompareLists | null; peerReady: boolean; excludedWithoutUid: number; peerExcludedWithoutUid?: number }
+export interface SyncCompareSelection { tbl: keyof SyncCompareLists; rowUid: string }
 export interface SyncCompareOwing { uid: string | null; name: string; repairs: number; billed: number; paid: number; owed: number }
 /** One line of the sync diagnostic recorder (core/sync/diagnostics). Counts and gate names, never personal data. */
 export interface SyncDiagLine {
@@ -113,6 +117,10 @@ export interface SyncDiagLine {
 }
 
 export const syncApi = {
+  compareResendCreate: async () => (await syncRequest<SyncCompareSession>({ method: 'POST', url: '/sync/compare-resend/session', data: {} })).data,
+  compareResendRead: async (sessionId: string) => (await syncRequest<SyncCompareSession>({ method: 'GET', url: '/sync/compare-resend', params: { session: sessionId } })).data,
+  compareResendPublish: async (sessionId: string) => (await syncRequest<SyncCompareSession>({ method: 'POST', url: `/sync/compare-resend/${encodeURIComponent(sessionId)}/publish`, data: {} })).data,
+  compareResendRows: async (rows: SyncCompareSelection[]) => (await syncRequest<{ reJournaled: number }>({ method: 'POST', url: '/sync/compare-resend/resend', data: { rows } })).data,
   status: async () => (await syncRequest<SyncStatus>({ method: 'GET', url: '/sync' })).data,
   /** «تشخيص المزامنة»: the recorder's last lines, and its switch */
   diag: async () => (await syncRequest<{ enabled: boolean; lines: SyncDiagLine[] }>({ method: 'GET', url: '/sync/diag' })).data,

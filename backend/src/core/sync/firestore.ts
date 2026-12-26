@@ -31,6 +31,7 @@ import { changeName } from './firestoreClient';
 import { retryRejected } from './conflicts';
 import { peerSyncVersion, recordHeartbeat, refreshPeerPresence, setReconcileState, storedPeerPresence } from './presence';
 import { BATCH_MAX_BYTES, BATCH_MAX_CHANGES, SYNC_WIRE_VERSION, utf8Bytes } from './quota';
+import { reportFilteredChanges } from './filterReports';
 import { maybeReconcileOwing } from './reconcile';
 import { owingDigest, syncDigest, PEER_OWING_KEYS } from './compare';
 import { captureWaitingCloseCandidates, closeAlreadyPresentWaiting, type WaitingCloseCandidate, type WaitingCloseResult } from './waitingClose';
@@ -564,8 +565,9 @@ export async function applyRemote(
 ): Promise<{ read: number; applied: MergeResult | null; ackRows: AckRow[]; throughSeq: number }> {
   if (!peerInstance) return { read: 0, applied: null, ackRows: [], throughSeq: 0 };
   const cursor = await readCursor(db, peer, peerInstance);
-  const docs = (await ctx.client.changes(peer, peerInstance, cursor, limit))
-    .filter((d) => d.protocol === 2 && d.generation <= generation && (!peerUid || d.authorUid === peerUid));
+  const fetched = await ctx.client.changes(peer, peerInstance, cursor, limit);
+  const docs = fetched.filter((d) => d.protocol === 2 && d.generation <= generation && (!peerUid || d.authorUid === peerUid));
+  await reportFilteredChanges(db, peer, fetched, generation, peerUid);
   const { result, ackRows, throughSeq } = await applyDocuments(db, peer, docs);
   await retryRejected(db, peer);
   return { read: docs.length, applied: docs.length ? result : null, ackRows, throughSeq };

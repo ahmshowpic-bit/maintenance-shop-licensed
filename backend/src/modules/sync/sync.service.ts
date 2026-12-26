@@ -7,6 +7,7 @@
  */
 import { AppError } from '../../core/errors';
 import type { Db } from '../../core/database/connection';
+import type { ADb } from '../../core/database/adb';
 import { NodeADb } from '../../core/database/adb-node';
 import { pendingCount } from '../../core/database/changeLog';
 import { loadFirestoreConfig, type FirestoreConfig } from '../../core/sync/firestoreConfig';
@@ -30,6 +31,8 @@ import { owingCustomers, tableCounts, type ComparePayload } from '../../core/syn
 import { pruneQueue } from '../../core/sync/prune';
 import { firestoreExchange, PASS_BUDGET_MS, quotaSupervisorState } from '../../core/sync/firestore';
 import { pruneRecent, recentChanges, type RecentChange } from '../../core/sync/recent';
+import { createCompareSession, publishCompareResponse, readCompareSession, reJournalOwnedRows } from '../../core/sync/compareResend';
+import type { CompareSessionView } from '../../core/sync/compareResend';
 import { detectDuplicates, openDuplicates, type DuplicatePair } from '../../core/sync/duplicates';
 import {
   differingFields, dismissSuspect, droppedCount, markReportsSeen, openConflictCount, openConflicts, openDropped, openNoticeCount, openNotices, openReportCount, openReports,
@@ -760,6 +763,33 @@ export class SyncService {
   }
   async reviewSeen(): Promise<{ seen: number }> {
     return { seen: await markReviewSeen(this.adb()) };
+  }
+
+  async compareResendCreate(): Promise<CompareSessionView> {
+    return this.withCompareClient((db, client) => createCompareSession(db, client, this.o.device as 'pc' | 'android'));
+  }
+
+  async compareResendRead(sessionId: string): Promise<CompareSessionView> {
+    return this.withCompareClient((db, client) => readCompareSession(db, client, this.o.device as 'pc' | 'android', sessionId));
+  }
+
+  async compareResendPublish(sessionId: string): Promise<CompareSessionView> {
+    return this.withCompareClient((db, client) => publishCompareResponse(db, client, this.o.device as 'pc' | 'android', sessionId));
+  }
+
+  async compareResendRows(rows: Array<{ tbl: string; rowUid: string }>): Promise<{ reJournaled: number }> {
+    const count = await reJournalOwnedRows(this.adb(), rows);
+    return { reJournaled: count };
+  }
+
+  private async withCompareClient<T>(work: (db: ADb, client: FirestoreClient) => Promise<T>): Promise<T> {
+    const db = this.adb();
+    const cfg = this.o.firebase?.();
+    if (!cfg) throw new AppError('CONFLICT', 'المزامنة غير مهيأة في هذه النسخة.', 409);
+    const local = await localBootstrap(db);
+    const shopId = await linkedShopId(db).catch(() => null) ?? local.shop_id;
+    if (!shopId || local.state !== 'verified') throw new AppError('CONFLICT', 'المقارنة تحتاج جهازين مربوطين ومكتملين.', 409);
+    return withDeviceClient(db, cfg, shopId, (client) => work(db, client));
   }
 
   /** Read-only local queue facts for the diagnostics export, queried inside the open SQLCipher connection. */

@@ -150,11 +150,51 @@ service cloud.firestore {
           allow delete: if isPc();
         }
       }
+
+      // Compare-and-resend sessions: a generation-scoped manifest and one response per paired device.
+      // The response contains ledger identity tuples and row UIDs only; names stay on each device.
+      match /ledgerCompare/{sessionId} {
+        allow get: if canRead();
+        allow list: if false;
+        allow create: if hasControl(shopId) && request.resource.data.protocol == 1
+          && control(shopId).phoneUid != '' && control(shopId).phoneState == 'verified'
+          && request.resource.data.generation == control(shopId).generation
+          && request.resource.data.createdByUid == request.auth.uid
+          && ((isPc()
+              && request.resource.data.createdByDevice == 'pc'
+              && request.resource.data.createdByInstance == control(shopId).pcInstance
+              && request.resource.data.peerDevice == 'android'
+              && request.resource.data.peerUid == control(shopId).phoneUid
+              && request.resource.data.peerInstance == control(shopId).phoneInstance)
+            || (phoneWriteOk()
+              && request.resource.data.createdByDevice == 'android'
+              && request.resource.data.createdByInstance == control(shopId).phoneInstance
+              && request.resource.data.peerDevice == 'pc'
+              && request.resource.data.peerUid == control(shopId).pcUid
+              && request.resource.data.peerInstance == control(shopId).pcInstance));
+        allow update, delete: if false;
+
+        match /responses/{device} {
+          allow get: if canRead() && (resource == null || (resource.data.generation == control(shopId).generation
+            && ((device == 'pc' && resource.data.deviceUid == control(shopId).pcUid)
+              || (device == 'android' && resource.data.deviceUid == control(shopId).phoneUid))));
+          allow list: if false;
+          allow create, update: if hasControl(shopId) && control(shopId).phoneState == 'verified'
+            && request.resource.data.protocol == 1
+            && request.resource.data.generation == control(shopId).generation
+            && request.resource.data.device == device
+            && ((device == 'pc' && isPc() && request.resource.data.deviceUid == request.auth.uid
+                && request.resource.data.instance == control(shopId).pcInstance)
+              || (device == 'android' && phoneWriteOk() && request.resource.data.deviceUid == request.auth.uid
+                && request.resource.data.instance == control(shopId).phoneInstance));
+          allow delete: if false;
+        }
+      }
     }
 
     // everything else is closed
-    match /{document=**} {
-      allow read, write: if false;
-    }
+      match /{document=**} {
+        allow read, write: if false;
+      }
   }
 }

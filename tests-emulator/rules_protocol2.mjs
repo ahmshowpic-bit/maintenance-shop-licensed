@@ -11,8 +11,7 @@
 // Rules load at emulator startup. preferIPv4Stack is REQUIRED on this VM: without it the
 // emulator JVM dials its internal gRPC channel over ::1 while listening IPv4-only, every
 // data request fails ("http2 exception" / SDK "Protocol error") and the script hangs.
-// Judge the run by the "36 passed, 0 failed" line in the log: firebase-tools' post-shutdown
-// update check (firebase-public.firebaseio.com) may hang/abort the outer command afterwards.
+// Judge the run by the final `passed, 0 failed` line in the log; Firebase CLI may report an unrelated shutdown/update-check error.
 import crypto from 'node:crypto';
 import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing';
 import { doc, setDoc, getDoc, updateDoc, deleteDoc, collection, getDocs, serverTimestamp, Timestamp } from 'firebase/firestore';
@@ -137,6 +136,36 @@ await check('stranger cannot read shop data',
   getDoc(doc(stranger, `shops/${SHOP}/control/state`)), false);
 await check('anonymous cannot read shop data',
   getDoc(doc(anon, `shops/${SHOP}/control/state`)), false);
+
+// Compare-session rule boundary: current-generation manifest, responses bound to their own identity/instance.
+await check('computer marks phone verified before compare is enabled',
+  updateDoc(doc(pc, `shops/${SHOP}/control/state`), { phoneState: 'verified' }), true);
+const comparePath = `shops/${SHOP}/ledgerCompare/session-proof`;
+const compareManifest = {
+  protocol: 1, generation: 2, createdByDevice: 'pc', createdByUid: 'pc-uid-1', createdByInstance: 'pc-inst-1',
+  peerDevice: 'android', peerUid: 'phone-uid-1', peerInstance: 'phone-inst-1', at: new Date().toISOString(),
+};
+const compareResponse = (device, deviceUid, instance) => ({
+  protocol: 1, generation: 2, device, deviceUid, instance, at: new Date().toISOString(),
+  capital_transactions: '[]', profit_transactions: '[]', repair_payments: '[]', stock_movements: '[]',
+});
+await check('computer creates a generation-bound compare manifest', setDoc(doc(pc, comparePath), compareManifest), true);
+const phoneCompareManifest = {
+  ...compareManifest, createdByDevice: 'android', createdByUid: 'phone-uid-1', createdByInstance: 'phone-inst-1',
+  peerDevice: 'pc', peerUid: 'pc-uid-1', peerInstance: 'pc-inst-1',
+};
+await check('phone can also create a generation-bound compare manifest', setDoc(doc(phone, `shops/${SHOP}/ledgerCompare/phone-session-proof`), phoneCompareManifest), true);
+await check('phone can read a compare manifest', getDoc(doc(phone, comparePath)), true);
+await check('stranger cannot read a compare manifest', getDoc(doc(stranger, comparePath)), false);
+await check('an old generation cannot create a compare manifest', setDoc(doc(pc, `shops/${SHOP}/ledgerCompare/old-generation`), { ...compareManifest, generation: 1 }), false);
+await check('computer writes only its own compare response', setDoc(doc(pc, `${comparePath}/responses/pc`), compareResponse('pc', 'pc-uid-1', 'pc-inst-1')), true);
+await check('phone reads the computer response', getDoc(doc(phone, `${comparePath}/responses/pc`)), true);
+await check('phone can read its missing compare response before it is published', getDoc(doc(phone, `${comparePath}/responses/android`)), true);
+await check('phone creates its own compare response after bootstrap ack', setDoc(doc(phone, `${comparePath}/responses/android`), compareResponse('android', 'phone-uid-1', 'phone-inst-1')), true);
+await check('old phone cannot create a compare response', setDoc(doc(oldPhone, `${comparePath}/responses/android`), compareResponse('android', 'phone-uid-old', 'phone-inst-1')), false);
+await check('computer cannot claim the phone response path', setDoc(doc(pc, `${comparePath}/responses/android`), compareResponse('android', 'pc-uid-1', 'phone-inst-1')), false);
+await check('compare responses reject wrong instance', updateDoc(doc(pc, `${comparePath}/responses/pc`), compareResponse('pc', 'pc-uid-1', 'old-instance')), false);
+await check('compare manifest is immutable', setDoc(doc(pc, comparePath), { ...compareManifest, generation: 99 }), false);
 
 // recovery rotation
 const newCode = 'WXYZ2345ABCD6789';

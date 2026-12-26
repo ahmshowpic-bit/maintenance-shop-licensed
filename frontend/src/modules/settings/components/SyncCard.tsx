@@ -12,6 +12,7 @@ import { formatEgp } from '@/lib/money';
 import { userErrorText } from '@/lib/userError';
 import { bootstrapLine, changed, columnLabel, lastRunLine, pairingExpiryLine, peerPresenceLine, rejectedLine, subject, shownValue, TABLE_LABEL } from '../lib/syncLabels';
 import { DuplicateNotice } from '@/modules/sync/components/DuplicateBanner';
+import { LedgerCompareControl } from './LedgerCompareControl';
 import { LockedFeature } from '@/modules/license/components/FeatureLocked';
 import { useFeature } from '@/modules/license/hooks/useLicense';
 
@@ -497,6 +498,7 @@ export function SyncCard() {
       ) : null}
 
 
+      <LedgerCompareControl />
       <DuplicateNotice />
 
     </Card>
