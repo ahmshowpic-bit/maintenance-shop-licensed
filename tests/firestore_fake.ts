@@ -158,26 +158,44 @@ export async function fakeFirestore(opts: { enforceRules?: boolean } = {}): Prom
       const path = m[1] ? decodeURIComponent(m[1]) : ':commit';
       const deny = (): void => send(403, { error: { code: 403, message: 'PERMISSION_DENIED', status: 'PERMISSION_DENIED' } });
 
-      // :commit create-once (change documents, with the server acceptance timestamp)
+      // Firestore :commit: change-document creates and bounded batched deletes.
       if (req.method === 'POST' && path === ':commit') {
         const writes = (body.writes ?? []) as Array<{
-          update: { name: string; fields: Fields };
+          update?: { name: string; fields: Fields };
+          delete?: string;
           updateTransforms?: Array<{ fieldPath: string; setToServerValue: string }>;
           currentDocument?: { exists: boolean };
         }>;
         const results: Array<{ updateTime: string }> = [];
+        // Validate every write before applying any, matching Firestore's atomic commit behavior.
         for (const w of writes) {
+          if (w.delete) {
+            const docPath = w.delete.split('/documents/')[1] ?? '';
+            if (!allowed(uid, 'DELETE', docPath, {})) return deny();
+            continue;
+          }
+          if (!w.update) return send(400, { error: { message: 'invalid commit write' } });
           const docPath = w.update.name.split('/documents/')[1] ?? '';
           if (!allowed(uid, 'CREATE', docPath, w.update.fields)) return deny();
           if (w.currentDocument?.exists === false && docs.has(docPath)) {
             return send(409, { error: { code: 409, message: 'ALREADY_EXISTS', status: 'ALREADY_EXISTS' } });
           }
+        }
+        for (const w of writes) {
+          if (w.delete) {
+            const docPath = w.delete.split('/documents/')[1] ?? '';
+            docs.delete(docPath);
+            results.push({ updateTime: stamp() });
+            continue;
+          }
+          const update = w.update!;
+          const docPath = update.name.split('/documents/')[1] ?? '';
           const at = stamp();
-          const fields = { ...w.update.fields };
+          const fields = { ...update.fields };
           for (const t of w.updateTransforms ?? []) {
             if (t.setToServerValue === 'REQUEST_TIME') fields[t.fieldPath] = { timestampValue: at };
           }
-          docs.set(docPath, { name: w.update.name, fields, createTime: at, updateTime: at });
+          docs.set(docPath, { name: update.name, fields, createTime: at, updateTime: at });
           results.push({ updateTime: at });
         }
         return send(200, { writeResults: results, commitTime: stamp() });

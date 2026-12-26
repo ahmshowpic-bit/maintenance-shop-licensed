@@ -35,7 +35,7 @@ import { attachRefUids } from './refUids';
 import { ensureInstance } from './instance';
 import { createHash } from 'node:crypto';
 import { sha256Hex } from './sha256';
-import type { FirestoreClient } from './firestoreClient';
+import type { FirestoreClient, FsDoc } from './firestoreClient';
 import { peerLastExchangeAt, sharedLastExchangeAt, peerSyncVersion, recordHeartbeat, storedBackupCoordination, storedPeerPresence, storedReconcileStatus } from './presence';
 import { CHUNK_MAX_STORED_BYTES, CHUNK_PLAIN_TARGET_BYTES, CHUNK_RAW_TARGET_BYTES, SYNC_WIRE_VERSION, decodeChunkBody, encodeChunkBody, utf8Bytes } from './quota';
 import type { BackupCoordinationState } from './backupCoordination';
@@ -711,8 +711,8 @@ export async function publishBootstrap(
   return manifest;
 }
 
-export async function readManifest(client: FirestoreClient, generation: number): Promise<BootstrapManifest | null> {
-  const doc = await client.getDoc(`bootstrap/${generation}`);
+export async function readManifest(client: FirestoreClient, generation: number, timeoutMs = 30_000): Promise<BootstrapManifest | null> {
+  const doc = await client.getDoc(`bootstrap/${generation}`, timeoutMs);
   if (!doc || doc.fields.ready !== true) return null;
   return {
     generation, cutoffSeq: Number(doc.fields.cutoffSeq ?? 0),
@@ -1117,27 +1117,70 @@ export async function refreshPhoneProgress(db: ADb, pcClient: FirestoreClient, g
   }
 }
 
-/** Delete one generation's snapshot documents entirely: chunks, meta, manifest. */
-export async function cleanupBootstrapGeneration(pcClient: FirestoreClient, generation: number): Promise<number> {
-  let deleted = 0;
-  const del = async (path: string) => { await pcClient.deleteDoc(path).then(() => { deleted += 1; }).catch(() => undefined); };
-  const manifest = await readManifest(pcClient, generation).catch(() => null);
-  for (const chunk of manifest?.chunks ?? []) await del(`bootstrap/${generation}/chunks/${chunk.id}`);
-  for (const meta of ['progress', 'ack', 'retry-request']) await del(`bootstrap/${generation}/meta/${meta}`);
-  await del(`bootstrap/${generation}`);
-  return deleted;
-}
+const BOOTSTRAP_SWEEP_META = ['progress', 'ack', 'retry-request'] as const;
 
-/** Sweep every generation up to `through` (verified current + all older): server kept clean. */
-export async function sweepBootstrapGenerations(pcClient: FirestoreClient, through: number): Promise<number> {
-  let deleted = 0;
-  const gens = await pcClient.listDocs('bootstrap').catch(() => []);
-  for (const g of gens) {
-    const n = Number(g.id);
-    if (Number.isFinite(n) && n <= through) deleted += await cleanupBootstrapGeneration(pcClient, n);
+type BootstrapSweepPlan = {
+  names: string[];
+  settingWrites: Array<{ key: string; value: string }>;
+  complete: boolean;
+};
+
+/**
+ * Plan the same verified bootstrap-generation deletes as cleanupBootstrapGeneration,
+ * but keep a resumable local cursor so one batch never exceeds the shared prune budget.
+ */
+async function planBootstrapSweep(
+  db: ADb, pcClient: FirestoreClient, through: number, maxNames: number,
+  remainingMs: () => number,
+): Promise<BootstrapSweepPlan> {
+  const names: string[] = [];
+  const settingWrites: Array<{ key: string; value: string }> = [];
+  const doneKey = (generation: number): string => `sync_bootstrap_sweep_done:${generation}`;
+  const cursorKey = (generation: number): string => `sync_bootstrap_sweep_cursor:${generation}`;
+  let generations: FsDoc[] = [];
+  // The original sweep fell back to the verified current generation if collection listing was unavailable.
+  // Keep that delete target behavior; never guess old generation ids.
+  try { generations = await pcClient.listDocs('bootstrap', remainingMs()); }
+  catch { generations = []; }
+  const ids = new Set<number>();
+  for (const doc of generations) {
+    const generation = Number(doc.id);
+    if (Number.isFinite(generation) && generation > 0 && generation <= through) ids.add(generation);
   }
-  if (!gens.some((g) => Number(g.id) === through)) deleted += await cleanupBootstrapGeneration(pcClient, through);
-  return deleted;
+  ids.add(through); // clean the verified generation even if its manifest/root doc is already absent
+
+  for (const generation of [...ids].sort((a, b) => a - b)) {
+    if (remainingMs() <= 0) return { names, settingWrites, complete: false };
+    if (await setting(db, doneKey(generation)).catch(() => null) === '1') continue;
+    let manifest: BootstrapManifest | null = null;
+    try { manifest = await readManifest(pcClient, generation, remainingMs()); }
+    catch {
+      if (remainingMs() <= 0) return { names, settingWrites, complete: false };
+      // Match the old cleanup behavior: a missing/unreadable manifest still
+      // gets its fixed meta documents and root removed, but no guessed chunks.
+    }
+    const chunks = manifest?.chunks ?? [];
+    const rawCursor = Number(await setting(db, cursorKey(generation)).catch(() => 0)) || 0;
+    const start = Math.max(0, Math.min(chunks.length, rawCursor));
+    const available = maxNames - names.length;
+    if (available <= 0) return { names, settingWrites, complete: false };
+    const take = Math.min(chunks.length - start, available);
+    for (const chunk of chunks.slice(start, start + take)) names.push(`bootstrap/${generation}/chunks/${chunk.id}`);
+    const nextCursor = start + take;
+    if (nextCursor < chunks.length) {
+      if (take > 0) settingWrites.push({ key: cursorKey(generation), value: String(nextCursor) });
+      return { names, settingWrites, complete: false };
+    }
+    const fixed = [...BOOTSTRAP_SWEEP_META.map((meta) => `bootstrap/${generation}/meta/${meta}`), `bootstrap/${generation}`];
+    if (names.length + fixed.length > maxNames) {
+      if (take > 0) settingWrites.push({ key: cursorKey(generation), value: String(nextCursor) });
+      return { names, settingWrites, complete: false };
+    }
+    names.push(...fixed);
+    settingWrites.push({ key: cursorKey(generation), value: String(nextCursor) });
+    settingWrites.push({ key: doneKey(generation), value: '1' });
+  }
+  return { names, settingWrites, complete: true };
 }
 
 /**
@@ -1153,10 +1196,8 @@ export async function checkBootstrapAck(db: ADb, pcClient: FirestoreClient): Pro
     || String(ack.fields.phoneUid ?? '') !== control.phoneUid) return false;
   await writeControl(pcClient, { ...control, phoneState: 'verified' });
   await setLocal(db, { state: 'verified', detail: null });
-  // Data arrived, applied and verified on the phone (its ack): the snapshot
-  // leaves the server entirely — chunks, manifest, progress, ack, and every
-  // older generation. Nothing is deleted before this verified receipt.
-  await sweepBootstrapGenerations(pcClient, control.generation);
+  // Snapshot cleanup is queued by the PC's bounded post-exchange prune pass;
+  // never hold this exchange promise open for housekeeping deletes.
   await db.run('DELETE FROM sync_bootstrap_stage WHERE generation = ?', control.generation);
   return true;
 }
@@ -1178,8 +1219,8 @@ export async function writeAck(
   });
 }
 
-export async function readAck(client: FirestoreClient, peer: DeviceRole): Promise<{ throughSeq: number; rows: AckRow[]; generation: number } | null> {
-  const doc = await client.getDoc(`acks/${peer}`).catch(() => null);
+export async function readAck(client: FirestoreClient, peer: DeviceRole, timeoutMs = 30_000): Promise<{ throughSeq: number; rows: AckRow[]; generation: number } | null> {
+  const doc = await client.getDoc(`acks/${peer}`, timeoutMs).catch(() => null);
   if (!doc) return null;
   let rows: AckRow[] = [];
   try { rows = JSON.parse(String(doc.fields.rows ?? '[]')) as AckRow[]; } catch { rows = []; }
@@ -1256,42 +1297,72 @@ export async function clearSettledRepairTries(db: ADb): Promise<number> {
   return r.changes;
 }
 
+export const PRUNE_MAX_NAMES = 200;
+export const PRUNE_MAX_ELAPSED_MS = 1200;
+
 /**
- * Server kept clean: change documents the peer acked (received+applied) are deleted; unacked ones never are,
- * so an offline peer loses nothing.
- * Only the computer prunes (the rules allow it), a bounded number per run, and never anything unacked.
+ * Server kept clean: only acknowledged journal documents and the same verified bootstrap-generation docs are removed.
+ * The PC makes one atomic delete commit per pass, shared across both sets, with a total name and elapsed-time budget.
  */
 export async function pruneQueue(db: ADb, pcClient: FirestoreClient, control: ControlState): Promise<number> {
   if (control.phoneState !== 'verified') return 0;
+  const startedAt = Date.now();
+  const remainingMs = (): number => Math.max(0, PRUNE_MAX_ELAPSED_MS - (Date.now() - startedAt));
   const lastPrune = Date.parse(await setting(db, 'sync_prune_last_at') ?? '');
   if (Number.isFinite(lastPrune) && Date.now() - lastPrune < 300_000) return 0;
   await putSetting(db, 'sync_prune_last_at', nowIso()).catch(() => undefined);
-  const myAck = await readAck(pcClient, 'pc');          // how far the computer got in the phone's journal
-  const phoneAck = await readAck(pcClient, 'android');  // how far the phone got in the computer's journal
-  let deleted = 0;
-  const pruneJournal = async (device: DeviceRole, instance: string, ackedThrough: number): Promise<void> => {
-    const upto = ackedThrough; // acked = received+applied on the peer: delete, keep nothing
-    if (upto <= 0 || !instance) return;
-    const wmKey = `sync_pruned_through:${device}:${instance}`;
-    const from = Number(await setting(db, wmKey) ?? 0) || 0;
-    if (upto <= from) return;
-    const names = await pcClient.changeNames(device, instance, from, upto, 200).catch(() => [] as string[]);
-    for (const name of names) {
-      await pcClient.deleteDoc(`changes/${name}`).then(() => { deleted += 1; }).catch(() => undefined);
-    }
-    if (names.length < 200) await putSetting(db, wmKey, String(upto)).catch(() => undefined);
+
+  const selected: string[] = [];
+  const journalProgress: Array<{ key: string; upto: number; limit: number; count: number }> = [];
+  const collectJournal = async (device: DeviceRole, instance: string, upto: number): Promise<void> => {
+    const limit = PRUNE_MAX_NAMES - selected.length;
+    if (upto <= 0 || !instance || limit <= 0 || remainingMs() <= 0) return;
+    const key = `sync_pruned_through:${device}:${instance}`;
+    const from = Number(await setting(db, key).catch(() => 0)) || 0;
+    if (upto <= from || remainingMs() <= 0) return;
+    let names: string[];
+    try { names = await pcClient.changeNames(device, instance, from, upto, limit, remainingMs()); }
+    catch { return; }
+    const unique = [...new Set(names)].slice(0, limit);
+    selected.push(...unique.map((name) => `changes/${name}`));
+    journalProgress.push({ key, upto, limit, count: unique.length });
   };
-  await pruneJournal('pc', control.pcInstance, phoneAck?.throughSeq ?? 0);
-  await pruneJournal('android', control.phoneInstance, myAck?.throughSeq ?? 0);
-  // Bootstrap sweep at most once a day per generation (Spark economy); the
-  // ack path above already cleaned the moment verification landed.
+
+  // These acknowledgements say what each peer has received and applied.
+  const myAck = remainingMs() > 0 ? await readAck(pcClient, 'pc', remainingMs()) : null;
+  const phoneAck = remainingMs() > 0 ? await readAck(pcClient, 'android', remainingMs()) : null;
+  await collectJournal('pc', control.pcInstance, phoneAck?.throughSeq ?? 0);
+  await collectJournal('android', control.phoneInstance, myAck?.throughSeq ?? 0);
+
+  let bootstrapPlan: BootstrapSweepPlan | null = null;
   const sweepKey = `sync_bootstrap_swept:${control.generation}`;
   const sweptAt = await setting(db, sweepKey).catch(() => null);
-  if (!sweptAt) {
-    deleted += await sweepBootstrapGenerations(pcClient, control.generation).catch(() => 0);
-    await putSetting(db, sweepKey, nowIso()).catch(() => undefined);
+  if (!sweptAt && selected.length < PRUNE_MAX_NAMES && remainingMs() > 0) {
+    bootstrapPlan = await planBootstrapSweep(db, pcClient, control.generation, PRUNE_MAX_NAMES - selected.length, remainingMs)
+      .catch(() => ({ names: [], settingWrites: [], complete: false }));
+    selected.push(...bootstrapPlan.names);
   }
-  return deleted;
+
+  const uniqueDeletes = [...new Set(selected)];
+  let committed = true;
+  if (uniqueDeletes.length && remainingMs() > 0) {
+    try { await pcClient.deleteDocs(uniqueDeletes, remainingMs()); }
+    catch { committed = false; }
+  } else if (uniqueDeletes.length) {
+    committed = false;
+  }
+  if (!committed) return 0;
+
+  // Advance only a short page. An exactly-full page is intentionally retried from
+  // its old cursor; the just-deleted names are absent, so the next pass continues safely.
+  for (const p of journalProgress) {
+    if (p.count < p.limit) await putSetting(db, p.key, String(p.upto)).catch(() => undefined);
+  }
+  if (bootstrapPlan) {
+    for (const p of bootstrapPlan.settingWrites) await putSetting(db, p.key, p.value).catch(() => undefined);
+    if (bootstrapPlan.complete) await putSetting(db, sweepKey, nowIso()).catch(() => undefined);
+  }
+  return uniqueDeletes.length;
 }
 
 /** The computer's journal rotated (restore): new generation, phone fenced until it pairs again. */

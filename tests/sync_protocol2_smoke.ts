@@ -13,6 +13,11 @@ import { shopDigest } from '../backend/src/core/sync/canonical';
 import { createFirestoreClient } from '../backend/src/core/sync/firestoreClient';
 
 const { check, done } = checker();
+const waitFor = async (predicate: () => boolean, timeoutMs = 2000): Promise<boolean> => {
+  const until = Date.now() + timeoutMs;
+  while (!predicate() && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 10));
+  return predicate();
+};
 const { fake, pc, phone, freshPhone, freshPc } = await makeWorld();
 const target = { projectId: 'demo-shop', apiKey: 'unused', baseUrl: fake.url };
 
@@ -65,10 +70,10 @@ check('shop profile arrived from the computer',
   (await phone.db.get<{ name: string }>('SELECT name FROM shop_profile WHERE id = 1'))?.name === 'المتخصص');
 check('record-by-record digests match after bootstrap', (await shopDigest(phone.db)) === (await shopDigest(pc.db)));
 check('computer shop rows unchanged by staging/publishing', (await shopDigest(pc.db)) !== pcDigestBefore); // one customer added pre-pairing
-await firestoreExchange(pc.db, pc.ctx);   // ack seen, verified, chunks pruned
+await firestoreExchange(pc.db, pc.ctx);   // ack seen, verified; the PC prune is detached from this exchange
 check('computer marked the phone verified', (await bootstrapStatus(pc.db, 'pc')).state === 'verified');
-check('bootstrap chunks pruned after verification',
-  [...fake.docs.keys()].filter((k) => k.includes('/chunks/')).length === 0);
+const bootstrapPruned = await waitFor(() => [...fake.docs.keys()].filter((k) => k.includes('/chunks/')).length === 0);
+check('bootstrap chunks pruned after verification', bootstrapPruned);
 
 // ---- post-cutoff change arrives exactly once in effect, even re-delivered ----
 await pc.db.run("INSERT INTO customers (name, phone) VALUES ('عميل بعد النقل','01000000003')");

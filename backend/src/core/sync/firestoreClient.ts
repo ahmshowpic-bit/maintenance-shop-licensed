@@ -97,12 +97,14 @@ export interface FirestoreClient {
   publishDevice(device: string, body: { name: string; at: string; instance?: string | null; backupClaimDay?: string; backupClaimAt?: string; backupDoneDay?: string; backupDoneAt?: string; owingDigest?: string; owingCount?: number; owingTotal?: number; pending?: number; reconcileState?: string; syncVersion?: number; lastExchangeAt?: string }): Promise<void>;
   deviceInfo(device: string): Promise<{ name: string; at: string; instance: string | null; updateTime: string; backupClaimDay: string; backupClaimAt: string; backupDoneDay: string; backupDoneAt: string; owingDigest: string; owingCount: number; owingTotal: number; pending: number; reconcileState: string; syncVersion: number; lastExchangeAt: string } | null>;
   /** Generic document access under shops/{shopId}/ — control, pairing, bootstrap, acks. Path is relative to the shop. */
-  getDoc(path: string): Promise<FsDoc | null>;
+  getDoc(path: string, timeoutMs?: number): Promise<FsDoc | null>;
   patchDoc(path: string, fields: Record<string, string | number | boolean | null>): Promise<FsDoc>;
   deleteDoc(path: string): Promise<void>;
-  listDocs(collectionPath: string): Promise<FsDoc[]>;
+  /** Delete multiple relative document paths in one Firestore :commit request. */
+  deleteDocs(paths: string[], timeoutMs?: number): Promise<void>;
+  listDocs(collectionPath: string, timeoutMs?: number): Promise<FsDoc[]>;
   /** Document names of one journal in a sequence range, for pruning what both devices acked past. */
-  changeNames(device: string, instance: string, fromSeq: number, toSeq: number, limit?: number): Promise<string[]>;
+  changeNames(device: string, instance: string, fromSeq: number, toSeq: number, limit?: number, timeoutMs?: number): Promise<string[]>;
 }
 
 interface FetchLike { (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal }): Promise<{ ok: boolean; status: number; text(): Promise<string> }> }
@@ -154,17 +156,17 @@ export function createFirestoreClient(target: FirestoreTarget, opts: { fetchImpl
     authorization: `Bearer ${idToken || (emulator ? 'owner' : '')}`,
   });
 
-  const call = async (url: string, method: string, body?: unknown): Promise<unknown> => {
-    // A hung request must not freeze the exchange tick forever (live stall: chunk upload
-    // hung, PC card frozen at chunk 1, phone waiting for a manifest that never landed).
-    // 30s, then the next tick retries; publishBootstrap skips chunks already uploaded.
+  const call = async (url: string, method: string, body?: unknown, timeoutMs = 30_000): Promise<unknown> => {
+    // A hung request must not freeze an exchange tick forever. Pruning passes its remaining time budget here.
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 30_000);
+    const boundedTimeout = Number.isFinite(timeoutMs) ? Math.max(1, Math.min(30_000, timeoutMs)) : 30_000;
+    const timer = setTimeout(() => controller.abort(), boundedTimeout);
     let res: Awaited<ReturnType<FetchLike>>;
+    let text = '';
     try {
       res = await doFetch(url, { method, headers: headers(), body: body === undefined ? undefined : JSON.stringify(body), signal: controller.signal });
+      text = await res.text();
     } finally { clearTimeout(timer); }
-    const text = await res.text();
     if (!res.ok) throw new FirestoreError(res.status, text, method);
     return text ? JSON.parse(text) as unknown : {};
   };
@@ -289,9 +291,9 @@ export function createFirestoreClient(target: FirestoreTarget, opts: { fetchImpl
       return docs.map((d) => d.id).filter(Boolean);
     },
 
-    async getDoc(path: string): Promise<FsDoc | null> {
+    async getDoc(path: string, timeoutMs = 30_000): Promise<FsDoc | null> {
       try {
-        const res = await call(shopPath(path), 'GET') as { name?: string; fields?: Record<string, FsValue>; createTime?: string; updateTime?: string };
+        const res = await call(shopPath(path), 'GET', undefined, timeoutMs) as { name?: string; fields?: Record<string, FsValue>; createTime?: string; updateTime?: string };
         return toDoc(res);
       } catch (e) {
         if (e instanceof FirestoreError && e.status === 404) return null;
@@ -308,7 +310,13 @@ export function createFirestoreClient(target: FirestoreTarget, opts: { fetchImpl
     async deleteDoc(path: string): Promise<void> {
       await call(shopPath(path), 'DELETE');
     },
-    async changeNames(device: string, instance: string, fromSeq: number, toSeq: number, limit = 200): Promise<string[]> {
+    async deleteDocs(paths: string[], timeoutMs = 30_000): Promise<void> {
+      const unique = [...new Set(paths)];
+      if (unique.length > 500) throw new RangeError('Firestore commit cannot contain more than 500 deletes');
+      if (!unique.length) return;
+      await call(`${base}:commit`, 'POST', { writes: unique.map((path) => ({ delete: shopPath(path) })) }, timeoutMs);
+    },
+    async changeNames(device: string, instance: string, fromSeq: number, toSeq: number, limit = 200, timeoutMs = 30_000): Promise<string[]> {
       const name = (seq: number): string =>
         `projects/${target.projectId}/databases/(default)/documents/shops/${client.shopId()}/changes/${changeName(device, instance, seq)}`;
       const query = {
@@ -330,11 +338,11 @@ export function createFirestoreClient(target: FirestoreTarget, opts: { fetchImpl
           limit,
         },
       };
-      const res = await call(`${base}/shops/${client.shopId()}:runQuery`, 'POST', query) as Array<{ document?: { name: string } }>;
+      const res = await call(`${base}/shops/${client.shopId()}:runQuery`, 'POST', query, timeoutMs) as Array<{ document?: { name: string } }>;
       return res.filter((r) => !!r.document).map((r) => r.document!.name.split('/').pop() ?? '').filter(Boolean);
     },
-    async listDocs(collectionPath: string): Promise<FsDoc[]> {
-      const res = await call(`${shopPath(collectionPath)}?pageSize=1000`, 'GET') as { documents?: Array<{ name?: string; fields?: Record<string, FsValue>; createTime?: string; updateTime?: string }> };
+    async listDocs(collectionPath: string, timeoutMs = 30_000): Promise<FsDoc[]> {
+      const res = await call(`${shopPath(collectionPath)}?pageSize=1000`, 'GET', undefined, timeoutMs) as { documents?: Array<{ name?: string; fields?: Record<string, FsValue>; createTime?: string; updateTime?: string }> };
       return (res.documents ?? []).map(toDoc);
     },
   };

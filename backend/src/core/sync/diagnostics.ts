@@ -130,6 +130,34 @@ export async function syncDiagFacts(db: ADb): Promise<string> {
     lines.push('تفاصيل المبالغ المنتظرة حسب نوع ومرجع الحركة:');
     lines.push(...(ledger.length ? ledger.map((r) => `  ${show(r.tbl)} | النوع=${show(r.ref_type)} | المرجع=${show(r.ref_id)} | عدد=${Number(r.n)} | المجموع=${Number(r.amount ?? 0)}`) : ['  لا يوجد']));
 
+    // Compare only the two money ledgers requested. This is an exact tuple diagnostic, not a repair or a write.
+    const moneyMatches: Array<{ tbl: string; waiting: number; already_present: number; already_present_sum: number; missing: number; missing_sum: number }> = [];
+    for (const tbl of ['capital_transactions', 'profit_transactions'] as const) {
+      const result = await db.get<{ waiting: number; already_present: number; already_present_sum: number; missing: number; missing_sum: number }>(
+        `WITH w AS (
+           SELECT CAST(json_extract(row, '$.amount') AS INTEGER) AS amt,
+                  json_extract(row, '$.kind') AS kind,
+                  json_extract(row, '$.created_at') AS at
+             FROM sync_waiting WHERE tbl = ?
+         ), m AS (
+           SELECT w.amt, EXISTS (
+             SELECT 1 FROM ${tbl} c
+              WHERE c.amount = w.amt AND c.kind = w.kind AND c.created_at = w.at
+           ) AS there
+             FROM w
+         )
+         SELECT COUNT(*) AS waiting,
+                COALESCE(SUM(there), 0) AS already_present,
+                COALESCE(SUM(CASE WHEN there = 1 THEN amt ELSE 0 END), 0) AS already_present_sum,
+                COALESCE(SUM(CASE WHEN there = 0 THEN 1 ELSE 0 END), 0) AS missing,
+                COALESCE(SUM(CASE WHEN there = 0 THEN amt ELSE 0 END), 0) AS missing_sum
+           FROM m`, tbl);
+      moneyMatches.push({ tbl, waiting: Number(result?.waiting ?? 0), already_present: Number(result?.already_present ?? 0), already_present_sum: Number(result?.already_present_sum ?? 0), missing: Number(result?.missing ?? 0), missing_sum: Number(result?.missing_sum ?? 0) });
+    }
+    lines.push('مطابقة الحركات المالية المنتظرة مع الموجود على الجهاز:');
+    lines.push(...moneyMatches.map((r) => `  ${show(r.tbl)} | منتظرة=${r.waiting} | موجودة=${r.already_present} | مجموع الموجود=${r.already_present_sum} | غير موجودة=${r.missing} | مجموع غير الموجودة=${r.missing_sum}`));
+    lines.push('المطابقة دقيقة حسب المبلغ والنوع ووقت الإنشاء فقط؛ الحركات المنفصلة المتطابقة تمامًا قد لا يمكن تمييزها، لذلك هذه أرقام تشخيصية ولا تعني تطبيق الصفوف تلقائيًا.');
+
     const parents = await db.all<{ tbl: string; column_name: string; parent_id: unknown; n: number }>(
       `SELECT tbl, column_name,
          CASE WHEN json_valid(row) THEN json_extract(row, '$.' || column_name) END AS parent_id,

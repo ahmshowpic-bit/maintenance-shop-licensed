@@ -66,6 +66,17 @@ export interface ExchangeContext {
 
 const quote = (s: string): string => `"${s.replace(/"/g, '""')}"`;
 
+// One best-effort PC housekeeping pass at a time. It is deliberately detached
+// from firestoreExchange's returned promise so a cleanup call cannot stall sync.
+const queuedPcPrunes = new WeakSet<FirestoreClient>();
+function schedulePcPrune(db: ADb, client: FirestoreClient, control: ControlState): void {
+  if (queuedPcPrunes.has(client)) return;
+  queuedPcPrunes.add(client);
+  setTimeout(() => {
+    void pruneQueue(db, client, control).catch(() => 0).finally(() => queuedPcPrunes.delete(client));
+  }, 0);
+}
+
 async function parentsFor(db: ADb, tbl: string, row: Row, depth = 3): Promise<Array<{ tbl: string; row: Row; uid: string | null }>> {
   const out: Array<{ tbl: string; row: Row; uid: string | null }> = [];
   const seen = new Set<string>();
@@ -951,7 +962,6 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
     }
   }
 
-  if (ctx.role === 'pc') await pruneQueue(db, ctx.client, control).catch(() => 0);
   // Owing anti-entropy: settled verified exchange, yet the debtor lists differ
   // (bootstrap-era residue / a change that never landed) — publish a fresh
   // snapshot generation from the reference; the phone adopts it automatically.
@@ -982,6 +992,7 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
   if (read > 0 || ackedPeer > 0 || ackAdvanced > 0 || (local.state !== 'verified' && after.state === 'verified')) {
     await recordLastExchange(db).catch(() => undefined);
   }
+  if (ctx.role === 'pc' && control.phoneState === 'verified') schedulePcPrune(db, ctx.client, control);
   return {
     sent, received, acknowledged: ackAdvanced + ackedPeer, applied, read, failed, errors,
     state: after.state, detail: after.detail,
