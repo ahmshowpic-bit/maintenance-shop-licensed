@@ -456,7 +456,7 @@ export async function applyDocuments(
     if (already) {
       await writeCursor(db, peer, instance, d.seq);
       const held = await db.get<{ x: number }>(
-        `SELECT 1 AS x FROM sync_waiting WHERE tbl = ? AND remote_id = ?
+        `SELECT 1 AS x FROM sync_waiting WHERE tbl = ? AND remote_id = ? AND closed_at IS NULL
          UNION ALL SELECT 1 FROM sync_deferred WHERE tbl = ? AND remote_id = ?
          UNION ALL SELECT 1 FROM sync_conflict WHERE tbl = ? AND remote_id = ? AND resolved_at IS NULL LIMIT 1`,
         d.tbl, d.rowId, d.tbl, d.rowId, d.tbl, d.rowId).catch(() => undefined);
@@ -885,7 +885,7 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
     const peerPendingNow = Number((await db.get<{ value: string }>(
       "SELECT value FROM settings WHERE key = 'sync_peer_pending'").catch(() => null))?.value ?? 0);
     const heldNow = Number((await db.get<{ n: number }>(
-      'SELECT (SELECT COUNT(*) FROM sync_waiting) + (SELECT COUNT(*) FROM sync_deferred) AS n').catch(() => null))?.n ?? 0);
+      'SELECT (SELECT COUNT(*) FROM sync_waiting WHERE closed_at IS NULL) + (SELECT COUNT(*) FROM sync_deferred) AS n').catch(() => null))?.n ?? 0);
     // Interval-gated REST drain: listener live = 10min safety net (push
     // carries changes); listener dead = this work-triggered tick drains.
     // Frequency is bounded by the coalescing scheduler, idle gate and
@@ -912,7 +912,7 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
                     ON CONFLICT(key) DO UPDATE SET value = excluded.value`, String(read)).catch(() => undefined);
     }
     const heldAfter = Number((await db.get<{ n: number }>(
-      'SELECT (SELECT COUNT(*) FROM sync_waiting) + (SELECT COUNT(*) FROM sync_deferred) AS n').catch(() => null))?.n ?? 0);
+      'SELECT (SELECT COUNT(*) FROM sync_waiting WHERE closed_at IS NULL) + (SELECT COUNT(*) FROM sync_deferred) AS n').catch(() => null))?.n ?? 0);
     if (heldAfter > 0) {
       // Deferred rows whose parent question has settled (or vanished) must
       // retry here; conflict resolution is not the only way a parent settles
@@ -929,11 +929,11 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
         const drained = await drainDeferred(db, dp.parent_tbl, dp.parent_local_id).catch(() => null);
         if (drained) { if (!applied) applied = drained; else mergeInto(applied, drained); }
       }
-      const waitingBefore = await db.all<{ row: string }>('SELECT row FROM sync_waiting').catch(() => []);
+      const waitingBefore = await db.all<{ row: string }>('SELECT row FROM sync_waiting WHERE closed_at IS NULL').catch(() => []);
       const retry = await applyMergeBundle(db, { from: peer, rows: {} }).catch(() => null);
       if (retry) {
         if (!applied) applied = retry; else mergeInto(applied, retry);
-        const stillWaiting = new Set((await db.all<{ tbl: string; remote_id: number }>('SELECT tbl, remote_id FROM sync_waiting').catch(() => []))
+        const stillWaiting = new Set((await db.all<{ tbl: string; remote_id: number }>('SELECT tbl, remote_id FROM sync_waiting WHERE closed_at IS NULL').catch(() => []))
           .map((w) => `${w.tbl}:${w.remote_id}`));
         for (const w of waitingBefore) {
           try {

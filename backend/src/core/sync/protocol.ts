@@ -1032,7 +1032,7 @@ export async function downloadBootstrap(
     }
   }
   const refs = await referenceFailures(db);
-  const waiting = (await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM sync_waiting'))?.n ?? 0;
+  const waiting = (await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM sync_waiting WHERE closed_at IS NULL'))?.n ?? 0;
   const deferred = (await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM sync_deferred'))?.n ?? 0;
   const rejected = (await db.get<{ n: number }>(
     "SELECT COUNT(*) AS n FROM sync_conflict WHERE resolved_at IS NULL AND reason = 'rejected'"))?.n ?? 0;

@@ -114,7 +114,7 @@ export async function syncDiagFacts(db: ADb): Promise<string> {
     const lines = ['الحقائق'];
     const show = (value: unknown): string => JSON.stringify(value === undefined ? null : value);
     const waiting = await db.all<{ tbl: string; column_name: string | null; n: number }>(
-      'SELECT tbl, column_name, COUNT(*) AS n FROM sync_waiting GROUP BY 1,2 ORDER BY 3 DESC');
+      'SELECT tbl, column_name, COUNT(*) AS n FROM sync_waiting WHERE closed_at IS NULL GROUP BY 1,2 ORDER BY 3 DESC');
     lines.push('الصفوف المنتظرة حسب الجدول والمرجع:');
     lines.push(...(waiting.length ? waiting.map((r) => `  ${show(r.tbl)} | ${show(r.column_name)} | ${Number(r.n)}`) : ['  لا يوجد']));
 
@@ -125,7 +125,7 @@ export async function syncDiagFacts(db: ADb): Promise<string> {
          COUNT(*) AS n,
          SUM(CASE WHEN json_valid(row) THEN CAST(json_extract(row, '$.amount') AS INTEGER) ELSE 0 END) AS amount
        FROM sync_waiting
-       WHERE tbl IN ('capital_transactions', 'profit_transactions', 'stock_movements')
+       WHERE closed_at IS NULL AND tbl IN ('capital_transactions', 'profit_transactions', 'stock_movements')
        GROUP BY 1,2,3 ORDER BY 4 DESC`);
     lines.push('تفاصيل المبالغ المنتظرة حسب نوع ومرجع الحركة:');
     lines.push(...(ledger.length ? ledger.map((r) => `  ${show(r.tbl)} | النوع=${show(r.ref_type)} | المرجع=${show(r.ref_id)} | عدد=${Number(r.n)} | المجموع=${Number(r.amount ?? 0)}`) : ['  لا يوجد']));
@@ -138,7 +138,7 @@ export async function syncDiagFacts(db: ADb): Promise<string> {
            SELECT CAST(json_extract(row, '$.amount') AS INTEGER) AS amt,
                   json_extract(row, '$.kind') AS kind,
                   json_extract(row, '$.created_at') AS at
-             FROM sync_waiting WHERE tbl = ?
+             FROM sync_waiting WHERE closed_at IS NULL AND tbl = ?
          ), m AS (
            SELECT w.amt, EXISTS (
              SELECT 1 FROM ${tbl} c
@@ -162,7 +162,7 @@ export async function syncDiagFacts(db: ADb): Promise<string> {
       `SELECT tbl, column_name,
          CASE WHEN json_valid(row) THEN json_extract(row, '$.' || column_name) END AS parent_id,
          COUNT(*) AS n
-       FROM sync_waiting WHERE column_name IS NOT NULL
+       FROM sync_waiting WHERE closed_at IS NULL AND column_name IS NOT NULL
        GROUP BY 1,2,3 ORDER BY 4 DESC`);
     lines.push('المراجع الأب المفقودة:');
     lines.push(...(parents.length ? parents.map((r) => `  ${show(r.tbl)} | ${show(r.column_name)}=${show(r.parent_id)} | ${Number(r.n)}`) : ['  لا يوجد']));

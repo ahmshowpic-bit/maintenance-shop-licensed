@@ -582,7 +582,7 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
     try {
       await withBalanceGuardsLifted(db, () => withJournalPaused(db, async () => {
         if (bundle.from !== 'deferred') {
-          const waiting = await db.all<{ tbl: string; remote_id: number; row: string }>('SELECT tbl, remote_id, row FROM sync_waiting ORDER BY id');
+          const waiting = await db.all<{ tbl: string; remote_id: number; row: string }>('SELECT tbl, remote_id, row FROM sync_waiting WHERE closed_at IS NULL ORDER BY id');
           for (const w of waiting) {
             const tbl = w.tbl as MergeTable;
             if (!MERGE_ORDER.includes(tbl)) continue;
@@ -645,7 +645,8 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
                   await db.run(
                     `INSERT INTO sync_waiting (tbl, remote_id, column_name, peer, row) VALUES (?, ?, ?, ?, ?)
                      ON CONFLICT(tbl, remote_id) DO UPDATE SET column_name = excluded.column_name, peer = excluded.peer,
-                       row = excluded.row, tries = sync_waiting.tries + 1`,
+                       row = excluded.row, tries = sync_waiting.tries + 1,
+                       closed_at = NULL, closed_reason = NULL`,
                     tbl, remoteId, missing, bundle.from ?? null, JSON.stringify({ ...remote, __tbl: tbl }));
                   (result.waiting ??= []).push({ tbl, remoteId, column: missing });
                   continue;
@@ -707,7 +708,8 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
                   await db.run(
                     `INSERT INTO sync_waiting (tbl, remote_id, column_name, peer, row) VALUES (?, ?, ?, ?, ?)
                      ON CONFLICT(tbl, remote_id) DO UPDATE SET column_name = excluded.column_name, peer = excluded.peer,
-                       row = excluded.row, tries = sync_waiting.tries + 1`,
+                       row = excluded.row, tries = sync_waiting.tries + 1,
+                       closed_at = NULL, closed_reason = NULL`,
                     tbl, remoteId, 'partial', bundle.from ?? null, JSON.stringify({ ...remote, __tbl: tbl }));
                   (result.waiting ??= []).push({ tbl, remoteId, column: 'partial' });
                   continue;

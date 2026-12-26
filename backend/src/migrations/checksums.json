@@ -57,6 +57,7 @@
     "057_frozen_wire_doc.sql": "3f1227c716b455d009a537053a6aaf883f3fcd361b510ddf55b9c722b3e6a8fc",
     "058_delivery_undo.sql": "d61538a79272f57d80f4d3c0497774841ca28929387c865bc1e3e71d7ed7194c",
     "059_journal_window_since.sql": "f3f55f0deca46c82c84cef651292936b4215068e7ebf65c88336f88af1baabba",
-    "060_repairs_search_fts.sql": "24e4aa7340d1241435b76837abda6949977f68fc7af086ff8278d5f2aebba76e"
+    "060_repairs_search_fts.sql": "24e4aa7340d1241435b76837abda6949977f68fc7af086ff8278d5f2aebba76e",
+    "061_sync_waiting_close.sql": "66ed0424ec5b2d2512797825c4d2bef8c36a6a9e98e7a86071ad6a1e44a597f0"
   }
 }

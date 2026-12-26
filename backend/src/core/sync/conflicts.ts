@@ -88,7 +88,7 @@ export interface WaitingRow { tbl: string; remoteId: number; column: string | nu
  */
 export async function openWaiting(db: ADb, limit = 100): Promise<WaitingRow[]> {
   return (await db.all<WaitingRow>(
-    'SELECT tbl, remote_id AS remoteId, column_name AS column, peer, at, tries FROM sync_waiting ORDER BY id DESC LIMIT ?', limit));
+    'SELECT tbl, remote_id AS remoteId, column_name AS column, peer, at, tries FROM sync_waiting WHERE closed_at IS NULL ORDER BY id DESC LIMIT ?', limit));
 }
 
 /**
@@ -97,7 +97,7 @@ export async function openWaiting(db: ADb, limit = 100): Promise<WaitingRow[]> {
  */
 export const waitingCount = async (db: ADb): Promise<number> =>
   (await db.get<{ n: number }>(
-    'SELECT (SELECT COUNT(*) FROM sync_waiting) + (SELECT COUNT(*) FROM sync_deferred) AS n'))?.n ?? 0;
+    'SELECT (SELECT COUNT(*) FROM sync_waiting WHERE closed_at IS NULL) + (SELECT COUNT(*) FROM sync_deferred) AS n'))?.n ?? 0;
 
 export const openConflictCount = async (db: ADb): Promise<number> =>
   (await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM sync_conflict WHERE resolved_at IS NULL'))?.n ?? 0;
