@@ -22,6 +22,9 @@ check('listener reuses signed-in app, never Firebase token as Google credential'
   queueIdentity({ app: {}, idToken: 'firebase-token' }) === 'app' && queueIdentity({}) === 'none');
 const idle = { verified: true, listenerLive: true, pending: 0, peerPending: 3, waiting: 0, conflicts: 0, duplicates: 0, reconcileNeeded: false, backupDue: false, pairingOrTransfer: false };
 check('listener live + peerPending: idle touches Firebase zero times', !shouldTouchFirebase(idle));
+check('peer work opens the exchange gate even while listener is live', shouldTouchFirebase({ ...idle, peerHasWork: true }));
+check('peer work still cannot touch Firebase while hidden or unpaired',
+  !shouldTouchFirebase({ ...idle, peerHasWork: true, visible: false }) && !shouldTouchFirebase({ ...idle, peerHasWork: true, paired: false }));
 check('supervisor peerPending + live listener forces no exchange',
   !supervise({ watchRunning: true, listenerHealthy: true, sessionAlive: true, explicitlyDisconnected: false, pending: 0, peerPending: 3, pendingStuckMs: 0, peerOnline: true, conflicts: 0, duplicates: 0, reconcileNeeded: false }).actions.includes('run-exchange'));
 check('hidden/pre-pairing quota zero preserved',

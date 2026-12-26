@@ -41,6 +41,57 @@ export interface SupervisorVerdict { actions: SupervisorAction[]; log: string[];
 export const STUCK_QUEUE_MS = 60_000;
 /** Supervisor cadence: a dead listener is rebuilt on this tick, independently of any exchange. */
 export const SUPERVISOR_INTERVAL_MS = 5_000;
+/** A quiet-but-live feed is rebuilt only after sustained heartbeat movement and two probes: slow reads should not churn Firestore listeners. */
+export const PEER_FEED_QUIET_MS = 120_000;
+/** A silent-feed rebuild is rate-limited so a permanently dead listener cannot churn all session. */
+export const PEER_FEED_REBUILD_COOLDOWN_MS = 10 * 60_000;
+
+export interface PeerFeedProbe {
+  peerAt: string | null;
+  lastExchangeAt: string | null;
+  listenerLastAt: string | null;
+  delivered: number;
+  peerPending: number;
+  now?: number;
+}
+
+/**
+ * True only after the peer heartbeat keeps advancing for two minutes while the
+ * feed delivers no rows and the peer reports no unacked journal work. A slow
+ * or idle peer must not churn the listener. Call once per supervisor probe.
+ */
+export function createPeerFeedHealthGuard(): (probe: PeerFeedProbe) => boolean {
+  let quietSince = 0;
+  let quietDelivered = -1;
+  let lastPeerAt = '';
+  let probes = 0;
+  let heartbeatAdvances = 0;
+  return (p) => {
+    const peerMs = p.peerAt ? Date.parse(p.peerAt) : NaN;
+    const exchangeMs = p.lastExchangeAt ? Date.parse(p.lastExchangeAt) : NaN;
+    const listenerMs = p.listenerLastAt ? Date.parse(p.listenerLastAt) : 0;
+    const condition = Number.isFinite(peerMs) && Number.isFinite(exchangeMs) && peerMs > exchangeMs
+      && listenerMs < peerMs && p.peerPending === 0;
+    const reset = (): void => { quietSince = 0; quietDelivered = -1; lastPeerAt = ''; probes = 0; heartbeatAdvances = 0; };
+    if (!condition) { reset(); return false; }
+    const now = p.now ?? Date.now();
+    if (!quietSince || p.delivered !== quietDelivered) {
+      quietSince = now;
+      quietDelivered = p.delivered;
+      lastPeerAt = p.peerAt!;
+      probes = 1;
+      heartbeatAdvances = 0;
+      return false;
+    }
+    probes += 1;
+    if (Date.parse(p.peerAt!) > Date.parse(lastPeerAt)) {
+      heartbeatAdvances += 1;
+      lastPeerAt = p.peerAt!;
+    }
+    return probes >= 2 && heartbeatAdvances >= 1 && now - quietSince >= PEER_FEED_QUIET_MS;
+  };
+}
+
 /**
  * Listener recovery is state-independent: unpaired/fenced/verify-failed must still
  * clean up a dead feed and restart it (applying stays fenced by listenerMayApply),
@@ -183,9 +234,10 @@ export function createSyncSupervisor(o: {
  * applies + acks, backup/reconcile run on change or day boundary. Presence
  * is the listener connection plus last activity/ack, never constant writes.
  */
-export interface IdleGate { verified: boolean; listenerLive: boolean; pending: number; peerPending?: number; waiting?: number; conflicts: number; duplicates: number; reconcileNeeded: boolean; backupDue: boolean; pairingOrTransfer: boolean; ackOutboxPending?: boolean; frozenBatchPending?: number; flushDue?: boolean; visible?: boolean; paired?: boolean; bootstrapState?: string | null; peerKnown?: boolean; listenerDeadCatchupDue?: boolean }
+export interface IdleGate { verified: boolean; listenerLive: boolean; pending: number; peerPending?: number; peerHasWork?: boolean; waiting?: number; conflicts: number; duplicates: number; reconcileNeeded: boolean; backupDue: boolean; pairingOrTransfer: boolean; ackOutboxPending?: boolean; frozenBatchPending?: number; flushDue?: boolean; visible?: boolean; paired?: boolean; bootstrapState?: string | null; peerKnown?: boolean; listenerDeadCatchupDue?: boolean }
 export function shouldTouchFirebase(g: IdleGate): boolean {
   if (g.visible === false || g.paired === false) return false; // hidden / pre-pairing: zero calls
+  if (g.peerHasWork === true) return true; // a bounded heartbeat read says the peer has unacked work; the heartbeat time alone never opens this gate
   if (g.pending > 0 || ((g.peerPending ?? 0) > 0 && !g.listenerLive) || (g.waiting ?? 0) > 0 || g.conflicts > 0 || g.duplicates > 0) return true;
   if (g.ackOutboxPending || (g.frozenBatchPending ?? 0) > 0 || g.flushDue) return true;
   if (g.reconcileNeeded || g.backupDue) return true;

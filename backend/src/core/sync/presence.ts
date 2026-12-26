@@ -76,6 +76,16 @@ const putSetting = async (db: ADb, key: string, value: string): Promise<void> =>
                 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`, key, value);
 };
 
+/** Store only the peer work signal and its server-stamped heartbeat time from an already-read device document. */
+export async function recordPeerHeartbeat(db: ADb, pending: unknown, at: string): Promise<boolean> {
+  if (!at || !Number.isFinite(Date.parse(at))) return false;
+  const n = Number(pending);
+  await putSetting(db, PEER_AT_KEY, at);
+  await putSetting(db, 'sync_peer_at', at);
+  await putSetting(db, PEER_OWING_KEYS.pending, String(Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0));
+  return true;
+};
+
 export interface PeerPresence {
   /** true = heartbeat fresh, false = heartbeat expired, null = never seen (unknown, not offline) */
   peerOnline: boolean | null;
@@ -208,7 +218,7 @@ export async function refreshPeerPresence(
   if (peerInstance && info.instance && info.instance !== peerInstance) return before;
   const seenAt = info.updateTime || info.at;
   if (!seenAt || Number.isNaN(Date.parse(seenAt))) return before;
-  await putSetting(db, PEER_AT_KEY, seenAt);
+  await recordPeerHeartbeat(db, info.pending, seenAt);
   await putSetting(db, PEER_LAST_EXCHANGE_KEY, info.lastExchangeAt ?? '');
   await putSetting(db, BACKUP_KEYS.peerClaimDay, info.backupClaimDay ?? '');
   await putSetting(db, BACKUP_KEYS.peerClaimAt, info.backupClaimAt ?? '');
@@ -217,7 +227,6 @@ export async function refreshPeerPresence(
   await putSetting(db, PEER_OWING_KEYS.digest, info.owingDigest ?? '');
   await putSetting(db, PEER_OWING_KEYS.count, String(info.owingCount ?? 0));
   await putSetting(db, PEER_OWING_KEYS.total, String(info.owingTotal ?? 0));
-  await putSetting(db, PEER_OWING_KEYS.pending, String(info.pending ?? 0));
   await putSetting(db, PEER_RECONCILE_KEY, info.reconcileState ?? '');
   await putSetting(db, PEER_SYNC_VERSION_KEY, String(info.syncVersion ?? 0));
   const after = peerPresence(seenAt, nowMs);

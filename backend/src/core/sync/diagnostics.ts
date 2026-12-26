@@ -10,6 +10,8 @@
  * before a line is kept, and callers only pass counts, names of gates, and error text.
  */
 import fs from 'node:fs';
+import type { ADb } from '../database/adb';
+import { tableCounts } from './compare';
 
 export type SyncDiagOutcome = 'ok' | 'blocked' | 'failed' | 'idle';
 export interface SyncDiagLine {
@@ -101,6 +103,71 @@ export const recordSyncDiag = (line: Omit<SyncDiagLine, 'at'> & { at?: string })
 
 /** The last N lines, newest last, for the settings screen. */
 export const syncDiagTail = (n = 50): SyncDiagLine[] => lines.slice(-Math.max(1, n));
+
+/**
+ * Read-only snapshot of the local sync queues and merge tables for the diagnostic export.
+ * This runs on the device where SQLCipher is open; callers must never try to inspect the DB file externally.
+ * Values originating in queued rows or conflict details are JSON-escaped before rendering.
+ */
+export async function syncDiagFacts(db: ADb): Promise<string> {
+  try {
+    const lines = ['الحقائق'];
+    const show = (value: unknown): string => JSON.stringify(value === undefined ? null : value);
+    const waiting = await db.all<{ tbl: string; column_name: string | null; n: number }>(
+      'SELECT tbl, column_name, COUNT(*) AS n FROM sync_waiting GROUP BY 1,2 ORDER BY 3 DESC');
+    lines.push('الصفوف المنتظرة حسب الجدول والمرجع:');
+    lines.push(...(waiting.length ? waiting.map((r) => `  ${show(r.tbl)} | ${show(r.column_name)} | ${Number(r.n)}`) : ['  لا يوجد']));
+
+    const ledger = await db.all<{ tbl: string; ref_type: unknown; ref_id: unknown; n: number; amount: number | null }>(
+      `SELECT tbl,
+         CASE WHEN json_valid(row) THEN json_extract(row, '$.ref_type') END AS ref_type,
+         CASE WHEN json_valid(row) THEN json_extract(row, '$.ref_id') END AS ref_id,
+         COUNT(*) AS n,
+         SUM(CASE WHEN json_valid(row) THEN CAST(json_extract(row, '$.amount') AS INTEGER) ELSE 0 END) AS amount
+       FROM sync_waiting
+       WHERE tbl IN ('capital_transactions', 'profit_transactions', 'stock_movements')
+       GROUP BY 1,2,3 ORDER BY 4 DESC`);
+    lines.push('تفاصيل المبالغ المنتظرة حسب نوع ومرجع الحركة:');
+    lines.push(...(ledger.length ? ledger.map((r) => `  ${show(r.tbl)} | النوع=${show(r.ref_type)} | المرجع=${show(r.ref_id)} | عدد=${Number(r.n)} | المجموع=${Number(r.amount ?? 0)}`) : ['  لا يوجد']));
+
+    const parents = await db.all<{ tbl: string; column_name: string; parent_id: unknown; n: number }>(
+      `SELECT tbl, column_name,
+         CASE WHEN json_valid(row) THEN json_extract(row, '$.' || column_name) END AS parent_id,
+         COUNT(*) AS n
+       FROM sync_waiting WHERE column_name IS NOT NULL
+       GROUP BY 1,2,3 ORDER BY 4 DESC`);
+    lines.push('المراجع الأب المفقودة:');
+    lines.push(...(parents.length ? parents.map((r) => `  ${show(r.tbl)} | ${show(r.column_name)}=${show(r.parent_id)} | ${Number(r.n)}`) : ['  لا يوجد']));
+
+    const rejectedCount = Number((await db.get<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM sync_conflict WHERE reason = 'rejected' AND resolved_at IS NULL"))?.n ?? 0);
+    const rejected = await db.all<{ tbl: string; remote_id: number; detail: string | null }>(
+      "SELECT tbl, remote_id, substr(detail, 1, 120) AS detail FROM sync_conflict WHERE reason = 'rejected' AND resolved_at IS NULL ORDER BY id DESC LIMIT 10");
+    lines.push(`الصفوف المرفوضة غير المحلولة: ${rejectedCount}`);
+    lines.push(...(rejected.length ? rejected.map((r) => `  ${show(r.tbl)} | المعرّف=${Number(r.remote_id)} | التفاصيل=${show(r.detail)}`) : ['  لا يوجد']));
+
+    const deferred = Number((await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM sync_deferred'))?.n ?? 0);
+    const unreported = Number((await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM sync_report WHERE seen_at IS NULL'))?.n ?? 0);
+    lines.push(`صفوف مؤجلة: ${deferred}`);
+    lines.push(`تقارير غير معروضة: ${unreported}`);
+
+    const money = await db.get<{ capital_rows: number; drawer: number; profit_rows: number; profit: number }>(
+      `SELECT
+         (SELECT COUNT(*) FROM capital_transactions) AS capital_rows,
+         (SELECT COALESCE(SUM(amount), 0) FROM capital_transactions) AS drawer,
+         (SELECT COUNT(*) FROM profit_transactions) AS profit_rows,
+         (SELECT COALESCE(SUM(amount), 0) FROM profit_transactions) AS profit`);
+    lines.push(`حركات الدرج=${Number(money?.capital_rows ?? 0)} | مجموع الدرج=${Number(money?.drawer ?? 0)}`);
+    lines.push(`حركات الأرباح=${Number(money?.profit_rows ?? 0)} | مجموع الأرباح=${Number(money?.profit ?? 0)}`);
+
+    lines.push('عدد الصفوف في جداول المزامنة:');
+    const tables = await tableCounts(db);
+    lines.push(...tables.map((r) => `  ${show(r.tbl)} | صفوف=${r.rows} | محذوفة=${r.deleted} | مجموعات مكررة=${r.duplicates}`));
+    return lines.join('\n');
+  } catch {
+    return 'الحقائق\nتعذر قراءة تفاصيل قاعدة بيانات المزامنة.';
+  }
+}
 
 /** The whole buffer as text, for the export button. */
 export const syncDiagText = (n = MAX_LINES): string => lines.slice(-n).map(format).join('\n');

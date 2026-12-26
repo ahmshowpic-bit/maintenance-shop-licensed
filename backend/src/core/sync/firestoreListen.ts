@@ -23,6 +23,7 @@ import { applyDocuments, queueAckOutbox, readCursor } from './firestore';
 import { isRowRejection } from './merge';
 import { localBootstrap, recordLastExchange, withSyncOperationLock } from './protocol';
 import { failureDetail, failureText } from './failureText';
+import { recordPeerHeartbeat } from './presence';
 
 export interface QueueListener {
   stop(): Promise<void>;
@@ -144,6 +145,9 @@ export async function listenQueue(a: {
           return;
         }
         setHealth('live'); health.reason = null;
+        // The SDK snapshot exposes no server updateTime. Stamp receipt time locally so heartbeat movement can be compared
+        // with this device's local last-exchange clock without trusting the peer's clock.
+        void recordPeerHeartbeat(a.db, data?.pending, new Date().toISOString()).catch(() => undefined);
         if (Number(data?.pending ?? 0) > 0 && a.onApplied) a.onApplied(0);
       }, () => undefined));
       const q = query(
