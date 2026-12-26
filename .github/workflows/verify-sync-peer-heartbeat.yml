@@ -39,7 +39,7 @@ jobs:
         run: |
           node <<'NODE'
           const fs = require('fs');
-          const version = '0.5.232';
+          const version = '0.5.233';
           const p = JSON.parse(fs.readFileSync('package.json', 'utf8'));
           p.version = version;
           fs.writeFileSync('package.json', JSON.stringify(p, null, 2) + '\n');
@@ -52,7 +52,7 @@ jobs:
         env:
           BASELINE_SHA: acf35ab6b657a5c599796636f4202cf32b0323fd
           BRANCH_SHA: ${{ github.sha }}
-          TEST_VERSION: 0.5.232
+          TEST_VERSION: 0.5.233
         run: |
           set -euo pipefail
           git fetch --quiet origin "$BASELINE_SHA"
@@ -118,7 +118,7 @@ jobs:
           node <<'NODE'
           const fs = require('fs');
           const p = JSON.parse(fs.readFileSync('package.json', 'utf8'));
-          p.version = '0.5.232';
+          p.version = '0.5.233';
           fs.writeFileSync('package.json', JSON.stringify(p, null, 2) + '\n');
           NODE
 
@@ -135,7 +135,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: FixManager-Windows-0.5.232-candidate
+          name: FixManager-Windows-0.5.233-candidate
           path: release/FixManager-Setup-*.exe
           if-no-files-found: error
           retention-days: 3
@@ -169,8 +169,8 @@ jobs:
             exit 1
           fi
           for endpoint in \
-            'releases/tags/repair-v0.5.232' \
-            'git/ref/tags/repair-v0.5.232'; do
+            'releases/tags/repair-v0.5.233' \
+            'git/ref/tags/repair-v0.5.233'; do
             code=$(curl --silent --show-error --location --max-time 45 \
               --output "$RUNNER_TEMP/store-preflight.json" --write-out '%{http_code}' \
               -H "Authorization: Bearer $STORE_TOKEN" -H 'Accept: application/vnd.github+json' \
@@ -190,8 +190,8 @@ jobs:
           repository: ahmshowpic-bit/store
           token: ${{ secrets.STORE_TOKEN }}
           target_commitish: main
-          tag_name: repair-v0.5.232
-          name: FixManager Windows 0.5.232 candidate
+          tag_name: repair-v0.5.233
+          name: FixManager Windows 0.5.233 candidate
           body: Test candidate for the sync fixes. This is a prerelease and is not offered by the in-app updater.
           prerelease: true
           make_latest: 'false'
@@ -207,12 +207,12 @@ jobs:
           set -euo pipefail
           curl --silent --show-error --fail --location --max-time 45 \
             -H "Authorization: Bearer $STORE_TOKEN" -H 'Accept: application/vnd.github+json' \
-            'https://api.github.com/repos/ahmshowpic-bit/store/releases/tags/repair-v0.5.232' \
+            'https://api.github.com/repos/ahmshowpic-bit/store/releases/tags/repair-v0.5.233' \
             -o "$RUNNER_TEMP/store-candidate.json"
           python3 - "$RUNNER_TEMP/store-candidate.json" <<'PY'
           import json, sys, urllib.parse
           d = json.load(open(sys.argv[1], encoding='utf-8'))
-          assert d.get('tag_name') == 'repair-v0.5.232'
+          assert d.get('tag_name') == 'repair-v0.5.233'
           assert d.get('draft') is False and d.get('prerelease') is True
           assets = [a for a in d.get('assets', []) if a.get('name') == 'AhmedPro-Repair-Setup.exe']
           assert len(assets) == 1, f'expected one installer asset, got {len(assets)}'
@@ -231,10 +231,10 @@ jobs:
           PY
           asset_url=$(cat candidate-asset-url.txt)
           curl --silent --show-error --fail --location --max-time 240 \
-            --output "$RUNNER_TEMP/FixManager-Windows-0.5.232-downloaded.exe" \
+            --output "$RUNNER_TEMP/FixManager-Windows-0.5.233-downloaded.exe" \
             --write-out 'direct download HTTP=%{http_code} bytes=%{size_download}\n' "$asset_url"
-          actual_size=$(stat -c '%s' "$RUNNER_TEMP/FixManager-Windows-0.5.232-downloaded.exe")
-          actual_sha=$(sha256sum "$RUNNER_TEMP/FixManager-Windows-0.5.232-downloaded.exe" | awk '{print $1}')
+          actual_size=$(stat -c '%s' "$RUNNER_TEMP/FixManager-Windows-0.5.233-downloaded.exe")
+          actual_sha=$(sha256sum "$RUNNER_TEMP/FixManager-Windows-0.5.233-downloaded.exe" | awk '{print $1}')
           expected_sha=$(sed 's/^sha256://' candidate-asset-digest.txt)
           expected_size=$(cat candidate-asset-size.txt)
           [[ "$actual_size" == "$expected_size" ]]
@@ -242,7 +242,7 @@ jobs:
           [[ "$actual_size" == "$LOCAL_SIZE" ]]
           [[ "$actual_sha" == "$LOCAL_SHA" ]]
           {
-            echo '## Verified Windows 0.5.232 prerelease candidate'
+            echo '## Verified Windows 0.5.233 prerelease candidate'
             echo
             echo "- Direct installer: $asset_url"
             echo "- Bytes: $actual_size"

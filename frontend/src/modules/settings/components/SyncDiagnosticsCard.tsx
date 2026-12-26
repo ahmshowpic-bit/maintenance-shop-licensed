@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { toast } from 'sonner';
+import { downloadFile } from '@/api/client';
 import { syncApi, type SyncDiagLine } from '@/api/sync';
 
 /**
@@ -45,15 +46,8 @@ export function SyncDiagnosticsCard() {
   };
   const save = async (): Promise<void> => {
     setBusy('save');
-    try {
-      const blob = new Blob([text()], { type: 'text/plain;charset=utf-8' });
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = `sync-diagnostics-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.txt`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 5_000);
-      toast.success('تم تنزيل ملف التشخيص.');
-    } catch { toast.error('تعذّر تنزيل الملف.'); }
+    try { await downloadFile('/sync/diag/export', 'sync-diagnostics.txt'); toast.success('تم تنزيل ملف التشخيص.'); }
+    catch { toast.error('تعذّر تنزيل الملف.'); }
     finally { setBusy(null); }
   };
 
@@ -71,7 +65,7 @@ export function SyncDiagnosticsCard() {
           <div className="flex flex-wrap items-center gap-2">
             <Button size="sm" variant="outline" disabled={busy === 'flag'} onClick={() => void toggle(!enabled)}>{enabled ? 'إيقاف التسجيل' : 'تشغيل التسجيل'}</Button>
             <Button size="sm" variant="outline" disabled={busy === 'copy' || !lines.length} onClick={() => void copy()}>نسخ</Button>
-            <Button size="sm" variant="outline" disabled={busy === 'save' || !lines.length} onClick={() => void save()}>تنزيل ملف</Button>
+            <Button size="sm" variant="outline" disabled={busy === 'save'} onClick={() => void save()}>تنزيل ملف</Button>
             <Button size="sm" variant="outline" disabled={busy === 'clear' || !lines.length} onClick={() => void clear()}>تفريغ</Button>
             <span className="text-xs text-muted">{enabled ? 'التسجيل يعمل' : 'التسجيل متوقف'} · {lines.length} سطر</span>
           </div>
