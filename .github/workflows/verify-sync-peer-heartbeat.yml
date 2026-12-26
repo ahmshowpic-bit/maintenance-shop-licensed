@@ -133,6 +133,13 @@ jobs:
       - name: Packaged workers can load (blocks the candidate)
         run: node scripts/packaged-worker-proof.cjs
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FixManager-Windows-0.5.232-candidate
+          path: release/FixManager-Setup-*.exe
+          if-no-files-found: error
+          retention-days: 3
+
       - name: Prepare exact candidate asset
         id: localasset
         shell: bash
@@ -174,13 +181,6 @@ jobs:
             fi
           done
           echo 'Candidate tag and release are unused.'
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: FixManager-Windows-0.5.232-candidate
-          path: store/AhmedPro-Repair-Setup.exe
-          if-no-files-found: error
-          retention-days: 3
 
       - name: Publish prerelease candidate to lowercase store (never latest)
         uses: softprops/action-gh-release@v2
