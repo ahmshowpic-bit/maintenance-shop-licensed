@@ -333,7 +333,8 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
   };
   const sync = syncHost.service;          // every call on it travels to the engine's own thread
   syncRef = { stopAutoRun: () => syncHost.dispose() };   // the quit path stops the engine's thread
-  const c = buildContainer({ db: db.db, capabilities: db.capabilities, strictDrawer: true, cloud, sync, hasFeature: (f) => license.hasFeature(f), backup: {
+  const apiErrorLogger = { error: (o: unknown, m?: string): void => log('ERROR', String(m ?? 'api error'), o) };
+  const c = buildContainer({ db: db.db, capabilities: db.capabilities, strictDrawer: true, cloud, sync, logger: apiErrorLogger, hasFeature: (f) => license.hasFeature(f), backup: {
       dbPath, dir: path.join(dataDir, 'backups'), key, migrationsDir: path.join(__dirname, 'migrations'),
       // The local copy is packed on the same worker as the Drive one: folding the log, verifying the database and writing
       // 77 MB are the same work, and none of it belongs on the thread that serves the screens.
@@ -363,7 +364,7 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
   const token = crypto.randomBytes(32).toString('hex');
   const api = createApp({
     routers: { ...c.routers, '/license': createLicenseRouter(license) }, corsOrigins: [APP_ORIGIN], guards: [sessionTokenGuard(token), licenseGuard(license)],
-    logger: { error: (o, m) => log('ERROR', String(m ?? 'api error'), o) },
+    logger: apiErrorLogger,
   });
 
   return new Promise((resolve, reject) => {

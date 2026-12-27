@@ -1,11 +1,12 @@
-import { Router } from 'express';
+import { Router, type ErrorRequestHandler } from 'express';
 import { z } from 'zod';
 import { ok } from '../../core/http/response';
 import { asyncHandler as h } from '../../core/middleware/asyncHandler';
 import { valid, validate } from '../../core/middleware/validate';
 import { AppError } from '../../core/errors';
 import { failureDetail, failureText } from '../../core/sync/failureText';
-import { clearSyncDiagBuffer, recordSyncDiag, setSyncDiagEnabled, syncDiagOn, syncDiagTail, syncDiagText, syncDiagFacts } from '../../core/sync/diagnostics';
+import { clearSyncDiagBuffer, maskDiag, recordSyncDiag, setSyncDiagEnabled, syncDiagOn, syncDiagTail, syncDiagText, syncDiagFacts } from '../../core/sync/diagnostics';
+import type { ErrorLogger } from '../../core/errors/errorHandler';
 import { SyncService } from './sync.service';
 
 const S = {
@@ -17,8 +18,16 @@ const S = {
   rendererRejection: { body: z.strictObject({ message: z.string().min(1).max(1000) }) },
 } as const;
 
+const compareRouteError = (route: string, logger?: ErrorLogger): ErrorRequestHandler => (err, req, res, _next) => {
+  const message = err instanceof Error ? err.message : typeof err === 'string' ? err : String(err);
+  const diagnostic = maskDiag(message);
+  recordSyncDiag({ gate: route, outcome: 'failed', error: diagnostic });
+  try { logger?.error({ route, method: req.method, message: diagnostic }, 'sync compare route failed'); } catch { /* logging never blocks the response */ }
+  res.status(400).json({ success: false, error: { code: 'COMPARE_ROUTE_ERROR', message } });
+};
+
 /** Mounted at /api/sync. The exchange with the phone: what is waiting, the run, and his answers. */
-export function createSyncRouter(svc: SyncService): Router {
+export function createSyncRouter(svc: SyncService, logger?: ErrorLogger): Router {
   const r = Router();
   r.get('/', h(async (_req, res) => ok(res, await svc.status())));
   // The recorder he asked to be able to see, export and switch off. Read-only apart from its own flag and buffer.
@@ -50,16 +59,10 @@ export function createSyncRouter(svc: SyncService): Router {
     const sessionId = typeof req.query.session === 'string' ? req.query.session : '';
     if (!sessionId) throw new AppError('VALIDATION_ERROR', 'أدخل معرّف جلسة المقارنة.', 422);
     ok(res, await svc.compareResendRead(sessionId));
-  }));
-  r.post('/compare-resend/session', h(async (_req, res) => {
-    try { ok(res, await svc.compareResendCreate()); }
-    catch (e) {
-      recordSyncDiag({ gate: 'compare-session-create', outcome: 'failed', error: failureDetail(e) });
-      throw e;
-    }
-  }));
-  r.post('/compare-resend/:session/publish', h(async (req, res) => ok(res, await svc.compareResendPublish(String(req.params.session ?? '')))));
-  r.post('/compare-resend/resend', validate(S.compareResend), h(async (_req, res) => ok(res, await svc.compareResendRows(valid<typeof S.compareResend>(res).body.rows))));
+  }), compareRouteError('compare-resend-read', logger));
+  r.post('/compare-resend/session', h(async (_req, res) => ok(res, await svc.compareResendCreate())), compareRouteError('compare-resend-session-create', logger));
+  r.post('/compare-resend/:session/publish', h(async (req, res) => ok(res, await svc.compareResendPublish(String(req.params.session ?? '')))), compareRouteError('compare-resend-publish', logger));
+  r.post('/compare-resend/resend', validate(S.compareResend), h(async (_req, res) => ok(res, await svc.compareResendRows(valid<typeof S.compareResend>(res).body.rows))), compareRouteError('compare-resend-resend', logger));
   r.get('/recent', h(async (_req, res) => ok(res, await svc.recent())));
   r.get('/duplicates', h(async (_req, res) => ok(res, await svc.duplicates())));
   r.get('/conflicts', h(async (_req, res) => ok(res, await svc.conflicts())));

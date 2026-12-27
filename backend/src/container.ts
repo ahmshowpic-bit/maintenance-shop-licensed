@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import type { ErrorLogger } from './core/errors/errorHandler';
 import { PREFIX_DESKTOP, type DeviceCodePrefix } from '../../shared/deviceCode';
 import type { Db, DbCapabilities } from './core/database/connection';
 import { SequenceRepository } from './core/database/coreRepositories';
@@ -35,6 +36,8 @@ export function buildContainer(args: {
   cloud?: CloudBackupService;
   /** The exchange with the phone (the real program only: it needs the Drive link). */
   sync?: SyncService;
+  /** Error logging for sync-only route handlers that return their own response. */
+  logger?: ErrorLogger;
   /** The real program turns this on: stock and supplier money may only leave a drawer that covers it (see TreasuryService.ensureDrawerCovers). */
   strictDrawer?: boolean;
   /** The platform prefix a new repair's code gets. This program's default is PC. */
@@ -67,7 +70,7 @@ export function buildContainer(args: {
     '/dashboard': guarded(reports.dashboardRouter),
     '/reports': guarded(reports.reportsRouter),
     ...(args.cloud ? { '/settings/cloud-backup': guarded(createCloudBackupRouter(args.cloud)) } : {}),   // before /settings so it is matched first
-    ...(args.sync ? { '/sync': guarded(createSyncRouter(args.sync)) } : {}),
+    ...(args.sync ? { '/sync': guarded(createSyncRouter(args.sync, args.logger)) } : {}),
     '/settings': guarded(settings.router),
   };
 
