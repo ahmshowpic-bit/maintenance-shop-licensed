@@ -81,6 +81,14 @@ export interface FsDoc {
   updateTime: string;
 }
 
+export interface HeadlineFigures {
+  profit: number;
+  drawer: number;
+  stockValue: number;
+  customerRemaining: number;
+  supplierDue: number;
+}
+
 export interface FirestoreClient {
   /** The shop id: the Google account's uid, learned at link time and stored locally. Never chosen by a write. */
   shopId(): string;
@@ -94,8 +102,8 @@ export interface FirestoreClient {
   /** The peer's changes in one journal after `after` (a sequence number), oldest first. */
   changes(device: string, instance: string, after: number | null, limit?: number): Promise<ChangeDocument[]>;
   devices(): Promise<string[]>;
-  publishDevice(device: string, body: { name: string; at: string; instance?: string | null; backupClaimDay?: string; backupClaimAt?: string; backupDoneDay?: string; backupDoneAt?: string; owingDigest?: string; owingCount?: number; owingTotal?: number; pending?: number; reconcileState?: string; syncVersion?: number; lastExchangeAt?: string }): Promise<void>;
-  deviceInfo(device: string): Promise<{ name: string; at: string; instance: string | null; updateTime: string; backupClaimDay: string; backupClaimAt: string; backupDoneDay: string; backupDoneAt: string; owingDigest: string; owingCount: number; owingTotal: number; pending: number; reconcileState: string; syncVersion: number; lastExchangeAt: string } | null>;
+  publishDevice(device: string, body: { name: string; at: string; instance?: string | null; backupClaimDay?: string; backupClaimAt?: string; backupDoneDay?: string; backupDoneAt?: string; owingDigest?: string; owingCount?: number; owingTotal?: number; pending?: number; reconcileState?: string; syncVersion?: number; lastExchangeAt?: string; figures?: HeadlineFigures }): Promise<void>;
+  deviceInfo(device: string): Promise<{ name: string; at: string; instance: string | null; updateTime: string; backupClaimDay: string; backupClaimAt: string; backupDoneDay: string; backupDoneAt: string; owingDigest: string; owingCount: number; owingTotal: number; pending: number; reconcileState: string; syncVersion: number; lastExchangeAt: string; figuresAt?: string; figures?: HeadlineFigures | null } | null>;
   /** Generic document access under shops/{shopId}/ — control, pairing, bootstrap, acks. Path is relative to the shop. */
   getDoc(path: string, timeoutMs?: number): Promise<FsDoc | null>;
   patchDoc(path: string, fields: Record<string, string | number | boolean | null>): Promise<FsDoc>;
@@ -140,6 +148,11 @@ export class FirestoreError extends Error {
   }
   get permissionDenied(): boolean { return this.status === 403 || /PERMISSION_DENIED/.test(this.body); }
   get alreadyExists(): boolean { return this.status === 409 || /ALREADY_EXISTS/.test(this.body); }
+}
+
+export const FIRESTORE_RULES_REFUSAL_TEXT = 'قواعد Firestore رفضت طلب المقارنة. راجع إعدادات القواعد وإصدار firestore.rules ثم أعد المحاولة.';
+export function compareRulesRefusal(error: unknown): string | null {
+  return error instanceof FirestoreError && error.permissionDenied ? FIRESTORE_RULES_REFUSAL_TEXT : null;
 }
 
 export function createFirestoreClient(target: FirestoreTarget, opts: { fetchImpl?: FetchLike } = {}): FirestoreClient {
@@ -278,13 +291,18 @@ export function createFirestoreClient(target: FirestoreTarget, opts: { fetchImpl
         .sort((a, b) => a.seq - b.seq);
     },
 
-    async publishDevice(device: string, body: { name: string; at: string; instance?: string | null; backupClaimDay?: string; backupClaimAt?: string; backupDoneDay?: string; backupDoneAt?: string; owingDigest?: string; owingCount?: number; owingTotal?: number; pending?: number; reconcileState?: string; syncVersion?: number; lastExchangeAt?: string }): Promise<void> {
-      await client.patchDoc(`devices/${device}`, { name: body.name, at: body.at, instance: body.instance ?? '', backupClaimDay: body.backupClaimDay ?? '', backupClaimAt: body.backupClaimAt ?? '', backupDoneDay: body.backupDoneDay ?? '', backupDoneAt: body.backupDoneAt ?? '', owingDigest: body.owingDigest ?? '', owingCount: body.owingCount ?? 0, owingTotal: body.owingTotal ?? 0, pending: body.pending ?? 0, reconcileState: body.reconcileState ?? '', syncVersion: body.syncVersion ?? 0, lastExchangeAt: body.lastExchangeAt ?? '' });
+    async publishDevice(device: string, body: { name: string; at: string; instance?: string | null; backupClaimDay?: string; backupClaimAt?: string; backupDoneDay?: string; backupDoneAt?: string; owingDigest?: string; owingCount?: number; owingTotal?: number; pending?: number; reconcileState?: string; syncVersion?: number; lastExchangeAt?: string; figures?: HeadlineFigures }): Promise<void> {
+      const fields: Record<string, string | number | boolean | null> = { name: body.name, at: body.at, instance: body.instance ?? '', backupClaimDay: body.backupClaimDay ?? '', backupClaimAt: body.backupClaimAt ?? '', backupDoneDay: body.backupDoneDay ?? '', backupDoneAt: body.backupDoneAt ?? '', owingDigest: body.owingDigest ?? '', owingCount: body.owingCount ?? 0, owingTotal: body.owingTotal ?? 0, pending: body.pending ?? 0, reconcileState: body.reconcileState ?? '', syncVersion: body.syncVersion ?? 0, lastExchangeAt: body.lastExchangeAt ?? '' };
+      if (body.figures) Object.assign(fields, { figureProfit: body.figures.profit, figureDrawer: body.figures.drawer, figureStockValue: body.figures.stockValue, figureCustomerRemaining: body.figures.customerRemaining, figureSupplierDue: body.figures.supplierDue });
+      fields.figuresAt = body.figures ? body.at : '';
+      await client.patchDoc(`devices/${device}`, fields);
     },
-    async deviceInfo(device: string): Promise<{ name: string; at: string; instance: string | null; updateTime: string; backupClaimDay: string; backupClaimAt: string; backupDoneDay: string; backupDoneAt: string; owingDigest: string; owingCount: number; owingTotal: number; pending: number; reconcileState: string; syncVersion: number; lastExchangeAt: string } | null> {
+    async deviceInfo(device: string): Promise<{ name: string; at: string; instance: string | null; updateTime: string; backupClaimDay: string; backupClaimAt: string; backupDoneDay: string; backupDoneAt: string; owingDigest: string; owingCount: number; owingTotal: number; pending: number; reconcileState: string; syncVersion: number; lastExchangeAt: string; figuresAt?: string; figures?: HeadlineFigures | null } | null> {
       const doc = await client.getDoc(`devices/${device}`).catch(() => null);
       if (!doc) return null;
-      return { name: String(doc.fields.name ?? device), at: String(doc.fields.at ?? ''), instance: (doc.fields.instance as string) || null, updateTime: doc.updateTime ?? '', backupClaimDay: String(doc.fields.backupClaimDay ?? ''), backupClaimAt: String(doc.fields.backupClaimAt ?? ''), backupDoneDay: String(doc.fields.backupDoneDay ?? ''), backupDoneAt: String(doc.fields.backupDoneAt ?? ''), owingDigest: String(doc.fields.owingDigest ?? ''), owingCount: Number(doc.fields.owingCount ?? 0), owingTotal: Number(doc.fields.owingTotal ?? 0), pending: Number(doc.fields.pending ?? 0), reconcileState: String(doc.fields.reconcileState ?? ''), syncVersion: Number(doc.fields.syncVersion ?? 0), lastExchangeAt: String(doc.fields.lastExchangeAt ?? '') };
+      const hasFigures = ['figureProfit', 'figureDrawer', 'figureStockValue', 'figureCustomerRemaining', 'figureSupplierDue'].every((key) => typeof doc.fields[key] === 'number');
+      const figures = hasFigures ? { profit: Number(doc.fields.figureProfit), drawer: Number(doc.fields.figureDrawer), stockValue: Number(doc.fields.figureStockValue), customerRemaining: Number(doc.fields.figureCustomerRemaining), supplierDue: Number(doc.fields.figureSupplierDue) } : null;
+      return { name: String(doc.fields.name ?? device), at: String(doc.fields.at ?? ''), instance: (doc.fields.instance as string) || null, updateTime: doc.updateTime ?? '', backupClaimDay: String(doc.fields.backupClaimDay ?? ''), backupClaimAt: String(doc.fields.backupClaimAt ?? ''), backupDoneDay: String(doc.fields.backupDoneDay ?? ''), backupDoneAt: String(doc.fields.backupDoneAt ?? ''), owingDigest: String(doc.fields.owingDigest ?? ''), owingCount: Number(doc.fields.owingCount ?? 0), owingTotal: Number(doc.fields.owingTotal ?? 0), pending: Number(doc.fields.pending ?? 0), reconcileState: String(doc.fields.reconcileState ?? ''), syncVersion: Number(doc.fields.syncVersion ?? 0), lastExchangeAt: String(doc.fields.lastExchangeAt ?? ''), figuresAt: String(doc.fields.figuresAt ?? ''), figures };
     },
     async devices(): Promise<string[]> {
       const docs = await client.listDocs('devices').catch(() => [] as FsDoc[]);

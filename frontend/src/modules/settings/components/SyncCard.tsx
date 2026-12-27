@@ -40,6 +40,7 @@ export function SyncCard() {
   const [busy, setBusy] = useState<number | null>(null);
   // linking a phone / recovering this computer / the review log: each action waits for the answer before it says anything
   const [linkBusy, setLinkBusy] = useState<'pairing' | 'recovery' | 'saved' | 'reports' | null>(null);
+  const [compareStartToken, setCompareStartToken] = useState(0);
   const [pairingConfirm, setPairingConfirm] = useState(false);
   const [recoveryInput, setRecoveryInput] = useState('');
   const bootstrap = status.data?.bootstrap ?? null;
@@ -230,7 +231,7 @@ export function SyncCard() {
     );
   }
   return (
-    <Card className="p-4">
+    <Card id="sync-issues" className="p-4">
       <h2 className="flex items-center gap-2 text-lg font-bold"><CloudDownload size={18} aria-hidden="true" />المزامنة مع الهاتف</h2>
 
       {/* Where linking stands, and the one action that belongs to it: a pairing code, or recovery when this
@@ -489,7 +490,10 @@ export function SyncCard() {
               </li>
             ))}
           </ul>
-          <div className="mt-3">
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" disabled={linkBusy === 'reports'} onClick={() => setCompareStartToken((n) => n + 1)}>
+              بدء مقارنة القوائم لمعرفة ما لم يصل
+            </Button>
             <Button size="sm" variant="outline" disabled={linkBusy === 'reports'} onClick={() => void markReportsSeen()}>
               {linkBusy === 'reports' ? 'جارٍ التعليم…' : 'تعليم الكل كمقروء'}
             </Button>
@@ -498,7 +502,7 @@ export function SyncCard() {
       ) : null}
 
 
-      <LedgerCompareControl />
+      <LedgerCompareControl startToken={compareStartToken} />
       <DuplicateNotice />
 
     </Card>

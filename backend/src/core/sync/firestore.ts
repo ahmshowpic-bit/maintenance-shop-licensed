@@ -26,7 +26,7 @@ import {
 import {
   LEDGER_TABLES, MERGE_ORDER, POLYMORPHIC, TOMBSTONE_ONLY_TABLES, columnsOf, foreignKeys, isContentColumn, sameValue,
 } from './canonical';
-import type { ChangeDocument, FirestoreClient } from './firestoreClient';
+import type { ChangeDocument, FirestoreClient, HeadlineFigures } from './firestoreClient';
 import { changeName } from './firestoreClient';
 import { retryRejected } from './conflicts';
 import { peerSyncVersion, recordHeartbeat, refreshPeerPresence, setReconcileState, storedPeerPresence } from './presence';
@@ -65,6 +65,8 @@ export interface ExchangeContext {
   /** client speaking as this device's identity, addressed at the linked shop */
   client: FirestoreClient;
   deviceUid: string;
+  /** Current home-screen aggregate values, passed only to the existing heartbeat document. */
+  headlineFigures?: () => Promise<HeadlineFigures>;
 }
 
 const quote = (s: string): string => `"${s.replace(/"/g, '""')}"`;
@@ -660,7 +662,7 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
     : ['pairing', 'bootstrapping', 'verifying', 'verified', 'verify-failed'].includes(local.state)
       || (local.state === 'unpaired' && !!local.device_uid);
   if (presenceEligible) {
-    await recordHeartbeat(db, ctx.client, ctx.role).catch(() => undefined);
+    await recordHeartbeat(db, ctx.client, ctx.role, Date.now(), ctx.headlineFigures).catch(() => undefined);
     // Fresh fingerprint read on a work-triggered tick (idle ticks never
     // reach here: scheduler + idle gate + backoff bound the frequency).
     await refreshPeerPresence(db, ctx.client, ctx.role, local.peer_instance, Date.now(), ['verified','bootstrapping'].includes(local.state)).catch(() => undefined);
@@ -676,8 +678,8 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
     // Delivered-and-never-confirmed entries are re-journalled here, before any publish: a document the peer could not
     // apply is never re-read behind its cursor, so a fresh sequence is the only way it can land.
     const repaired = await resendTrapped(db).catch(() => 0);
-    if (recovered > 0 || repaired > 0) await recordHeartbeat(db, ctx.client, ctx.role).catch(() => undefined);
-    await recordHeartbeat(db, ctx.client, ctx.role).catch(() => undefined);
+    if (recovered > 0 || repaired > 0) await recordHeartbeat(db, ctx.client, ctx.role, Date.now(), ctx.headlineFigures).catch(() => undefined);
+    await recordHeartbeat(db, ctx.client, ctx.role, Date.now(), ctx.headlineFigures).catch(() => undefined);
     if (local.state === 'unpaired' || local.state === 'fenced') return summary({});
     const controlNow = await readControl(ctx.client).catch(() => null);
     if (controlNow?.phoneState === 'verified' && controlNow.phoneUid === ctx.deviceUid
@@ -696,7 +698,7 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
       // never overtake or wipe it while waiting for the computer to reopen.
       const sent = await contain('publish', () => publishPending(db, ctx, afterPairing.generation, 8000, failed), 0);
       steadyPublishDone = true; preSent = sent;
-      if (sent > 0) await recordHeartbeat(db, ctx.client, ctx.role).catch(() => undefined);
+      if (sent > 0) await recordHeartbeat(db, ctx.client, ctx.role, Date.now(), ctx.headlineFigures).catch(() => undefined);
       if (!verifiedBefore) return summary({ sent, state: afterPairing.state, detail: afterPairing.detail });
     } else if (afterPairing.state === 'bootstrapping' || afterPairing.state === 'verifying' || afterPairing.state === 'verify-failed') {
       const progress = await contain('bootstrap-download', () => downloadBootstrap(db, ctx.client, ctx.deviceUid), null);
@@ -871,7 +873,7 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
 
   if (ctx.role === 'pc') {
     const repairedPc = await resendTrapped(db).catch(() => 0);
-    if (repairedPc > 0) await recordHeartbeat(db, ctx.client, ctx.role).catch(() => undefined);
+    if (repairedPc > 0) await recordHeartbeat(db, ctx.client, ctx.role, Date.now(), ctx.headlineFigures).catch(() => undefined);
   }
 
   let sent = preSent;
@@ -1001,7 +1003,7 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
         .catch(() => presence);
     }
     await contain('reconcile-owing', () => maybeReconcileOwing(db, ctx.client, control!, presence?.peerOnline ?? null), false);
-    await recordHeartbeat(db, ctx.client, ctx.role).catch(() => undefined);
+    await recordHeartbeat(db, ctx.client, ctx.role, Date.now(), ctx.headlineFigures).catch(() => undefined);
   }
 
   // Commit the one-time closure only after the full successful peer tick, and before exposing the completion result.

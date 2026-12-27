@@ -23,7 +23,7 @@
  */
 import type { ADb } from '../database/adb';
 import { ensureInstance } from './instance';
-import type { FirestoreClient } from './firestoreClient';
+import type { FirestoreClient, HeadlineFigures } from './firestoreClient';
 import type { DeviceRole } from './protocol';
 import { emptyBackupCoordination, type BackupCoordinationState } from './backupCoordination';
 import { owingCustomers, owingDigest, syncDigest, ownPendingCount, PEER_OWING_KEYS } from './compare';
@@ -50,6 +50,8 @@ const OWN_RECONCILE_PUBLISHED_KEY = 'sync_presence_own_reconcile';
 const PEER_RECONCILE_KEY = 'sync_peer_reconcile_state';
 const OWN_BACKUP_SIG_KEY = 'sync_presence_own_backup_sig';
 const PEER_SYNC_VERSION_KEY = 'sync_peer_sync_version';
+const OWN_FIGURES_KEY = 'sync_presence_own_figures';
+const PEER_FIGURES_KEY = 'sync_presence_peer_figures';
 export const RECONCILE_REASON_KEY = 'sync_reconcile_reason';
 const RECONCILE_STATE_KEY = 'sync_reconcile_state';
 /** shared with protocol.ts stall detection: peer return grants a fresh stall window */
@@ -155,6 +157,7 @@ export async function storedReconcileStatus(db: ADb, role: DeviceRole): Promise<
  */
 export async function recordHeartbeat(
   db: ADb, client: FirestoreClient, role: DeviceRole, nowMs: number = Date.now(),
+  headlineFigures?: () => Promise<HeadlineFigures>,
 ): Promise<boolean> {
   const owing = await owingCustomers(db).catch(() => []);
   const digest = await syncDigest(db).catch(() => owingDigest(owing));
@@ -169,9 +172,12 @@ export async function recordHeartbeat(
   const backupSig = [backup.ownClaimDay, backup.ownClaimAt, backup.ownDoneDay, backup.ownDoneAt].join('|');
   const reconcileChanged = role === 'pc' && (await setting(db, OWN_RECONCILE_PUBLISHED_KEY)) !== reconcileState;
   const backupChanged = (await setting(db, OWN_BACKUP_SIG_KEY)) !== backupSig;
+  const figures = headlineFigures ? await headlineFigures().catch(() => null) : null;
+  const figuresSig = figures ? JSON.stringify(figures) : '';
   const changed = (await setting(db, OWN_DIGEST_KEY)) !== digest
     || (await setting(db, OWN_PENDING_KEY)) !== String(pending)
-    || reconcileChanged || backupChanged;
+    || reconcileChanged || backupChanged
+    || (!!figuresSig && (await setting(db, OWN_FIGURES_KEY)) !== figuresSig);
   // Change-only with a floor: digest/pending churn coalesces for
   // PRESENCE_CHANGE_FLOOR_MS; reconcile/backup decisions publish at once;
   // idle presence refreshes only on HEARTBEAT_INTERVAL_MS.
@@ -187,14 +193,42 @@ export async function recordHeartbeat(
     // No extra write: the same presence document now also says when this device last exchanged successfully, which is
     // what makes «آخر مزامنة» one number on both screens instead of two local ones that never agree.
     lastExchangeAt: (await setting(db, OWN_LAST_EXCHANGE_KEY)) ?? '',
+    ...(figures ? { figures } : {}),
   }).then(() => true).catch(() => false); // presence must never break the exchange; next cycle retries
   if (ok) {
     await putSetting(db, OWN_DIGEST_KEY, digest);
     await putSetting(db, OWN_PENDING_KEY, String(pending));
+    if (figuresSig) await putSetting(db, OWN_FIGURES_KEY, figuresSig);
     await putSetting(db, OWN_BACKUP_SIG_KEY, backupSig);
     if (role === 'pc') await putSetting(db, OWN_RECONCILE_PUBLISHED_KEY, reconcileState);
   }
   return true;
+}
+
+export interface FigureMismatch {
+  key: keyof HeadlineFigures;
+  label: string;
+  own: number;
+  peer: number;
+}
+const FIGURE_LABELS: Record<keyof HeadlineFigures, string> = {
+  profit: 'الأرباح', drawer: 'الدرج', stockValue: 'قيمة المخزون',
+  customerRemaining: 'متبقي عند العملاء', supplierDue: 'مستحقات الموردين',
+};
+export async function storedFigureMismatches(db: ADb, nowMs = Date.now()): Promise<FigureMismatch[]> {
+  const presence = await storedPeerPresence(db, nowMs);
+  if (presence.peerOnline !== true) return [];
+  const ownPending = await ownPendingCount(db);
+  const peerPending = Number(await setting(db, PEER_OWING_KEYS.pending) ?? 0);
+  if (ownPending !== 0 || peerPending !== 0) return [];
+  let own: HeadlineFigures | null = null, peer: HeadlineFigures | null = null;
+  try { own = JSON.parse((await setting(db, OWN_FIGURES_KEY)) ?? '') as HeadlineFigures; } catch { /* older build or no local figures */ }
+  try { peer = JSON.parse((await setting(db, PEER_FIGURES_KEY)) ?? '') as HeadlineFigures; } catch { /* older peer */ }
+  if (!own || !peer) return [];
+  return (Object.keys(FIGURE_LABELS) as Array<keyof HeadlineFigures>).flatMap((key) => {
+    const a = Math.round(own![key] * 100) / 100, b = Math.round(peer![key] * 100) / 100;
+    return a === b ? [] : [{ key, label: FIGURE_LABELS[key], own: a, peer: b }];
+  });
 }
 
 /**
@@ -229,6 +263,8 @@ export async function refreshPeerPresence(
   await putSetting(db, PEER_OWING_KEYS.total, String(info.owingTotal ?? 0));
   await putSetting(db, PEER_RECONCILE_KEY, info.reconcileState ?? '');
   await putSetting(db, PEER_SYNC_VERSION_KEY, String(info.syncVersion ?? 0));
+  if (info.figures && info.figuresAt && info.figuresAt === info.at) await putSetting(db, PEER_FIGURES_KEY, JSON.stringify(info.figures));
+  else await putSetting(db, PEER_FIGURES_KEY, '');
   const after = peerPresence(seenAt, nowMs);
   if (before.peerOnline === false && after.peerOnline === true) {
     await putSetting(db, PROGRESS_AT_KEY, new Date(nowMs).toISOString());

@@ -50,6 +50,19 @@ jobs:
       - run: npm run install:all
       - run: npm run typecheck
       - run: npm run typecheck:electron
+      - name: Sync safety proofs (blocks the build)
+        run: npx tsx tests/sync_compare_resend_smoke.ts && npx tsx tests/headline_figures_smoke.ts && npx tsx tests/compare_rules_error_smoke.ts
+      - name: Firestore rules source guard
+        run: npx tsx tests/firestore_rules_smoke.ts
+      - name: Firestore Console release checklist
+        shell: bash
+        run: |
+          {
+            echo '## Before publishing: Firestore rules'
+            echo '- In Firebase Console, open Build > Firestore Database > Rules for the same project used by this release.'
+            echo '- Compare the deployed rules with the repository root `firestore.rules`; do not publish if they differ.'
+            echo '- One-line local source check: `npx tsx tests/firestore_rules_smoke.ts`.'
+          } >> "$GITHUB_STEP_SUMMARY"
       - run: npm test
         continue-on-error: true
       # A shipped migration may never change by a byte: the migrator records a checksum per applied migration and refuses a

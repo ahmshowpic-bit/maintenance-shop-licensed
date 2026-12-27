@@ -5,6 +5,7 @@ import { asyncHandler as h } from '../../core/middleware/asyncHandler';
 import { valid, validate } from '../../core/middleware/validate';
 import { AppError } from '../../core/errors';
 import { failureDetail, failureText } from '../../core/sync/failureText';
+import { compareRulesRefusal } from '../../core/sync/firestoreClient';
 import { clearSyncDiagBuffer, maskDiag, recordSyncDiag, setSyncDiagEnabled, syncDiagOn, syncDiagTail, syncDiagText, syncDiagFacts } from '../../core/sync/diagnostics';
 import type { ErrorLogger } from '../../core/errors/errorHandler';
 import { SyncService } from './sync.service';
@@ -19,7 +20,7 @@ const S = {
 } as const;
 
 const compareRouteError = (route: string, logger?: ErrorLogger): ErrorRequestHandler => (err, req, res, _next) => {
-  const message = err instanceof Error ? err.message : typeof err === 'string' ? err : String(err);
+  const message = compareRulesRefusal(err) ?? (err instanceof Error ? err.message : typeof err === 'string' ? err : String(err));
   const diagnostic = maskDiag(message);
   recordSyncDiag({ gate: route, outcome: 'failed', error: diagnostic });
   try { logger?.error({ route, method: req.method, message: diagnostic }, 'sync compare route failed'); } catch { /* logging never blocks the response */ }
@@ -45,6 +46,8 @@ export function createSyncRouter(svc: SyncService, logger?: ErrorLogger): Router
   }));
   r.get('/diag/export', h(async (_req, res) => { res.type('text/plain; charset=utf-8'); res.setHeader('Content-Disposition', 'attachment; filename="sync-diagnostics.txt"'); res.send(`${syncDiagText(200)}\n\n${await svc.diagnosticsFacts()}`); }));
   // «مقارنة الجهازين»: what this device holds, table by table, and the five figures the home screen shows
+  r.get('/attention', h(async (_req, res) => ok(res, await svc.attention())));
+  r.get('/headline-mismatches', h(async (_req, res) => ok(res, await svc.headlineMismatches())));
   r.get('/compare', h(async (req, res) => {
     const month = typeof req.query.month === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(req.query.month) ? req.query.month : undefined;
     ok(res, await svc.compare(month));

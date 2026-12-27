@@ -13,6 +13,8 @@ export interface SyncRunResult {
   /** publish/contained exchange failures this run (count only; detail stays local) */
   failed?: number;
 }
+export interface SyncAttention { rejected: number; filtered: number; dropped: number }
+export interface SyncHeadlineMismatch { key: 'profit' | 'drawer' | 'stockValue' | 'customerRemaining' | 'supplierDue'; label: string; own: number; peer: number }
 export interface SyncLastRun { at: string; sent: number; received: number; updated: number; questions: number; pending: number }
 export interface SyncProblem { at: string; kind: 'skipped' | 'error'; message: string }
 /** The same repair entered on both devices: two codes for one repair, and he decides what happens to them. */
@@ -117,6 +119,8 @@ export interface SyncDiagLine {
 }
 
 export const syncApi = {
+  attention: async () => (await syncRequest<SyncAttention>({ method: 'GET', url: '/sync/attention' })).data,
+  headlineMismatches: async () => (await syncRequest<SyncHeadlineMismatch[]>({ method: 'GET', url: '/sync/headline-mismatches' })).data,
   compareResendCreate: async () => (await syncRequest<SyncCompareSession>({ method: 'POST', url: '/sync/compare-resend/session', data: {} })).data,
   compareResendRead: async (sessionId: string) => (await syncRequest<SyncCompareSession>({ method: 'GET', url: '/sync/compare-resend', params: { session: sessionId } })).data,
   compareResendPublish: async (sessionId: string) => (await syncRequest<SyncCompareSession>({ method: 'POST', url: `/sync/compare-resend/${encodeURIComponent(sessionId)}/publish`, data: {} })).data,

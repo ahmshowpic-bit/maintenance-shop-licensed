@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { syncApi, type SyncCompareLists, type SyncCompareSession, type SyncCompareSelection } from '@/api/sync';
 import { Button } from '@/components/ui/button';
@@ -13,7 +13,7 @@ const listTables = Object.keys(labels) as Array<keyof SyncCompareLists>;
 const tupleText = (tuple: Record<string, string | number | null>): string =>
   Object.entries(tuple).map(([key, value]) => `${key}: ${value ?? '—'}`).join(' | ');
 
-export function LedgerCompareControl() {
+export function LedgerCompareControl({ startToken = 0 }: { startToken?: number }) {
   const [sessionId, setSessionId] = useState('');
   const [view, setView] = useState<SyncCompareSession | null>(null);
   const [selected, setSelected] = useState<Record<string, SyncCompareSelection>>({});
@@ -30,6 +30,9 @@ export function LedgerCompareControl() {
     } catch (e) { toast.error(userErrorText(e, 'تعذّرت مقارنة القوائم. تحقق من اتصال الجهازين وحاول مرة أخرى.')); }
     finally { setBusy(false); }
   };
+  useEffect(() => {
+    if (startToken > 0) void run(() => syncApi.compareResendCreate());
+  }, [startToken]);
   const start = (): void => { void run(() => syncApi.compareResendCreate(), 'تم إنشاء جلسة المقارنة. أدخل معرّفها على الجهاز الآخر.'); };
   const load = (): void => {
     const id = sessionId.trim();

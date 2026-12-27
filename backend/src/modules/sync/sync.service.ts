@@ -24,7 +24,7 @@ import { sessionActionNeeded, syncTruth, visibleSessionProblem } from '../../cor
 import type { SyncTruth } from '../../core/sync/sessionState';
 import { createInstantSync, registerInstantSync } from '../../core/sync/instantSync';
 import { createPeerFeedRestartGuard, createSyncSupervisor, shouldTouchFirebase, SUPERVISOR_INTERVAL_MS, supervisorBackoffMs, listenerRecovery, feedMayStart, type SyncSupervisor } from '../../core/sync/supervisor';
-import { refreshPeerPresence } from '../../core/sync/presence';
+import { refreshPeerPresence, storedFigureMismatches } from '../../core/sync/presence';
 import type { FirebaseApp } from 'firebase/app';
 import { failureDetail, failureKind, failureText } from '../../core/sync/failureText';
 import { owingCustomers, tableCounts, type ComparePayload } from '../../core/sync/compare';
@@ -246,7 +246,7 @@ export class SyncService {
     /** The feed's factory, injected so a proof can watch it die and come back. Defaults to the real listener. */
     listen?: (a: Parameters<typeof listenQueue>[0]) => Promise<QueueListener>;
     /** The home screen's own figures, so «مقارنة الجهازين» cannot disagree with the card it sits under. */
-    dashboard?: (month?: string) => Promise<{ treasury: { monthProfit: number; capital: number }; stock: { inventoryValue: number }; repairs: { outstanding: number }; suppliers: { outstanding: number } }>;
+    dashboard?: (month?: string) => Promise<{ treasury: { profit?: number; monthProfit: number; capital: number }; stock: { inventoryValue: number }; repairs: { outstanding: number }; suppliers: { outstanding: number } }>;
     /** Restore the sync session from the stored Google grant (same grant Drive uses). True when live. */
     restoreSession?: () => Promise<boolean>;
     /** Stored-grant truth from the Google link: distinguishes a refreshing token from a dead grant. */
@@ -588,7 +588,12 @@ export class SyncService {
     let summary: Awaited<ReturnType<typeof firestoreExchange>>;
     try {
       summary = await withDeviceClient(db, cfg, shopId, (client, identity) =>
-        firestoreExchange(db, { role: 'pc', client, deviceUid: identity.uid, listenerLive: this.watchLive }));
+        firestoreExchange(db, { role: 'pc', client, deviceUid: identity.uid, listenerLive: this.watchLive,
+          ...(this.o.dashboard ? { headlineFigures: async () => {
+            const d = await this.o.dashboard!();
+            return { profit: d.treasury.profit ?? d.treasury.monthProfit, drawer: d.treasury.capital, stockValue: d.stock.inventoryValue, customerRemaining: d.repairs.outstanding, supplierDue: d.suppliers.outstanding };
+          } } : {}),
+        }));
     } finally {
       // Listener (re)attach is independent of exchange success: a failed
       // exchange must never leave a dead feed unrestarted.
@@ -803,6 +808,19 @@ export class SyncService {
    * He read two different sets of money off his two screens and nothing could say which table was short. The duplicate count
    * is the part that separates «never arrived» from «arrived twice», which need opposite fixes.
    */
+  async attention() {
+    const db = this.adb();
+    return {
+      rejected: (await db.get<{ n: number }>("SELECT COUNT(*) AS n FROM sync_conflict WHERE resolved_at IS NULL AND reason = 'rejected'"))?.n ?? 0,
+      filtered: (await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM sync_report WHERE seen_at IS NULL'))?.n ?? 0,
+      dropped: await droppedCount(db) + await suspectCount(db),
+    };
+  }
+
+  async headlineMismatches() {
+    return storedFigureMismatches(this.adb());
+  }
+
   async compare(month?: string): Promise<ComparePayload> {
     const db = this.adb();
     const d = this.o.dashboard ? await this.o.dashboard(month).catch(() => null) : null;
