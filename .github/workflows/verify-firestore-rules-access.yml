@@ -57,8 +57,7 @@ jobs:
             'firebaserules.rulesets.get',
             'firebaserules.rulesets.list',
             'firebaserules.rulesets.test',
-            'resourcemanager.projects.get',
-            'resourcemanager.projects.list'
+            'resourcemanager.projects.get'
           )
           $token = (& gcloud auth print-access-token).Trim()
           if ([string]::IsNullOrWhiteSpace($token)) { throw 'Could not obtain an access token from the stored service-account credentials.' }
