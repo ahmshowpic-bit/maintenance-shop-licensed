@@ -19,7 +19,8 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      # The current Google auth action expects checkout first; pin both actions to immutable SHAs.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Manual releases may pin an exact version; automatic builds advance beyond both the source patch and run number.
       - name: Set version from run number or requested version
         shell: bash
@@ -54,15 +55,6 @@ jobs:
         run: npx tsx tests/sync_compare_resend_smoke.ts && npx tsx tests/headline_figures_smoke.ts && npx tsx tests/compare_rules_error_smoke.ts
       - name: Firestore rules source guard
         run: npx tsx tests/firestore_rules_smoke.ts
-      - name: Firestore Console release checklist
-        shell: bash
-        run: |
-          {
-            echo '## Before publishing: Firestore rules'
-            echo '- In Firebase Console, open Build > Firestore Database > Rules for the same project used by this release.'
-            echo '- Compare the deployed rules with the repository root `firestore.rules`; do not publish if they differ.'
-            echo '- One-line local source check: `npx tsx tests/firestore_rules_smoke.ts`.'
-          } >> "$GITHUB_STEP_SUMMARY"
       - run: npm test
         continue-on-error: true
       # A shipped migration may never change by a byte: the migrator records a checksum per applied migration and refuses a
@@ -97,6 +89,25 @@ jobs:
       - id: ver
         shell: bash
         run: echo "v=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Require Firebase service account secret
+        shell: pwsh
+        env:
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:FIREBASE_SERVICE_ACCOUNT_JSON)) {
+            Write-Error "Missing required repository secret FIREBASE_SERVICE_ACCOUNT_JSON."
+            exit 1
+          }
+      - name: Authenticate to Google Cloud for Firestore rules
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          project_id: fixmanager-72745
+          credentials_json: '${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}'
+          create_credentials_file: true
+          cleanup_credentials: true
+      - name: Deploy Firestore rules (blocks release)
+        shell: pwsh
+        run: npx --yes firebase-tools@16.0.1 --non-interactive deploy --only firestore:rules --project fixmanager-72745
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.ver.outputs.v }}
