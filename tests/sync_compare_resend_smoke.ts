@@ -53,7 +53,13 @@ function rowsFromExport(text: string, tbl: T): Array<{ tuple: Record<string, str
   return output;
 }
 function syntheticRows(tbl: T): Array<{ tuple: Record<string, string | number | null>; rowUid: string }> {
-  return [{ rowUid: `${tbl}-one`, tuple: { amount: 100, kind: 'repair_collection', created_at: '2026-01-01T00:00:00.000Z' } }];
+  const tuples: Record<T, Record<string, string | number | null>> = {
+    capital_transactions: { amount: 100, kind: 'repair_collection', created_at: '2026-01-01T00:00:00.000Z' },
+    profit_transactions: { amount: 100, kind: 'repair_collection', created_at: '2026-01-01T00:00:00.000Z' },
+    repair_payments: { repairUid: 'repair-one', amount: 100, paid_at: '2026-01-01T00:00:00.000Z', deleted_at: null },
+    stock_movements: { itemUid: 'item-one', change_qty: 1, reason: 'fixture', created_at: '2026-01-01T00:00:00.000Z' },
+  };
+  return [{ rowUid: `${tbl}-one`, tuple: tuples[tbl] }];
 }
 const parseLists = (text: string | null): CompareLists => Object.fromEntries(tables.map((tbl) => [tbl, text ? rowsFromExport(text, tbl) : syntheticRows(tbl)])) as CompareLists;
 
@@ -130,12 +136,36 @@ const cloud = new SharedFirestore();
 const phoneClient = cloud.client(phone);
 const pcClient = cloud.client(pc);
 const created = await createCompareSession(phone as unknown as ADb, phoneClient, 'android');
+const androidCreator = await publishCompareResponse(phone as unknown as ADb, phoneClient, 'android', created.sessionId);
+assert.equal(androidCreator.peerReady, false);
+assert.deepEqual(androidCreator.own, phoneLists);
 const partner = await publishCompareResponse(pc as unknown as ADb, pcClient, 'pc', created.sessionId);
 const phoneView = await readCompareSession(phone as unknown as ADb, phoneClient, 'android', created.sessionId);
 assert.equal(partner.peerReady, true);
 assert.equal(phoneView.peerReady, true);
 assert.deepEqual(phoneView.peer, pcLists);
 assert.deepEqual(partner.peer, phoneLists);
+
+const createdByPc = await createCompareSession(pc as unknown as ADb, pcClient, 'pc');
+const pcManifestPath = `ledgerCompare/${createdByPc.sessionId}`;
+const pcManifest = cloud.docs.get(pcManifestPath);
+assert.ok(pcManifest);
+cloud.docs.set(pcManifestPath, { ...pcManifest, fields: { ...pcManifest.fields, protocol: 2 } });
+await assert.rejects(() => publishCompareResponse(phone as unknown as ADb, phoneClient, 'android', createdByPc.sessionId), /جلسة المقارنة لا تخص جيل المزامنة الحالي أو هوية هذا الجهاز/);
+cloud.docs.set(pcManifestPath, { ...pcManifest, fields: { ...pcManifest.fields, generation: 8 } });
+await assert.rejects(() => publishCompareResponse(phone as unknown as ADb, phoneClient, 'android', createdByPc.sessionId), /جلسة المقارنة لا تخص جيل المزامنة الحالي أو هوية هذا الجهاز/);
+cloud.docs.set(pcManifestPath, { ...pcManifest, fields: { ...pcManifest.fields, peerUid: 'wrong-phone-uid' } });
+await assert.rejects(() => publishCompareResponse(phone as unknown as ADb, phoneClient, 'android', createdByPc.sessionId), /جلسة المقارنة لا تخص جيل المزامنة الحالي أو هوية هذا الجهاز/);
+cloud.docs.set(pcManifestPath, pcManifest);
+const phonePartner = await publishCompareResponse(phone as unknown as ADb, phoneClient, 'android', createdByPc.sessionId);
+const pcCreator = await publishCompareResponse(pc as unknown as ADb, pcClient, 'pc', createdByPc.sessionId);
+const pcView = await readCompareSession(pc as unknown as ADb, pcClient, 'pc', createdByPc.sessionId);
+assert.equal(phonePartner.peerReady, true);
+assert.equal(pcCreator.peerReady, true);
+assert.equal(pcView.peerReady, true);
+assert.deepEqual(phonePartner.peer, pcLists);
+assert.deepEqual(pcCreator.peer, phoneLists);
+assert.deepEqual(pcView.peer, phoneLists);
 const diff = (left: CompareLists, right: CompareLists) => {
   let leftOnly = 0; let rightOnly = 0; let changed = 0;
   for (const tbl of tables) {

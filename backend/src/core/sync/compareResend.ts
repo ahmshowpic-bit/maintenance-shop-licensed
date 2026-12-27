@@ -143,9 +143,12 @@ export async function publishCompareResponse(db: ADb, client: FirestoreClient, r
   const who = await identity(db, client, role);
   const manifest = await client.getDoc(sessionPath(sessionId));
   if (!manifest || Number(manifest.fields.protocol) !== 1 || Number(manifest.fields.generation) !== who.generation
-      || String(manifest.fields[role === 'pc' ? 'peerDevice' : 'createdByDevice']) !== role
-      || String(manifest.fields[role === 'pc' ? 'peerUid' : 'createdByUid']) !== who.uid
-      || String(manifest.fields[role === 'pc' ? 'peerInstance' : 'createdByInstance']) !== who.instance)
+      || !(
+        (String(manifest.fields.createdByDevice) === role && String(manifest.fields.createdByUid) === who.uid
+          && String(manifest.fields.createdByInstance) === who.instance)
+        || (String(manifest.fields.peerDevice) === role && String(manifest.fields.peerUid) === who.uid
+          && String(manifest.fields.peerInstance) === who.instance)
+      ))
     throw new Error('جلسة المقارنة لا تخص جيل المزامنة الحالي أو هوية هذا الجهاز.');
   const snapshot = await localCompareLists(db);
   const fields = responseFields(snapshot.lists, snapshot.excludedWithoutUid, who.generation, role, who.uid, who.instance);
