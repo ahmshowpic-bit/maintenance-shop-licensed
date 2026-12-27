@@ -25,6 +25,7 @@
  * ever crosses back into the window's thread inside a transaction.
  */
 import { parentPort, workerData } from 'node:worker_threads';
+import { configureSyncDiag, setSyncDiagEnabled, type SyncDiagLine } from '../backend/src/core/sync/diagnostics';
 import { openDatabase, type AppDatabase } from '../backend/src/core/database/connection';
 import { createSyncEngine, type SyncEngine } from './syncEngine';
 
@@ -33,14 +34,14 @@ export interface SyncWorkerStart {
   /** License feature gate as the main process sees it at start; updated by messages afterwards. */
   allowed: boolean;
   strictDrawer?: boolean;
-  /** Written by the diagnostics recorder; a second file would be misleading, so it is passed in. */
-  diagFile?: string;
+  diagEnabled?: boolean;
 }
 type FromMain =
   | { type: 'nudge' }
   | { type: 'allowed'; value: boolean }
   | { type: 'grant'; linked: boolean; needsReauth: boolean; needsReauthAt?: string | null; needsReauthEvidence?: string | null; tokenRenewedAt?: string | null }
   | { type: 'session'; idToken: string | null }
+  | { type: 'diagnostics-enabled'; value: boolean }
   | { type: 'call'; id: number; method: string; args: unknown[] }
   | { type: 'stop' };
 
@@ -63,6 +64,8 @@ function sessionFromMain(): Promise<string | null> {
 }
 
 try {
+  const diagLine = (line: SyncDiagLine): void => send({ type: 'diagnostic', line });
+  configureSyncDiag({ enabled: start.diagEnabled ?? true, retainLocally: false, onLine: diagLine });
   db = openDatabase({ path: start.dbPath, key: Buffer.from(start.key) });
   engine = createSyncEngine({
     db: db.db, capabilities: db.capabilities,
@@ -97,6 +100,9 @@ parentPort?.on('message', (m: FromMain) => {
     case 'session':
       sessionIdToken = m.idToken;
       if (sessionWaiter) { const w = sessionWaiter; sessionWaiter = null; w(m.idToken); }
+      return;
+    case 'diagnostics-enabled':
+      setSyncDiagEnabled(m.value);
       return;
     case 'call': {
       const target = engine?.service as unknown as Record<string, unknown> | undefined;

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { openDatabase } from '../backend/src/core/database/connection';
 import { migrate } from '../backend/src/core/database/migrator';
 import { createSyncHost } from '../electron/syncHost';
+import { clearSyncDiagBuffer, configureSyncDiag, setSyncDiagEnabled, syncDiagTail } from '../backend/src/core/sync/diagnostics';
 
 let pass = 0, fail = 0;
 const check = (n: string, c: boolean, x = ''): void => { console.log(`${c ? 'PASS' : 'FAIL'} ${n}${x ? ' — ' + x : ''}`); c ? pass++ : fail++; };
@@ -12,6 +13,8 @@ const check = (n: string, c: boolean, x = ''): void => { console.log(`${c ? 'PAS
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sync-worker-'));
 const dbPath = path.join(tmp, 'shop.db');
 const key = Buffer.alloc(32, 4);
+const diagPath = path.join(tmp, 'sync-diagnostics.log');
+configureSyncDiag({ filePath: diagPath, enabled: true });
 const main = openDatabase({ path: dbPath, key });
 migrate({ db: main.db, dir: path.join(process.cwd(), 'backend/src/migrations'), capabilities: main.capabilities });
 main.db.prepare("INSERT INTO customers (name) VALUES ('من الشاشة')").run();
@@ -24,6 +27,7 @@ const host = createSyncHost({
   callTimeoutMs: 20_000,
   log: (level, message) => { if (level !== 'INFO') console.log(`  worker log: ${message}`); },
 });
+configureSyncDiag({ onEnabledChange: (value) => host.setDiagnosticsEnabled(value) });
 const started = Date.now();
 while (!host.lastStatus() && Date.now() - started < 20_000) {
   try { await host.service.status(); } catch { /* not up yet */ }
@@ -31,6 +35,16 @@ while (!host.lastStatus() && Date.now() - started < 20_000) {
 }
 check('the worker answered a status call', !!host.lastStatus(), `${Date.now() - started} ms`);
 check('the main thread kept the database usable while it did', main.db.prepare('SELECT count(*) AS n FROM customers').get() !== undefined);
+
+// A sync attempt runs in the worker; its diagnostics must cross IPC into the main buffer and capped file the panel reads.
+try { await host.service.run(); } catch { /* the unpaired fixture still produces a diagnostic */ }
+const diagWaitStarted = Date.now();
+while (!syncDiagTail(50).some((line) => line.gate !== 'diagnostics') && Date.now() - diagWaitStarted < 3_000) {
+  await new Promise((r) => setTimeout(r, 50));
+}
+const workerDiag = syncDiagTail(50).find((line) => line.gate !== 'diagnostics');
+check('worker diagnostic reached the main process buffer', !!workerDiag, workerDiag?.gate ?? 'none');
+check('the same worker diagnostic reached the main capped file', fs.existsSync(diagPath) && fs.readFileSync(diagPath, 'utf8').includes(workerDiag?.gate ?? '__missing__'));
 
 // a write in the window's connection while the engine runs on its own: no lock fight, no waiting
 const t = Date.now();

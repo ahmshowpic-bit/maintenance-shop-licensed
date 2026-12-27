@@ -125,7 +125,9 @@ export const syncApi = {
   /** «تشخيص المزامنة»: the recorder's last lines, and its switch */
   diag: async () => (await syncRequest<{ enabled: boolean; lines: SyncDiagLine[] }>({ method: 'GET', url: '/sync/diag' })).data,
   diagFlag: async (on: boolean) => (await syncRequest<{ enabled: boolean }>({ method: 'POST', url: '/sync/diag/flag', data: { on } })).data,
-  diagClear: async () => (await syncRequest<{ cleared: true; enabled: boolean }>({ method: 'POST', url: '/sync/diag/clear', data: {} })).data,  review: async () => (await syncRequest<SyncReviewEntry[]>({ method: 'GET', url: '/sync/review' })).data,
+  diagClear: async () => (await syncRequest<{ cleared: true; enabled: boolean }>({ method: 'POST', url: '/sync/diag/clear', data: {} })).data,
+  reportRendererRejection: async (message: string) => (await syncRequest<{ recorded: true }>({ method: 'POST', url: '/sync/diag/renderer-rejection', data: { message } })).data,
+  review: async () => (await syncRequest<SyncReviewEntry[]>({ method: 'GET', url: '/sync/review' })).data,
   reviewResolve: async (id: number, choice: 'kept' | 'lost') => (await syncRequest<{ resolved: true }>({ method: 'POST', url: `/sync/review/${id}/resolve`, data: { choice } })).data,
   conflicts: async () => (await syncRequest<SyncConflict[]>({ method: 'GET', url: '/sync/conflicts' })).data,
   /** what the exchange returned rather than applied: a movement that lost, in his words */

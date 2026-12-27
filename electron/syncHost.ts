@@ -11,6 +11,7 @@
  * and the card shows it only when it is the fallback.
  */
 import { Worker } from 'node:worker_threads';
+import { recordSyncDiag, syncDiagOn, type SyncDiagLine } from '../backend/src/core/sync/diagnostics';
 import type { Db, DbCapabilities } from '../backend/src/core/database/connection';
 import type { SyncService, SyncStatus } from '../backend/src/modules/sync/sync.service';
 import { createSyncEngine, type SyncEngine } from './syncEngine';
@@ -52,6 +53,7 @@ export interface SyncHost {
   setAllowed(value: boolean): void;
   setGrant(g: { linked: boolean; needsReauth: boolean; needsReauthAt?: string | null; needsReauthEvidence?: string | null; tokenRenewedAt?: string | null }): void;
   setQueueSession(idToken: string | null): void;
+  setDiagnosticsEnabled(value: boolean): void;
   /** The last status the worker produced (null until the first answer). */
   lastStatus(): SyncStatus | null;
   /** True when the worker has not answered for longer than the timeout: the card says so. */
@@ -143,7 +145,7 @@ export function createSyncHost(o: SyncHostOptions): SyncHost {
     if (worker || engine) return;
     try {
       worker = new Worker(o.workerFile, {
-        workerData: { dbPath: o.dbPath, key: Array.from(o.key), allowed: o.allowed, ...(o.strictDrawer !== undefined ? { strictDrawer: o.strictDrawer } : {}) },
+        workerData: { dbPath: o.dbPath, key: Array.from(o.key), allowed: o.allowed, diagEnabled: syncDiagOn(), ...(o.strictDrawer !== undefined ? { strictDrawer: o.strictDrawer } : {}) },
         ...(o.workerExecArgv ? { execArgv: o.workerExecArgv } : {}),
       });
     } catch (e) {
@@ -164,6 +166,11 @@ export function createSyncHost(o: SyncHostOptions): SyncHost {
     readyTimer.unref?.();
     worker.on('message', (m: Record<string, unknown>) => {
       const type = String(m.type ?? '');
+      if (type === 'diagnostic') {
+        const line = m.line as SyncDiagLine | undefined;
+        if (line && typeof line.gate === 'string' && typeof line.outcome === 'string') recordSyncDiag(line);
+        return;
+      }
       if (type === 'result') {
         const id = Number(m.id); const p = pending.get(id);
         if (!p) return;
@@ -255,6 +262,7 @@ export function createSyncHost(o: SyncHostOptions): SyncHost {
     setAllowed: (value) => { if (engine) { engine.setAllowed(value); return; } post({ type: 'allowed', value }); },
     setGrant: (g) => { if (engine) { engine.setGrant(g); return; } post({ type: 'grant', ...g }); },
     setQueueSession: (idToken) => { if (engine) { engine.setQueueSession(idToken); return; } post({ type: 'session', idToken }); },
+    setDiagnosticsEnabled: (value) => post({ type: 'diagnostics-enabled', value }),
     lastStatus: () => cache,
     stalled: () => !engine && started && Date.now() - lastAnswerAt > timeoutMs,
     engineMode: () => (engine ? 'in-process' : 'worker'),

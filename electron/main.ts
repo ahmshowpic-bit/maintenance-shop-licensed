@@ -18,6 +18,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createApp } from '../backend/src/app';
 import { configureSyncDiag } from '../backend/src/core/sync/diagnostics';
+import { serializeLogExtra } from './logSerializer';
 import { buildContainer } from '../backend/src/container';
 import { openDatabase, type AppDatabase } from '../backend/src/core/database/connection';
 import { FileKeyringStore, KeyManager, SafeStorageKeyProvider } from '../backend/src/core/database/keyManager';
@@ -110,8 +111,8 @@ let quitting = false;
 
 function log(level: string, message: string, extra?: unknown): void {
   try {
-    const line = `${new Date().toISOString()} ${level} ${message}${extra ? ' ' + JSON.stringify(extra, Object.getOwnPropertyNames(extra as object)) : ''}\n`;
-    fs.appendFileSync(logFile, line);
+    const details = extra ? ` ${JSON.stringify(serializeLogExtra(extra))}` : '';
+    fs.appendFileSync(logFile, `${new Date().toISOString()} ${level} ${message}${details}\n`);
   } catch { /* logging must never crash the app */ }
 }
 
@@ -231,6 +232,7 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
     // invisible until the owner sent screenshots.
     onMode: (mode, reason) => log(mode === 'worker' ? 'INFO' : 'WARN', `sync engine host: ${mode}${reason ? ` (${reason})` : ''}`),
   });
+  configureSyncDiag({ onEnabledChange: (enabled) => syncHost.setDiagnosticsEnabled(enabled) });
   // Every committed sync-worthy write reaches the engine: backend/src/app.ts already calls this after a successful
   // mutation, and here that call becomes one message to the worker's thread. Money and ordinary edits are the same to
   // the engine — it coalesces a burst and never runs two exchanges at once — so both paths nudge.

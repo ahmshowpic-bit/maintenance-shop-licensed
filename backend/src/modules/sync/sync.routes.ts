@@ -4,7 +4,7 @@ import { ok } from '../../core/http/response';
 import { asyncHandler as h } from '../../core/middleware/asyncHandler';
 import { valid, validate } from '../../core/middleware/validate';
 import { AppError } from '../../core/errors';
-import { failureText } from '../../core/sync/failureText';
+import { failureDetail, failureText } from '../../core/sync/failureText';
 import { clearSyncDiagBuffer, recordSyncDiag, setSyncDiagEnabled, syncDiagOn, syncDiagTail, syncDiagText, syncDiagFacts } from '../../core/sync/diagnostics';
 import { SyncService } from './sync.service';
 
@@ -14,6 +14,7 @@ const S = {
   dropped: { body: z.strictObject({ id: z.number().int().positive() }) },
   recover: { body: z.strictObject({ code: z.string().min(8).max(64) }) },
   compareResend: { body: z.strictObject({ rows: z.array(z.strictObject({ tbl: z.string().min(1).max(80), rowUid: z.string().min(1).max(128) })).max(500) }) },
+  rendererRejection: { body: z.strictObject({ message: z.string().min(1).max(1000) }) },
 } as const;
 
 /** Mounted at /api/sync. The exchange with the phone: what is waiting, the run, and his answers. */
@@ -29,6 +30,10 @@ export function createSyncRouter(svc: SyncService): Router {
     ok(res, { enabled: syncDiagOn() });
   }));
   r.post('/diag/clear', h(async (_req, res) => { clearSyncDiagBuffer(); ok(res, { cleared: true, enabled: syncDiagOn() }); }));
+  r.post('/diag/renderer-rejection', validate(S.rendererRejection), h(async (_req, res) => {
+    recordSyncDiag({ gate: 'renderer-unhandled', outcome: 'failed', error: valid<typeof S.rendererRejection>(res).body.message });
+    ok(res, { recorded: true });
+  }));
   r.get('/diag/export', h(async (_req, res) => { res.type('text/plain; charset=utf-8'); res.setHeader('Content-Disposition', 'attachment; filename="sync-diagnostics.txt"'); res.send(`${syncDiagText(200)}\n\n${await svc.diagnosticsFacts()}`); }));
   // «مقارنة الجهازين»: what this device holds, table by table, and the five figures the home screen shows
   r.get('/compare', h(async (req, res) => {
@@ -46,7 +51,13 @@ export function createSyncRouter(svc: SyncService): Router {
     if (!sessionId) throw new AppError('VALIDATION_ERROR', 'أدخل معرّف جلسة المقارنة.', 422);
     ok(res, await svc.compareResendRead(sessionId));
   }));
-  r.post('/compare-resend/session', h(async (_req, res) => ok(res, await svc.compareResendCreate())));
+  r.post('/compare-resend/session', h(async (_req, res) => {
+    try { ok(res, await svc.compareResendCreate()); }
+    catch (e) {
+      recordSyncDiag({ gate: 'compare-session-create', outcome: 'failed', error: failureDetail(e) });
+      throw e;
+    }
+  }));
   r.post('/compare-resend/:session/publish', h(async (req, res) => ok(res, await svc.compareResendPublish(String(req.params.session ?? '')))));
   r.post('/compare-resend/resend', validate(S.compareResend), h(async (_req, res) => ok(res, await svc.compareResendRows(valid<typeof S.compareResend>(res).body.rows))));
   r.get('/recent', h(async (_req, res) => ok(res, await svc.recent())));

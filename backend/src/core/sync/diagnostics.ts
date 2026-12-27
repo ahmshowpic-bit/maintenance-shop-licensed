@@ -43,11 +43,22 @@ let enabled = true;
 let filePath: string | null = null;
 let lines: SyncDiagLine[] = [];
 let lastIdle = '';                     // consecutive identical idle ticks are recorded once
+let onLine: ((line: SyncDiagLine) => void) | null = null;
+let onEnabledChange: ((value: boolean) => void) | null = null;
+let retainLocally = true;
 
-/** Point the recorder at a file (the app's data directory) and/or switch it off. Safe to call more than once. */
-export const configureSyncDiag = (o: { filePath?: string | null; enabled?: boolean }): void => {
+/** Configure the local ring/file sink, or forward worker records to the main process's sink. */
+export const configureSyncDiag = (o: {
+  filePath?: string | null; enabled?: boolean;
+  onLine?: ((line: SyncDiagLine) => void) | null;
+  onEnabledChange?: ((value: boolean) => void) | null;
+  retainLocally?: boolean;
+}): void => {
   try {
     if (o.filePath !== undefined) filePath = o.filePath;
+    if (o.onLine !== undefined) onLine = o.onLine;
+    if (o.onEnabledChange !== undefined) onEnabledChange = o.onEnabledChange;
+    if (o.retainLocally !== undefined) retainLocally = o.retainLocally;
     if (o.enabled !== undefined) enabled = o.enabled;
     if (!enabled) clearSyncDiag();
   } catch { /* diagnostics never throw into sync */ }
@@ -56,7 +67,11 @@ export const configureSyncDiag = (o: { filePath?: string | null; enabled?: boole
 export const syncDiagOn = (): boolean => enabled;
 
 /** Off means off: nothing is kept, nothing is written, and what was kept is dropped. */
-export const setSyncDiagEnabled = (on: boolean): void => { enabled = on; if (!on) clearSyncDiag(); };
+export const setSyncDiagEnabled = (on: boolean): void => {
+  enabled = on;
+  if (!on) clearSyncDiag();
+  try { onEnabledChange?.(on); } catch { /* diagnostics never throw into sync */ }
+};
 
 /** Empty the buffer and the file, leaving the recorder on: the card's «تفريغ» button. */
 export const clearSyncDiagBuffer = (): void => clearSyncDiag();
@@ -67,6 +82,10 @@ const clearSyncDiag = (): void => {
 
 /** Emails, phone numbers, long digit runs and long hex blobs never reach a line. */
 export const maskDiag = (text: string): string => String(text ?? '')
+  .replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer •••')
+  .replace(/\b((?:access[ _-]?token|refresh[ _-]?token|id[ _-]?token|client[ _-]?secret|api[ _-]?key))\s*[:=]\s*["']?[^"'&,\s}]+/gi, '$1=•••')
+  .replace(/\bGOCSPX-[A-Za-z0-9_-]{12,}/g, '•••')
+  .replace(/\bAIza[0-9A-Za-z_-]{20,}/g, '•••')
   .replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, '•••')
   .replace(/\b\+?\d[\d\s-]{5,}\b/g, '•••')
   .replace(/\b[0-9a-f]{24,}\b/gi, '•••')
@@ -95,8 +114,11 @@ export const recordSyncDiag = (line: Omit<SyncDiagLine, 'at'> & { at?: string })
       lastIdle = key;
     } else lastIdle = '';
     const full: SyncDiagLine = { ...line, at: line.at ?? new Date().toISOString(), error: line.error ? maskDiag(line.error) : undefined };
-    lines.push(full);
-    if (lines.length > MAX_LINES) lines.splice(0, lines.length - MAX_LINES);
+    if (retainLocally) {
+      lines.push(full);
+      if (lines.length > MAX_LINES) lines.splice(0, lines.length - MAX_LINES);
+    }
+    try { onLine?.(full); } catch { /* a remote diagnostics sink never blocks sync */ }
     if (!filePath) return;
     try {
       const st = fs.existsSync(filePath) ? fs.statSync(filePath) : null;
