@@ -5,6 +5,19 @@ export const REPAIR_STATUS_LABEL: Record<RepairStatus, string> = {
   in_repair: 'تحت الصيانة', ready: 'جاهز', delivered: 'تم التسليم',
 };
 
+/** What an inventory row is: a part sold inside a repair, a tool the shop keeps, or a consumable used up on devices. */
+export type ItemKind = 'part' | 'tool' | 'consumable';
+export const ITEM_KINDS = ['part', 'tool', 'consumable'] as const;
+export const ITEM_KIND_LABEL: Record<ItemKind, string> = {
+  part: 'قطعة', tool: 'أداة', consumable: 'مادة استهلاكية',
+};
+/** Why an item went back to the supplier. */
+export type SupplierReturnReason = 'defective' | 'wrong_item' | 'supplier_agreement' | 'other';
+export const SUPPLIER_RETURN_REASONS = ['defective', 'wrong_item', 'supplier_agreement', 'other'] as const;
+export const SUPPLIER_RETURN_REASON_LABEL: Record<SupplierReturnReason, string> = {
+  defective: 'قطعة تالفة', wrong_item: 'صنف غلط', supplier_agreement: 'اتفاق مع المورد', other: 'سبب آخر',
+};
+
 export type ItemCondition = 'new' | 'refurbished' | 'used';
 export const ITEM_CONDITION_LABEL: Record<ItemCondition, string> = {
   new: 'جديدة', refurbished: 'مجددة', used: 'مستعملة',

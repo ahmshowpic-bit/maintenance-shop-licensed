@@ -8,6 +8,9 @@
 -- supplier_returns is the ledger of those returns: append-only, one row per return, tied to the invoice LINE it came from, so
 -- a return can never be booked against a supplier the item was not bought from.
 
+-- Tools and consumables get their own category, so they never mix with the part categories in the inventory filters.
+INSERT INTO categories (name, is_screen, sort_order, is_system) VALUES ('أدوات ومستلزمات', 0, 500, 1);
+
 ALTER TABLE items ADD COLUMN kind TEXT NOT NULL DEFAULT 'part'
   CHECK (kind IN ('part', 'tool', 'consumable'));
 CREATE INDEX ix_items_kind ON items(kind, name_norm) WHERE deleted_at IS NULL;

@@ -59,6 +59,6 @@
     "059_journal_window_since.sql": "f3f55f0deca46c82c84cef651292936b4215068e7ebf65c88336f88af1baabba",
     "060_repairs_search_fts.sql": "24e4aa7340d1241435b76837abda6949977f68fc7af086ff8278d5f2aebba76e",
     "061_sync_waiting_close.sql": "66ed0424ec5b2d2512797825c4d2bef8c36a6a9e98e7a86071ad6a1e44a597f0",
-    "062_tools_section.sql": "cf123b81b28632b0be48b68b4933a47baf85ceee5ca4ba30095b1ef78e7a1fd5"
+    "062_tools_section.sql": "5beb2e503712faee7725b359f93e014d3f338569e0fcff38341960567d0d9ad8"
   }
 }

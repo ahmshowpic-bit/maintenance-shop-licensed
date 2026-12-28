@@ -4,8 +4,8 @@ import { nowIso } from '../../core/utils/dates';
 import { assertPiastres } from '../../core/utils/money';
 import { normalizeSearch } from '../../core/utils/search';
 import type {
-  Customer, CustomerWithStats, NewSupplierPurchase, PartyInput, Supplier, SupplierBalance, SupplierPayment,
-  SupplierPaymentAllocation, SupplierPurchase, SupplierWithBalance,
+  Customer, CustomerWithStats, NewSupplierPurchase, NewSupplierReturn, PartyInput, Supplier, SupplierBalance, SupplierPayment,
+  SupplierPaymentAllocation, SupplierPurchase, SupplierReturn, SupplierWithBalance,
 } from './types';
 
 const PARTY_COLUMNS = { name: 'name', phone: 'phone', notes: 'notes' };
@@ -199,7 +199,10 @@ export class SupplierPurchaseRepository extends BaseRepository {
     }).lastInsertRowid);
   }
   getById(id: number): SupplierPurchase | undefined {
-    const r = this.stmt('SELECT *, total_cost - paid_amount AS remaining FROM supplier_purchases WHERE id = ? AND deleted_at IS NULL').get(id);
+    const r = this.stmt(`SELECT p.*, p.total_cost - p.paid_amount - p.returned_qty * p.unit_cost AS remaining,
+                                p.quantity - p.returned_qty AS returnable_qty, it.kind AS kind
+                         FROM supplier_purchases p LEFT JOIN items it ON it.id = p.item_id
+                         WHERE p.id = ? AND p.deleted_at IS NULL`).get(id);
     return r ? mapRow<SupplierPurchase>(r) : undefined;
   }
   softDelete(id: number): boolean {
@@ -209,14 +212,17 @@ export class SupplierPurchaseRepository extends BaseRepository {
   /** Supplier account statement: every invoice. */
   listBySupplier(supplierId: number): SupplierPurchase[] {
     return mapRows<SupplierPurchase>(this.stmt(`
-      SELECT p.*, p.total_cost - p.paid_amount AS remaining, it.brand AS item_brand FROM supplier_purchases p LEFT JOIN items it ON it.id = p.item_id
+      SELECT p.*, p.total_cost - p.paid_amount - p.returned_qty * p.unit_cost AS remaining,
+             p.quantity - p.returned_qty AS returnable_qty, it.brand AS item_brand, it.kind AS kind
+      FROM supplier_purchases p LEFT JOIN items it ON it.id = p.item_id
       WHERE p.supplier_id = ? AND p.deleted_at IS NULL ORDER BY p.purchased_at DESC, p.id DESC`).all(supplierId));
   }
   /** Rule 3: oldest unpaid first. */
   listOpenOldestFirst(supplierId: number): SupplierPurchase[] {
     return mapRows<SupplierPurchase>(this.stmt(`
-      SELECT *, total_cost - paid_amount AS remaining FROM supplier_purchases
-      WHERE supplier_id = ? AND deleted_at IS NULL AND paid_amount < total_cost
+      SELECT *, total_cost - paid_amount - returned_qty * unit_cost AS remaining,
+             quantity - returned_qty AS returnable_qty FROM supplier_purchases
+      WHERE supplier_id = ? AND deleted_at IS NULL AND paid_amount + returned_qty * unit_cost < total_cost
       ORDER BY purchased_at, id`).all(supplierId));
   }
 }
@@ -239,5 +245,36 @@ export class SupplierPaymentRepository extends BaseRepository {
   }
   listAllocations(paymentId: number): SupplierPaymentAllocation[] {
     return mapRows<SupplierPaymentAllocation>(this.stmt('SELECT * FROM supplier_payment_allocations WHERE payment_id = ?').all(paymentId));
+  }
+}
+
+/**
+ * Returns to the supplier (append-only, migration 062). The return is always tied to the invoice LINE, so the quantity that can go
+ * back is what that line still holds (bought − already returned), and the money comes off that supplier's balance.
+ */
+export class SupplierReturnRepository extends BaseRepository {
+  create(r: NewSupplierReturn): number {
+    this.requireTx('supplierReturns.create');
+    assertPiastres(r.unitCost, 'unitCost');
+    if (!Number.isSafeInteger(r.quantity) || r.quantity <= 0) throw new AppError('VALIDATION_ERROR', 'quantity must be > 0', 422);
+    return Number(this.stmt(`
+      INSERT INTO supplier_returns (supplier_id, purchase_id, item_id, item_name, quantity, unit_cost, total_cost, reason, returned_at, note)
+      VALUES (@supplierId, @purchaseId, @itemId, @itemName, @quantity, @unitCost, @total, @reason, @returnedAt, @note)`).run({
+      supplierId: r.supplierId, purchaseId: r.purchaseId, itemId: r.itemId ?? null, itemName: r.itemName, quantity: r.quantity,
+      unitCost: r.unitCost, total: r.quantity * r.unitCost, reason: r.reason, returnedAt: r.returnedAt ?? nowIso(), note: r.note ?? null,
+    }).lastInsertRowid);
+  }
+  getById(id: number): SupplierReturn | undefined {
+    const r = this.stmt('SELECT * FROM supplier_returns WHERE id = ? AND deleted_at IS NULL').get(id);
+    return r ? mapRow<SupplierReturn>(r) : undefined;
+  }
+  listBySupplier(supplierId: number): SupplierReturn[] {
+    return mapRows<SupplierReturn>(this.stmt('SELECT * FROM supplier_returns WHERE supplier_id = ? AND deleted_at IS NULL ORDER BY returned_at DESC, id DESC').all(supplierId));
+  }
+  listByPurchase(purchaseId: number): SupplierReturn[] {
+    return mapRows<SupplierReturn>(this.stmt('SELECT * FROM supplier_returns WHERE purchase_id = ? AND deleted_at IS NULL ORDER BY id').all(purchaseId));
+  }
+  countByPurchase(purchaseId: number): number {
+    return (this.stmt('SELECT COUNT(*) AS n FROM supplier_returns WHERE purchase_id = ? AND deleted_at IS NULL').get(purchaseId) as { n: number }).n;
   }
 }

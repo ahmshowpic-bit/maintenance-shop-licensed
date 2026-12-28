@@ -13,6 +13,8 @@ import { SupplierService, type SupplierServiceDeps } from './suppliers.service';
  *  POST   /:id/purchases         invoice line { itemId? | itemName, quantity, unitCost, paidNow, purchasedAt?, note? }
  *  POST   /:id/invoices          whole invoice { lines:[{ itemId | newItem{name,categoryId,brand?,sellPrice} | itemName, quantity, unitCost }], paidNow, note? }
  *  DELETE /:id/purchases/:pid    delete an UNPAID invoice (stock it received is returned)
+ *  GET    /:id/returns           every return this supplier received
+ *  POST   /:id/returns           return { purchaseId, quantity, reason?, note? } — from the invoice line, capped at what it still holds
  *  POST   /:id/payments          settle { amount, note?, paidAt? } oldest invoice first; more than the debt is refused
  */
 export function createSuppliersModule(deps: SupplierServiceDeps): { service: SupplierService; router: Router } {
@@ -29,6 +31,8 @@ export function createSuppliersModule(deps: SupplierServiceDeps): { service: Sup
   r.post('/:id/purchases', validate(SUP.purchase), h(c.purchase));
   r.post('/:id/invoices', validate(SUP.invoice), h(c.invoice));
   r.delete('/:id/purchases/:purchaseId', validate(SUP.deletePurchase), h(c.deletePurchase));
+  r.get('/:id/returns', validate(SUP.returns), h(c.returns));
+  r.post('/:id/returns', validate(SUP.addReturn), h(c.addReturn));
   r.post('/:id/payments', validate(SUP.payment), h(c.payment));
   return { service, router: r };
 }

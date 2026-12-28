@@ -40,7 +40,11 @@ export interface RepairStats { repairsCount: number; totalSales: Piastres; opera
 
 export interface CustomerBrief { id: number; name: string; phone: string | null }
 export interface RepairListRow extends RepairWithFinancials { customer: CustomerBrief | null }
-export interface RepairItemLine extends RepairItem { lineTotal: Piastres; lineCost: Piastres }
+export interface RepairItemLine extends RepairItem {
+  lineTotal: Piastres; lineCost: Piastres;
+  /** part | tool | consumable — a consumable is used up (never returns to the shelf when removed). */
+  itemKind?: 'part' | 'tool' | 'consumable';
+}
 export interface RepairDetails {
   repair: RepairWithFinancials;
   customer: CustomerBrief | null;

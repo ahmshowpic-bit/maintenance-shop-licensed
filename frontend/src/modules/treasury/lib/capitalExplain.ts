@@ -9,7 +9,7 @@ export interface ExplainItem { key: string; title: string; detail: string; amoun
 
 /** One recorded cause of the gap between the capital and what the shop holds. `amount` is signed: + makes the shop hold MORE than the capital, − makes it hold LESS. */
 export interface ExplainLine {
-  id: 'owner' | 'supplier' | 'customers' | 'stockAdjust' | 'priceChange' | 'other';
+  id: 'owner' | 'supplier' | 'customers' | 'stockAdjust' | 'priceChange' | 'tools' | 'other';
   amount: Piastres; title: string; hint: string; items: ExplainItem[]; /** operations that exist but were not listed (the biggest / newest are shown) */ more: number;
 }
 
@@ -48,7 +48,7 @@ function repairItem(r: CapitalRepairRow): ExplainItem {
  */
 export function explainCapitalGap(f: CapitalFacts, target: Piastres | null): CapitalExplain | null {
   if (target === null) return null;
-  const held = f.drawer + f.stock;
+  const held = f.drawer + f.stock + (f.tools ?? 0);
   const recordedIn = f.owner.total + f.opening.total;
   const ownerDiff = recordedIn - target;
   const other = held - (recordedIn + f.supplier.total + f.customers.total + f.stockAdjust.total + f.priceChange.total);
@@ -83,6 +83,9 @@ export function explainCapitalGap(f: CapitalFacts, target: Piastres | null): Cap
     title: f.priceChange.total > 0 ? 'أصناف عُدّل سعر شرائها بالزيادة' : 'أصناف عُدّل سعر شرائها بالنقص',
     hint: 'يُقيّم المخزون بسعر الشراء الحالي، فأي تعديل في السعر بعد الشراء يغيّر القيمة دون حركة مالية.',
     items: f.priceChange.rows.map((r): ExplainItem => ({ key: `c${r.itemId}`, title: `${r.itemName} (${r.quantity} قطعة)`, detail: 'سعر الشراء الحالي مختلف عن سعر الحركات المسجلة', amount: r.value })) });
+  if ((f.tools ?? 0) > 0) lines.push({ id: 'tools', amount: f.tools, items: [], more: 0,
+    title: 'أدوات ومستلزمات في المحل',
+    hint: 'الأدوات والمواد الاستهلاكية محسوبة بقيمتها بسعر الشراء. مش من ضمن قيمة المخزون (ليها قسمها)، لكنها بضاعة موجودة في المحل، فبتتحسب هنا.' });
   if (other !== 0) lines.push({ id: 'other', amount: other, items: [], more: 0,
     title: 'فرق غير مرتبط بعملية مسجلة', hint: 'لم يجد البرنامج عملية تفسّر هذا الفرق (مثلًا صنف حُذف وله رصيد، أو شراء نقدي سُجل بمبلغ مختلف). راجع حركات المخزون وسجل الدرج.' });
 

@@ -101,6 +101,8 @@ export interface CapitalOpeningRow { itemId: number; itemName: string; quantity:
  */
 export interface CapitalFacts {
   drawer: Piastres; stock: Piastres;
+  /** Tools and consumables the shop holds, at cost. They are deliberately OUT of `stock` (not stock), but they are still goods the shop owns. */
+  tools: Piastres;
   /** Deposits − withdrawals + profit transfers ± «ضبط الرصيد» corrections (signed), with the operations themselves. */
   owner: Detail<CapitalOwnerRow>;
   /** Goods entered as opening stock (no drawer money moved). */

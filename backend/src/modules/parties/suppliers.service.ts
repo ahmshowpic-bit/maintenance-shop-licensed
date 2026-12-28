@@ -5,18 +5,21 @@ import { nowIso } from '../../core/utils/dates';
 import type { InventoryService } from '../inventory/inventory.service';
 import type { FundSource } from '../../../../shared/types/treasury';
 import type { TreasuryService } from '../treasury/treasury.service';
-import { SupplierPaymentRepository, SupplierPurchaseRepository, SupplierRepository } from './parties.repository';
-import type { PartyInput, Supplier, SupplierBalance, SupplierPayment, SupplierPurchase, SupplierWithBalance } from './types';
+import { SupplierPaymentRepository, SupplierPurchaseRepository, SupplierRepository, SupplierReturnRepository } from './parties.repository';
+import type { PartyInput, Supplier, SupplierBalance, SupplierPayment, SupplierPurchase, SupplierReturn, SupplierWithBalance } from './types';
+import type { SupplierReturnReason } from '../../../../shared/types/enums';
 
 export interface SupplierServiceDeps { db: Db; tx: TransactionManager; inventory: InventoryService; treasury: TreasuryService }
 
-export interface SupplierStatement { supplier: SupplierWithBalance; purchases: SupplierPurchase[]; payments: SupplierPayment[] }
+export interface SupplierStatement { supplier: SupplierWithBalance; purchases: SupplierPurchase[]; payments: SupplierPayment[]; returns: SupplierReturn[] }
 export interface PurchaseInput {
   itemId?: number | null; itemName?: string; quantity: number; unitCost: number; paidNow: number; purchasedAt?: string; note?: string | null; fundFrom?: FundSource;
 }
 export interface InvoiceLineInput {
   itemId?: number | null; itemName?: string; quantity: number; unitCost: number;
-  newItem?: { name: string; categoryId: number; brand?: string | null; sellPrice: number; minQuantity?: number };
+  /** What the line is, when it creates a NEW item (an existing item keeps its own kind). */
+  kind?: 'part' | 'tool' | 'consumable';
+  newItem?: { name: string; categoryId: number; brand?: string | null; sellPrice: number; minQuantity?: number; kind?: 'part' | 'tool' | 'consumable' };
 }
 export interface InvoiceInput { lines: InvoiceLineInput[]; paidNow: number; purchasedAt?: string; note?: string | null; fundFrom?: FundSource }
 export interface PaymentResult { payment: SupplierPayment; allocations: Array<{ purchaseId: number; itemName: string; amount: number }>; outstanding: number }
@@ -29,11 +32,13 @@ export class SupplierService {
   private readonly suppliers: SupplierRepository;
   private readonly purchases: SupplierPurchaseRepository;
   private readonly payments: SupplierPaymentRepository;
+  private readonly returns: SupplierReturnRepository;
 
   constructor(protected readonly deps: SupplierServiceDeps) {
     this.suppliers = new SupplierRepository(deps.db);
     this.purchases = new SupplierPurchaseRepository(deps.db);
     this.payments = new SupplierPaymentRepository(deps.db);
+    this.returns = new SupplierReturnRepository(deps.db);
   }
 
   // ---- suppliers --------------------------------------------------------------------------------------
@@ -69,7 +74,39 @@ export class SupplierService {
   }
 
   statement(id: number): SupplierStatement {
-    return { supplier: this.get(id), purchases: this.purchases.listBySupplier(id), payments: this.payments.listBySupplier(id) };
+    return { supplier: this.get(id), purchases: this.purchases.listBySupplier(id), payments: this.payments.listBySupplier(id), returns: this.returns.listBySupplier(id) };
+  }
+
+  /**
+   * A return to the supplier, made from the invoice LINE it came from (never from the supplier row): only what that line still holds
+   * can go back (bought − already returned), the quantity leaves the shelf, and the line's value comes off this supplier's balance.
+   * A cash purchase from outside has no invoice line, so it has no return.
+   */
+  addReturn(supplierId: number, a: { purchaseId: number; quantity: number; reason?: SupplierReturnReason; returnedAt?: string; note?: string | null }): { returned: SupplierReturn; outstanding: number } {
+    return this.deps.tx.run(() => {
+      if (!this.suppliers.getById(supplierId)) throw NOT_FOUND();
+      const p = this.purchases.getById(a.purchaseId);
+      if (!p || p.supplierId !== supplierId) throw new AppError('NOT_FOUND', 'الفاتورة غير موجودة عند هذا المورد', 404);
+      if (a.quantity > p.returnableQty) {
+        throw new AppError('CONFLICT', p.returnableQty === 0
+          ? 'الكمية اللي على السطر ده رجعت خلاص للمورد'
+          : `الكمية المتاحة للمرتجع من السطر ده ${p.returnableQty} فقط`, 409, { returnableQty: p.returnableQty });
+      }
+      const id = this.returns.create({
+        supplierId, purchaseId: p.id, itemId: p.itemId, itemName: p.itemName, quantity: a.quantity, unitCost: p.unitCost,
+        reason: a.reason ?? 'defective', ...(a.returnedAt ? { returnedAt: a.returnedAt } : {}), note: a.note ?? null,
+      });
+      if (p.itemId != null) {
+        this.deps.inventory.returnToSupplier({ itemId: p.itemId, quantity: a.quantity, unitCost: p.unitCost, purchaseId: p.id, note: `مرتجع للمورد: ${p.itemName}` });
+      }
+      return { returned: this.returns.getById(id)!, outstanding: this.suppliers.getBalance(supplierId).outstanding };
+    });
+  }
+
+  /** Every return this supplier received (newest first). */
+  listReturns(supplierId: number): SupplierReturn[] {
+    if (!this.suppliers.getById(supplierId)) throw NOT_FOUND();
+    return this.returns.listBySupplier(supplierId);
   }
 
   // ---- invoices (rule 2b) -------------------------------------------------------------------------------
@@ -97,6 +134,7 @@ export class SupplierService {
           if (itemId === null) {
             itemId = this.deps.inventory.create({
               name: line.newItem.name, categoryId: line.newItem.categoryId, brand: line.newItem.brand ?? null,
+              kind: line.newItem.kind ?? line.kind ?? 'part',
               purchasePrice: line.unitCost, sellPrice: line.newItem.sellPrice, minQuantity: line.newItem.minQuantity ?? 1, condition: 'new',
             } as Parameters<InventoryService['create']>[0]).id;
             created.set(key, itemId);
@@ -146,6 +184,7 @@ export class SupplierService {
       const p = this.purchases.getById(purchaseId);
       if (!p || p.supplierId !== supplierId) throw new AppError('NOT_FOUND', 'الفاتورة غير موجودة', 404);
       if (p.paidAmount > 0) throw new AppError('CONFLICT', 'لا يمكن حذف فاتورة سُدِّد منها مبلغ', 409);
+      if (this.returns.countByPurchase(purchaseId) > 0) throw new AppError('CONFLICT', 'لا يمكن حذف فاتورة رجع منها للمورد', 409);
       if (!this.purchases.softDelete(purchaseId)) throw new AppError('CONFLICT', 'تعذّر حذف الفاتورة', 409);
       if (p.itemId != null) this.deps.inventory.reversePurchase({ itemId: p.itemId, quantity: p.quantity, unitCost: p.unitCost, purchaseId });
     });

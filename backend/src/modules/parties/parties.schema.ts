@@ -45,7 +45,10 @@ const invoiceLine = z.strictObject({
     brand: optText(60, 'الشركة'),
     sellPrice: piastres('سعر البيع'),
     minQuantity: z.number().int().min(0).max(MAX_QTY).optional(),
+    /** part | tool | consumable — a tool or consumable line is what fills the «الأدوات» section. */
+    kind: z.enum(['part', 'tool', 'consumable'], { error: 'نوع الصنف غير صالح' }).optional(),
   }).optional(),
+  kind: z.enum(['part', 'tool', 'consumable'], { error: 'نوع الصنف غير صالح' }).optional(),
   itemName: z.string({ error: 'اسم الصنف غير صالح' }).trim().min(1, 'اسم الصنف مطلوب').max(150, 'اسم الصنف طويل جدًا').optional(),
   quantity: z.number({ error: 'الكمية يجب أن تكون رقماً' }).int('الكمية يجب أن تكون عدداً صحيحاً').min(1, 'الكمية يجب أن تكون 1 أو أكثر').max(MAX_QTY, 'الكمية كبيرة جداً'),
   unitCost: piastres('سعر الوحدة'),
@@ -81,6 +84,17 @@ export const SUP = {
     }),
   },
   deletePurchase: { params: z.strictObject({ id: paramId, purchaseId: paramId }) },
+  returns: idParams,
+  addReturn: {
+    params: idParams.params,
+    body: z.strictObject({
+      purchaseId: z.number({ error: 'الفاتورة غير صالحة' }).int().positive('الفاتورة مطلوبة'),
+      quantity: z.number({ error: 'الكمية يجب أن تكون رقماً' }).int('الكمية يجب أن تكون عدداً صحيحاً').min(1, 'الكمية يجب أن تكون 1 أو أكثر').max(MAX_QTY, 'الكمية كبيرة جداً'),
+      reason: z.enum(['defective', 'wrong_item', 'supplier_agreement', 'other'], { error: 'سبب المرتجع غير صالح' }).optional(),
+      returnedAt: isoDate.optional(),
+      note: optText(300, 'الملاحظة'),
+    }),
+  },
   payment: {
     params: idParams.params,
     body: z.strictObject({

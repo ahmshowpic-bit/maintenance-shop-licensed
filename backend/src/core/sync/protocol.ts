@@ -141,7 +141,7 @@ export const BOOTSTRAP_SECTIONS: BootstrapSection[] = [
   { key: 'inventory', label: 'المخزون وقطع الغيار', tables: ['categories', 'device_models', 'items', 'item_compatible_models', 'stock_movements'] },
   { key: 'customers', label: 'العملاء', tables: ['customers'] },
   { key: 'repairs', label: 'الصيانة', tables: ['repairs', 'repair_items', 'repair_payments', 'repair_status_history'] },
-  { key: 'suppliers', label: 'الموردين', tables: ['suppliers', 'supplier_purchases', 'supplier_payments', 'supplier_payment_allocations'] },
+  { key: 'suppliers', label: 'الموردين', tables: ['suppliers', 'supplier_purchases', 'supplier_returns', 'supplier_payments', 'supplier_payment_allocations'] },
 ];
 const SECTION_OF = new Map<MergeTable, number>(
   BOOTSTRAP_SECTIONS.flatMap((sec, i) => sec.tables.map((t) => [t, i] as [MergeTable, number])));

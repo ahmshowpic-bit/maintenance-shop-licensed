@@ -8,7 +8,7 @@
 import type { Piastres } from '../../core/utils/money';
 
 // ---- inventory -----------------------------------------------------------------------------------
-export interface PartForRepair { id: number; name: string; quantity: number; sellPrice: Piastres; purchasePrice: Piastres }
+export interface PartForRepair { id: number; name: string; quantity: number; sellPrice: Piastres; purchasePrice: Piastres; kind?: 'part' | 'tool' | 'consumable' }
 export interface PartLine { itemId: number; quantity: number; costAtTime: Piastres }
 export interface InventoryPort {
   /** Live (not deleted) items only; unknown/deleted ids are simply absent from the result. */

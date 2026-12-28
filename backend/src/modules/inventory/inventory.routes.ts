@@ -15,6 +15,9 @@ import { S } from './inventory.schema';
  *  POST   /items/:id/adjust       stocktaking: { newQuantity, note }
  *  POST   /items/:id/purchase     rule 2a: buy from capital { quantity, unitCost, updatePurchasePrice, note }
  *  GET    /items/:id/movements    stock ledger of the item
+ *  GET    /tools?q=&type=all|tool|consumable|low   the «الأدوات» section (tools + consumables with their source)
+ *  GET    /tools/stats            its four counters
+ *  POST   /tools/cash             cash purchase from outside the suppliers (paid from the drawer)
  *  GET    /stats  /alerts  /brands  /models?q=
  *  GET|POST /categories           PATCH|DELETE /categories/:id
  */
@@ -29,6 +32,10 @@ export function createInventoryRouter(c: InventoryController): Router {
   r.post('/items/:id/adjust', validate(S.adjust), h(c.adjust));
   r.post('/items/:id/purchase', validate(S.purchase), h(c.purchase));
   r.get('/items/:id/movements', validate(S.movements), h(c.movements));
+
+  r.get('/tools', validate(S.tools), h(c.tools));
+  r.get('/tools/stats', h(c.toolsStats));
+  r.post('/tools/cash', validate(S.cashPurchase), h(c.cashPurchase));
 
   r.get('/stats', h(c.stats));
   r.get('/alerts', h(c.alerts));

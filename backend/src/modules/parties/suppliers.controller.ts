@@ -37,6 +37,11 @@ export class SuppliersController {
     this.svc.removePurchase(params.id, params.purchaseId);
     ok(res, { deleted: true });
   };
+  returns = (_req: Request, res: Response): void => { ok(res, this.svc.listReturns(valid<typeof SUP.returns>(res).params.id)); };
+  addReturn = (_req: Request, res: Response): void => {
+    const { params, body } = valid<typeof SUP.addReturn>(res);
+    ok(res, this.svc.addReturn(params.id, body), {}, 201);
+  };
   payment = (_req: Request, res: Response): void => {
     const { params, body } = valid<typeof SUP.payment>(res);
     ok(res, this.svc.pay(params.id, body), {}, 201);
