@@ -201,6 +201,23 @@ export async function syncDiagFacts(db: ADb): Promise<string> {
     lines.push(`الصفوف المرفوضة غير المحلولة: ${rejectedCount}`);
     lines.push(...(rejected.length ? rejected.map((r) => `  ${show(r.tbl)} | المعرّف=${Number(r.remote_id)} | التفاصيل=${show(r.detail)}`) : ['  لا يوجد']));
 
+    // The reconciliation pass records every run, including the ones a gate stopped, so this export names the gate
+    // instead of leaving us to guess why two devices are not converging.
+    const passRaw = (await db.get<{ value: string }>(
+      "SELECT value FROM settings WHERE key = 'sync_auto_reconcile_pass'"))?.value ?? null;
+    lines.push('آخر دورة مصالحة تلقائية:');
+    if (!passRaw) lines.push('  لم تُسجل بعد (لم تعمل دورة على هذه النسخة)');
+    else {
+      try {
+        const p = JSON.parse(passRaw) as Record<string, unknown>;
+        const age = typeof p.peerDigestAgeMs === 'number' ? `${Math.round(Number(p.peerDigestAgeMs) / 1000)} ثانية` : 'غير معروف';
+        lines.push(`  الوقت=${show(p.at)} | البوابة=${show(p.gate)}`);
+        lines.push(`  جيلي=${show(p.ownGeneration)} | جيل الطرف الآخر=${show(p.peerGeneration)} | عمر بصمة الطرف الآخر=${age}`);
+        lines.push(`  طابوري=${show(p.ownPending)} | طابور الطرف الآخر=${show(p.peerPending)}`);
+        lines.push(`  buckets مختلفة=${show(p.differingBuckets)} | buckets مفتوحة=${show(p.bucketsOpened)} | صفوف أُعيد إرسالها=${show(p.repairs)} | صفوف عند الطرف الآخر=${show(p.incoming)}`);
+      } catch { lines.push(`  ${passRaw}`); }
+    }
+
     const deferred = Number((await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM sync_deferred'))?.n ?? 0);
     const unreported = Number((await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM sync_report WHERE seen_at IS NULL'))?.n ?? 0);
     lines.push(`صفوف مؤجلة: ${deferred}`);

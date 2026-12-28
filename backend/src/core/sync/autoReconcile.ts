@@ -55,6 +55,22 @@ export interface Bucket { n: number; xor: number; sum: number }
 export interface TableDigest { count: number; buckets: Bucket[] }
 export type Digests = Record<ReconcileTable, TableDigest>;
 export interface UnresolvedRow { tbl: ReconcileTable; count: number }
+/** One record per run, written whether the pass worked or stopped at a gate, so a diagnostics export names the reason. */
+export interface PassStatus {
+  at: string;
+  gate: 'ran' | 'throttled' | 'peer-offline' | 'queue-busy' | 'peer-digest-stale';
+  ownGeneration: number;
+  peerGeneration: number | null;
+  peerDigestAgeMs: number | null;
+  ownPending: number | null;
+  peerPending: number | null;
+  differingBuckets: number | null;
+  bucketsOpened: number | null;
+  repairs: number | null;
+  incoming: number | null;
+}
+export const PASS_STATUS_KEY = 'sync_auto_reconcile_pass';
+
 export interface ReconcileResult {
   /** rows re-sent by this pass */
   repaired: number;
@@ -264,27 +280,45 @@ export async function autoReconcile(
   db: ADb, client: FirestoreClient, role: DeviceRole, generation: number, nowMs = Date.now(),
 ): Promise<ReconcileResult> {
   const peerRole: DeviceRole = role === 'pc' ? 'android' : 'pc';
+  const writeStatus = async (st: Omit<PassStatus, 'at'>): Promise<void> => {
+    const record: PassStatus = { at: new Date(nowMs).toISOString(), ...st };
+    await putSetting(db, PASS_STATUS_KEY, JSON.stringify(record)).catch(() => undefined);
+  };
+  const stop = async (gate: PassStatus['gate'], extra: Partial<PassStatus> = {}): Promise<ReconcileResult> => {
+    await writeStatus({ gate, ownGeneration: generation, peerGeneration: null, peerDigestAgeMs: null,
+      ownPending: null, peerPending: null, differingBuckets: null, bucketsOpened: null, repairs: null, incoming: null, ...extra });
+    return { repaired: 0, incoming: 0, unresolved: await unresolvedFromStore(db), skipped: gate };
+  };
+
   // A movement the older builds filed as «تحديثات لم تُطبق» is not an answer he can give: it is a movement waiting for
   // the row that brought the item in. It comes again through the pass and is retried there, so the stale line goes once.
   if ((await setting(db, STOCK_REPORTS_CLEARED_KEY)) !== '1') {
     await db.run("DELETE FROM sync_report WHERE tbl = 'stock_movements' AND seen_at IS NULL");
     await putSetting(db, STOCK_REPORTS_CLEARED_KEY, '1');
   }
+
+  // The digest is published FIRST, before every gate. It used to be published after the interval, presence and queue
+  // checks, so a device that was throttled, busy or backgrounded never published one — and the other device sat at
+  // «peer-digest-stale» for ever, however online the first one was. Being findable cannot depend on the other side.
+  const own = await publishDigest(db, client, role, generation);
+
   const last = Number((await setting(db, `${STATUS_KEY}_at`)) ?? 0);
-  if (last && nowMs - last < PASS_INTERVAL_MS) return { repaired: 0, incoming: 0, unresolved: await unresolvedFromStore(db), skipped: 'throttled' };
+  if (last && nowMs - last < PASS_INTERVAL_MS) return await stop('throttled');
 
   const presence = await storedPeerPresence(db, nowMs);
-  if (presence.peerOnline !== true) return { repaired: 0, incoming: 0, unresolved: await unresolvedFromStore(db), skipped: 'peer-offline' };
+  if (presence.peerOnline !== true) return await stop('peer-offline');
+
   const ownPending = await ownPendingCount(db);
   const peerPending = Number((await setting(db, PEER_OWING_KEYS.pending)) ?? 0);
-  if (ownPending !== 0 || peerPending !== 0) return { repaired: 0, incoming: 0, unresolved: await unresolvedFromStore(db), skipped: 'queue-busy' };
+  if (ownPending !== 0 || peerPending !== 0) return await stop('queue-busy', { ownPending, peerPending });
 
-  const own = await publishDigest(db, client, role, generation);
   const peerDoc = await client.getDoc(digestPath(peerRole)).catch(() => null);
   const peer = parseDigests(peerDoc);
   const peerAt = peerDoc ? Date.parse(String(peerDoc.fields.at ?? '')) : Number.NaN;
-  if (!peer || Number(peerDoc?.fields.generation) !== generation || !Number.isFinite(peerAt) || nowMs - peerAt > PEER_DIGEST_FRESH_MS) {
-    return { repaired: 0, incoming: 0, unresolved: await unresolvedFromStore(db), skipped: 'peer-digest-stale' };
+  const peerGeneration = peerDoc && peerDoc.fields.generation !== undefined ? Number(peerDoc.fields.generation) : null;
+  const peerDigestAgeMs = Number.isFinite(peerAt) ? nowMs - peerAt : null;
+  if (!peer || peerGeneration !== generation || !Number.isFinite(peerAt) || nowMs - peerAt > PEER_DIGEST_FRESH_MS) {
+    return await stop('peer-digest-stale', { ownPending, peerPending, peerGeneration, peerDigestAgeMs });
   }
 
   // A peer whose data moved deserves a fresh set of attempts: rows given up on earlier are retried once it changes.
@@ -353,6 +387,9 @@ export async function autoReconcile(
   const unresolved = await unresolvedFromStore(db);
   await putSetting(db, STATUS_KEY, JSON.stringify({ at: new Date(nowMs).toISOString(), repaired, incoming, unresolved }));
   await putSetting(db, `${STATUS_KEY}_at`, String(nowMs));
+  const differing = RECONCILE_TABLES.reduce((n, tbl) => n + differingBuckets(own[tbl], peer[tbl]).length, 0);
+  await writeStatus({ gate: 'ran', ownGeneration: generation, peerGeneration, peerDigestAgeMs, ownPending, peerPending,
+    differingBuckets: differing, bucketsOpened: opened, repairs: repaired, incoming });
   return { repaired, incoming, unresolved };
 }
 

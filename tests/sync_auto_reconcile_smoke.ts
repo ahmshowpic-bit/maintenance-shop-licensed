@@ -11,8 +11,9 @@ import { migrate } from '../backend/src/core/database/migrator';
 import type { ADb } from '../backend/src/core/database/adb';
 import type { FirestoreClient, FsDoc } from '../backend/src/core/sync/firestoreClient';
 import {
-  autoReconcile, clearThrottle, localDigests, publishDigest, RECONCILE_TABLES, PASS_ROW_BUDGET, ROW_MAX_TRIES,
+  autoReconcile, clearThrottle, localDigests, publishDigest, RECONCILE_TABLES, PASS_ROW_BUDGET, ROW_MAX_TRIES, PASS_STATUS_KEY,
 } from '../backend/src/core/sync/autoReconcile';
+import { applyMergeBundle } from '../backend/src/core/sync/merge';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'reconcile-'));
@@ -208,5 +209,45 @@ console.log('PASS a value that disagrees (the purchase price) is repaired by re-
 const digests = await localDigests(adb(pc));
 for (const tbl of RECONCILE_TABLES) assert.equal(digests[tbl].buckets.length, 256);
 console.log('PASS every covered table publishes 256 buckets');
+
+// ---- a pass a gate stops still leaves this device findable, and says which gate it was -----------------------------
+const gated = open('gated.db');
+peerOnline(gated);
+drainQueue(gated);
+put(gated, 'sync_auto_reconcile_status_at', String(Date.now()));      // inside the five-minute interval
+const gatedClient = cloud.client();
+const throttledPass = await autoReconcile(adb(gated), gatedClient, 'pc', generation, Date.now());
+assert.equal(throttledPass.skipped, 'throttled');
+assert.ok(cloud.docs.get('ledgerDigest/pc'), 'a throttled pass still publishes the digest, so the peer can find this device');
+const record = JSON.parse(String((gated.prepare('SELECT value FROM settings WHERE key = ?').get(PASS_STATUS_KEY) as { value: string }).value));
+assert.equal(record.gate, 'throttled', `the record names the gate: ${JSON.stringify(record)}`);
+console.log('PASS a pass a gate stops still publishes the digest and records the gate');
+
+const gated2 = open('gated2.db');
+peerOnline(gated2);
+drainQueue(gated2);
+put(gated2, 'sync_peer_pending', '2');
+const busy = await autoReconcile(adb(gated2), cloud.client(), 'pc', generation, Date.now());
+assert.equal(busy.skipped, 'queue-busy');
+const busyRecord = JSON.parse(String((gated2.prepare('SELECT value FROM settings WHERE key = ?').get(PASS_STATUS_KEY) as { value: string }).value));
+assert.equal(busyRecord.gate, 'queue-busy');
+assert.equal(busyRecord.peerPending, 2);
+console.log('PASS a busy queue is recorded with its counts, not swallowed');
+
+// ---- his real case end to end: the three rows move, and both devices end on the same numbers ----------------------
+const resentRows = pc.prepare("SELECT row_id, tbl FROM change_log WHERE actor = 'sync-compare'").all() as Array<{ row_id: number; tbl: string }>;
+const bundleRows: Record<string, Array<Record<string, unknown>>> = {};
+for (const { row_id, tbl } of resentRows) {
+  const row = pc.prepare(`SELECT * FROM ${tbl} WHERE id = ?`).get(row_id) as Record<string, unknown>;
+  const uid = (pc.prepare('SELECT uid FROM sync_uid WHERE tbl = ? AND local_id = ?').get(tbl, row_id) as { uid: string }).uid;
+  (bundleRows[tbl] ??= []).push({ ...row, __uid: uid, __author: 'pc', __seq: Number(row_id) });
+}
+await applyMergeBundle(adb(phone), { from: 'pc', rows: bundleRows as never });
+const sumOf = (db: ReturnType<typeof open>, tbl: string) =>
+  Number((db.prepare(`SELECT COALESCE(SUM(amount), 0) AS s FROM ${tbl}`).get() as { s: number }).s);
+for (const tbl of ['capital_transactions', 'profit_transactions']) {
+  assert.equal(sumOf(phone, tbl), sumOf(pc, tbl), `${tbl} agrees on both devices: phone ${sumOf(phone, tbl)} vs computer ${sumOf(pc, tbl)}`);
+}
+console.log('PASS after one pass while both devices are open and idle, the three rows land and both ledgers read the same');
 
 console.log('\nsync_auto_reconcile_smoke: all checks green');
