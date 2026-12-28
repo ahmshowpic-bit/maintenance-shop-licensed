@@ -1,32 +1,32 @@
-## الأدوات والمستلزمات — a section of its own
+## الأدوات والمستلزمات — قسم لوحده
 
-- A new section «الأدوات» collects everything the shop buys that is not a part sold inside a repair: tools and consumables (glue, tape, alcohol, wipes). Each row shows its type, quantity, price, the supplier it came from (or «شراء من بره» for a cash purchase) and the date.
-- Four counters at the top: tools, consumables, this month's purchases, and what is running low. Filters: الكل / أدوات / مواد استهلاكية / نواقص.
-- Two ways in, one dialog: a line on a supplier invoice (a debt on that supplier), or a cash purchase from outside the suppliers, paid out of the drawer with the balance shown before you confirm.
-- Supplier invoice lines now carry a type — قطعة / أداة / مادة استهلاكية — and the invoice shows its split between what goes to المخزن and what goes to الأدوات.
-- Tools and consumables never count in the stock value or the shortage report. Parts stay in المخزن exactly as before, and the drawer reconciliation on the capital screen shows the tools' value as its own line so the figures still add up.
+- قسم جديد «الأدوات» بيجمع كل اللي المحل بيشتريه ومش قطعة بتتباع جوه صيانة: عدد وأدوات، ومواد استهلاكية (سيلوكون، لزق، كحول، مناديل). كل سطر بيبين النوع والكمية والسعر والمورد اللي جت منه (أو «شراء من بره» لو كاش) والتاريخ.
+- أربع عدادات فوق: الأدوات، المواد الاستهلاكية، مشتريات الشهر، والنواقص. والفلاتر: الكل / أدوات / مواد استهلاكية / نواقص.
+- طريقتين للإضافة في نفس الشاشة: سطر في فاتورة مورد (يبقى دين على المورد)، أو شراء كاش من بره الموردين مدفوع من الخزنة، والرصيد بيبان قبل التأكيد.
+- سطور فاتورة المورد بقى ليها نوع — قطعة / أداة / مادة استهلاكية — والفاتورة بتوضح تقسيمها بين اللي بيروح المخزن واللي بيروح الأدوات.
+- الأدوات والمواد الاستهلاكية مش بتتحسب في قيمة المخزن ولا في تقرير النواقص. القطع فضلت في المخزن زي ما هي، وشاشة الخزنة بقت بتوضح قيمة الأدوات في سطر لوحده عشان الأرقام تفضل مظبوطة.
 
 ## مرتجع للمورد
 
-- A return is made from the purchase invoice line it came from, never from the supplier row, so the source is never guessed: open the supplier's statement, pick the line, and return.
-- Returnable quantity = bought on that line minus what was already returned. The quantity leaves the shelf and the value comes off that supplier's balance; parts, tools and consumables can all go back.
-- A cash purchase from outside the suppliers has no return. An invoice line with a return can no longer be deleted as if it never happened.
+- المرتجع بيتعمل من سطر الفاتورة اللي اتشترى منه، مش من المورد نفسه، عشان المصدر مايتخمنش: افتح كشف المورد، اختار السطر، وارجّع.
+- الكمية اللي ترجع = اللي اتشترى في السطر ناقص اللي رجع قبل كده. الكمية بتخرج من الرف والقيمة بتتخصم من رصيد المورد، والقطع والأدوات والمواد كلها ترجع.
+- الشراء الكاش من بره الموردين ملوش مرتجع، والسطر اللي عليه مرتجع مابقاش ينفع يتمسح كأنه ماحصلش.
 
 ## المواد الاستهلاكية في التجهيز
 
-- The parts picker at تجهيز now offers consumables too, marked «مادة استهلاكية». Their cost lands in the job cost and therefore in the profit, and their quantity goes down when they are used.
-- A consumable is used up: removing it from a job never puts it back on the shelf. A part still returns when it was not used.
+- قائمة القطع في التجهيز بقت بتعرض المواد الاستهلاكية كمان، معلّمة «مادة استهلاكية». تكلفتها بتدخل في تكلفة الجهاز وبالتالي في الربح، وكميتها بتقل لما تتستخدم.
+- المادة الاستهلاكية بتخلص: شيلها من الجهاز مابيرجعهاش للمخزن. القطعة العادية بترجع لو ماتستخدمتش.
 
 ## الضمان في شاشة التجهيز
 
-- The warranty is now set right where the job is priced: a «الضمان» section beside «التسعير والخصم», and «تحديد الضمان» next to the warranty value in the device details. The choice saves the moment it is picked.
+- الضمان بقى بيتحدد في نفس شاشة التسعير: قسم «الضمان» جنب «التسعير والخصم»، و«تحديد الضمان» جنب قيمة الضمان في تفاصيل الجهاز. الاختيار بيتحفظ أول ما تختاره.
 
-## Sync safety
+## أمان المزامنة
 
-- The home screen counts rejected, filtered, and dropped sync changes and links to their details and actions.
-- While both devices are online and both queues are empty, the existing device heartbeat compares five aggregate figures: profit, drawer, stock value, customer balance, and supplier balance. A mismatch names the figure and offers one tap to start the existing full comparison. No customer names or row data are added to the heartbeat.
-- Firestore permission refusals for compare requests have a separate Arabic explanation.
+- الشاشة الرئيسية بقت بتعد التغييرات المرفوضة والمتفلترة والمتروكة، وتوديك لتفاصيلها والإجراءات بتاعتها.
+- طول ما الجهازين متصلين والطوابير فاضية، نبضة الجهاز الموجودة بتقارن خمس أرقام: الربح، الخزنة، قيمة المخزن، رصيد العملاء، ورصيد الموردين. أي اختلاف بيقولك الرقم ويديك زر واحد يبدأ المقارنة الكاملة. مافيش أسماء عملاء ولا بيانات سطور بتتضاف.
+- رفض صلاحيات Firestore في طلبات المقارنة بقى ليه شرح عربي لوحده.
 
-### Firestore rules deployment
+### نشر قواعد Firestore
 
-The release workflow validates the repository's `firestore.rules` and deploys it to the Fix Manager Firebase project before publishing. If the required `FIREBASE_SERVICE_ACCOUNT_JSON` repository secret is missing or deployment fails, the release stops.
+- البناء بيتأكد من firestore.rules وبنشرها على مشروع Firebase بتاع فيكس مانجر قبل النشر. لو السر ناقص أو النشر فشل، الإصدار بيقف.

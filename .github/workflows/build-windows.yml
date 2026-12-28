@@ -62,6 +62,10 @@ jobs:
       # This one step blocks the build — no continue-on-error — and it runs before anything is packaged.
       - name: Migrations are frozen (blocks the build)
         run: npx tsx tests/migrations_frozen_smoke.ts
+      # The update dialog shows release-notes.md word for word, and the program is Arabic: English notes reached the
+      # owner's own screen in 0.5.241. This blocks the build instead of trusting the next author to remember.
+      - name: Release notes are in Arabic (blocks the build)
+        run: node scripts/check-release-notes.mjs
       # the alert voice: recorded here (the runner has internet) and shipped inside the exe. Only missing clips are recorded.
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
