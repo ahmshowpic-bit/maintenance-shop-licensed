@@ -228,7 +228,7 @@ export class SupplierPurchaseRepository extends BaseRepository {
       SELECT p.*, p.deleted_at AS cancelled_at, p.total_cost - p.paid_amount - p.returned_qty * p.unit_cost AS remaining,
              p.quantity - p.returned_qty AS returnable_qty, it.brand AS item_brand, it.kind AS kind
       FROM supplier_purchases p LEFT JOIN items it ON it.id = p.item_id
-      WHERE p.supplier_id = ? ORDER BY p.purchased_at DESC, p.id DESC`).all(supplierId));
+      WHERE p.supplier_id = ? ORDER BY substr(p.purchased_at, 1, 10) DESC, p.created_at DESC, p.id DESC`).all(supplierId));
   }
   /** Rule 3: oldest unpaid first. */
   listOpenOldestFirst(supplierId: number): SupplierPurchase[] {
@@ -254,7 +254,7 @@ export class SupplierPaymentRepository extends BaseRepository {
     this.stmt('INSERT INTO supplier_payment_allocations (payment_id, purchase_id, amount) VALUES (?, ?, ?)').run(paymentId, purchaseId, amount);
   }
   listBySupplier(supplierId: number): SupplierPayment[] {
-    return mapRows<SupplierPayment>(this.stmt('SELECT * FROM supplier_payments WHERE supplier_id = ? ORDER BY paid_at DESC, id DESC').all(supplierId));
+    return mapRows<SupplierPayment>(this.stmt('SELECT * FROM supplier_payments WHERE supplier_id = ? ORDER BY substr(paid_at, 1, 10) DESC, created_at DESC, id DESC').all(supplierId));
   }
   listAllocations(paymentId: number): SupplierPaymentAllocation[] {
     return mapRows<SupplierPaymentAllocation>(this.stmt('SELECT * FROM supplier_payment_allocations WHERE payment_id = ?').all(paymentId));
@@ -282,7 +282,7 @@ export class SupplierReturnRepository extends BaseRepository {
     return r ? mapRow<SupplierReturn>(r) : undefined;
   }
   listBySupplier(supplierId: number): SupplierReturn[] {
-    return mapRows<SupplierReturn>(this.stmt('SELECT * FROM supplier_returns WHERE supplier_id = ? AND deleted_at IS NULL ORDER BY returned_at DESC, id DESC').all(supplierId));
+    return mapRows<SupplierReturn>(this.stmt('SELECT * FROM supplier_returns WHERE supplier_id = ? AND deleted_at IS NULL ORDER BY substr(returned_at, 1, 10) DESC, created_at DESC, id DESC').all(supplierId));
   }
   listByPurchase(purchaseId: number): SupplierReturn[] {
     return mapRows<SupplierReturn>(this.stmt('SELECT * FROM supplier_returns WHERE purchase_id = ? AND deleted_at IS NULL ORDER BY id').all(purchaseId));
