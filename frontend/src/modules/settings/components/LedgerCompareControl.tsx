@@ -4,6 +4,7 @@ import { syncApi, type SyncCompareLists, type SyncCompareSession, type SyncCompa
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { userErrorText } from '@/lib/userError';
+import { copyText } from '@/lib/clipboard';
 
 const labels: Record<keyof SyncCompareLists, string> = {
   capital_transactions: 'حركات رأس المال', profit_transactions: 'حركات الأرباح',
@@ -33,6 +34,14 @@ export function LedgerCompareControl({ startToken = 0 }: { startToken?: number }
   useEffect(() => {
     if (startToken > 0) void run(() => syncApi.compareResendCreate());
   }, [startToken]);
+  // The session is created on the PC only, and the phone only enters it, so the id has to leave this screen easily.
+  const copy = async (): Promise<void> => {
+    const id = sessionId.trim();
+    if (!id) { toast.error('مفيش معرّف جلسة تنسخه.'); return; }
+    const done = await copyText(id);
+    if (done) toast.success('تم نسخ معرّف الجلسة — الصقه على الهاتف');
+    else toast.error('تعذّر النسخ. حدد المعرّف وانسخه يدويًا.');
+  };
   const start = (): void => { void run(() => syncApi.compareResendCreate(), 'تم إنشاء جلسة المقارنة. أدخل معرّفها على الجهاز الآخر.'); };
   const load = (): void => {
     const id = sessionId.trim();
@@ -89,6 +98,7 @@ export function LedgerCompareControl({ startToken = 0 }: { startToken?: number }
       <div className="mt-3 flex flex-wrap gap-2">
         <Button size="sm" variant="outline" disabled={busy} onClick={start}>{busy ? 'جارٍ التحضير…' : 'إنشاء جلسة جديدة'}</Button>
         <Input aria-label="معرّف جلسة المقارنة" value={sessionId} onChange={(event) => setSessionId(event.target.value)} placeholder="أدخل معرّف الجلسة من الجهاز الآخر" className="min-w-[16rem] flex-1" />
+        <Button size="sm" variant="outline" disabled={!sessionId.trim()} onClick={() => void copy()}>نسخ المعرّف</Button>
         <Button size="sm" variant="outline" disabled={busy || !sessionId.trim()} onClick={load}>تحديث المقارنة</Button>
         <Button size="sm" variant="outline" disabled={busy || !sessionId.trim()} onClick={publish}>إرسال قائمة هذا الجهاز</Button>
       </div>
