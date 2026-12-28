@@ -209,6 +209,13 @@ export async function autoReconcile(
     return { repaired: 0, incoming: 0, unresolved: await unresolvedFromStore(db), skipped: 'peer-digest-stale' };
   }
 
+  // A peer whose data moved deserves a fresh set of attempts: rows given up on earlier are retried once it changes.
+  const peerSig = signature(peer);
+  if ((await setting(db, `${THROTTLE_KEY}_peer_sig`)) !== peerSig) {
+    await putSetting(db, THROTTLE_KEY, '{}');
+    await putSetting(db, `${THROTTLE_KEY}_peer_sig`, peerSig);
+  }
+
   const ownBuckets = await uidsByBucket(db);
   const throttle = await readThrottle(db);
   const repairs: Array<{ tbl: ReconcileTable; rowUid: string }> = [];
