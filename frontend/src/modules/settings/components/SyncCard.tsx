@@ -524,9 +524,6 @@ export function SyncCard() {
             ))}
           </ul>
           <div className="mt-3 flex flex-wrap gap-2">
-            <Button size="sm" variant="outline" disabled={linkBusy === 'reports'} onClick={() => setCompareStartToken((n) => n + 1)}>
-              بدء مقارنة القوائم لمعرفة ما لم يصل
-            </Button>
             <Button size="sm" variant="outline" disabled={linkBusy === 'reports'} onClick={() => void markReportsSeen()}>
               {linkBusy === 'reports' ? 'جارٍ التعليم…' : 'تعليم الكل كمقروء'}
             </Button>
