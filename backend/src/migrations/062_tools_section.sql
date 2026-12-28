@@ -8,8 +8,10 @@
 -- supplier_returns is the ledger of those returns: append-only, one row per return, tied to the invoice LINE it came from, so
 -- a return can never be booked against a supplier the item was not bought from.
 
--- Tools and consumables get their own category, so they never mix with the part categories in the inventory filters.
-INSERT INTO categories (name, is_screen, sort_order, is_system) VALUES ('أدوات ومستلزمات', 0, 500, 1);
+-- No category row is inserted here on purpose. A migration that writes a synced row journals it as if the owner had
+-- typed it, and both devices run this migration, so each would create its own copy and the two copies would sync into
+-- a duplicate pair. Tools and consumables are separated by items.kind instead (the section filters on kind), and
+-- InventoryRepository.toolsCategoryId() already falls back to the shop's last category when no tools category exists.
 
 ALTER TABLE items ADD COLUMN kind TEXT NOT NULL DEFAULT 'part'
   CHECK (kind IN ('part', 'tool', 'consumable'));
@@ -61,6 +63,11 @@ END;
 
 CREATE TRIGGER trg_changelog_supplier_returns_ai AFTER INSERT ON supplier_returns WHEN (SELECT applying FROM sync_state WHERE id = 1) = 0
 BEGIN INSERT INTO change_log (tbl, row_id, op, actor) VALUES ('supplier_returns', new.id, 'insert', NULL); END;
+
+CREATE TRIGGER trg_changelog_supplier_returns_au AFTER UPDATE ON supplier_returns WHEN (SELECT applying FROM sync_state WHERE id = 1) = 0
+BEGIN INSERT INTO change_log (tbl, row_id, op, actor) VALUES ('supplier_returns', new.id, 'update', NULL); END;
+CREATE TRIGGER trg_changelog_supplier_returns_ad AFTER DELETE ON supplier_returns WHEN (SELECT applying FROM sync_state WHERE id = 1) = 0
+BEGIN INSERT INTO change_log (tbl, row_id, op, actor) VALUES ('supplier_returns', old.id, 'delete', NULL); END;
 
 -- The supplier balance is now net of what went back: total_purchases = what is still ours to pay for, outstanding = that minus what was paid.
 DROP VIEW v_supplier_balances;
