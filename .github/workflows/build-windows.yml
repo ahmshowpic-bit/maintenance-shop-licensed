@@ -152,8 +152,10 @@ jobs:
         shell: bash
         env: { STORE_TOKEN: '${{ secrets.STORE_TOKEN }}' }
         run: |
-          mkdir store
+          mkdir -p store
           cp release/*Setup*.exe store/AhmedPro-Repair-Setup.exe
+          # what a shop owner reads in «الجديد في هذا الإصدار»: release-notes.md minus the maintenance sections
+          node scripts/store-notes.mjs release-notes.md store/store-notes.md
       - name: Publish to AHMED-STORE
         if: env.STORE_TOKEN != '' && (github.event_name == 'push' || inputs.publish_store == true)
         uses: softprops/action-gh-release@v2
@@ -163,6 +165,6 @@ jobs:
           token: ${{ secrets.STORE_TOKEN }}
           tag_name: repair-v${{ steps.ver.outputs.v }}
           name: AhmedPro Repair ${{ steps.ver.outputs.v }}
-          body_path: release-notes.md
+          body_path: store/store-notes.md
           make_latest: true
           files: store/AhmedPro-Repair-Setup.exe

@@ -21,9 +21,9 @@ let skipLevel = 0;                       // 0 = not skipping; else the level of 
 for (const line of lines) {
   const heading = /^(#{1,6})\s+(.*)$/.exec(line);
   if (heading) {
-    const level = heading[1]!.length;
+    const level = heading[1].length;
     if (skipLevel && level <= skipLevel) skipLevel = 0;
-    if (!skipLevel && INTERNAL.some((re) => re.test(heading[2]!))) {
+    if (!skipLevel && INTERNAL.some((re) => re.test(heading[2]))) {
       skipLevel = level;
       continue;
     }
