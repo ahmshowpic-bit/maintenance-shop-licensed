@@ -36,6 +36,8 @@ const bucketPath = (role: DeviceRole, tbl: ReconcileTable, bucket: number): stri
 const THROTTLE_KEY = 'sync_auto_reconcile_rows';
 const STATUS_KEY = 'sync_auto_reconcile_status';
 const DIGEST_SIG_KEY = 'sync_auto_reconcile_digest_sig';
+/** One-time marker: the dead-end movement reports the older builds left are cleared once. */
+const STOCK_REPORTS_CLEARED_KEY = 'sync_stock_reports_cleared_v1';
 
 export interface Bucket { n: number; xor: number; sum: number }
 export interface TableDigest { count: number; buckets: Bucket[] }
@@ -192,6 +194,12 @@ export async function autoReconcile(
   db: ADb, client: FirestoreClient, role: DeviceRole, generation: number, nowMs = Date.now(),
 ): Promise<ReconcileResult> {
   const peerRole: DeviceRole = role === 'pc' ? 'android' : 'pc';
+  // A movement the older builds filed as «تحديثات لم تُطبق» is not an answer he can give: it is a movement waiting for
+  // the row that brought the item in. It comes again through the pass and is retried there, so the stale line goes once.
+  if ((await setting(db, STOCK_REPORTS_CLEARED_KEY)) !== '1') {
+    await db.run("DELETE FROM sync_report WHERE tbl = 'stock_movements' AND seen_at IS NULL");
+    await putSetting(db, STOCK_REPORTS_CLEARED_KEY, '1');
+  }
   const last = Number((await setting(db, `${STATUS_KEY}_at`)) ?? 0);
   if (last && nowMs - last < PASS_INTERVAL_MS) return { repaired: 0, incoming: 0, unresolved: await unresolvedFromStore(db), skipped: 'throttled' };
 

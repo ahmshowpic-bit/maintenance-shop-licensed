@@ -55,6 +55,9 @@ const SINGLETON: Partial<Record<MergeTable, number>> = { shop_profile: 1 };
 
 export interface MergeBundle { from: string; rows: Partial<Record<MergeTable, Row[]>> }
 export interface MergeOptions { skipWaiting?: ReadonlySet<string> }
+/** A movement that would take an item below zero is retried this many merges before it becomes a report he reads. */
+export const STOCK_BASE_MAX_TRIES = 5;
+
 export interface MergeConflict { tbl: MergeTable; remoteId: number; localId: number; reason: 'changed-here' | 'missing-reference' | 'rejected'; column?: string }
 export interface MergeResult {
   inserted: Record<string, number>; updated: Record<string, number>; deduped: Record<string, number>;
@@ -1022,6 +1025,20 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle, options: Me
                 if (tbl === 'stock_movements') {
                   const itemId = values.item_id === undefined ? null : Number(values.item_id);
                   const balance = itemId === null ? null : (await db.get<{ quantity: number }>('SELECT quantity FROM items WHERE id = ?', itemId))?.quantity ?? null;
+                  // A movement is a delta, and this device's own cached number must never swallow it. The row it is
+                  // missing — the purchase that brought the item in — is on the other device, and the automatic pass
+                  // brings it. So the movement is parked against its item and retried by every later merge, instead of
+                  // being filed as a row he can only read. Only when the retries run out does it become a report.
+                  const tries = (await db.get<{ tries: number }>('SELECT tries FROM sync_waiting WHERE tbl = ? AND remote_id = ?', tbl, remoteId))?.tries ?? 0;
+                  if (tries < STOCK_BASE_MAX_TRIES) {
+                    await db.run(
+                      `INSERT INTO sync_waiting (tbl, remote_id, column_name, peer, row) VALUES (?, ?, 'stock_base', ?, ?)
+                       ON CONFLICT(tbl, remote_id) DO UPDATE SET column_name = excluded.column_name, peer = excluded.peer,
+                         row = excluded.row, tries = sync_waiting.tries + 1, closed_at = NULL, closed_reason = NULL`,
+                      tbl, remoteId, bundle.from ?? null, JSON.stringify({ ...remote, __tbl: tbl }));
+                    (result.waiting ??= []).push({ tbl, remoteId, column: 'stock_base' });
+                    continue;
+                  }
                   const detail = await reportReturnedMovement(db, { remoteId, peer: bundle.from ?? null, row: values, balance });
                   result.rejected!.push({ tbl, remoteId, why: detail });
                   continue;
