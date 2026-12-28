@@ -154,6 +154,15 @@ export async function publishDigest(db: ADb, client: FirestoreClient, role: Devi
   const digests = {} as Digests;
   for (const tbl of RECONCILE_TABLES) digests[tbl] = digestOf(grouped[tbl]);
   const sig = signature(digests);
+  const lastWrite = Number((await setting(db, `${DIGEST_SIG_KEY}_at`)) ?? 0);
+  // A device that is open must keep its digest fresh even when nothing changed: the peer refuses a digest older than ten
+  // minutes, and after a day apart that would be every digest — the healing would never start. One small write per five
+  // minutes is the price of being found.
+  const stale = !lastWrite || Date.now() - lastWrite > 5 * 60_000;
+  if (stale) {
+    await client.patchDoc(digestPath(role), digestFields(digests, generation));
+    await putSetting(db, `${DIGEST_SIG_KEY}_at`, String(Date.now()));
+  }
   if ((await setting(db, DIGEST_SIG_KEY)) !== sig) {
     await client.patchDoc(digestPath(role), digestFields(digests, generation));
     await putSetting(db, DIGEST_SIG_KEY, sig);
