@@ -26,6 +26,7 @@ import { FundShortfallHost } from '@/modules/treasury/components/FundShortfallHo
 import { GlobalHotkeys } from './GlobalHotkeys';
 import { QuickActionsProvider } from './QuickActions';
 import { ShortcutsDialog } from './ShortcutsDialog';
+import { ConflictBanner } from '@/modules/sync/components/ConflictBanner';
 
 /** The PC app's own boot frame: the window's own background (nothing painted over it) with one short status line,
  *  so the app opens on the surface the interface draws on. No branded splash, no progress bar, and no colour flash
@@ -133,7 +134,7 @@ export function AppLayout() {
           </div>
         )}
       </aside>
-      <main className="relative min-w-0 flex-1 overflow-y-auto p-6">{alert && current === 'manager' && <SecurityAlert alert={alert} onClose={() => setAlert(null)} />}<LicenseBanner /><Outlet /></main>
+      <main className="relative min-w-0 flex-1 overflow-y-auto p-6">{alert && current === 'manager' && <SecurityAlert alert={alert} onClose={() => setAlert(null)} />}<LicenseBanner /><ConflictBanner /><Outlet /></main>
       {alertsOpen && <div role="dialog" aria-modal="true" aria-label="التنبيهات" className="fixed inset-0 z-[80] overflow-y-auto bg-[#101418] text-[#f4f6f8]"><SmartAlertsPanel full onNavigate={() => setAlertsOpen(false)} onClose={() => setAlertsOpen(false)} /></div>}
       <GlobalHotkeys paths={nav.map((n) => n.to)} canLock={pinEnabled} onLock={requestLock} onHelp={() => setHelpOpen(true)} />
       <ShortcutsDialog open={helpOpen} onOpenChange={setHelpOpen} />
