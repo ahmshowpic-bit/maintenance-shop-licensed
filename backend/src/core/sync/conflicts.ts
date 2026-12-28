@@ -266,10 +266,25 @@ export async function retryRejected(db: ADb, peer?: string | null, limit = 20): 
 export interface OpenReport { id: number; tbl: string; remoteId: number; peer: string | null; detail: string; at: string }
 
 /**
- * What the exchange returned rather than applied. A stock movement that lost (the drawer was already empty on this device)
- * is here: a line he reads, with no answer to give. Never a question, never a silent change to the quantity.
+ * A stock movement is never a line he can act on: while it is parked the retry owns it, and once it lands there is nothing
+ * left to say. So every read of this list drops any stock line whose movement is parked or already applied — no flag, no
+ * once-only cleanup, and no seen_at condition that a line written before the fix could miss. This is what kept a movement
+ * on his screen through two builds: the cleanup deleted unread rows, while this reader never filtered at all.
  */
+export async function pruneStockReports(db: ADb): Promise<number> {
+  const r = await db.run(
+    `DELETE FROM sync_report
+      WHERE tbl = 'stock_movements'
+        AND (EXISTS (SELECT 1 FROM sync_waiting w
+                      WHERE w.tbl = 'stock_movements' AND w.remote_id = sync_report.remote_id AND w.closed_at IS NULL)
+          OR EXISTS (SELECT 1 FROM id_map m
+                      WHERE m.tbl = 'stock_movements' AND m.remote_id = sync_report.remote_id))`);
+  return r.changes;
+}
+
+/** What the exchange returned rather than applied, and that he has not read yet. */
 export async function openReports(db: ADb, limit = 50): Promise<OpenReport[]> {
+  await pruneStockReports(db).catch(() => 0);
   return await db.all<OpenReport>(
     'SELECT id, tbl, remote_id AS remoteId, peer, detail, at FROM sync_report WHERE seen_at IS NULL ORDER BY id DESC LIMIT ?', limit);
 }

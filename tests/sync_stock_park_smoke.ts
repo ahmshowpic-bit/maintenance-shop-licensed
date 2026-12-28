@@ -18,6 +18,7 @@ import { openDatabase } from '../backend/src/core/database/connection';
 import { migrate } from '../backend/src/core/database/migrator';
 import type { ADb } from '../backend/src/core/database/adb';
 import { applyMergeBundle, STOCK_BASE_MAX_TRIES } from '../backend/src/core/sync/merge';
+import { openReports } from '../backend/src/core/sync/conflicts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'stock-park-'));
@@ -121,5 +122,27 @@ phone3.prepare("INSERT INTO sync_report (tbl, remote_id, peer, detail) VALUES ('
 await applyMergeBundle(adb(phone3), { from: 'pc', rows: { stock_movements: [movement(9999, 'd3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3', pcItem, -1, 'repair_usage')] } });
 assert.equal(reports(phone3), 0, 'the old line for that movement is cleared when the movement is seen again');
 console.log('PASS an older line for the same movement is cleared, not kept next to the retry');
+
+// ---- the list he reads drops a stock line whose movement is parked or already applied -----------------------------
+const phone5 = open('phone5.db');
+const phoneItem5 = addItem(phone5);
+phone5.prepare("INSERT INTO id_map (tbl, remote_id, local_id) VALUES ('items', ?, ?)").run(pcItem, phoneItem5);
+// a line an older build wrote for a movement that is about to be parked
+phone5.prepare("INSERT INTO sync_report (tbl, remote_id, peer, detail) VALUES ('stock_movements', 9501, 'pc', 'قديم: أُعيدت الحركة، ولن يتغير الرصيد')").run();
+await applyMergeBundle(adb(phone5), { from: 'pc', rows: { stock_movements: [movement(9501, 'f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5', pcItem, -1, 'repair_usage')] } });
+assert.equal(waiting(phone5), 1, 'the movement is parked');
+let shown = await openReports(adb(phone5));
+assert.equal(shown.filter((r) => r.tbl === 'stock_movements').length, 0, `a parked movement is not in the list: ${JSON.stringify(shown)}`);
+console.log('PASS a stock line whose movement is parked is dropped from the list on every read');
+
+// a line whose movement already landed on this device
+phone5.prepare("INSERT INTO id_map (tbl, remote_id, local_id) VALUES ('stock_movements', 9601, 1)").run();
+phone5.prepare("INSERT INTO sync_report (tbl, remote_id, peer, detail) VALUES ('stock_movements', 9601, 'pc', 'قديم: لم تُطبق')").run();
+// and a line that has nothing to do with stock must stay
+phone5.prepare("INSERT INTO sync_report (tbl, remote_id, peer, detail) VALUES ('repairs', 7, 'pc', 'صيانة واردة اتأجلت')").run();
+shown = await openReports(adb(phone5));
+assert.equal(shown.filter((r) => r.tbl === 'stock_movements').length, 0, `an applied movement's line is dropped too: ${JSON.stringify(shown)}`);
+assert.equal(shown.filter((r) => r.tbl === 'repairs').length, 1, 'a line that is not about stock is kept');
+console.log('PASS a stock line for a movement that already landed is dropped, and a line that is not about stock is kept');
 
 console.log('\nsync_stock_park_smoke: all checks green');
