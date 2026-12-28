@@ -55,7 +55,7 @@ const SINGLETON: Partial<Record<MergeTable, number>> = { shop_profile: 1 };
 
 export interface MergeBundle { from: string; rows: Partial<Record<MergeTable, Row[]>> }
 export interface MergeOptions { skipWaiting?: ReadonlySet<string> }
-/** A movement that would take an item below zero is retried this many merges before it becomes a report he reads. */
+/** A movement that would take an item below zero is retried this many times before it becomes a report he reads. */
 export const STOCK_BASE_MAX_TRIES = 5;
 
 export interface MergeConflict { tbl: MergeTable; remoteId: number; localId: number; reason: 'changed-here' | 'missing-reference' | 'rejected'; column?: string }
@@ -761,6 +761,8 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle, options: Me
                   await db.run(`UPDATE sync_conflict SET resolved_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), resolution = 'remote'
                                 WHERE tbl = ? AND resolved_at IS NULL AND (remote_id = ? OR local_id = ?)`, tbl, remoteId, localId);
                   await db.run('DELETE FROM sync_waiting WHERE tbl = ? AND remote_id = ?', tbl, remoteId);
+                  // The movement is in: whatever this device once said about it not applying is no longer true.
+                  if (tbl === 'stock_movements') await db.run("DELETE FROM sync_report WHERE tbl = 'stock_movements' AND remote_id = ?", remoteId);
                   if (tbl === 'repair_payments' || tbl === 'supplier_payments') await noteSuspectDuplicate(db, tbl, localId, values);
                   await noteRecent(db, tbl, localId, 'insert');
                   result.inserted[tbl] = (result.inserted[tbl] ?? 0) + 1;
@@ -1035,18 +1037,20 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle, options: Me
                   // missing — the purchase that brought the item in — is on the other device, and the automatic pass
                   // brings it. So the movement is parked against its item and retried by every later merge, instead of
                   // being filed as a row he can only read. Only when the retries run out does it become a report.
-                  const tries = (await db.get<{ tries: number }>('SELECT tries FROM sync_waiting WHERE tbl = ? AND remote_id = ?', tbl, remoteId))?.tries ?? 0;
-                  if (tries < STOCK_BASE_MAX_TRIES) {
-                    await db.run(
-                      `INSERT INTO sync_waiting (tbl, remote_id, column_name, peer, row) VALUES (?, ?, 'stock_base', ?, ?)
-                       ON CONFLICT(tbl, remote_id) DO UPDATE SET column_name = excluded.column_name, peer = excluded.peer,
-                         row = excluded.row, tries = sync_waiting.tries + 1, closed_at = NULL, closed_reason = NULL`,
-                      tbl, remoteId, bundle.from ?? null, JSON.stringify({ ...remote, __tbl: tbl }));
-                    (result.waiting ??= []).push({ tbl, remoteId, column: 'stock_base' });
-                    continue;
-                  }
-                  const detail = await reportReturnedMovement(db, { remoteId, peer: bundle.from ?? null, row: values, balance });
-                  result.rejected!.push({ tbl, remoteId, why: detail });
+                  const parked = await db.get<{ tries: number; at: string | null }>(
+                    'SELECT tries, at FROM sync_waiting WHERE tbl = ? AND remote_id = ?', tbl, remoteId);
+                  const lastAt = parked?.at ? Date.parse(parked.at) : 0;
+                  // This row is never a report: it is a movement waiting for the row that brought the item in, and the
+                  // card counts it while it waits. Whatever an older build said about it not applying is no longer true.
+                  await db.run("DELETE FROM sync_report WHERE tbl = 'stock_movements' AND remote_id = ?", remoteId);
+                  // The count is bookkeeping only (it stops at its ceiling): nothing here decides to stop retrying.
+                  const tries = Math.min((parked?.tries ?? 0) + 1, STOCK_BASE_MAX_TRIES);
+                  await db.run(
+                    `INSERT INTO sync_waiting (tbl, remote_id, column_name, peer, row, tries) VALUES (?, ?, 'stock_base', ?, ?, ?)
+                     ON CONFLICT(tbl, remote_id) DO UPDATE SET column_name = excluded.column_name, peer = excluded.peer,
+                       row = excluded.row, tries = excluded.tries, closed_at = NULL, closed_reason = NULL`,
+                    tbl, remoteId, bundle.from ?? null, JSON.stringify({ ...remote, __tbl: tbl }), tries);
+                  (result.waiting ??= []).push({ tbl, remoteId, column: 'stock_base' });
                   continue;
                 }
                 const raw = e instanceof Error ? e.message : String(e);

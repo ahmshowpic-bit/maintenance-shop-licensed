@@ -49,7 +49,7 @@ const THROTTLE_KEY = 'sync_auto_reconcile_rows';
 const STATUS_KEY = 'sync_auto_reconcile_status';
 const DIGEST_SIG_KEY = 'sync_auto_reconcile_digest_sig';
 /** One-time marker: the dead-end movement reports the older builds left are cleared once. */
-const STOCK_REPORTS_CLEARED_KEY = 'sync_stock_reports_cleared_v1';
+const STOCK_REPORTS_CLEARED_KEY = 'sync_stock_reports_cleared_v2';
 
 export interface Bucket { n: number; xor: number; sum: number }
 export interface TableDigest { count: number; buckets: Bucket[] }

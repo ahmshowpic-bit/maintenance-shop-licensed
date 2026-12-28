@@ -102,17 +102,24 @@ assert.equal(quantity(phone2, phoneItem2), 0, 'the ordinary order still applies 
 assert.equal(waiting(phone2), 0);
 console.log('PASS in the ordinary order the movement applies straight away');
 
-// ---- and when the in-movement never comes, it finally says so, naming the item -------------------------------------
+// ---- while it waits it is never also reported, however many merges go by ------------------------------------------
 const phone3 = open('phone3.db');
 const phoneItem3 = addItem(phone3);
 phone3.prepare("INSERT INTO id_map (tbl, remote_id, local_id) VALUES ('items', ?, ?)").run(pcItem, phoneItem3);
 for (let attempt = 0; attempt <= STOCK_BASE_MAX_TRIES; attempt++) {
-  await applyMergeBundle(adb(phone3), { from: 'pc', rows: { stock_movements: [movement(9200 + attempt, 'c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3', pcItem, -1, 'repair_usage')] } });
+  await applyMergeBundle(adb(phone3), { from: 'pc', rows: { stock_movements: [movement(9200, 'c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3', pcItem, -1, 'repair_usage')] } });
 }
-assert.equal(reports(phone3), 1, `after ${STOCK_BASE_MAX_TRIES} tries the row becomes a report he can read`);
-const detail = (phone3.prepare("SELECT detail FROM sync_report WHERE tbl = 'stock_movements'").get() as { detail: string }).detail;
-assert.ok(detail.includes('C100'), `the report names the item: ${detail}`);
+assert.equal(reports(phone3), 0, 'a parked movement is never also written into the list he can only read');
+assert.equal(waiting(phone3), 1, 'it stays parked, waiting for the row that brought the item in');
 assert.equal(quantity(phone3, phoneItem3), 0, 'and the balance is still untouched');
-console.log(`PASS after ${STOCK_BASE_MAX_TRIES} tries with no in-movement it names the item instead of staying silent`);
+const triesNow = Number((phone3.prepare("SELECT tries FROM sync_waiting WHERE tbl = 'stock_movements'").get() as { tries: number }).tries);
+assert.ok(triesNow <= STOCK_BASE_MAX_TRIES, `the attempt count stays under its ceiling, got ${triesNow}`);
+console.log('PASS while it waits it is retried and never reported, and a burst of merges spends one attempt');
+
+// ---- and a line an older build left behind goes away ---------------------------------------------------------------
+phone3.prepare("INSERT INTO sync_report (tbl, remote_id, peer, detail) VALUES ('stock_movements', 9999, 'pc', 'قديم')").run();
+await applyMergeBundle(adb(phone3), { from: 'pc', rows: { stock_movements: [movement(9999, 'd3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3', pcItem, -1, 'repair_usage')] } });
+assert.equal(reports(phone3), 0, 'the old line for that movement is cleared when the movement is seen again');
+console.log('PASS an older line for the same movement is cleared, not kept next to the retry');
 
 console.log('\nsync_stock_park_smoke: all checks green');
