@@ -41,7 +41,7 @@ const invoiceLine = z.strictObject({
   /** A product that is not in the inventory yet: it is created there (with zero stock) and then receives this line's quantity. */
   newItem: z.strictObject({
     name: z.string({ error: 'اسم الصنف مطلوب' }).trim().min(1, 'اسم الصنف مطلوب').max(150, 'اسم الصنف طويل جدًا'),
-    categoryId: z.number({ error: 'التصنيف مطلوب' }).int().positive('التصنيف مطلوب'),
+    categoryId: z.number({ error: 'التصنيف مطلوب' }).int().positive('التصنيف مطلوب').optional(),
     brand: optText(60, 'الشركة'),
     sellPrice: piastres('سعر البيع'),
     minQuantity: z.number().int().min(0).max(MAX_QTY).optional(),

@@ -6,6 +6,7 @@ import { ReportsPage } from './modules/reports/pages/ReportsPage';
 import { CustomersPage } from './modules/customers/pages/CustomersPage';
 import { RepairsPage } from './modules/devices/pages/RepairsPage';
 import { InventoryPage } from './modules/inventory/pages/InventoryPage';
+import { ToolsPage } from './modules/tools/pages/ToolsPage';
 import { SuppliersPage } from './modules/suppliers/pages/SuppliersPage';
 import { CapitalPage } from './modules/treasury/pages/CapitalPage';
 import { ProfitsPage } from './modules/treasury/pages/ProfitsPage';
@@ -21,6 +22,7 @@ export function App() {
           <Route index element={<HomePage />} />
           <Route path="repairs" element={<FeatureGate feature="maintenance"><RepairsPage /></FeatureGate>} />
           <Route path="inventory" element={<FeatureGate feature="inventory"><InventoryPage /></FeatureGate>} />
+          <Route path="tools" element={<FeatureGate feature="inventory"><ToolsPage /></FeatureGate>} />
           <Route path="customers" element={<FeatureGate feature="customers"><CustomersPage /></FeatureGate>} />
           <Route path="suppliers" element={<FeatureGate feature="suppliers"><SuppliersPage /></FeatureGate>} />
           <Route path="capital" element={<FeatureGate feature="treasury"><CapitalPage /></FeatureGate>} />

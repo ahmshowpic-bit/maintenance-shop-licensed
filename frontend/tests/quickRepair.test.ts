@@ -4,7 +4,7 @@ import { clearPart, emptyQuick, pickPart, quickPaymentSummary, quickTotals, setQ
 import { KEYS, isSaveKey, matchesCombo, navCombo } from '../src/lib/hotkeys';
 
 const screen: ItemSearchResult = {
-  id: 7, name: 'شاشة SAM A14', categoryId: 1, categoryName: 'شاشة', brand: null, internalCode: null, quantity: 3, minQuantity: 1,
+  id: 7, name: 'شاشة SAM A14', categoryId: 1, categoryName: 'شاشة', brand: null, kind: 'part', internalCode: null, quantity: 3, minQuantity: 1,
   sellPrice: 25000, purchasePrice: 10000, screenType: null, hasFrame: null, stockStatus: 'ok',
 };
 const withScreen = (): QuickFormState => pickPart(emptyQuick(), screen);

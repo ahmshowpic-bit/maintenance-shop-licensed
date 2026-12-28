@@ -59,7 +59,7 @@ export interface PaymentResult { payment: SupplierPaymentRow; allocations: Array
 
 // ---- multi-line invoice ---------------------------------------------------------------------------------------
 /** A product that is not in the inventory yet: it is created there (stock 0) and then receives the line's quantity. */
-export interface NewItemBody { name: string; categoryId: number; brand?: string | null; sellPrice: Piastres; minQuantity?: number;
+export interface NewItemBody { name: string; /** Omit for a tool/consumable: it goes to the «أدوات ومستلزمات» category by itself. */ categoryId?: number; brand?: string | null; sellPrice: Piastres; minQuantity?: number;
   /** What the new item is: a part (default), a tool or a consumable. */
   kind?: ItemKind }
 /** Exactly one of itemId / newItem / itemName. */

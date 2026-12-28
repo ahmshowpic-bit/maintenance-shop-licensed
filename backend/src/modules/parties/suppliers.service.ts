@@ -19,7 +19,7 @@ export interface InvoiceLineInput {
   itemId?: number | null; itemName?: string; quantity: number; unitCost: number;
   /** What the line is, when it creates a NEW item (an existing item keeps its own kind). */
   kind?: 'part' | 'tool' | 'consumable';
-  newItem?: { name: string; categoryId: number; brand?: string | null; sellPrice: number; minQuantity?: number; kind?: 'part' | 'tool' | 'consumable' };
+  newItem?: { name: string; categoryId?: number; brand?: string | null; sellPrice: number; minQuantity?: number; kind?: 'part' | 'tool' | 'consumable' };
 }
 export interface InvoiceInput { lines: InvoiceLineInput[]; paidNow: number; purchasedAt?: string; note?: string | null; fundFrom?: FundSource }
 export interface PaymentResult { payment: SupplierPayment; allocations: Array<{ purchaseId: number; itemName: string; amount: number }>; outstanding: number }
@@ -129,12 +129,15 @@ export class SupplierService {
         let itemId = line.itemId ?? null;
         let itemName = line.itemName?.trim() ?? '';
         if (line.newItem) {
-          const key = `${line.newItem.categoryId}|${line.newItem.name.trim().toLowerCase()}`;
+          const kind = line.newItem.kind ?? line.kind ?? 'part';
+          const categoryId = line.newItem.categoryId ?? (kind === 'part' ? null : this.deps.inventory.toolsCategoryId());
+          if (categoryId === null) throw new AppError('VALIDATION_ERROR', 'التصنيف مطلوب', 422);
+          const key = `${categoryId}|${line.newItem.name.trim().toLowerCase()}`;
           itemId = created.get(key) ?? null;
           if (itemId === null) {
             itemId = this.deps.inventory.create({
-              name: line.newItem.name, categoryId: line.newItem.categoryId, brand: line.newItem.brand ?? null,
-              kind: line.newItem.kind ?? line.kind ?? 'part',
+              name: line.newItem.name, categoryId, brand: line.newItem.brand ?? null,
+              kind,
               purchasePrice: line.unitCost, sellPrice: line.newItem.sellPrice, minQuantity: line.newItem.minQuantity ?? 1, condition: 'new',
             } as Parameters<InventoryService['create']>[0]).id;
             created.set(key, itemId);

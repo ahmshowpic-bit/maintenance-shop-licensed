@@ -23,6 +23,7 @@ const KIND_BADGE: Record<CapitalExplain['lines'][number]['id'], { label: string;
   customers: { label: 'جهاز', cls: 'bg-primary/10 text-primary' },
   stockAdjust: { label: 'جرد', cls: 'bg-background text-muted ring-1 ring-border' },
   priceChange: { label: 'تعديل سعر', cls: 'bg-background text-muted ring-1 ring-border' },
+  tools: { label: 'أدوات ومستلزمات', cls: 'bg-indigo-50 text-indigo-700' },
   other: { label: 'خطأ حساب؟', cls: 'bg-danger-soft text-danger ring-1 ring-danger/40' },
 };
 

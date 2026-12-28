@@ -1,4 +1,4 @@
-import { BarChart3, Boxes, Coins, Home, Lock, LogIn, ShieldCheck, UserRound, Wallet, Settings, Truck, Users, Wrench, type LucideIcon } from 'lucide-react';
+import { BarChart3, Boxes, Coins, Hammer, Home, Lock, LogIn, ShieldCheck, UserRound, Wallet, Settings, Truck, Users, Wrench, type LucideIcon } from 'lucide-react';
 import type { LoginResult } from '@shared/types/staff';
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useState } from 'react';
@@ -36,6 +36,7 @@ const StartupLoading = () => (
 
 const NAV: Array<{ to: string; label: string; icon: LucideIcon; feature?: LicenseGateName }> = [
   { to: '/', label: 'الرئيسية', icon: Home },
+  { to: '/tools', label: 'الأدوات', icon: Hammer, feature: 'inventory' },
   { to: '/inventory', label: 'المخزون', icon: Boxes, feature: 'inventory' },
   { to: '/repairs', label: 'الصيانة', icon: Wrench, feature: 'maintenance' },
   { to: '/customers', label: 'العملاء', icon: Users, feature: 'customers' },

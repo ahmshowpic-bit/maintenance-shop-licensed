@@ -51,7 +51,12 @@ db.execute("UPDATE repairs SET status='ready' WHERE id=1"); assert q("SELECT del
 db.execute("UPDATE repairs SET status='delivered' WHERE id=1"); d = q("SELECT delivered_at FROM repairs")[0][0]; assert d
 db.execute("UPDATE repairs SET status='ready' WHERE id=1"); db.execute("UPDATE repairs SET status='delivered' WHERE id=1")
 assert q("SELECT delivered_at FROM repairs")[0][0] == d; print("  delivered_at set once ok")
-fails("UPDATE repairs SET delivered_at=NULL", contains="immutable")
+# 058_delivery_undo: undoing a delivery (clearing delivered_at) is a real change and must land; a SECOND delivery time
+# is still refused, so the column can never be rewritten to a different moment.
+db.execute("UPDATE repairs SET delivered_at=NULL WHERE id=1"); assert q("SELECT delivered_at FROM repairs")[0][0] is None
+db.execute("UPDATE repairs SET delivered_at=? WHERE id=1", (d,))
+fails("UPDATE repairs SET delivered_at='2020-01-01T00:00:00.000Z' WHERE id=1", contains="immutable")
+print("  delivery undo ok, second delivery time refused")
 fails("INSERT INTO repairs(repair_number,device_code,customer_id,total,status) VALUES(3,'DV-0001',1,0,'cancelled')", contains="CHECK")
 
 print("-- quick repairs (011)")

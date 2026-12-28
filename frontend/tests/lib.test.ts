@@ -4,7 +4,7 @@ import { addPart, addPartToForm, computeTotals, deviceTypeOf, emptyForm, modelFr
 import { formatEgp, parseEgpInput, piastresToInput } from '../src/lib/money';
 
 const item = (o: Partial<ItemSearchResult> = {}): ItemSearchResult => ({
-  id: 1, name: 'Samsung A12 شاشة', categoryId: 1, categoryName: 'شاشة', brand: 'Samsung', internalCode: null,
+  id: 1, name: 'Samsung A12 شاشة', categoryId: 1, categoryName: 'شاشة', brand: 'Samsung', kind: 'part', internalCode: null,
   quantity: 4, minQuantity: 1, sellPrice: 25000, purchasePrice: 12000, screenType: null, hasFrame: null, stockStatus: 'ok', ...o,
 });
 

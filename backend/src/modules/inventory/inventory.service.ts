@@ -114,6 +114,8 @@ export class InventoryService {
   tools(p: ToolListParams): { rows: ToolRow[]; total: number } { return this.items.toolsList(p); }
   toolsStats(now: Date = new Date()): ToolStats { return this.items.toolsStats(cairoMonthRange(now).from); }
   toolsValue(): number { return this.items.toolsValue(); }
+  /** The category a tool/consumable lands in when the caller does not name one. */
+  toolsCategoryId(): number | null { return this.items.toolsCategoryId(); }
 
   /**
    * A tool or consumable bought from OUTSIDE the suppliers (سوق، محل تاني) and paid out of the drawer: one transaction creates the
