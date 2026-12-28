@@ -164,6 +164,8 @@ export async function openCompareSession(db: ADb, client: FirestoreClient, role:
     try { return await publishCompareResponse(db, client, role, shared); }
     catch { /* the pointer names a session this device cannot use: open a new one below */ }
   }
+  // The session is opened on the computer; the phone only ever joins the one it finds there.
+  if (role === 'android') throw new Error('المقارنة بتتفتح من الكمبيوتر الأول. اضغط «افتح المقارنة» هناك وبعدين هنا.');
   const opened = await createCompareSession(db, client, role);
   await client.patchDoc(POINTER_PATH, {
     sessionId: opened.sessionId, generation: who.generation, at: new Date().toISOString(),

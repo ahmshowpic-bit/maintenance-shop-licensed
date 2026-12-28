@@ -160,8 +160,12 @@ assert.deepEqual(pcAfterPhone.peer, phoneLists);
 const pointer = cloud.docs.get('ledgerCompareCurrent/state');
 assert.ok(pointer);
 cloud.docs.set('ledgerCompareCurrent/state', { ...pointer, fields: { ...pointer.fields, generation: 7 } });
-const afterStale = await openCompareSession(phone as unknown as ADb, phoneClient, 'android');
+// the phone never opens a session of its own: with a stale pointer it is told to open it on the computer
+await assert.rejects(() => openCompareSession(phone as unknown as ADb, phoneClient, 'android'), /من الكمبيوتر الأول/);
+const afterStale = await openCompareSession(pc as unknown as ADb, pcClient, 'pc');
 assert.notEqual(afterStale.sessionId, pcOpened.sessionId, 'a pointer from another generation opens a fresh session');
+const phoneRejoined = await openCompareSession(phone as unknown as ADb, phoneClient, 'android');
+assert.equal(phoneRejoined.sessionId, afterStale.sessionId, 'and the phone joins the new one');
 console.log('PASS both devices open one comparison session without copying an id');
 
 const createdByPc = await createCompareSession(pc as unknown as ADb, pcClient, 'pc');
