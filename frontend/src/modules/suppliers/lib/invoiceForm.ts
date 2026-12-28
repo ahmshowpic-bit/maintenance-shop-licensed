@@ -1,3 +1,4 @@
+import type { ItemKind } from '@shared/types/enums';
 import type { InvoiceLineBody, NewInvoiceBody } from '@shared/types/parties';
 import { parseCount } from '@/modules/inventory/lib/itemForm';
 import type { Piastres } from '@/lib/money';
@@ -6,17 +7,19 @@ import type { Piastres } from '@/lib/money';
 export interface InvoiceLine {
   key: number; mode: 'empty' | 'item' | 'new'; itemId: number | null; name: string;
   quantity: string; unitCost: Piastres | null;
+  /** What the line is. An existing item keeps its own kind; a NEW line's kind decides which section it lands in. */
+  kind: ItemKind;
   /** only for mode 'new' */
   categoryId: number | null; brand: string; sellPrice: Piastres | null;
 }
 
-export const emptyLine = (key: number): InvoiceLine => ({ key, mode: 'empty', itemId: null, name: '', quantity: '1', unitCost: null, categoryId: null, brand: '', sellPrice: null });
+export const emptyLine = (key: number): InvoiceLine => ({ key, mode: 'empty', itemId: null, name: '', quantity: '1', unitCost: null, kind: 'part', categoryId: null, brand: '', sellPrice: null });
 
-export const lineFromItem = (key: number, it: { id: number; name: string; purchasePrice: Piastres }, quantity = 1): InvoiceLine =>
-  ({ ...emptyLine(key), mode: 'item', itemId: it.id, name: it.name, quantity: String(quantity), unitCost: it.purchasePrice > 0 ? it.purchasePrice : null });
+export const lineFromItem = (key: number, it: { id: number; name: string; purchasePrice: Piastres; kind?: ItemKind }, quantity = 1): InvoiceLine =>
+  ({ ...emptyLine(key), mode: 'item', itemId: it.id, name: it.name, kind: it.kind ?? 'part', quantity: String(quantity), unitCost: it.purchasePrice > 0 ? it.purchasePrice : null });
 
-export const newItemLine = (key: number, name: string, categoryId: number | null): InvoiceLine =>
-  ({ ...emptyLine(key), mode: 'new', name: name.trim(), categoryId });
+export const newItemLine = (key: number, name: string, categoryId: number | null, kind: ItemKind = 'part'): InvoiceLine =>
+  ({ ...emptyLine(key), mode: 'new', name: name.trim(), categoryId, kind, sellPrice: kind === 'part' ? null : 0 });
 
 /** Quantity worth ordering for a low/out item: back up to twice its minimum (at least 1). */
 export const restockQuantity = (a: { quantity: number; minQuantity: number }): number => Math.max(a.minQuantity * 2 - a.quantity, 1);
@@ -74,8 +77,11 @@ export function validateInvoice(lines: InvoiceLine[], paidNow: Piastres | null):
     if (l.unitCost === null) le.unitCost = 'السعر مطلوب';
     if (l.mode === 'new') {
       if (!l.name.trim()) le.item = 'اسم الصنف مطلوب';
-      if (l.categoryId === null) le.categoryId = 'اختر التصنيف';
-      if (l.sellPrice === null) le.sellPrice = 'سعر البيع مطلوب';
+      // A tool or a consumable is not sold to a customer, so it needs neither a category nor a sell price.
+      if (l.kind === 'part') {
+        if (l.categoryId === null) le.categoryId = 'اختر التصنيف';
+        if (l.sellPrice === null) le.sellPrice = 'سعر البيع مطلوب';
+      }
     }
     if (Object.keys(le).length) e.lines[l.key] = le;
   }
@@ -88,8 +94,12 @@ export const hasErrors = (e: InvoiceErrors): boolean => !!e.general || !!e.paidN
 export function toInvoiceBody(lines: InvoiceLine[], paidNow: Piastres | null, note: string): NewInvoiceBody {
   const body: InvoiceLineBody[] = filledLines(lines).map((l) => ({
     ...(l.mode === 'item' ? { itemId: l.itemId as number } : {
-      newItem: { name: l.name.trim(), categoryId: l.categoryId as number, brand: l.brand.trim() || null, sellPrice: l.sellPrice as number },
+      newItem: {
+        name: l.name.trim(), brand: l.brand.trim() || null, sellPrice: l.kind === 'part' ? (l.sellPrice as number) : 0,
+        kind: l.kind, ...(l.kind === 'part' ? { categoryId: l.categoryId as number } : {}),
+      },
     }),
+    kind: l.kind,
     quantity: parseCount(l.quantity) as number, unitCost: l.unitCost as number,
   }));
   return { lines: body, paidNow: paidNow ?? 0, note: note.trim() || null };
@@ -102,4 +112,15 @@ export function previousItems(purchases: Array<{ itemId: number | null; itemName
     if (p.itemId !== null && !seen.has(p.itemId)) seen.set(p.itemId, { itemId: p.itemId, name: p.itemName, brand: p.itemBrand ?? null, purchasePrice: p.unitCost });
   }
   return [...seen.values()].slice(0, limit);
+}
+
+/** The invoice split by destination: what goes to المخزن (parts) and what goes to الأدوات (tools + consumables). */
+export function invoiceSplit(lines: InvoiceLine[]): { partsTotal: Piastres; partsCount: number; toolsTotal: Piastres; toolsCount: number } {
+  const used = filledLines(lines);
+  const parts = used.filter((l) => l.kind === 'part');
+  const tools = used.filter((l) => l.kind !== 'part');
+  return {
+    partsTotal: parts.reduce((s, l) => s + (lineTotal(l) ?? 0), 0), partsCount: parts.length,
+    toolsTotal: tools.reduce((s, l) => s + (lineTotal(l) ?? 0), 0), toolsCount: tools.length,
+  };
 }

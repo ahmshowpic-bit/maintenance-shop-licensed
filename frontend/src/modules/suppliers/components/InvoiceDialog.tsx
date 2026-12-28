@@ -1,3 +1,4 @@
+import { ITEM_KIND_LABEL } from '@shared/types/enums';
 import type { SupplierRow } from '@shared/types/parties';
 import { Plus, Trash2, X } from 'lucide-react';
 import { useRef, useState } from 'react';
@@ -12,7 +13,7 @@ import { formatEgp, type Piastres } from '@/lib/money';
 import { ChoiceChips, SuggestionChips } from '@/modules/inventory/components/ChoiceChips';
 import { useBrands, useCategories, useStockAlerts } from '@/modules/inventory/hooks/useInventory';
 import {
-  addLine, emptyLine, pickInto, filledLines, hasErrors, invoiceTotal, lineFromItem, lineTotal, newItemLine, priceWithMargin,
+  addLine, emptyLine, pickInto, filledLines, hasErrors, invoiceSplit, invoiceTotal, lineFromItem, lineTotal, newItemLine, priceWithMargin,
   toInvoiceBody, validateInvoice, type InvoiceErrors, type InvoiceLine,
 } from '../lib/invoiceForm';
 import { useSupplierWrite } from '../hooks/useSuppliers';
@@ -38,6 +39,7 @@ function Inner({ supplier, onClose }: { supplier: SupplierRow; onClose: () => vo
   const alerts = useStockAlerts();
   const categories = cats.data ?? [];
   const total = invoiceTotal(lines);
+  const split = invoiceSplit(lines);
 
   const key = () => keyRef.current++;
   const patchLine = (k: number, p: Partial<InvoiceLine>) => setLines((ls) => ls.map((l) => (l.key === k ? { ...l, ...p } : l)));
@@ -109,6 +111,19 @@ function Inner({ supplier, onClose }: { supplier: SupplierRow; onClose: () => vo
                       </div>
                     )}
                     {le.item && <p className="mt-1 text-xs text-danger">{le.item}</p>}
+                    {l.mode !== 'empty' && (
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        <span className="text-[11px] font-bold text-muted">النوع</span>
+                        {l.mode === 'item' ? (
+                          <span className="rounded-md bg-primary-soft px-2 py-0.5 text-[11px] font-bold text-primary">{ITEM_KIND_LABEL[l.kind]}</span>
+                        ) : (
+                          <ChoiceChips label="نوع الصنف الجديد" value={l.kind}
+                            options={[{ value: 'part' as const, label: 'قطعة' }, { value: 'tool' as const, label: 'أداة' }, { value: 'consumable' as const, label: 'مادة استهلاكية' }]}
+                            onChange={(v) => { if (v) patchLine(l.key, { kind: v, ...(v === 'part' ? {} : { categoryId: null, sellPrice: 0 }) }); }} />
+                        )}
+                        {l.kind !== 'part' && <span className="text-[11px] text-muted">يدخل قسم «الأدوات» ومش بيتحسب في المخزون</span>}
+                      </div>
+                    )}
                   </div>
                   <div>
                     <Input data-line={l.key} data-field="qty" aria-label="الكمية" inputMode="numeric" dir="ltr" className="text-right" aria-invalid={!!le.quantity} placeholder="الكمية" value={l.quantity}
@@ -125,7 +140,7 @@ function Inner({ supplier, onClose }: { supplier: SupplierRow; onClose: () => vo
                   <Button size="icon" variant="ghost" className="text-danger" aria-label="حذف السطر" onClick={() => setLines((ls) => (ls.length === 1 ? [emptyLine(l.key)] : ls.filter((x) => x.key !== l.key)))}><Trash2 size={16} /></Button>
                 </div>
 
-                {l.mode === 'new' && (
+                {l.mode === 'new' && l.kind === 'part' && (
                   <div className="mt-3 grid gap-3 border-t border-dashed border-border pt-3 md:grid-cols-2">
                     <div className="space-y-1.5 md:col-span-2">
                       <div className="text-xs font-bold text-muted">التصنيف *</div>
@@ -162,6 +177,12 @@ function Inner({ supplier, onClose }: { supplier: SupplierRow; onClose: () => vo
             <div className="text-xs text-muted">إجمالي الفاتورة ({filledLines(lines).length} صنف)</div>
             <div className="text-2xl font-extrabold text-primary">{formatEgp(total)}</div>
             {paidNow !== null && paidNow > 0 && paidNow <= total && <div className="text-sm text-muted">يتبقى على الحساب {formatEgp(total - paidNow)}</div>}
+            {filledLines(lines).length > 0 && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-xs">
+                <span className="rounded-md bg-background px-2 py-1"><b>{split.partsCount}</b> أصناف للمخزن — <b>{formatEgp(split.partsTotal)}</b></span>
+                {split.toolsCount > 0 && <span className="rounded-md bg-indigo-50 px-2 py-1 text-indigo-700"><b>{split.toolsCount}</b> لقسم الأدوات — <b>{formatEgp(split.toolsTotal)}</b></span>}
+              </div>
+            )}
           </div>
           <div className="space-y-1.5">
             <label htmlFor="inv-paid" className="text-xs font-bold text-muted">المدفوع الآن (ج.م)</label>

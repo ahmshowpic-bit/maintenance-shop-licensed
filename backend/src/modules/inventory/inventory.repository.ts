@@ -335,7 +335,7 @@ export class ItemRepository extends BaseRepository {
       JOIN items i ON i.id = p.item_id
       WHERE p.deleted_at IS NULL AND i.deleted_at IS NULL AND i.kind IN ('tool','consumable') AND p.purchased_at >= ?`).get(monthStart) as { n: number }).n
       + (this.stmt(`
-      SELECT COALESCE(SUM(-m.change_qty * COALESCE(m.price_at_time, 0)), 0) AS n FROM stock_movements m
+      SELECT COALESCE(SUM(m.change_qty * COALESCE(m.price_at_time, 0)), 0) AS n FROM stock_movements m
       JOIN items i ON i.id = m.item_id
       WHERE m.reason = 'purchase_receipt' AND m.ref_type IS NULL AND m.change_qty > 0
         AND i.deleted_at IS NULL AND i.kind IN ('tool','consumable') AND m.created_at >= ?`).get(monthStart) as { n: number }).n;
