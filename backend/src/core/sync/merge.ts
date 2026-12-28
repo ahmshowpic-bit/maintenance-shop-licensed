@@ -627,7 +627,11 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle, options: Me
                   // was omitted from the packet because its journal entry had already been acked, and the numeric
                   // translation that WAS on file was never consulted.
                   let mapped = ruid ? await lookupUid(fk.target, ruid) : await lookup(fk.target, Number(value));
+                  // A uid this device knows of but has no local row for answers with nothing: treat it as unknown, so the
+                  // numeric translation is tried and, failing that, the row waits instead of writing a NULL mapping.
+                  if (mapped === null) mapped = undefined;
                   if (mapped === undefined && ruid) mapped = await lookup(fk.target, Number(value));
+                  if (mapped === null) mapped = undefined;
                   if (mapped === undefined) { missing = key; break; }
                   await remember(fk.target, Number(value), mapped);
                   await rememberPeerUid(fk.target, ruid, mapped);
@@ -636,7 +640,9 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle, options: Me
                   const target = poly.tables[String(remote[poly.typeColumn] ?? '')];
                   const ruid = refUid(remote, 'ref_id');
                   let mapped = target ? (ruid ? await lookupUid(target, ruid) : await lookup(target, Number(value))) : undefined;
+                  if (mapped === null) mapped = undefined;
                   if (mapped === undefined && target && ruid) mapped = await lookup(target, Number(value));
+                  if (mapped === null) mapped = undefined;
                   if (mapped === undefined) { missing = key; break; }
                   if (target) { await remember(target, Number(value), mapped); await rememberPeerUid(target, ruid, mapped); }
                   values[key] = mapped;
