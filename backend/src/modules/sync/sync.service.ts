@@ -31,7 +31,8 @@ import { owingCustomers, tableCounts, type ComparePayload } from '../../core/syn
 import { pruneQueue } from '../../core/sync/prune';
 import { firestoreExchange, PASS_BUDGET_MS, quotaSupervisorState } from '../../core/sync/firestore';
 import { pruneRecent, recentChanges, type RecentChange } from '../../core/sync/recent';
-import { createCompareSession, openCompareSession, publishCompareResponse, readCompareSession, reJournalOwnedRows } from '../../core/sync/compareResend';
+import { createCompareSession, publishCompareResponse, readCompareSession, reJournalOwnedRows } from '../../core/sync/compareResend';
+import { autoReconcile, unresolvedFromStore, type ReconcileResult } from '../../core/sync/autoReconcile';
 import type { CompareSessionView } from '../../core/sync/compareResend';
 import { detectDuplicates, openDuplicates, type DuplicatePair } from '../../core/sync/duplicates';
 import {
@@ -81,6 +82,8 @@ export interface SyncStatus {
   listenerError: string | null;
   /** null until an exchange finishes in this session */
   last: SyncLastRun | null;
+  /** rows the automatic pass still cannot place on the peer: the only reconciliation state a person may need */
+  reconcileUnresolved: Array<{ tbl: string; count: number }>;
   /** null when the last attempt was fine; set when it was skipped or failed, so the card says it instead of staying silent */
   problem: SyncProblem | null;
   /** Set by the program when the engine's thread has not answered in time: the card says the sync is late instead of
@@ -299,6 +302,7 @@ export class SyncService {
     if (this.session || (bootstrap.state === 'verified' && bootstrap.lastExchangeAt && Date.now() - Date.parse(bootstrap.lastExchangeAt) <= 30 * 60_000)) { try { this.o.onExchangeSuccess?.(); } catch { /* ignore */ } }
     return {
       bootstrap, review, pending, conflicts, notices, waiting,
+      reconcileUnresolved: await unresolvedFromStore(this.adb()).catch(() => []),
       dropped: dropped + suspects,
       listener: this.watch?.health() ?? null,
       listenerWhy: this.whyNoListener(),
@@ -420,6 +424,8 @@ export class SyncService {
           const r = await this.run();
           if (r.failed > 0) throw new Error(r.skipped[0]?.why ?? 'exchange-incomplete');
         }
+        // «المصالحة التلقائية»: fire and forget — it gates itself, and a pass must never hold the tick.
+        void this.autoReconcile().catch(() => undefined);
         this.autoFailures = 0; this.autoNextAt = 0;
       })().catch(() => {
         // Backoff wired: consecutive auto-run failures space the next tick
@@ -774,11 +780,6 @@ export class SyncService {
     return this.withCompareClient((db, client) => createCompareSession(db, client, this.o.device as 'pc' | 'android'));
   }
 
-  /** «افتح المقارنة»: the shop's current session, the same on both devices, with no id to copy. */
-  async compareResendOpen(): Promise<CompareSessionView> {
-    return this.withCompareClient((db, client) => openCompareSession(db, client, this.o.device as 'pc' | 'android'));
-  }
-
   async compareResendRead(sessionId: string): Promise<CompareSessionView> {
     return this.withCompareClient((db, client) => readCompareSession(db, client, this.o.device as 'pc' | 'android', sessionId));
   }
@@ -786,6 +787,26 @@ export class SyncService {
   async compareResendPublish(sessionId: string): Promise<CompareSessionView> {
     return this.withCompareClient((db, client) => publishCompareResponse(db, client, this.o.device as 'pc' | 'android', sessionId));
   }
+
+  /**
+   * «المصالحة التلقائية»: one bounded pass, on the ordinary tick. It does nothing unless the peer is online, both queues
+   * are empty, the peer's digest is fresh and the last pass is older than the interval — see core/sync/autoReconcile.
+   */
+  async autoReconcile(): Promise<ReconcileResult> {
+    const db = this.adb();
+    // The tick calls this every few seconds; the pass itself runs on its own interval, and no client is built for a no-op.
+    const last = Number((await db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'sync_auto_reconcile_status_at'").catch(() => null))?.value ?? 0);
+    if (last && Date.now() - last < 5 * 60_000) return { repaired: 0, incoming: 0, unresolved: await unresolvedFromStore(db), skipped: 'throttled' };
+    const cfg = this.o.firebase?.();
+    const local = await localBootstrap(db).catch(() => null);
+    if (!cfg || !local || local.state !== 'verified') return { repaired: 0, incoming: 0, unresolved: [], skipped: 'peer-offline' };
+    const shopId = await linkedShopId(db).catch(() => null) ?? local.shop_id;
+    if (!shopId) return { repaired: 0, incoming: 0, unresolved: [], skipped: 'peer-offline' };
+    return withDeviceClient(db, cfg, shopId, (client) => autoReconcile(db, client, this.o.device as 'pc' | 'android', local.generation));
+  }
+
+  /** What the automatic pass could not resolve, for the card. Empty is the normal answer. */
+  async reconcileUnresolved(): Promise<Array<{ tbl: string; count: number }>> { return unresolvedFromStore(this.adb()); }
 
   async compareResendRows(rows: Array<{ tbl: string; rowUid: string }>): Promise<{ reJournaled: number }> {
     const count = await reJournalOwnedRows(this.adb(), rows);

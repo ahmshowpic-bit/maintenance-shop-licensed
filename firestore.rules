@@ -151,23 +151,28 @@ service cloud.firestore {
         }
       }
 
-      // The shop's current comparison session, so both devices land in the same one without copying an id.
-      // One field set: which session, which generation, when, and which device wrote it. Nothing else is stored here.
-      match /ledgerCompareCurrent/{docId} {
+      // «المصالحة التلقائية»: each device publishes a digest of its ledger row identities, and the uid list of a bucket
+      // on demand, so the other device can prove which rows it is missing. Buckets carry row UIDs only, never amounts.
+      match /ledgerDigest/{device} {
         allow get: if canRead();
         allow list: if false;
         allow create, update: if hasControl(shopId) && control(shopId).phoneUid != ''
           && control(shopId).phoneState == 'verified'
-          && request.resource.data.sessionId is string
-          && request.resource.data.sessionId.matches('^[a-f0-9]{32}$')
           && request.resource.data.generation == control(shopId).generation
-          && ((isPc() && request.resource.data.createdByDevice == 'pc'
-              && request.resource.data.createdByUid == request.auth.uid
-              && request.resource.data.createdByInstance == control(shopId).pcInstance)
-            || (phoneWriteOk() && request.resource.data.createdByDevice == 'android'
-              && request.resource.data.createdByUid == request.auth.uid
-              && request.resource.data.createdByInstance == control(shopId).phoneInstance));
+          && ((device == 'pc' && isPc() && request.resource.data.protocol == 1)
+            || (device == 'android' && phoneWriteOk() && request.resource.data.protocol == 1));
         allow delete: if false;
+
+        match /buckets/{bucket} {
+          allow get: if canRead();
+          allow list: if false;
+          allow create, update: if hasControl(shopId) && control(shopId).phoneUid != ''
+            && control(shopId).phoneState == 'verified'
+            && request.resource.data.generation == control(shopId).generation
+            && request.resource.data.protocol == 1
+            && ((device == 'pc' && isPc()) || (device == 'android' && phoneWriteOk()));
+          allow delete: if false;
+        }
       }
 
       // Compare-and-resend sessions: a generation-scoped manifest and one response per paired device.

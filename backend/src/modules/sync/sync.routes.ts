@@ -64,8 +64,6 @@ export function createSyncRouter(svc: SyncService, logger?: ErrorLogger): Router
     ok(res, await svc.compareResendRead(sessionId));
   }), compareRouteError('compare-resend-read', logger));
   r.post('/compare-resend/session', h(async (_req, res) => ok(res, await svc.compareResendCreate())), compareRouteError('compare-resend-session-create', logger));
-  // both devices open the same session without copying an id
-  r.post('/compare-resend/open', h(async (_req, res) => ok(res, await svc.compareResendOpen())), compareRouteError('compare-resend-open', logger));
   r.post('/compare-resend/:session/publish', h(async (req, res) => ok(res, await svc.compareResendPublish(String(req.params.session ?? '')))), compareRouteError('compare-resend-publish', logger));
   r.post('/compare-resend/resend', validate(S.compareResend), h(async (_req, res) => ok(res, await svc.compareResendRows(valid<typeof S.compareResend>(res).body.rows))), compareRouteError('compare-resend-resend', logger));
   r.get('/recent', h(async (_req, res) => ok(res, await svc.recent())));

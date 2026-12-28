@@ -64,6 +64,8 @@ export interface SyncStatus {
   bootstrap?: BootstrapStatus | null;
   /** rows held here because the row they point at has not arrived: they apply by themselves, nothing to answer */
   waiting?: number;
+  /** rows the automatic pass still cannot place on the peer after its attempt budget: the only case worth a line */
+  reconcileUnresolved?: Array<{ tbl: string; count: number }>;
   last: SyncLastRun | null;
   problem: SyncProblem | null;
   /** the feed that makes sync instant; null when it is not running at all */

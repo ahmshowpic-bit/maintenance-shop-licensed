@@ -93,11 +93,6 @@ function responseFields(lists: CompareLists, excludedWithoutUid: number, generat
   if (bytes > MAX_RESPONSE_BYTES) throw new Error(`قائمة المقارنة كبيرة جدًا (${bytes} بايت). لم تُرسل أي بيانات.`);
   return fields;
 }
-/** Where the shop's current comparison session lives. Both devices read it, so neither has to be told an id. */
-const POINTER_PATH = 'ledgerCompareCurrent/state';
-/** A session older than this is yesterday's: opening the screen starts a fresh one instead of joining it. */
-const POINTER_FRESH_MS = 30 * 60_000;
-
 function sessionPath(id: string): string { if (!SESSION_RE.test(id)) throw new Error('معرّف جلسة المقارنة غير صالح.'); return `ledgerCompare/${id}`; }
 function responsePath(id: string, device: DeviceRole): string { return `${sessionPath(id)}/responses/${device}`; }
 
@@ -142,41 +137,6 @@ export async function createCompareSession(db: ADb, client: FirestoreClient, rol
   await client.patchDoc(sessionPath(sessionId), manifest);
   await client.patchDoc(responsePath(sessionId, role), fields);
   return { sessionId, generation: who.generation, device: role, own: snapshot.lists, peer: null, peerReady: false, excludedWithoutUid: snapshot.excludedWithoutUid };
-}
-
-/**
- * Open the shop's comparison session: the same one on both devices, without copying an id.
- *
- * Whoever gets here first creates a session and writes the pointer; the other reads the pointer and publishes its list
- * into that same session. A pointer that is missing, from another generation, or older than half an hour is stale, so a
- * fresh session is opened and the pointer replaced. Two devices opening at the same instant both create, but the pointer
- * is the winner: the loser re-reads it and joins the winner's session instead of waiting in its own.
- */
-export async function openCompareSession(db: ADb, client: FirestoreClient, role: DeviceRole): Promise<CompareSessionView> {
-  const who = await identity(db, client, role);
-  const pointer = await client.getDoc(POINTER_PATH).catch(() => null);
-  const shared = pointer ? String(pointer.fields.sessionId ?? '') : '';
-  const sharedGeneration = pointer ? Number(pointer.fields.generation) : Number.NaN;
-  const sharedAt = pointer ? Date.parse(String(pointer.fields.at ?? '')) : Number.NaN;
-  const fresh = SESSION_RE.test(shared) && sharedGeneration === who.generation
-    && Number.isFinite(sharedAt) && Date.now() - sharedAt <= POINTER_FRESH_MS;
-  if (fresh) {
-    try { return await publishCompareResponse(db, client, role, shared); }
-    catch { /* the pointer names a session this device cannot use: open a new one below */ }
-  }
-  // The session is opened on the computer; the phone only ever joins the one it finds there.
-  if (role === 'android') throw new Error('المقارنة بتتفتح من الكمبيوتر الأول. اضغط «افتح المقارنة» هناك وبعدين هنا.');
-  const opened = await createCompareSession(db, client, role);
-  await client.patchDoc(POINTER_PATH, {
-    sessionId: opened.sessionId, generation: who.generation, at: new Date().toISOString(),
-    createdByDevice: role, createdByUid: who.uid, createdByInstance: who.instance,
-  });
-  const after = await client.getDoc(POINTER_PATH).catch(() => null);
-  const winner = after ? String(after.fields.sessionId ?? '') : '';
-  if (SESSION_RE.test(winner) && winner !== opened.sessionId && Number(after?.fields.generation) === who.generation) {
-    return await publishCompareResponse(db, client, role, winner);
-  }
-  return opened;
 }
 
 export async function publishCompareResponse(db: ADb, client: FirestoreClient, role: DeviceRole, sessionId: string): Promise<CompareSessionView> {

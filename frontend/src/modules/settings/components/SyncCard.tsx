@@ -12,7 +12,6 @@ import { formatEgp } from '@/lib/money';
 import { userErrorText } from '@/lib/userError';
 import { bootstrapLine, changed, columnLabel, lastRunLine, pairingExpiryLine, peerPresenceLine, rejectedLine, subject, shownValue, TABLE_LABEL } from '../lib/syncLabels';
 import { DuplicateNotice } from '@/modules/sync/components/DuplicateBanner';
-import { LedgerCompareControl } from './LedgerCompareControl';
 import { LockedFeature } from '@/modules/license/components/FeatureLocked';
 import { useFeature } from '@/modules/license/hooks/useLicense';
 
@@ -40,7 +39,6 @@ export function SyncCard() {
   const [busy, setBusy] = useState<number | null>(null);
   // linking a phone / recovering this computer / the review log: each action waits for the answer before it says anything
   const [linkBusy, setLinkBusy] = useState<'pairing' | 'recovery' | 'saved' | 'reports' | null>(null);
-  const [compareStartToken, setCompareStartToken] = useState(0);
   const [retrying, setRetrying] = useState(false);
   const retryNow = async (): Promise<void> => {
     setRetrying(true);
@@ -395,6 +393,19 @@ export function SyncCard() {
         </div>
       ) : null}
 
+      {/* The automatic pass repairs by itself; the only thing worth a line is what it gave up on after its attempts. */}
+      {(status.data?.reconcileUnresolved ?? []).length ? (
+        <div className="mt-4 rounded-xl border border-warning/40 bg-warning-soft/40 p-3">
+          <h3 className="text-sm font-bold">سطور لسه مش متطابقة بين الجهازين</h3>
+          <ul className="mt-1 space-y-1 text-xs leading-6 text-muted">
+            {(status.data?.reconcileUnresolved ?? []).map((u) => (
+              <li key={u.tbl}>{u.tbl === 'capital_transactions' ? 'حركات الدرج' : u.tbl === 'profit_transactions' ? 'حركات الأرباح' : u.tbl === 'repair_payments' ? 'مدفوعات الإصلاح' : 'حركات المخزون'}: {u.count}</li>
+            ))}
+          </ul>
+          <p className="mt-1 text-xs leading-6 text-muted">المزامنة بتحاول لوحدها كل شوية. لو الرقم فضل ثابت، ابعت تشخيص المزامنة للدعم.</p>
+        </div>
+      ) : null}
+
       {(status.data?.waiting ?? 0) > 0 ? (
         <div className="mt-4 rounded-xl border border-border p-3">
           <h3 className="flex items-center gap-2 text-sm font-bold">
@@ -524,7 +535,6 @@ export function SyncCard() {
       ) : null}
 
 
-      <LedgerCompareControl startToken={compareStartToken} />
       <DuplicateNotice />
 
     </Card>

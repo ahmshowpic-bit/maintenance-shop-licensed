@@ -1,0 +1,257 @@
+/**
+ * «المصالحة التلقائية»: both devices of a shop compare the ledger tables they both keep, by row identity, and each one
+ * re-sends the rows the other is missing — without a session id, without a button, without asking anybody.
+ *
+ * The shared truth is a digest per device, not a conversation: each device publishes, for each covered table, 256 buckets
+ * of (count, xor, sum) over the row uids that fall in them, plus the uid list of a bucket on demand. Equal buckets are
+ * settled without reading a row; only a bucket that differs is opened and compared exactly. That keeps the traffic bounded
+ * on a shop with tens of thousands of rows.
+ *
+ * Repair is one-directional: a device only ever re-sends rows it owns. The side that lacks a row does nothing and waits
+ * for the journal to carry it. So two devices cannot chase each other, and a repeated repair merges into the same row.
+ */
+import type { ADb } from '../database/adb';
+import type { FirestoreClient } from './firestoreClient';
+import type { DeviceRole } from './protocol';
+import { reJournalOwnedRows } from './compareResend';
+import { storedPeerPresence } from './presence';
+import { ownPendingCount, PEER_OWING_KEYS } from './compare';
+
+export const RECONCILE_TABLES = ['capital_transactions', 'profit_transactions', 'repair_payments', 'stock_movements'] as const;
+export type ReconcileTable = typeof RECONCILE_TABLES[number];
+
+export const BUCKET_COUNT = 256;
+/** Bounds: a pass may repair this many rows and open this many buckets, and runs at most this often. */
+export const PASS_ROW_BUDGET = 200;
+export const PASS_BUCKET_BUDGET = 64;
+export const PASS_INTERVAL_MS = 5 * 60_000;
+/** A row is re-sent at most once per window, and given up on after this many attempts until the peer digest changes. */
+export const ROW_THROTTLE_MS = 15 * 60_000;
+export const ROW_MAX_TRIES = 3;
+/** The peer's digest must be this fresh: an old one describes a device that may not be there. */
+export const PEER_DIGEST_FRESH_MS = 10 * 60_000;
+
+const digestPath = (role: DeviceRole): string => `ledgerDigest/${role}`;
+const bucketPath = (role: DeviceRole, tbl: ReconcileTable, bucket: number): string => `ledgerDigest/${role}/buckets/${tbl}-${bucket}`;
+const THROTTLE_KEY = 'sync_auto_reconcile_rows';
+const STATUS_KEY = 'sync_auto_reconcile_status';
+const DIGEST_SIG_KEY = 'sync_auto_reconcile_digest_sig';
+
+export interface Bucket { n: number; xor: number; sum: number }
+export interface TableDigest { count: number; buckets: Bucket[] }
+export type Digests = Record<ReconcileTable, TableDigest>;
+export interface UnresolvedRow { tbl: ReconcileTable; count: number }
+export interface ReconcileResult {
+  /** rows re-sent by this pass */
+  repaired: number;
+  /** rows the peer has and this device does not: nothing to do, the journal will carry them */
+  incoming: number;
+  /** rows this device still holds that the peer lacks after the attempt budget */
+  unresolved: UnresolvedRow[];
+  /** why the pass did nothing, when it did nothing */
+  skipped?: 'peer-offline' | 'queue-busy' | 'peer-digest-stale' | 'throttled';
+}
+
+const hash32 = (s: string): number => {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return h >>> 0;
+};
+const bucketOf = (uid: string): number => parseInt(uid.slice(0, 2), 16) || 0;
+
+/** Every uid this device holds for the covered tables, grouped by bucket, from one scan per table. */
+async function uidsByBucket(db: ADb): Promise<Record<ReconcileTable, string[][]>> {
+  const out = {} as Record<ReconcileTable, string[][]>;
+  for (const tbl of RECONCILE_TABLES) {
+    const buckets: string[][] = Array.from({ length: BUCKET_COUNT }, () => []);
+    const rows = await db.all<{ uid: string }>('SELECT uid FROM sync_uid WHERE tbl = ? ORDER BY uid', tbl);
+    for (const row of rows) if (typeof row.uid === 'string' && row.uid.length >= 2) buckets[bucketOf(row.uid)]?.push(row.uid);
+    out[tbl] = buckets;
+  }
+  return out;
+}
+
+export function digestOf(buckets: string[][]): TableDigest {
+  let count = 0;
+  const out: Bucket[] = buckets.map((uids) => {
+    let xor = 0, sum = 0;
+    for (const uid of uids) { const h = hash32(uid); xor ^= h; sum = (sum + h) >>> 0; }
+    count += uids.length;
+    return { n: uids.length, xor, sum };
+  });
+  return { count, buckets: out };
+}
+
+export async function localDigests(db: ADb): Promise<Digests> {
+  const grouped = await uidsByBucket(db);
+  const out = {} as Digests;
+  for (const tbl of RECONCILE_TABLES) out[tbl] = digestOf(grouped[tbl]);
+  return out;
+}
+
+/** Buckets whose count or fingerprint differs: the only ones worth opening. */
+export function differingBuckets(own: TableDigest, peer: TableDigest): number[] {
+  const out: number[] = [];
+  for (let b = 0; b < BUCKET_COUNT; b++) {
+    const a = own.buckets[b] ?? { n: 0, xor: 0, sum: 0 };
+    const p = peer.buckets[b];
+    if (!p || a.n !== p.n || a.xor !== p.xor || a.sum !== p.sum) out.push(b);
+  }
+  return out;
+}
+
+function parseDigests(doc: { fields: Record<string, string | number | boolean | null> } | null): Digests | null {
+  if (!doc) return null;
+  const out = {} as Digests;
+  for (const tbl of RECONCILE_TABLES) {
+    const raw = doc.fields[tbl];
+    if (typeof raw !== 'string') return null;
+    try {
+      const parsed = JSON.parse(raw) as TableDigest;
+      if (!parsed || !Array.isArray(parsed.buckets) || parsed.buckets.length !== BUCKET_COUNT) return null;
+      out[tbl] = parsed;
+    } catch { return null; }
+  }
+  return out;
+}
+
+const digestFields = (d: Digests, generation: number): Record<string, string | number | boolean | null> => {
+  const fields: Record<string, string | number | boolean | null> = { protocol: 1, generation, at: new Date().toISOString() };
+  for (const tbl of RECONCILE_TABLES) fields[tbl] = JSON.stringify(d[tbl]);
+  return fields;
+};
+
+const signature = (d: Digests): string => {
+  const parts: string[] = [];
+  for (const tbl of RECONCILE_TABLES) parts.push(`${tbl}:${d[tbl].count}:${d[tbl].buckets.map((b) => `${b.n}.${b.xor}.${b.sum}`).join(',')}`);
+  return parts.join('|');
+};
+
+const setting = async (db: ADb, key: string): Promise<string | null> => {
+  try { return (await db.get<{ value: string }>('SELECT value FROM settings WHERE key = ?', key))?.value ?? null; } catch { return null; }
+};
+const putSetting = async (db: ADb, key: string, value: string): Promise<void> => {
+  await db.run('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', key, value);
+};
+
+interface ThrottleRow { at: number; tries: number }
+type Throttle = Record<string, ThrottleRow>;
+
+const readThrottle = async (db: ADb): Promise<Throttle> => {
+  try { return JSON.parse((await setting(db, THROTTLE_KEY)) ?? '{}') as Throttle; } catch { return {}; }
+};
+
+const BUCKET_SIG_KEY = 'sync_auto_reconcile_bucket_sigs';
+
+/**
+ * Publish this device's digest and the uid list of every non-empty bucket.
+ *
+ * Both writes are skipped when nothing changed: the document carries a signature of all buckets, and each bucket document
+ * carries its own fingerprint, so a quiet shop writes nothing at all and a busy one writes only the buckets that moved.
+ */
+export async function publishDigest(db: ADb, client: FirestoreClient, role: DeviceRole, generation: number): Promise<Digests> {
+  const grouped = await uidsByBucket(db);
+  const digests = {} as Digests;
+  for (const tbl of RECONCILE_TABLES) digests[tbl] = digestOf(grouped[tbl]);
+  const sig = signature(digests);
+  if ((await setting(db, DIGEST_SIG_KEY)) !== sig) {
+    await client.patchDoc(digestPath(role), digestFields(digests, generation));
+    await putSetting(db, DIGEST_SIG_KEY, sig);
+    let published: Record<string, string> = {};
+    try { published = JSON.parse((await setting(db, BUCKET_SIG_KEY)) ?? '{}') as Record<string, string>; } catch { published = {}; }
+    for (const tbl of RECONCILE_TABLES) {
+      for (let b = 0; b < BUCKET_COUNT; b++) {
+        const uids = grouped[tbl][b]!;
+        const key = `${tbl}-${b}`;
+        const bucket = digests[tbl].buckets[b]!;
+        const fp = `${bucket.n}.${bucket.xor}.${bucket.sum}`;
+        if (!uids.length || published[key] === fp) continue;
+        await client.patchDoc(bucketPath(role, tbl, b), { protocol: 1, generation, at: new Date().toISOString(), uids: JSON.stringify(uids) });
+        published[key] = fp;
+      }
+    }
+    await putSetting(db, BUCKET_SIG_KEY, JSON.stringify(published));
+  }
+  return digests;
+}
+
+/**
+ * One reconciliation pass. It does nothing at all unless the peer is online, both queues are empty, the peer's digest is
+ * fresh and the last pass is older than the interval — so it never competes with the ordinary exchange.
+ */
+export async function autoReconcile(
+  db: ADb, client: FirestoreClient, role: DeviceRole, generation: number, nowMs = Date.now(),
+): Promise<ReconcileResult> {
+  const peerRole: DeviceRole = role === 'pc' ? 'android' : 'pc';
+  const last = Number((await setting(db, `${STATUS_KEY}_at`)) ?? 0);
+  if (last && nowMs - last < PASS_INTERVAL_MS) return { repaired: 0, incoming: 0, unresolved: await unresolvedFromStore(db), skipped: 'throttled' };
+
+  const presence = await storedPeerPresence(db, nowMs);
+  if (presence.peerOnline !== true) return { repaired: 0, incoming: 0, unresolved: await unresolvedFromStore(db), skipped: 'peer-offline' };
+  const ownPending = await ownPendingCount(db);
+  const peerPending = Number((await setting(db, PEER_OWING_KEYS.pending)) ?? 0);
+  if (ownPending !== 0 || peerPending !== 0) return { repaired: 0, incoming: 0, unresolved: await unresolvedFromStore(db), skipped: 'queue-busy' };
+
+  const own = await publishDigest(db, client, role, generation);
+  const peerDoc = await client.getDoc(digestPath(peerRole)).catch(() => null);
+  const peer = parseDigests(peerDoc);
+  const peerAt = peerDoc ? Date.parse(String(peerDoc.fields.at ?? '')) : Number.NaN;
+  if (!peer || Number(peerDoc?.fields.generation) !== generation || !Number.isFinite(peerAt) || nowMs - peerAt > PEER_DIGEST_FRESH_MS) {
+    return { repaired: 0, incoming: 0, unresolved: await unresolvedFromStore(db), skipped: 'peer-digest-stale' };
+  }
+
+  const ownBuckets = await uidsByBucket(db);
+  const throttle = await readThrottle(db);
+  const repairs: Array<{ tbl: ReconcileTable; rowUid: string }> = [];
+  let incoming = 0;
+  let opened = 0;
+
+  for (const tbl of RECONCILE_TABLES) {
+    for (const bucket of differingBuckets(own[tbl], peer[tbl])) {
+      if (opened >= PASS_BUCKET_BUDGET || repairs.length >= PASS_ROW_BUDGET) break;
+      opened++;
+      const doc = await client.getDoc(bucketPath(peerRole, tbl, bucket)).catch(() => null);
+      let peerUids: string[] = [];
+      try { peerUids = JSON.parse(String(doc?.fields.uids ?? '[]')) as string[]; } catch { peerUids = []; }
+      const theirs = new Set(peerUids);
+      const mine = ownBuckets[tbl][bucket]!;
+      const mineSet = new Set(mine);
+      incoming += peerUids.filter((uid) => !mineSet.has(uid)).length;
+      for (const uid of mine) {
+        if (theirs.has(uid) || repairs.length >= PASS_ROW_BUDGET) continue;
+        const key = `${tbl}:${uid}`;
+        const row = throttle[key];
+        if (row && row.tries >= ROW_MAX_TRIES) continue;
+        if (row && nowMs - row.at < ROW_THROTTLE_MS) continue;
+        repairs.push({ tbl, rowUid: uid });
+        throttle[key] = { at: nowMs, tries: (row?.tries ?? 0) + 1 };
+      }
+    }
+    if (opened >= PASS_BUCKET_BUDGET || repairs.length >= PASS_ROW_BUDGET) break;
+  }
+
+  const repaired = repairs.length ? await reJournalOwnedRows(db, repairs) : 0;
+  if (repairs.length) await putSetting(db, THROTTLE_KEY, JSON.stringify(throttle));
+
+  // Rows this device still holds after the attempt budget: the only thing a person may need to see.
+  const unresolved = await unresolvedFromStore(db);
+  await putSetting(db, STATUS_KEY, JSON.stringify({ at: new Date(nowMs).toISOString(), repaired, incoming, unresolved }));
+  await putSetting(db, `${STATUS_KEY}_at`, String(nowMs));
+  return { repaired, incoming, unresolved };
+}
+
+/** Rows given up on, grouped by table, from the throttle store — what the card names when it cannot resolve something. */
+export async function unresolvedFromStore(db: ADb): Promise<UnresolvedRow[]> {
+  const throttle = await readThrottle(db);
+  const counts = new Map<ReconcileTable, number>();
+  for (const [key, row] of Object.entries(throttle)) {
+    if (!row || row.tries < ROW_MAX_TRIES) continue;
+    const tbl = key.split(':')[0] as ReconcileTable;
+    if (!RECONCILE_TABLES.includes(tbl)) continue;
+    counts.set(tbl, (counts.get(tbl) ?? 0) + 1);
+  }
+  return [...counts.entries()].map(([tbl, count]) => ({ tbl, count }));
+}
+
+/** Forget a row's attempts: called when the peer digest changes, so a repaired shop is retried from scratch. */
+export async function clearThrottle(db: ADb): Promise<void> { await putSetting(db, THROTTLE_KEY, '{}'); }
