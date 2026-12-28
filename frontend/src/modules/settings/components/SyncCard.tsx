@@ -41,6 +41,13 @@ export function SyncCard() {
   // linking a phone / recovering this computer / the review log: each action waits for the answer before it says anything
   const [linkBusy, setLinkBusy] = useState<'pairing' | 'recovery' | 'saved' | 'reports' | null>(null);
   const [compareStartToken, setCompareStartToken] = useState(0);
+  const [retrying, setRetrying] = useState(false);
+  const retryNow = async (): Promise<void> => {
+    setRetrying(true);
+    try { await syncApi.runNow(); await qc.invalidateQueries({ queryKey: ['sync'] }); toast.success('جرّبت المزامنة تاني'); }
+    catch (e) { toast.error(userErrorText(e, 'تعذّر تشغيل المزامنة. جرّب تاني بعد لحظة.')); }
+    finally { setRetrying(false); }
+  };
   const [pairingConfirm, setPairingConfirm] = useState(false);
   const [recoveryInput, setRecoveryInput] = useState('');
   const bootstrap = status.data?.bootstrap ?? null;
@@ -373,6 +380,21 @@ export function SyncCard() {
       {/* Rows that have not landed yet. Money no longer waits behind a question, so this is the one case left: the
           record a row points at has not arrived. It was invisible before, which is how a payment could sit on one
           device and never show on the other without a word on screen. */}
+      {/* A failed exchange used to live only in the diagnostics export: the request answered ok, so nothing on
+          screen said a round had failed. He should read it here, in one sentence, with the action next to it. */}
+      {status.data?.problem ? (
+        <div className="mt-4 rounded-xl border border-danger/40 bg-danger/5 p-3">
+          <h3 className="flex items-center gap-2 text-sm font-bold text-danger">
+            <TriangleAlert size={16} aria-hidden="true" />آخر محاولة مزامنة مافيش عليها اتفاق
+          </h3>
+          <p className="mt-1 text-xs leading-6">{status.data.problem.message}</p>
+          <p className="mt-1 text-xs leading-6 text-muted">
+            الأسطر محفوظة على الجهاز زي ما هي، وهتتبعت لوحدها أول ما المزامنة ترجع. آخر محاولة {formatDateTime(status.data.problem.at)}.
+          </p>
+          <Button size="sm" variant="outline" className="mt-2" disabled={retrying} onClick={() => void retryNow()}>حاول تاني</Button>
+        </div>
+      ) : null}
+
       {(status.data?.waiting ?? 0) > 0 ? (
         <div className="mt-4 rounded-xl border border-border p-3">
           <h3 className="flex items-center gap-2 text-sm font-bold">

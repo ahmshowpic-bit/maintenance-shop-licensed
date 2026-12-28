@@ -128,6 +128,8 @@ export const syncApi = {
   compareResendPublish: async (sessionId: string) => (await syncRequest<SyncCompareSession>({ method: 'POST', url: `/sync/compare-resend/${encodeURIComponent(sessionId)}/publish`, data: {} })).data,
   compareResendRows: async (rows: SyncCompareSelection[]) => (await syncRequest<{ reJournaled: number }>({ method: 'POST', url: '/sync/compare-resend/resend', data: { rows } })).data,
   status: async () => (await syncRequest<SyncStatus>({ method: 'GET', url: '/sync' })).data,
+  /** «حاول تاني»: run one exchange now instead of waiting for the next tick */
+  runNow: async () => (await syncRequest<unknown>({ method: 'POST', url: '/sync/run', data: {} })).data,
   /** «تشخيص المزامنة»: the recorder's last lines, and its switch */
   diag: async () => (await syncRequest<{ enabled: boolean; lines: SyncDiagLine[] }>({ method: 'GET', url: '/sync/diag' })).data,
   diagFlag: async (on: boolean) => (await syncRequest<{ enabled: boolean }>({ method: 'POST', url: '/sync/diag/flag', data: { on } })).data,
