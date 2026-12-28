@@ -17,8 +17,20 @@ import { reJournalOwnedRows } from './compareResend';
 import { storedPeerPresence } from './presence';
 import { ownPendingCount, PEER_OWING_KEYS } from './compare';
 
-export const RECONCILE_TABLES = ['capital_transactions', 'profit_transactions', 'repair_payments', 'stock_movements'] as const;
+export const RECONCILE_TABLES = ['capital_transactions', 'profit_transactions', 'repair_payments', 'stock_movements',
+  'items', 'supplier_purchases', 'repairs'] as const;
 export type ReconcileTable = typeof RECONCILE_TABLES[number];
+
+/**
+ * Tables whose VALUES can drift, not only their rows. The digest hashes these columns with the uid, so an item quantity,
+ * a purchase's paid amount or a repair status that disagrees opens its bucket exactly the way a missing row does — and the
+ * repair is the rows that PRODUCE that number (a movement, an allocation, a return), never the cached sum itself.
+ */
+export const VALUE_COLUMNS: Partial<Record<ReconcileTable, readonly string[]>> = {
+  items: ['quantity', 'purchase_price'],
+  supplier_purchases: ['paid_amount', 'returned_qty'],
+  repairs: ['status', 'delivered_at'],
+};
 
 export const BUCKET_COUNT = 256;
 /** Bounds: a pass may repair this many rows and open this many buckets, and runs at most this often. */
@@ -73,11 +85,33 @@ async function uidsByBucket(db: ADb): Promise<Record<ReconcileTable, string[][]>
   return out;
 }
 
-export function digestOf(buckets: string[][]): TableDigest {
+/** The compared value of one row, as the digest sees it. */
+const valueFp = (cols: readonly string[], row: Record<string, unknown>): string => cols.map((c) => String(row[c] ?? '')).join('|');
+
+/** Every compared value this device holds, by uid, for one table. */
+async function valuesByUid(db: ADb, tbl: ReconcileTable): Promise<Map<string, string>> {
+  const cols = VALUE_COLUMNS[tbl];
+  const out = new Map<string, string>();
+  if (!cols) return out;
+  const rows = await db.all<Record<string, unknown>>(
+    `SELECT s.uid AS __uid, ${cols.map((c) => `t."${c}" AS "${c}"`).join(', ')}
+       FROM sync_uid s JOIN ${tbl} t ON t.id = s.local_id WHERE s.tbl = ?`, tbl);
+  for (const r of rows) {
+    const uid = String(r.__uid ?? '');
+    if (uid.length >= 2) out.set(uid, valueFp(cols, r));
+  }
+  return out;
+}
+
+export function digestOf(buckets: string[][], values?: Map<string, string>): TableDigest {
   let count = 0;
   const out: Bucket[] = buckets.map((uids) => {
     let xor = 0, sum = 0;
-    for (const uid of uids) { const h = hash32(uid); xor ^= h; sum = (sum + h) >>> 0; }
+    for (const uid of uids) {
+      const fp = values?.get(uid);
+      const h = hash32(fp === undefined ? uid : `${uid}:${fp}`);
+      xor ^= h; sum = (sum + h) >>> 0;
+    }
     count += uids.length;
     return { n: uids.length, xor, sum };
   });
@@ -87,7 +121,7 @@ export function digestOf(buckets: string[][]): TableDigest {
 export async function localDigests(db: ADb): Promise<Digests> {
   const grouped = await uidsByBucket(db);
   const out = {} as Digests;
-  for (const tbl of RECONCILE_TABLES) out[tbl] = digestOf(grouped[tbl]);
+  for (const tbl of RECONCILE_TABLES) out[tbl] = digestOf(grouped[tbl], await valuesByUid(db, tbl));
   return out;
 }
 
@@ -154,7 +188,11 @@ const BUCKET_SIG_KEY = 'sync_auto_reconcile_bucket_sigs';
 export async function publishDigest(db: ADb, client: FirestoreClient, role: DeviceRole, generation: number): Promise<Digests> {
   const grouped = await uidsByBucket(db);
   const digests = {} as Digests;
-  for (const tbl of RECONCILE_TABLES) digests[tbl] = digestOf(grouped[tbl]);
+  const values = {} as Partial<Record<ReconcileTable, Map<string, string>>>;
+  for (const tbl of RECONCILE_TABLES) {
+    if (VALUE_COLUMNS[tbl]) values[tbl] = await valuesByUid(db, tbl);
+    digests[tbl] = digestOf(grouped[tbl], values[tbl]);
+  }
   const sig = signature(digests);
   const lastWrite = Number((await setting(db, `${DIGEST_SIG_KEY}_at`)) ?? 0);
   // A device that is open must keep its digest fresh even when nothing changed: the peer refuses a digest older than ten
@@ -177,13 +215,45 @@ export async function publishDigest(db: ADb, client: FirestoreClient, role: Devi
         const bucket = digests[tbl].buckets[b]!;
         const fp = `${bucket.n}.${bucket.xor}.${bucket.sum}`;
         if (!uids.length || published[key] === fp) continue;
-        await client.patchDoc(bucketPath(role, tbl, b), { protocol: 1, generation, at: new Date().toISOString(), uids: JSON.stringify(uids) });
+        const doc: Record<string, string | number> = { protocol: 1, generation, at: new Date().toISOString(), uids: JSON.stringify(uids) };
+        const vals = values[tbl];
+        if (vals) doc.vals = JSON.stringify(uids.map((uid) => [uid, vals.get(uid) ?? '']));
+        await client.patchDoc(bucketPath(role, tbl, b), doc);
         published[key] = fp;
       }
     }
     await putSetting(db, BUCKET_SIG_KEY, JSON.stringify(published));
   }
   return digests;
+}
+
+/**
+ * The rows that PRODUCE a compared value: a movement for an item's quantity, an allocation or a return for a purchase's
+ * paid amount, the row itself when the compared columns are its own content. The cached sum is never pushed: the other
+ * device recomputes it from these, which is the only way the two numbers agree for the right reason.
+ */
+async function producersOf(db: ADb, tbl: ReconcileTable, uid: string): Promise<Array<{ tbl: string; rowUid: string }>> {
+  if (tbl === 'repairs') return [{ tbl: 'repairs', rowUid: uid }];
+  if (tbl === 'items') {
+    // The row carries what he typed (purchase price and the rest); the movements carry the quantity the peer recomputes.
+    const movements = (await db.all<{ uid: string }>(
+      `SELECT s.uid FROM sync_uid s JOIN stock_movements m ON m.id = s.local_id
+        WHERE s.tbl = 'stock_movements' AND m.item_id = (SELECT local_id FROM sync_uid WHERE tbl = 'items' AND uid = ?)`, uid))
+      .map((r) => ({ tbl: 'stock_movements', rowUid: r.uid }));
+    return [{ tbl: 'items', rowUid: uid }, ...movements];
+  }
+  if (tbl === 'supplier_purchases') {
+    const local = (await db.get<{ local_id: number }>('SELECT local_id FROM sync_uid WHERE tbl = ? AND uid = ?', tbl, uid))?.local_id;
+    if (!local) return [];
+    const out: Array<{ tbl: string; rowUid: string }> = [{ tbl: 'supplier_purchases', rowUid: uid }];
+    for (const t of ['supplier_payment_allocations', 'supplier_returns'] as const) {
+      const rows = await db.all<{ uid: string }>(
+        `SELECT s.uid FROM sync_uid s JOIN ${t} x ON x.id = s.local_id WHERE s.tbl = ? AND x.purchase_id = ?`, t, local);
+      out.push(...rows.map((r) => ({ tbl: t, rowUid: r.uid })));
+    }
+    return out;
+  }
+  return [];
 }
 
 /**
@@ -226,7 +296,8 @@ export async function autoReconcile(
 
   const ownBuckets = await uidsByBucket(db);
   const throttle = await readThrottle(db);
-  const repairs: Array<{ tbl: ReconcileTable; rowUid: string }> = [];
+  const repairs: Array<{ tbl: string; rowUid: string }> = [];
+  const ownValues: Partial<Record<ReconcileTable, Map<string, string>>> = {};
   let incoming = 0;
   let opened = 0;
 
@@ -249,6 +320,27 @@ export async function autoReconcile(
         if (row && nowMs - row.at < ROW_THROTTLE_MS) continue;
         repairs.push({ tbl, rowUid: uid });
         throttle[key] = { at: nowMs, tries: (row?.tries ?? 0) + 1 };
+      }
+      // A row both devices hold but whose compared VALUE disagrees: repair it by re-sending what produces that number.
+      if (VALUE_COLUMNS[tbl]) {
+        let peerVals = new Map<string, string>();
+        try { peerVals = new Map(JSON.parse(String(doc?.fields.vals ?? '[]')) as Array<[string, string]>); } catch { peerVals = new Map(); }
+        ownValues[tbl] ??= await valuesByUid(db, tbl);
+        const mineVals = ownValues[tbl]!;
+        for (const uid of mine) {
+          if (repairs.length >= PASS_ROW_BUDGET) break;
+          const mineFp = mineVals.get(uid);
+          const peerFp = peerVals.get(uid);
+          if (mineFp === undefined || peerFp === undefined || mineFp === peerFp) continue;
+          for (const produced of await producersOf(db, tbl, uid)) {
+            if (repairs.length >= PASS_ROW_BUDGET) break;
+            const key = `${produced.tbl}:${produced.rowUid}`;
+            const seen = throttle[key];
+            if (seen && (seen.tries >= ROW_MAX_TRIES || nowMs - seen.at < ROW_THROTTLE_MS)) continue;
+            repairs.push(produced);
+            throttle[key] = { at: nowMs, tries: (seen?.tries ?? 0) + 1 };
+          }
+        }
       }
     }
     if (opened >= PASS_BUCKET_BUDGET || repairs.length >= PASS_ROW_BUDGET) break;

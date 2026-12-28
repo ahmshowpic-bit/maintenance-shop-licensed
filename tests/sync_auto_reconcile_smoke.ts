@@ -184,6 +184,26 @@ const status = JSON.parse(String((many.prepare("SELECT value FROM settings WHERE
 assert.ok(status.unresolved.some((u) => u.tbl === 'capital_transactions' && u.count > 0), 'what could not be resolved is counted for the card');
 console.log('PASS a row is attempted at most three times, and what is left is counted for the card');
 
+// ---- a value that disagrees, not a missing row: the item's own row is re-sent ---------------------------------------
+const priced = open('priced.db');
+peerOnline(priced);
+const itemUid = 'd4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4';
+const itemId = Number(priced.prepare("INSERT INTO items (name, name_norm, category_id, purchase_price) VALUES ('C100','c100',1,500000)").run().lastInsertRowid);
+priced.prepare("UPDATE sync_uid SET uid = ? WHERE tbl = 'items' AND local_id = ?").run(itemUid, itemId);
+const pricedPhone = open('priced-phone.db');
+pricedPhone.prepare("INSERT INTO items (name, name_norm, category_id, purchase_price) VALUES ('C100','c100',1,400000)").run();
+pricedPhone.prepare("UPDATE sync_uid SET uid = ? WHERE tbl = 'items' AND local_id = 1").run(itemUid);
+peerOnline(pricedPhone);
+await publishDigest(adb(pricedPhone), client, 'android', generation);
+const pricedDoc = cloud.docs.get('ledgerDigest/android')!;
+cloud.docs.set('ledgerDigest/android', { ...pricedDoc, fields: { ...pricedDoc.fields, at: new Date().toISOString() } });
+drainQueue(priced);
+const valuePass = await autoReconcile(adb(priced), client, 'pc', generation, Date.now());
+assert.ok(valuePass.repaired >= 1, `a disagreeing value is repaired: ${JSON.stringify(valuePass)}`);
+const valueRows = priced.prepare("SELECT tbl FROM change_log WHERE actor = 'sync-compare'").all() as Array<{ tbl: string }>;
+assert.ok(valueRows.some((r) => r.tbl === 'items'), `the item row is re-sent for its price: ${JSON.stringify(valueRows)}`);
+console.log('PASS a value that disagrees (the purchase price) is repaired by re-sending the row, not by waiting for a missing row');
+
 // ---- the digest is per table and only the changed buckets are opened ---------------------------------------------
 const digests = await localDigests(adb(pc));
 for (const tbl of RECONCILE_TABLES) assert.equal(digests[tbl].buckets.length, 256);

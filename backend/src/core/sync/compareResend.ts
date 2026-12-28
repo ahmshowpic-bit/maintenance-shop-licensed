@@ -6,6 +6,13 @@ import { localBootstrap, type DeviceRole } from './protocol';
 
 export const COMPARE_TABLES = ['capital_transactions', 'profit_transactions', 'repair_payments', 'stock_movements'] as const;
 export type CompareTable = typeof COMPARE_TABLES[number];
+
+/**
+ * What the automatic reconciliation may re-send: the ledger tables, plus the rows that PRODUCE a compared value — an item
+ * for its price, a purchase for its paid amount, the allocations and returns behind that number, a repair for its status.
+ */
+export const RECONCILE_PUSH_TABLES = [...COMPARE_TABLES, 'items', 'supplier_purchases', 'repairs',
+  'supplier_payment_allocations', 'supplier_returns'] as const;
 export interface CompareTuple { rowUid: string; tuple: Record<string, string | number | null>; displayName?: string }
 export type CompareLists = Record<CompareTable, CompareTuple[]>;
 const MAX_RESPONSE_BYTES = 400_000;
@@ -179,11 +186,11 @@ export async function readCompareSession(db: ADb, client: FirestoreClient, role:
 
 export async function reJournalOwnedRows(db: ADb, requested: Array<{ tbl: string; rowUid: string }>): Promise<number> {
   if (!Array.isArray(requested) || requested.length > 500) throw new Error('عدد الصفوف المختارة غير صالح.');
-  const unique = new Map<string, { tbl: CompareTable; rowUid: string }>();
+  const unique = new Map<string, { tbl: string; rowUid: string }>();
   for (const item of requested) {
-    if (!item || !COMPARE_TABLES.includes(item.tbl as CompareTable) || typeof item.rowUid !== 'string' || !item.rowUid)
+    if (!item || !(RECONCILE_PUSH_TABLES as readonly string[]).includes(item.tbl) || typeof item.rowUid !== 'string' || !item.rowUid)
       throw new Error('تتضمن القائمة صفًا لا يمكن مطابقته بمعرّفه.');
-    unique.set(`${item.tbl}:${item.rowUid}`, { tbl: item.tbl as CompareTable, rowUid: item.rowUid });
+    unique.set(`${item.tbl}:${item.rowUid}`, { tbl: item.tbl, rowUid: item.rowUid });
   }
   let count = 0;
   await txFor(db).run(async () => {
