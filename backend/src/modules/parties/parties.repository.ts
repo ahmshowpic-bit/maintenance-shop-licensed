@@ -199,23 +199,36 @@ export class SupplierPurchaseRepository extends BaseRepository {
     }).lastInsertRowid);
   }
   getById(id: number): SupplierPurchase | undefined {
-    const r = this.stmt(`SELECT p.*, p.total_cost - p.paid_amount - p.returned_qty * p.unit_cost AS remaining,
+    const r = this.stmt(`SELECT p.*, p.deleted_at AS cancelled_at, p.total_cost - p.paid_amount - p.returned_qty * p.unit_cost AS remaining,
                                 p.quantity - p.returned_qty AS returnable_qty, it.kind AS kind
                          FROM supplier_purchases p LEFT JOIN items it ON it.id = p.item_id
                          WHERE p.id = ? AND p.deleted_at IS NULL`).get(id);
+    return r ? mapRow<SupplierPurchase>(r) : undefined;
+  }
+  /** The line whether it is live or cancelled: restoring one has to see the cancelled row. */
+  getByIdIncludingCancelled(id: number): SupplierPurchase | undefined {
+    const r = this.stmt(`SELECT p.*, p.deleted_at AS cancelled_at, p.total_cost - p.paid_amount - p.returned_qty * p.unit_cost AS remaining,
+                                p.quantity - p.returned_qty AS returnable_qty, it.brand AS item_brand, it.kind AS kind
+                         FROM supplier_purchases p LEFT JOIN items it ON it.id = p.item_id
+                         WHERE p.id = ?`).get(id);
     return r ? mapRow<SupplierPurchase>(r) : undefined;
   }
   softDelete(id: number): boolean {
     this.requireTx('supplierPurchases.softDelete');
     return this.stmt('UPDATE supplier_purchases SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL AND paid_amount = 0').run(nowIso(), id).changes > 0;
   }
+  /** Bring a cancelled line back: the row was never removed, so this only clears the mark. */
+  restore(id: number): boolean {
+    this.requireTx('supplierPurchases.restore');
+    return this.stmt('UPDATE supplier_purchases SET deleted_at = NULL WHERE id = ? AND deleted_at IS NOT NULL').run(id).changes > 0;
+  }
   /** Supplier account statement: every invoice. */
   listBySupplier(supplierId: number): SupplierPurchase[] {
     return mapRows<SupplierPurchase>(this.stmt(`
-      SELECT p.*, p.total_cost - p.paid_amount - p.returned_qty * p.unit_cost AS remaining,
+      SELECT p.*, p.deleted_at AS cancelled_at, p.total_cost - p.paid_amount - p.returned_qty * p.unit_cost AS remaining,
              p.quantity - p.returned_qty AS returnable_qty, it.brand AS item_brand, it.kind AS kind
       FROM supplier_purchases p LEFT JOIN items it ON it.id = p.item_id
-      WHERE p.supplier_id = ? AND p.deleted_at IS NULL ORDER BY p.purchased_at DESC, p.id DESC`).all(supplierId));
+      WHERE p.supplier_id = ? ORDER BY p.purchased_at DESC, p.id DESC`).all(supplierId));
   }
   /** Rule 3: oldest unpaid first. */
   listOpenOldestFirst(supplierId: number): SupplierPurchase[] {

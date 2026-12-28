@@ -18,6 +18,8 @@ export interface SupplierPurchase {
   kind?: ItemKind | null;
   /** Already sent back to the supplier on this line, and how much can still go back (bought − returned). */
   returnedQty: number; returnableQty: number;
+  /** When the line was cancelled. The row is never removed: it stays in the statement marked «ملغي». */
+  cancelledAt: string | null;
 }
 
 /** A return to the supplier. Always made from the invoice line it came from, so the source is never guessed. */

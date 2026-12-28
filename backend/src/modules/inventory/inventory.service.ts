@@ -2,6 +2,7 @@ import { AppError } from '../../core/errors';
 import type { TransactionManager } from '../../core/database/transaction';
 import type { Piastres } from '../../core/utils/money';
 import type { FundSource } from '../../../../shared/types/treasury';
+import type { ItemKind } from '../../../../shared/types/enums';
 import type { TreasuryService } from '../treasury/treasury.service';
 import type { CategoryRepository, DeviceModelRepository, ItemRepository, StockMovementRepository } from './inventory.repository';
 import type {
@@ -116,6 +117,10 @@ export class InventoryService {
   toolsValue(): number { return this.items.toolsValue(); }
   /** The category a tool/consumable lands in when the caller does not name one. */
   toolsCategoryId(): number | null { return this.items.toolsCategoryId(); }
+  /** The existing item with this name and kind, if the shop already has one (re-buying must not open a second row). */
+  findByNameAndKind(name: string, kind: ItemKind): { id: number; purchasePrice: number } | undefined {
+    return this.items.findByNameAndKind(name, kind);
+  }
 
   /**
    * A tool or consumable bought from OUTSIDE the suppliers (سوق، محل تاني) and paid out of the drawer: one transaction creates the
@@ -125,12 +130,16 @@ export class InventoryService {
   cashPurchase(a: CashPurchaseInput): Item {
     const id = this.tx.run(() => {
       if (a.kind === 'part') throw new AppError('VALIDATION_ERROR', 'الشراء النقدي هنا للأدوات والمستلزمات فقط', 422);
-      const categoryId = a.categoryId ?? this.items.toolsCategoryId();
-      if (!categoryId) throw new AppError('VALIDATION_ERROR', 'لا يوجد تصنيف متاح للأدوات', 422);
-      const itemId = this.items.create({
-        name: a.name, categoryId, kind: a.kind, purchasePrice: a.unitCost, sellPrice: 0, minQuantity: a.minQuantity ?? 1,
+      // The same name and kind is the same tool: the quantity goes onto that row instead of opening a second one.
+      const existing = this.items.findByNameAndKind(a.name, a.kind);
+      const categoryId = existing ? null : (a.categoryId ?? this.items.toolsCategoryId());
+      if (!existing && !categoryId) throw new AppError('VALIDATION_ERROR', 'لا يوجد تصنيف متاح للأدوات', 422);
+      const itemId = existing ? existing.id : this.items.create({
+        name: a.name, categoryId: categoryId as number, kind: a.kind, purchasePrice: a.unitCost, sellPrice: 0, minQuantity: a.minQuantity ?? 1,
         condition: 'new', notes: a.boughtFrom ? `اشتريت من: ${a.boughtFrom}` : null, compatibleModelIds: [],
       });
+      // the price follows the latest purchase, so the row shows what he actually pays now
+      if (existing && existing.purchasePrice !== a.unitCost) this.items.update(itemId, { purchasePrice: a.unitCost });
       const movementId = this.stock.append({
         itemId, changeQty: a.quantity, reason: 'purchase_receipt', priceAtTime: a.unitCost, refType: null, refId: null,
         note: a.note ?? (a.boughtFrom ? `شراء من ${a.boughtFrom}` : null), ...(a.purchasedAt ? { createdAt: a.purchasedAt } : {}),

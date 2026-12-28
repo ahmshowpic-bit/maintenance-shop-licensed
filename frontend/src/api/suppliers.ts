@@ -18,6 +18,7 @@ export const suppliersApi = {
   addPurchase: async (id: number, body: NewPurchaseBody) => (await request<PurchaseResult>({ method: 'POST', url: `/suppliers/${id}/purchases`, data: { ...body, ...fundField() } })).data,
   addInvoice: async (id: number, body: NewInvoiceBody) => (await request<InvoiceResult>({ method: 'POST', url: `/suppliers/${id}/invoices`, data: { ...body, ...fundField() } })).data,
   removePurchase: async (id: number, purchaseId: number) => { await request({ method: 'DELETE', url: `/suppliers/${id}/purchases/${purchaseId}` }); },
+  restorePurchase: async (id: number, purchaseId: number) => { await request({ method: 'POST', url: `/suppliers/${id}/purchases/${purchaseId}/restore` }); },
   returns: async (id: number) => (await request<SupplierReturnRow[]>({ method: 'GET', url: `/suppliers/${id}/returns` })).data,
   addReturn: async (id: number, body: SupplierReturnBody) => (await request<SupplierReturnResult>({ method: 'POST', url: `/suppliers/${id}/returns`, data: body })).data,
   pay: async (id: number, body: PaymentBody) => (await request<PaymentResult>({ method: 'POST', url: `/suppliers/${id}/payments`, data: { ...body, ...fundField() } })).data,

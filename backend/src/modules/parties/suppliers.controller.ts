@@ -32,10 +32,16 @@ export class SuppliersController {
     const { params, body } = valid<typeof SUP.invoice>(res);
     ok(res, this.svc.addInvoice(params.id, body), {}, 201);
   };
+  /** Cancels a line: it stays in the statement marked «ملغي», its stock goes back out. Nothing is removed. */
   deletePurchase = (_req: Request, res: Response): void => {
     const { params } = valid<typeof SUP.deletePurchase>(res);
-    this.svc.removePurchase(params.id, params.purchaseId);
-    ok(res, { deleted: true });
+    this.svc.cancelPurchase(params.id, params.purchaseId);
+    ok(res, { cancelled: true });
+  };
+  restorePurchase = (_req: Request, res: Response): void => {
+    const { params } = valid<typeof SUP.deletePurchase>(res);
+    this.svc.restorePurchase(params.id, params.purchaseId);
+    ok(res, { restored: true });
   };
   returns = (_req: Request, res: Response): void => { ok(res, this.svc.listReturns(valid<typeof SUP.returns>(res).params.id)); };
   addReturn = (_req: Request, res: Response): void => {

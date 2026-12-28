@@ -4,6 +4,7 @@ import type { Db, DbCapabilities } from '../../core/database/connection';
 import { nowIso } from '../../core/utils/dates';
 import { assertPiastres } from '../../core/utils/money';
 import { buildSearchText, normalizeSearch, queryTokens } from '../../core/utils/search';
+import type { ItemKind } from '../../../../shared/types/enums';
 import type {
   Category, CreateItemInput, DeviceModel, Item, ItemListParams, ItemSearchParams, ItemSearchResult,
   NewStockMovement, StockAlert, StockMovement, StockStats, ToolListParams, ToolRow, ToolStats, UpdateItemInput,
@@ -77,6 +78,17 @@ const ITEM_COLUMNS: Record<string, string> = {
 export class ItemRepository extends BaseRepository {
   constructor(db: Db, private readonly caps: Pick<DbCapabilities, 'fts5Trigram'>) { super(db); }
 
+  /**
+   * The item a shop owner means when he types a name he already has: same normalised name, same kind, still in the shop.
+   * Re-buying «سوكت شحن» must add to one row, never open a second one (28 Dec 2026: two «سوكتات» rows, one from a
+   * supplier invoice and one from a cash purchase, because both routes created a new item every time).
+   */
+  findByNameAndKind(name: string, kind: ItemKind): { id: number; purchasePrice: number } | undefined {
+    const r = this.stmt(`SELECT id, purchase_price AS purchasePrice FROM items
+                         WHERE name_norm = ? AND kind = ? AND deleted_at IS NULL
+                         ORDER BY id LIMIT 1`).get(normalizeSearch(name), kind) as { id: number; purchasePrice: number } | undefined;
+    return r;
+  }
   create(input: CreateItemInput): number {
     this.requireTx('items.create');
     assertPiastres(input.purchasePrice, 'purchasePrice'); assertPiastres(input.sellPrice, 'sellPrice');
