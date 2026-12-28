@@ -8,6 +8,7 @@ const TABLE_LABEL: Record<string, string> = {
   repairs: 'جهاز في الإصلاح', customers: 'عميل', items: 'صنف', suppliers: 'مورد', categories: 'قسم', device_models: 'موديل',
   item_compatible_models: 'موديل متوافق مع الصنف', technicians: 'فني', repair_items: 'قطعة في جهاز',
   repair_payments: 'دفعة على جهاز', repair_status_history: 'تغيير حالة', supplier_purchases: 'فاتورة مورد',
+  supplier_returns: 'مرتجع لمورد',
   supplier_payments: 'دفعة لمورد', supplier_payment_allocations: 'توزيع دفعة', stock_movements: 'حركة مخزون',
   capital_transactions: 'حركة خزنة', profit_transactions: 'حركة أرباح',
 };

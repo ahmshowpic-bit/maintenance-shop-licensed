@@ -41,7 +41,8 @@ export async function labelFor(db: ADb, tbl: string, localId: number): Promise<s
   const related: Record<string, [string, string]> = {
     repair_payments: ['repairs', 'repair_id'], repair_items: ['items', 'item_id'],
     repair_status_history: ['repairs', 'repair_id'], stock_movements: ['items', 'item_id'],
-    supplier_purchases: ['suppliers', 'supplier_id'], supplier_payments: ['suppliers', 'supplier_id'],
+    supplier_purchases: ['suppliers', 'supplier_id'], supplier_returns: ['suppliers', 'supplier_id'],
+    supplier_payments: ['suppliers', 'supplier_id'],
   };
   const rel = related[tbl];
   if (rel && typeof row[rel[1]] === 'number') {

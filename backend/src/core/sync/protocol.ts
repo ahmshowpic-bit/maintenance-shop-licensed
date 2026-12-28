@@ -622,7 +622,7 @@ export async function publishBootstrap(
   for (const tbl of MERGE_ORDER) {
     const fks = await foreignKeys(db, tbl);
     const fkColumns = new Set(fks.map((f) => f.column));
-    const dcols = tbl === 'items' ? ['quantity', 'usage_count'] : tbl === 'supplier_purchases' ? ['paid_amount'] : [];
+    const dcols = DERIVED[tbl] ?? [];
     // Kept as their JSON lines, never as live objects: the digest sorts lines anyway, and holding 60,000 parsed rows made
     // one garbage collection show up as a half-second freeze.
     const canonical: string[] = [];
@@ -740,7 +740,7 @@ export async function isSeedOnly(db: ADb): Promise<boolean> {
 // the one legitimate whole-ledger delete, so drop exactly these inside the caller's transaction
 // and recreate them verbatim; SQLite DDL is transactional, a failed wipe rolls the drops back.
 const LEDGER_DELETE_TRIGGERS = [
-  'trg_sm_no_delete', 'trg_spay_no_delete', 'trg_spa_no_delete',
+  'trg_sm_no_delete', 'trg_spay_no_delete', 'trg_spa_no_delete', 'trg_sret_no_delete',
   'trg_rsh_no_delete', 'trg_ct_no_delete', 'trg_pt_no_delete',
 ] as const;
 
@@ -842,12 +842,12 @@ export async function queueDigestRecovery(db: ADb, nowMs: number = Date.now()): 
   // idempotent on the peer, and publish sends these full, never partial.
   const journal = await db.all<{ tbl: string; row_id: number; max_seq: number }>(
     `SELECT tbl, row_id, MAX(seq) AS max_seq FROM change_log
-      WHERE tbl IN ('suppliers','supplier_purchases','supplier_payments','supplier_payment_allocations')
+      WHERE tbl IN ('suppliers','supplier_purchases','supplier_returns','supplier_payments','supplier_payment_allocations')
         AND sent_at IS NOT NULL AND superseded_at IS NULL
         AND COALESCE(actor,'') NOT IN ('sync-recovery','sync-repair')
       GROUP BY tbl, row_id ORDER BY max_seq DESC LIMIT 200`).catch(() => []);
   const byKey = new Map(journal.map((r) => [`${r.tbl}:${r.row_id}`, r]));
-  for (const tbl of ['suppliers', 'supplier_purchases', 'supplier_payments', 'supplier_payment_allocations']) {
+  for (const tbl of ['suppliers', 'supplier_purchases', 'supplier_returns', 'supplier_payments', 'supplier_payment_allocations']) {
     const live = await db.all<{ row_id: number }>(
       `SELECT t.id AS row_id FROM "${tbl}" t
         JOIN sync_uid u ON u.tbl = ? AND u.local_id = t.id
@@ -857,7 +857,7 @@ export async function queueDigestRecovery(db: ADb, nowMs: number = Date.now()): 
       if (!byKey.has(key)) byKey.set(key, { tbl, row_id: r.row_id, max_seq: 0 });
     }
   }
-  const order = ['suppliers', 'supplier_purchases', 'supplier_payments', 'supplier_payment_allocations'];
+  const order = ['suppliers', 'supplier_purchases', 'supplier_returns', 'supplier_payments', 'supplier_payment_allocations'];
   const rows = [...byKey.values()].sort((a, b) =>
     order.indexOf(a.tbl) - order.indexOf(b.tbl) || a.max_seq - b.max_seq || a.row_id - b.row_id).slice(0, 200);
   if (!rows.length) return 0;
