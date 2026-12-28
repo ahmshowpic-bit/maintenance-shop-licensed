@@ -1,6 +1,6 @@
 import type {
-  AdjustStockBody, Category, CreateInventoryItem, DeviceModel, InventoryItem, ItemListQuery, ItemSearchQuery, ItemSearchResult,
-  PurchaseFromCapitalBody, StockAlert, StockMovementRow, StockStats, UpdateInventoryItem,
+  AdjustStockBody, CashPurchaseBody, Category, CreateInventoryItem, DeviceModel, InventoryItem, ItemListQuery, ItemSearchQuery,
+  ItemSearchResult, PurchaseFromCapitalBody, StockAlert, StockMovementRow, StockStats, ToolListQuery, ToolRow, ToolStats, UpdateInventoryItem,
 } from '@shared/types/inventory';
 import { fundField } from '@/modules/treasury/lib/drawerFunding';
 import { request } from './client';
@@ -25,6 +25,15 @@ export const inventoryApi = {
     const r = await request<StockMovementRow[]>({ method: 'GET', url: `${items}/${id}/movements`, params: { page, pageSize } });
     return { rows: r.data, total: r.meta.total ?? 0 };
   },
+
+  // ---- «الأدوات» section: tools + consumables, kept out of the stock figures ------------------------
+  async tools(q: ToolListQuery) {
+    const r = await request<ToolRow[]>({ method: 'GET', url: '/inventory/tools', params: q });
+    return { rows: r.data, total: r.meta.total ?? 0, page: r.meta.page ?? 1, pageSize: r.meta.pageSize ?? q.pageSize ?? 25 };
+  },
+  toolsStats: async () => (await request<ToolStats>({ method: 'GET', url: '/inventory/tools/stats' })).data,
+  /** A tool or consumable bought from outside the suppliers, paid out of the drawer. */
+  cashPurchase: async (body: CashPurchaseBody) => (await request<InventoryItem>({ method: 'POST', url: '/inventory/tools/cash', data: { ...body, ...fundField() } })).data,
 
   stats: async () => (await request<StockStats>({ method: 'GET', url: '/inventory/stats' })).data,
   alerts: async () => (await request<StockAlert[]>({ method: 'GET', url: '/inventory/alerts' })).data,

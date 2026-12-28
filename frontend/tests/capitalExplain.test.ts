@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { explainCapitalGap } from '../src/modules/treasury/lib/capitalExplain';
 
 const none = { total: 0, rows: [], more: 0 };
-const base: CapitalFacts = { drawer: 0, stock: 0, owner: none, opening: none, supplier: none, customers: none, stockAdjust: none, priceChange: none };
+const base: CapitalFacts = { drawer: 0, stock: 0, tools: 0, owner: none, opening: none, supplier: none, customers: none, stockAdjust: none, priceChange: none };
 const detail = <T,>(rows: T[], value: (r: T) => number) => ({ total: rows.reduce((n, r) => n + value(r), 0), rows, more: 0 });
 const dep = (amount: number, id = 1) => detail([{ id, kind: 'deposit' as const, amount, note: null, createdAt: '2026-11-24T10:00:00Z' }], (r) => r.amount);
 const sumLines = (e: NonNullable<ReturnType<typeof explainCapitalGap>>) => e.lines.reduce((n, l) => n + l.amount, 0);

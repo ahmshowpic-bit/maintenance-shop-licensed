@@ -1,5 +1,6 @@
 import type {
-  InvoiceResult, NewInvoiceBody, NewPurchaseBody, PaymentBody, PaymentResult, PurchaseResult, SupplierBody, SupplierListQuery, SupplierRow, SupplierStatement, SupplierSummary,
+  InvoiceResult, NewInvoiceBody, NewPurchaseBody, PaymentBody, PaymentResult, PurchaseResult, SupplierBody, SupplierListQuery, SupplierReturnBody,
+  SupplierReturnResult, SupplierReturnRow, SupplierRow, SupplierStatement, SupplierSummary,
 } from '@shared/types/parties';
 import { fundField } from '@/modules/treasury/lib/drawerFunding';
 import { request } from './client';
@@ -17,5 +18,7 @@ export const suppliersApi = {
   addPurchase: async (id: number, body: NewPurchaseBody) => (await request<PurchaseResult>({ method: 'POST', url: `/suppliers/${id}/purchases`, data: { ...body, ...fundField() } })).data,
   addInvoice: async (id: number, body: NewInvoiceBody) => (await request<InvoiceResult>({ method: 'POST', url: `/suppliers/${id}/invoices`, data: { ...body, ...fundField() } })).data,
   removePurchase: async (id: number, purchaseId: number) => { await request({ method: 'DELETE', url: `/suppliers/${id}/purchases/${purchaseId}` }); },
+  returns: async (id: number) => (await request<SupplierReturnRow[]>({ method: 'GET', url: `/suppliers/${id}/returns` })).data,
+  addReturn: async (id: number, body: SupplierReturnBody) => (await request<SupplierReturnResult>({ method: 'POST', url: `/suppliers/${id}/returns`, data: body })).data,
   pay: async (id: number, body: PaymentBody) => (await request<PaymentResult>({ method: 'POST', url: `/suppliers/${id}/payments`, data: { ...body, ...fundField() } })).data,
 };

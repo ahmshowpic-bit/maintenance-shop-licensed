@@ -1,4 +1,5 @@
 import type { FundSource } from './treasury';
+import type { ItemKind, SupplierReturnReason } from './enums';
 import type { IsoDateTime, Piastres } from './common';
 
 // ---- customers ----------------------------------------------------------------------------------------------
@@ -27,9 +28,21 @@ export interface SupplierBody { name: string; phone?: string | null; notes?: str
 export interface SupplierPurchaseRow {
   id: number; supplierId: number; itemId: number | null; itemName: string; itemBrand?: string | null; quantity: number; unitCost: Piastres;
   totalCost: Piastres; paidAmount: Piastres; remaining: Piastres; purchasedAt: IsoDateTime; note: string | null;
+  /** What the item is (part / tool / consumable), from the inventory row it was received into. */
+  kind?: ItemKind | null;
+  /** How much of this line already went back to the supplier, and how much can still go back. */
+  returnedQty: number; returnableQty: number;
 }
+
+/** A return to the supplier, made from the invoice line it came from (never from the supplier row). */
+export interface SupplierReturnRow {
+  id: number; supplierId: number; purchaseId: number; itemId: number | null; itemName: string; quantity: number;
+  unitCost: Piastres; totalCost: Piastres; reason: SupplierReturnReason; returnedAt: IsoDateTime; note: string | null;
+}
+export interface SupplierReturnBody { purchaseId: number; quantity: number; reason?: SupplierReturnReason; returnedAt?: IsoDateTime; note?: string | null }
+export interface SupplierReturnResult { returned: SupplierReturnRow; outstanding: Piastres }
 export interface SupplierPaymentRow { id: number; supplierId: number; amount: Piastres; paidAt: IsoDateTime; note: string | null }
-export interface SupplierStatement { supplier: SupplierRow; purchases: SupplierPurchaseRow[]; payments: SupplierPaymentRow[] }
+export interface SupplierStatement { supplier: SupplierRow; purchases: SupplierPurchaseRow[]; payments: SupplierPaymentRow[]; returns: SupplierReturnRow[] }
 
 /** One invoice line. Pass itemId to receive the stock into inventory (itemName then defaults to the item's name). */
 export interface NewPurchaseBody {
@@ -46,8 +59,12 @@ export interface PaymentResult { payment: SupplierPaymentRow; allocations: Array
 
 // ---- multi-line invoice ---------------------------------------------------------------------------------------
 /** A product that is not in the inventory yet: it is created there (stock 0) and then receives the line's quantity. */
-export interface NewItemBody { name: string; categoryId: number; brand?: string | null; sellPrice: Piastres; minQuantity?: number }
+export interface NewItemBody { name: string; /** Omit for a tool/consumable: it goes to the «أدوات ومستلزمات» category by itself. */ categoryId?: number; brand?: string | null; sellPrice: Piastres; minQuantity?: number;
+  /** What the new item is: a part (default), a tool or a consumable. */
+  kind?: ItemKind }
 /** Exactly one of itemId / newItem / itemName. */
-export interface InvoiceLineBody { itemId?: number | null; newItem?: NewItemBody; itemName?: string; quantity: number; unitCost: Piastres }
+export interface InvoiceLineBody { itemId?: number | null; newItem?: NewItemBody; itemName?: string; quantity: number; unitCost: Piastres;
+  /** Only used with newItem; an existing item keeps its own kind. */
+  kind?: ItemKind }
 export interface NewInvoiceBody { lines: InvoiceLineBody[]; paidNow?: Piastres; purchasedAt?: IsoDateTime; note?: string | null; fundFrom?: FundSource }
 export interface InvoiceResult { purchases: SupplierPurchaseRow[]; payment: SupplierPaymentRow | null }

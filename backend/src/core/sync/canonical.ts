@@ -17,7 +17,7 @@ export const MERGE_ORDER = [
   'shop_profile',
   'categories', 'device_models', 'items', 'item_compatible_models', 'customers', 'suppliers',
   'repairs', 'repair_items', 'repair_payments', 'repair_status_history',
-  'supplier_purchases', 'supplier_payments', 'supplier_payment_allocations',
+  'supplier_purchases', 'supplier_returns', 'supplier_payments', 'supplier_payment_allocations',
   'stock_movements', 'capital_transactions', 'profit_transactions',
 ] as const;
 export type MergeTable = (typeof MERGE_ORDER)[number];
@@ -26,7 +26,7 @@ export type Row = Record<string, unknown>;
 /** Columns a trigger keeps up to date. Never taken from the other device, never content, never a manual edit. */
 export const DERIVED: Partial<Record<MergeTable, readonly string[]>> = {
   items: ['quantity', 'usage_count'],
-  supplier_purchases: ['paid_amount'],
+  supplier_purchases: ['paid_amount', 'returned_qty'],
 };
 
 /** Columns that record when/where, not what. */
@@ -43,7 +43,7 @@ export const LOCAL_ONLY = new Set(['device_code', 'repair_number']);
  */
 export const LEDGER_TABLES = new Set<MergeTable>([
   'stock_movements', 'capital_transactions', 'profit_transactions',
-  'supplier_payments', 'supplier_payment_allocations', 'repair_status_history',
+  'supplier_payments', 'supplier_payment_allocations', 'repair_status_history', 'supplier_returns',
 ]);
 export const TOMBSTONE_ONLY_TABLES = new Set<MergeTable>(['repair_payments']);
 

@@ -84,12 +84,12 @@ export class ReportRepository extends BaseRepository {
     return mapRow(this.stmt(`
       SELECT COUNT(*) AS distinct_items, COALESCE(SUM(quantity),0) AS total_pieces, COALESCE(SUM(quantity * purchase_price),0) AS inventory_value,
              COALESCE(SUM(quantity = 0),0) AS out_of_stock, COALESCE(SUM(quantity > 0 AND quantity <= min_quantity),0) AS low_stock
-      FROM items WHERE deleted_at IS NULL`).get());
+      FROM items WHERE deleted_at IS NULL AND kind = 'part'`).get());
   }
   stockAlerts(limit: number): StockAlertRow[] {
     return mapRows<StockAlertRow>(this.stmt(`
       SELECT v.item_id, v.name, i.brand, v.quantity, v.min_quantity, v.stock_status FROM v_item_stock_status v JOIN items i ON i.id = v.item_id
-      WHERE v.stock_status IN ('out','low')
+      WHERE v.stock_status IN ('out','low') AND i.kind = 'part'
       ORDER BY (v.stock_status = 'out') DESC, v.quantity ASC, v.name LIMIT ?`).all(limit));
   }
   lastBackupAt(): string | null {
@@ -105,7 +105,7 @@ export class ReportRepository extends BaseRepository {
       .map((r): CapitalOwnerRow => ({ id: r.id, kind: r.kind, amount: r.amount, note: r.note ?? null, createdAt: r.created_at })), (r) => r.amount);
 
     const opening = take(all(`SELECT i.id AS item_id, i.name, SUM(m.change_qty) AS qty, SUM(m.change_qty * COALESCE(m.price_at_time,0)) AS value
-                              FROM stock_movements m JOIN items i ON i.id = m.item_id WHERE m.reason = 'opening_balance' AND i.deleted_at IS NULL
+                              FROM stock_movements m JOIN items i ON i.id = m.item_id WHERE m.reason = 'opening_balance' AND i.deleted_at IS NULL AND i.kind = 'part'
                               GROUP BY i.id HAVING value <> 0 ORDER BY ABS(value) DESC`)
       .map((r): CapitalOpeningRow => ({ itemId: r.item_id, itemName: r.name, quantity: r.qty, value: r.value })), (r) => r.value);
 
@@ -132,10 +132,18 @@ export class ReportRepository extends BaseRepository {
       .map((r): CapitalStockAdjustRow => ({ movementId: r.id, itemId: r.item_id, itemName: r.name, quantity: r.change_qty, value: r.value, note: r.note ?? null, createdAt: r.created_at })), (r) => r.value);
 
     const priceChange = take(all(`SELECT i.id, i.name, i.quantity, i.quantity * i.purchase_price - COALESCE((SELECT SUM(m.change_qty * COALESCE(m.price_at_time,0)) FROM stock_movements m WHERE m.item_id = i.id),0) AS diff
-                                  FROM items i WHERE i.deleted_at IS NULL AND diff <> 0 ORDER BY ABS(diff) DESC`)
+                                  FROM items i WHERE i.deleted_at IS NULL AND i.kind = 'part' AND diff <> 0 ORDER BY ABS(diff) DESC`)
       .map((r): CapitalPriceRow => ({ itemId: r.id, itemName: r.name, quantity: r.quantity, value: r.diff })), (r) => r.value);
 
-    return { drawer: this.balance('capital_transactions'), stock: this.stockStats().inventoryValue, owner, opening, supplier: { ...supplier, total: this.suppliersOwed().outstanding }, customers, stockAdjust, priceChange };
+    return {
+      drawer: this.balance('capital_transactions'), stock: this.stockStats().inventoryValue, tools: this.toolsValue(),
+      owner, opening, supplier: { ...supplier, total: this.suppliersOwed().outstanding }, customers, stockAdjust, priceChange,
+    };
+  }
+  /** What the tools and consumables on the shelf are worth at cost (kept out of the stock value on purpose). */
+  toolsValue(): number {
+    return (this.stmt(`SELECT COALESCE(SUM(quantity * purchase_price),0) AS n FROM items
+                       WHERE deleted_at IS NULL AND kind IN ('tool','consumable')`).get() as { n: number }).n;
   }
   balance(table: 'capital_transactions' | 'profit_transactions'): number {
     return (this.stmt(`SELECT COALESCE(SUM(amount),0) AS n FROM ${table}`).get() as { n: number }).n;

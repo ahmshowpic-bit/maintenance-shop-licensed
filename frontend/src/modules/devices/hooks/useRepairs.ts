@@ -87,10 +87,11 @@ export function useDeleteRepair(onSuccess?: () => void) {
 }
 
 // ---- part picker ------------------------------------------------------------------------------------
+/** The repair picker: parts plus consumables (a tool is shop equipment, never used up on a device). */
 export const useItemSearch = (q: string, categoryId: number | null) =>
   useQuery({
-    queryKey: ['inventory', 'search', q, categoryId],
-    queryFn: () => inventoryApi.searchItems({ q, ...(categoryId ? { categoryId } : {}), limit: 30 }),
+    queryKey: ['inventory', 'search', q, categoryId, 'repair'],
+    queryFn: () => inventoryApi.searchItems({ q, ...(categoryId ? { categoryId } : {}), kinds: ['part', 'consumable'], limit: 30 }),
     placeholderData: keepPreviousData,
   });
 export const useCategories = () => useQuery({ queryKey: ['inventory', 'categories'], queryFn: inventoryApi.categories, staleTime: 5 * 60_000 });

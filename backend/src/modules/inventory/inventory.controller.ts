@@ -9,12 +9,12 @@ export class InventoryController {
 
   search = (_req: Request, res: Response): void => {
     const { query: q } = valid<typeof S.search>(res);
-    ok(res, this.svc.search({ q: q.q, categoryId: q.categoryId, inStockOnly: q.inStockOnly, limit: q.limit }));
+    ok(res, this.svc.search({ q: q.q, categoryId: q.categoryId, inStockOnly: q.inStockOnly, limit: q.limit, ...(q.kinds ? { kinds: q.kinds } : {}) }));
   };
 
   list = (_req: Request, res: Response): void => {
     const { query: q } = valid<typeof S.list>(res);
-    const { rows, total } = this.svc.list({ q: q.q, categoryId: q.categoryId, stockStatus: q.status, limit: q.pageSize, offset: (q.page - 1) * q.pageSize });
+    const { rows, total } = this.svc.list({ q: q.q, categoryId: q.categoryId, stockStatus: q.status, limit: q.pageSize, offset: (q.page - 1) * q.pageSize, ...(q.kind ? { kind: q.kind } : {}) });
     ok(res, rows, { page: q.page, pageSize: q.pageSize, total });
   };
   get = (_req: Request, res: Response): void => { ok(res, this.svc.getItem(valid<typeof S.get>(res).params.id)); };
@@ -42,6 +42,13 @@ export class InventoryController {
   };
 
   stats = (_req: Request, res: Response): void => { ok(res, this.svc.stats()); };
+  tools = (_req: Request, res: Response): void => {
+    const { query: q } = valid<typeof S.tools>(res);
+    const { rows, total } = this.svc.tools({ q: q.q, type: q.type, limit: q.pageSize, offset: (q.page - 1) * q.pageSize });
+    ok(res, rows, { page: q.page, pageSize: q.pageSize, total });
+  };
+  toolsStats = (_req: Request, res: Response): void => { ok(res, this.svc.toolsStats()); };
+  cashPurchase = (_req: Request, res: Response): void => { ok(res, this.svc.cashPurchase(valid<typeof S.cashPurchase>(res).body), {}, 201); };
   alerts = (_req: Request, res: Response): void => { ok(res, this.svc.alerts()); };
   brands = (_req: Request, res: Response): void => { ok(res, this.svc.brands()); };
   models = (_req: Request, res: Response): void => {

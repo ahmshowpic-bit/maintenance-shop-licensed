@@ -234,7 +234,9 @@ export class DevicesService {
       const line = this.d.repairItems.listByRepair(id).find((l) => l.id === lineId);
       if (!line) throw new AppError('NOT_FOUND', 'القطعة غير موجودة في هذه العملية', 404);
       this.d.repairItems.remove(lineId);
-      if (restoreStock) this.d.inventory.returnFromRepair(id, [this.toPartLine(line)], `إزالة قطعة من العملية ${r.deviceCode}`);
+      // A consumable is used up: it never goes back to the shelf, whatever the caller asked for.
+      const kind = this.d.inventory.getPartsForRepair([line.itemId])[0]?.kind ?? 'part';
+      if (restoreStock && kind !== 'consumable') this.d.inventory.returnFromRepair(id, [this.toPartLine(line)], `إزالة قطعة من العملية ${r.deviceCode}`);
       this.recomputeAmounts(id);
       this.syncLedger(id, warnings);
       this.assertNotOverpaid(id);
@@ -510,8 +512,11 @@ export class DevicesService {
 
   private loadDetails(id: number): RepairDetails {
     const repair = this.mustGet(id);
-    const items: RepairItemLine[] = this.d.repairItems.listByRepair(id)
-      .map((i) => ({ ...i, lineTotal: i.priceAtTime * i.quantity, lineCost: i.costAtTime * i.quantity }));
+    const lines = this.d.repairItems.listByRepair(id);
+    const kinds = new Map(this.d.inventory.getPartsForRepair([...new Set(lines.map((l) => l.itemId))]).map((p) => [p.id, p.kind ?? 'part']));
+    const items: RepairItemLine[] = lines.map((i) => ({
+      ...i, lineTotal: i.priceAtTime * i.quantity, lineCost: i.costAtTime * i.quantity, itemKind: kinds.get(i.itemId) ?? 'part',
+    }));
     return {
       repair,
       customer: this.d.customers.getMany([repair.customerId]).get(repair.customerId) ?? null,

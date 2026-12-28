@@ -1,6 +1,6 @@
 import type { RepairStatus } from '@shared/types/enums';
 import type { CustomerBrief, RepairDetails } from '@shared/types/repairs';
-import { Pencil, Printer, Trash2, Truck, UserPlus, Wrench, Zap } from 'lucide-react';
+import { Pencil, Printer, ShieldCheck, Trash2, Truck, UserPlus, Wrench, Zap } from 'lucide-react';
 import { useIsManager } from '@/modules/auth/role';
 import { useEffect, useState } from 'react';
 import { StatusBadge } from '@/components/StatusBadge';
@@ -38,10 +38,23 @@ function warrantyText(r: { warrantyDays: number; deliveredAt: string | null }): 
   }
 }
 
+/** The warranty of the job, set right in the تجهيز flow: the same picker as the ready dialog, saved the moment it is chosen. */
+function WarrantySection({ details }: { details: RepairDetails }) {
+  const { repair } = details;
+  const { updateInfo } = useRepairActions(repair.id);
+  return (
+    <div className="space-y-2">
+      <WarrantyPicker value={repair.warrantyDays} onChange={(days) => updateInfo.mutate({ warrantyDays: days })} />
+      <p className="text-xs text-muted">{updateInfo.isPending ? 'جارٍ الحفظ…' : 'الاختيار بيتحفظ فورًا، ويبدأ الضمان من يوم التسليم للعميل.'}</p>
+    </div>
+  );
+}
+
 function InfoPanel({ details }: { details: RepairDetails }) {
   const { repair } = details;
   const { updateInfo } = useRepairActions(repair.id);
   const [edit, setEdit] = useState(false);
+  const [warrantyOpen, setWarrantyOpen] = useState(false);
   const [f, setF] = useState({ deviceType: repair.deviceType, deviceModel: repair.deviceModel ?? '', problem: repair.problem ?? '', notes: repair.notes ?? '', warrantyDays: repair.warrantyDays });
   const start = () => { setF({ deviceType: repair.deviceType, deviceModel: repair.deviceModel ?? '', problem: repair.problem ?? '', notes: repair.notes ?? '', warrantyDays: repair.warrantyDays }); setEdit(true); };
 
@@ -77,8 +90,20 @@ function InfoPanel({ details }: { details: RepairDetails }) {
       <dl className="space-y-1.5 text-sm">
         {row('النوع', repair.deviceType)}{row('الموديل', repair.deviceModel)}{row('العطل', repair.problem)}{row('ملاحظات', repair.notes)}
         {row('الاستلام', formatDateTime(repair.receivedAt))}{repair.deliveredAt && row('التسليم', formatDateTime(repair.deliveredAt))}
-        {row('الضمان', warrantyText(repair))}
+        <div className="flex flex-wrap items-center gap-2">
+          <dt className="w-20 shrink-0 text-muted">الضمان</dt>
+          <dd className="min-w-0 flex-1 font-semibold">{warrantyText(repair)}</dd>
+          <Button size="sm" variant="ghost" aria-expanded={warrantyOpen} onClick={() => setWarrantyOpen((v) => !v)}>
+            <ShieldCheck size={14} />{warrantyOpen ? 'إغلاق' : 'تحديد الضمان'}
+          </Button>
+        </div>
       </dl>
+      {warrantyOpen && (
+        <div className="rounded-lg border border-border bg-background p-3">
+          <WarrantyPicker value={repair.warrantyDays} onChange={(days) => updateInfo.mutate({ warrantyDays: days })} />
+          <p className="mt-2 text-xs text-muted">{updateInfo.isPending ? 'جارٍ الحفظ…' : 'الاختيار بيتحفظ فورًا.'}</p>
+        </div>
+      )}
     </section>
   );
 }
@@ -230,6 +255,8 @@ export function RepairDetailsDialog({ repairId, onClose }: { repairId: number | 
               <div className="overflow-hidden rounded-lg border border-border">
                 <Collapsible title="القطع المستخدمة" hint={d.items.length > 0 ? `${d.items.length} · ${formatEgp(d.repair.partsTotal)}` : 'لا يوجد'}><PartsPanel details={d} bare /></Collapsible>
                 <Collapsible title="التسعير والخصم" hint={formatEgp(d.repair.total)}><PricingPanel details={d} bare /></Collapsible>
+                {/* الضمان هنا، في نفس شاشة التجهيز اللي بيتسعّر فيها الجهاز ويطلع جاهز — مش مستخبي في «تعديل» */}
+                <Collapsible title="الضمان" hint={warrantyText(d.repair)}><WarrantySection details={d} /></Collapsible>
                 <Collapsible title="سجل الدفعات" hint={d.payments.length > 0 ? `${d.payments.length} دفعة` : 'لا يوجد'}><PaymentsList details={d} /></Collapsible>
                 <Collapsible title="سجل الحالات وربح العملية">
                   <ol className="space-y-2 border-s-2 border-border ps-4 text-sm">

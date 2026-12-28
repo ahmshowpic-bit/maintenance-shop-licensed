@@ -5,9 +5,10 @@ import type { FundSource } from '../../../../shared/types/treasury';
 import type { TreasuryService } from '../treasury/treasury.service';
 import type { CategoryRepository, DeviceModelRepository, ItemRepository, StockMovementRepository } from './inventory.repository';
 import type {
-  Category, CreateItemInput, DeviceModel, Item, ItemListParams, ItemSearchParams, ItemSearchResult,
-  StockAlert, StockMovement, StockStats, UpdateItemInput,
+  CashPurchaseInput, Category, CreateItemInput, DeviceModel, Item, ItemListParams, ItemSearchParams, ItemSearchResult,
+  StockAlert, StockMovement, StockStats, ToolListParams, ToolRow, ToolStats, UpdateItemInput,
 } from './types';
+import { cairoMonthRange } from '../treasury/monthRange';
 
 /** Item fields as the API receives them: compatible models arrive as NAMES (created on the fly), not ids. */
 export type ItemApiInput = Omit<CreateItemInput, 'compatibleModelIds'> & { compatibleModels?: string[]; openingQuantity?: number };
@@ -108,6 +109,41 @@ export class InventoryService {
   }
 
   stats(): StockStats { return this.items.getStockStats(); }
+
+  // ---- «الأدوات» section (tools + consumables: they live beside the stock, never inside it) ----------
+  tools(p: ToolListParams): { rows: ToolRow[]; total: number } { return this.items.toolsList(p); }
+  toolsStats(now: Date = new Date()): ToolStats { return this.items.toolsStats(cairoMonthRange(now).from); }
+  toolsValue(): number { return this.items.toolsValue(); }
+  /** The category a tool/consumable lands in when the caller does not name one. */
+  toolsCategoryId(): number | null { return this.items.toolsCategoryId(); }
+
+  /**
+   * A tool or consumable bought from OUTSIDE the suppliers (سوق، محل تاني) and paid out of the drawer: one transaction creates the
+   * item, receives its quantity and takes the money out of the drawer (refused if the drawer does not cover it, unless a fund source
+   * is given — the same rule as any other stock purchase).
+   */
+  cashPurchase(a: CashPurchaseInput): Item {
+    const id = this.tx.run(() => {
+      if (a.kind === 'part') throw new AppError('VALIDATION_ERROR', 'الشراء النقدي هنا للأدوات والمستلزمات فقط', 422);
+      const categoryId = a.categoryId ?? this.items.toolsCategoryId();
+      if (!categoryId) throw new AppError('VALIDATION_ERROR', 'لا يوجد تصنيف متاح للأدوات', 422);
+      const itemId = this.items.create({
+        name: a.name, categoryId, kind: a.kind, purchasePrice: a.unitCost, sellPrice: 0, minQuantity: a.minQuantity ?? 1,
+        condition: 'new', notes: a.boughtFrom ? `اشتريت من: ${a.boughtFrom}` : null, compatibleModelIds: [],
+      });
+      const movementId = this.stock.append({
+        itemId, changeQty: a.quantity, reason: 'purchase_receipt', priceAtTime: a.unitCost, refType: null, refId: null,
+        note: a.note ?? (a.boughtFrom ? `شراء من ${a.boughtFrom}` : null), ...(a.purchasedAt ? { createdAt: a.purchasedAt } : {}),
+      });
+      const total = a.quantity * a.unitCost;
+      if (total > 0) {
+        this.treasury.ensureDrawerCovers(total, a.fundFrom, 'شراء أدوات');
+        this.treasury.postStockPurchase({ stockMovementId: movementId, amount: total, note: a.boughtFrom ? `شراء ${a.name} من ${a.boughtFrom}` : `شراء ${a.name}` });
+      }
+      return itemId;
+    });
+    return this.getItem(id);
+  }
   alerts(): StockAlert[] { return this.items.getStockAlerts(); }
   brands(): string[] { return this.items.distinctBrands(); }
   suggestModels(q: string, limit: number): DeviceModel[] { return this.models.suggest(q, limit); }
@@ -152,11 +188,11 @@ export class InventoryService {
 
   // ---- used by the repairs workflow (through DevicesService ports) --------------------------------
 
-  getPartsForRepair(itemIds: number[]): Array<{ id: number; name: string; quantity: number; sellPrice: Piastres; purchasePrice: Piastres }> {
+  getPartsForRepair(itemIds: number[]): Array<{ id: number; name: string; quantity: number; sellPrice: Piastres; purchasePrice: Piastres; kind: 'part' | 'tool' | 'consumable' }> {
     const out = [];
     for (const id of itemIds) {
       const it = this.items.getById(id, false);            // live items only
-      if (it) out.push({ id: it.id, name: it.name, quantity: it.quantity, sellPrice: it.sellPrice, purchasePrice: it.purchasePrice });
+      if (it) out.push({ id: it.id, name: it.name, quantity: it.quantity, sellPrice: it.sellPrice, purchasePrice: it.purchasePrice, kind: it.kind });
     }
     return out;
   }
@@ -172,6 +208,17 @@ export class InventoryService {
     for (const l of lines) {
       this.stock.append({ itemId: l.itemId, changeQty: l.quantity, reason: 'repair_return', priceAtTime: l.costAtTime, refType: 'repair', refId: repairId, note: note ?? null });
     }
+  }
+
+  /**
+   * A return to the supplier takes the quantity back off the shelf (negative movement on the invoice line it came from).
+   * The money side is the supplier balance: supplier_returns nets it out (migration 062).
+   */
+  returnToSupplier(a: { itemId: number; quantity: number; unitCost: Piastres; purchaseId: number; note?: string | null }): number {
+    return this.stock.append({
+      itemId: a.itemId, changeQty: -a.quantity, reason: 'adjustment', priceAtTime: a.unitCost,
+      refType: 'supplier_purchase', refId: a.purchaseId, note: a.note ?? 'مرتجع للمورد',
+    });
   }
 
   /** Undo the stock of a deleted supplier invoice (negative 'adjustment' tied to the purchase). Fails with INSUFFICIENT_STOCK if it was already used. */

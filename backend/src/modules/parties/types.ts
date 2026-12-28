@@ -1,4 +1,5 @@
 import type { Piastres } from '../../core/utils/money';
+import type { ItemKind, SupplierReturnReason } from '../../../../shared/types/enums';
 
 export interface Party { id: number; name: string; phone: string | null; notes: string | null; createdAt: string; updatedAt: string; deletedAt: string | null }
 export type Customer = Party;
@@ -13,6 +14,20 @@ export interface SupplierPurchase {
   id: number; supplierId: number; itemId: number | null; itemName: string; quantity: number;
   unitCost: Piastres; totalCost: Piastres; paidAmount: Piastres; remaining: Piastres;
   purchasedAt: string; note: string | null; createdAt: string; deletedAt: string | null;
+  /** part | tool | consumable, from the inventory row the line was received into (null for a free-text legacy line). */
+  kind?: ItemKind | null;
+  /** Already sent back to the supplier on this line, and how much can still go back (bought − returned). */
+  returnedQty: number; returnableQty: number;
+}
+
+/** A return to the supplier. Always made from the invoice line it came from, so the source is never guessed. */
+export interface SupplierReturn {
+  id: number; supplierId: number; purchaseId: number; itemId: number | null; itemName: string; quantity: number;
+  unitCost: Piastres; totalCost: Piastres; reason: SupplierReturnReason; returnedAt: string; note: string | null; createdAt: string;
+}
+export interface NewSupplierReturn {
+  supplierId: number; purchaseId: number; itemId: number | null; itemName: string; quantity: number;
+  unitCost: Piastres; reason: SupplierReturnReason; returnedAt?: string; note?: string | null;
 }
 export interface NewSupplierPurchase {
   supplierId: number; itemId?: number | null; itemName: string; quantity: number; unitCost: Piastres;
