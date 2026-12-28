@@ -24,6 +24,14 @@ const pins = (JSON.parse(fs.readFileSync(pinFile, 'utf8')) as { pinned: Record<s
 const files = fs.readdirSync(dir).filter((f) => /^\d{3,}_[a-z0-9_]+\.sql$/.test(f)).sort();
 const digest = (f: string): string => createHash('sha256').update(fs.readFileSync(path.join(dir, f), 'utf8').replace(/\r\n/g, '\n')).digest('hex');
 
+// The schema maximum the program refuses to open a database above. It must be the highest migration that ships, or the
+// program applies a migration and then locks itself out of the database it just wrote (0.5.241 on 28 Dec 2026: migration
+// 062 shipped with APP_SCHEMA_MAX still at 61, so the first launch applied 062 and the next open refused it as too new).
+const settings = fs.readFileSync(path.join(process.cwd(), 'shared/types/settings.ts'), 'utf8');
+const declaredMax = Number(/APP_SCHEMA_MAX\s*=\s*(\d+)/.exec(settings)?.[1] ?? 0);
+const highest = Math.max(...files.map((f) => Number(/^(\d+)_/.exec(f)![1])));
+check('APP_SCHEMA_MAX is the highest migration that ships', declaredMax === highest, `declared ${declaredMax}, highest file ${highest}`);
+
 const changed = files.filter((f) => pins[f] !== undefined && pins[f] !== digest(f));
 const unpinned = files.filter((f) => pins[f] === undefined);
 const missing = Object.keys(pins).filter((f) => !files.includes(f));
