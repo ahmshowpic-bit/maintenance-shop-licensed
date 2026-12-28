@@ -122,6 +122,8 @@ export const syncApi = {
   attention: async () => (await syncRequest<SyncAttention>({ method: 'GET', url: '/sync/attention' })).data,
   headlineMismatches: async () => (await syncRequest<SyncHeadlineMismatch[]>({ method: 'GET', url: '/sync/headline-mismatches' })).data,
   compareResendCreate: async () => (await syncRequest<SyncCompareSession>({ method: 'POST', url: '/sync/compare-resend/session', data: {} })).data,
+  /** the shop's current session: creates one if there is none, joins it if there is */
+  compareResendOpen: async () => (await syncRequest<SyncCompareSession>({ method: 'POST', url: '/sync/compare-resend/open', data: {} })).data,
   compareResendRead: async (sessionId: string) => (await syncRequest<SyncCompareSession>({ method: 'GET', url: '/sync/compare-resend', params: { session: sessionId } })).data,
   compareResendPublish: async (sessionId: string) => (await syncRequest<SyncCompareSession>({ method: 'POST', url: `/sync/compare-resend/${encodeURIComponent(sessionId)}/publish`, data: {} })).data,
   compareResendRows: async (rows: SyncCompareSelection[]) => (await syncRequest<{ reJournaled: number }>({ method: 'POST', url: '/sync/compare-resend/resend', data: { rows } })).data,

@@ -151,6 +151,25 @@ service cloud.firestore {
         }
       }
 
+      // The shop's current comparison session, so both devices land in the same one without copying an id.
+      // One field set: which session, which generation, when, and which device wrote it. Nothing else is stored here.
+      match /ledgerCompareCurrent/{docId} {
+        allow get: if canRead();
+        allow list: if false;
+        allow create, update: if hasControl(shopId) && control(shopId).phoneUid != ''
+          && control(shopId).phoneState == 'verified'
+          && request.resource.data.sessionId is string
+          && request.resource.data.sessionId.matches('^[a-f0-9]{32}$')
+          && request.resource.data.generation == control(shopId).generation
+          && ((isPc() && request.resource.data.createdByDevice == 'pc'
+              && request.resource.data.createdByUid == request.auth.uid
+              && request.resource.data.createdByInstance == control(shopId).pcInstance)
+            || (phoneWriteOk() && request.resource.data.createdByDevice == 'android'
+              && request.resource.data.createdByUid == request.auth.uid
+              && request.resource.data.createdByInstance == control(shopId).phoneInstance));
+        allow delete: if false;
+      }
+
       // Compare-and-resend sessions: a generation-scoped manifest and one response per paired device.
       // The response contains ledger identity tuples and row UIDs only; names stay on each device.
       match /ledgerCompare/{sessionId} {

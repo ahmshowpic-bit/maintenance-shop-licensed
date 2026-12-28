@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { createCompareSession, publishCompareResponse, readCompareSession, reJournalOwnedRows, type CompareLists, type CompareTuple } from '../backend/src/core/sync/compareResend';
+import { createCompareSession, openCompareSession, publishCompareResponse, readCompareSession, reJournalOwnedRows, type CompareLists, type CompareTuple } from '../backend/src/core/sync/compareResend';
 import type { ADb } from '../backend/src/core/database/adb';
 import type { DeviceRole } from '../backend/src/core/sync/protocol';
 import type { FirestoreClient, FsDoc } from '../backend/src/core/sync/firestoreClient';
@@ -145,6 +145,24 @@ assert.equal(partner.peerReady, true);
 assert.equal(phoneView.peerReady, true);
 assert.deepEqual(phoneView.peer, pcLists);
 assert.deepEqual(partner.peer, phoneLists);
+
+// ---- both devices open the SAME session without an id: whoever is first creates it, the other joins ----------
+const pcOpened = await openCompareSession(pc as unknown as ADb, pcClient, 'pc');
+const phoneOpened = await openCompareSession(phone as unknown as ADb, phoneClient, 'android');
+assert.equal(phoneOpened.sessionId, pcOpened.sessionId, 'the phone joined the session the computer opened');
+assert.equal(pcOpened.peerReady, false);
+assert.equal(phoneOpened.peerReady, true, 'the phone sees the computer list it just published');
+assert.deepEqual(phoneOpened.peer, pcLists);
+const pcAfterPhone = await readCompareSession(pc as unknown as ADb, pcClient, 'pc', pcOpened.sessionId);
+assert.equal(pcAfterPhone.peerReady, true);
+assert.deepEqual(pcAfterPhone.peer, phoneLists);
+// a stale pointer (another generation) does not pull a device into yesterday's session
+const pointer = cloud.docs.get('ledgerCompareCurrent/state');
+assert.ok(pointer);
+cloud.docs.set('ledgerCompareCurrent/state', { ...pointer, fields: { ...pointer.fields, generation: 7 } });
+const afterStale = await openCompareSession(phone as unknown as ADb, phoneClient, 'android');
+assert.notEqual(afterStale.sessionId, pcOpened.sessionId, 'a pointer from another generation opens a fresh session');
+console.log('PASS both devices open one comparison session without copying an id');
 
 const createdByPc = await createCompareSession(pc as unknown as ADb, pcClient, 'pc');
 const pcManifestPath = `ledgerCompare/${createdByPc.sessionId}`;

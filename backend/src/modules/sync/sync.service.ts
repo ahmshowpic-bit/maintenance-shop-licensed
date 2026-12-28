@@ -31,7 +31,7 @@ import { owingCustomers, tableCounts, type ComparePayload } from '../../core/syn
 import { pruneQueue } from '../../core/sync/prune';
 import { firestoreExchange, PASS_BUDGET_MS, quotaSupervisorState } from '../../core/sync/firestore';
 import { pruneRecent, recentChanges, type RecentChange } from '../../core/sync/recent';
-import { createCompareSession, publishCompareResponse, readCompareSession, reJournalOwnedRows } from '../../core/sync/compareResend';
+import { createCompareSession, openCompareSession, publishCompareResponse, readCompareSession, reJournalOwnedRows } from '../../core/sync/compareResend';
 import type { CompareSessionView } from '../../core/sync/compareResend';
 import { detectDuplicates, openDuplicates, type DuplicatePair } from '../../core/sync/duplicates';
 import {
@@ -772,6 +772,11 @@ export class SyncService {
 
   async compareResendCreate(): Promise<CompareSessionView> {
     return this.withCompareClient((db, client) => createCompareSession(db, client, this.o.device as 'pc' | 'android'));
+  }
+
+  /** «افتح المقارنة»: the shop's current session, the same on both devices, with no id to copy. */
+  async compareResendOpen(): Promise<CompareSessionView> {
+    return this.withCompareClient((db, client) => openCompareSession(db, client, this.o.device as 'pc' | 'android'));
   }
 
   async compareResendRead(sessionId: string): Promise<CompareSessionView> {

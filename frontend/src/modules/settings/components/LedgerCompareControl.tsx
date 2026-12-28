@@ -32,7 +32,7 @@ export function LedgerCompareControl({ startToken = 0 }: { startToken?: number }
     finally { setBusy(false); }
   };
   useEffect(() => {
-    if (startToken > 0) void run(() => syncApi.compareResendCreate());
+    if (startToken > 0) void run(() => syncApi.compareResendOpen());
   }, [startToken]);
   // The session is created on the PC only, and the phone only enters it, so the id has to leave this screen easily.
   const copy = async (): Promise<void> => {
@@ -42,7 +42,11 @@ export function LedgerCompareControl({ startToken = 0 }: { startToken?: number }
     if (done) toast.success('تم نسخ معرّف الجلسة — الصقه على الهاتف');
     else toast.error('تعذّر النسخ. حدد المعرّف وانسخه يدويًا.');
   };
-  const start = (): void => { void run(() => syncApi.compareResendCreate(), 'تم إنشاء جلسة المقارنة. أدخل معرّفها على الجهاز الآخر.'); };
+  // Both devices of one shop open the SAME session: the backend keeps the current one, so nobody copies an id.
+  const open = (announce = false): void => {
+    void run(() => syncApi.compareResendOpen(), announce ? 'المقارنة اتفتحت على الجهازين' : undefined);
+  };
+  useEffect(() => { open(); /* once, when the card appears */ }, []);
   const load = (): void => {
     const id = sessionId.trim();
     if (!id) { toast.error('أدخل معرّف جلسة المقارنة.'); return; }
@@ -94,9 +98,9 @@ export function LedgerCompareControl({ startToken = 0 }: { startToken?: number }
   return (
     <section className="mt-4 rounded-xl border border-border p-3" aria-labelledby="ledger-compare-title">
       <h3 id="ledger-compare-title" className="text-sm font-bold">مقارنة قوائم الحركات</h3>
-      <p className="mt-1 text-xs leading-6 text-muted">تنشئ الجلسة قائمة مقارنة فقط. لن يعاد إرسال أي قيد حتى تختاره صراحةً بعد ظهور الفروق.</p>
+      <p className="mt-1 text-xs leading-6 text-muted">المقارنة بتفتح لوحدها على الجهازين بنفس الجلسة — مش محتاج تنسخ معرّف. تنشئ الجلسة قائمة مقارنة فقط، ولن يعاد إرسال أي قيد حتى تختاره صراحةً بعد ظهور الفروق.</p>
       <div className="mt-3 flex flex-wrap gap-2">
-        <Button size="sm" variant="outline" disabled={busy} onClick={start}>{busy ? 'جارٍ التحضير…' : 'إنشاء جلسة جديدة'}</Button>
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => open(true)}>{busy ? 'جارٍ الفتح…' : 'افتح المقارنة'}</Button>
         <Input aria-label="معرّف جلسة المقارنة" value={sessionId} onChange={(event) => setSessionId(event.target.value)} placeholder="أدخل معرّف الجلسة من الجهاز الآخر" className="min-w-[16rem] flex-1" />
         <Button size="sm" variant="outline" disabled={!sessionId.trim()} onClick={() => void copy()}>نسخ المعرّف</Button>
         <Button size="sm" variant="outline" disabled={busy || !sessionId.trim()} onClick={load}>تحديث المقارنة</Button>
