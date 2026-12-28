@@ -105,9 +105,35 @@ jobs:
           credentials_json: '${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}'
           create_credentials_file: true
           cleanup_credentials: true
+      # The deploy is the release gate, so it stays blocking. It fails invisibly otherwise: the runner's log cannot be
+      # downloaded with the automation token, and an exit code alone says nothing. These two steps therefore print the
+      # failure INTO an annotation (::error) - the one channel that reaches us - so the real message is readable:
+      # first the CLI's reach on the Management API (projects:list needs firebase.projects.get, which the deploy also
+      # needs to resolve the project), then the deploy itself with --debug and the tail of its output.
+      - name: Firebase CLI reaches the project (diagnostic)
+        shell: pwsh
+        run: |
+          $version = (npx --yes firebase-tools@16.0.1 --version 2>&1 | Out-String).Trim()
+          Write-Host "firebase-tools version: $version"
+          $list = (npx --yes firebase-tools@16.0.1 projects:list --non-interactive 2>&1 | Out-String)
+          $code = $LASTEXITCODE
+          Write-Host $list
+          Write-Host "projects:list exit $code"
+          if ($code -ne 0) {
+            $tail = (($list -split "`n" | Where-Object { $_.Trim() } | Select-Object -Last 6) -join ' | ')
+            Write-Host "::error title=firebase-diagnostic::projects:list failed ($code): $tail"
+          }
       - name: Deploy Firestore rules (blocks release)
         shell: pwsh
-        run: npx --yes firebase-tools@16.0.1 --non-interactive deploy --only firestore:rules --project fixmanager-72745
+        run: |
+          npx --yes firebase-tools@16.0.1 --non-interactive deploy --only firestore:rules --project fixmanager-72745 --debug 2>&1 | Tee-Object -FilePath firebase-deploy.log
+          $code = $LASTEXITCODE
+          Write-Host "deploy exit $code"
+          if ($code -ne 0) {
+            $tail = ((Get-Content firebase-deploy.log | Where-Object { $_.Trim() } | Select-Object -Last 25) -join ' | ')
+            Write-Host "::error title=firebase-deploy::deploy failed ($code): $tail"
+            exit 1
+          }
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.ver.outputs.v }}
