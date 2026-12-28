@@ -62,7 +62,7 @@ export interface ToolRow {
 }
 export interface ToolListQuery { q?: string; type?: 'all' | 'tool' | 'consumable' | 'low'; page?: number; pageSize?: number }
 export interface ToolStats {
-  toolsCount: number; consumablesCount: number; monthPurchases: Piastres; runningLow: number; totalPieces: number; totalValue: Piastres;
+  toolsCount: number; consumablesCount: number; monthPurchases: Piastres; runningLow: number; /** Of runningLow, how many are at zero (خلص) rather than merely low. */ finished: number; totalPieces: number; totalValue: Piastres;
 }
 /** Cash purchase from outside the suppliers: creates the item and pays for it out of the drawer in one transaction. */
 export interface CashPurchaseBody {

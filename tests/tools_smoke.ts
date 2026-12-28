@@ -87,6 +87,12 @@ assert.equal(n('SELECT COUNT(*) n FROM supplier_purchases WHERE item_id = ?', ca
 const tstats = ok(await api('GET', '/inventory/tools/stats')).data as any;
 assert.equal(tstats.toolsCount, 1); assert.equal(tstats.consumablesCount, 1);
 assert.ok(tstats.monthPurchases >= 12 * 12000);
+// one counter for everything he has to buy: rows at or below the minimum, of which the ones at zero are «خلص»
+const lowRows = n(`SELECT COUNT(*) n FROM items WHERE deleted_at IS NULL AND kind IN ('tool','consumable') AND quantity <= min_quantity`);
+const zeroRows = n(`SELECT COUNT(*) n FROM items WHERE deleted_at IS NULL AND kind IN ('tool','consumable') AND quantity = 0`);
+assert.equal(tstats.runningLow, lowRows);
+assert.equal(tstats.finished, zeroRows);
+assert.ok(tstats.finished <= tstats.runningLow, 'finished rows are a part of the counter, never extra');
 t('cash purchase: consumable created, stock in, drawer out, no supplier debt');
 
 // the drawer rule still applies to a cash purchase

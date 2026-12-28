@@ -88,7 +88,8 @@ export function ToolsPage() {
         <Counter label="أصناف الأدوات" hint="عدة ومفكات وأجهزة فحص" value={String(stats.data?.toolsCount ?? 0)} />
         <Counter label="مواد استهلاكية" hint="لاصق، شرايط، كحول، قفازات" value={String(stats.data?.consumablesCount ?? 0)} />
         <Counter label="مشتريات الشهر" hint="من الموردين ومن بره" value={formatEgp(stats.data?.monthPurchases ?? 0)} />
-        <Counter label="قربت تخلص" hint="وصلت للحد الأدنى" value={String(stats.data?.runningLow ?? 0)} alert={(stats.data?.runningLow ?? 0) > 0} />
+        {/* One number he can act on: everything at or below the minimum. Items at zero are «خلص», the rest «قربت تخلص». */}
+        <Counter label="محتاج تشتري" hint={(stats.data?.finished ?? 0) > 0 ? `منهم ${stats.data?.finished} خلصوا` : 'وصلت للحد الأدنى'} value={String(stats.data?.runningLow ?? 0)} alert={(stats.data?.runningLow ?? 0) > 0} />
       </div>
 
       <Card className="overflow-hidden">

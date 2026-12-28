@@ -339,6 +339,7 @@ export class ItemRepository extends BaseRepository {
       SELECT COALESCE(SUM(i.kind = 'tool'), 0)       AS tools_count,
              COALESCE(SUM(i.kind = 'consumable'), 0) AS consumables_count,
              COALESCE(SUM(i.quantity <= i.min_quantity), 0) AS running_low,
+             COALESCE(SUM(i.quantity = 0), 0)        AS finished,
              COALESCE(SUM(i.quantity), 0)            AS total_pieces,
              COALESCE(SUM(i.quantity * i.purchase_price), 0) AS total_value
       ${base}`).get());

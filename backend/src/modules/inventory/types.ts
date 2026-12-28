@@ -59,7 +59,7 @@ export interface ToolRow {
   lastSource: 'supplier' | 'cash' | null;
   lastSupplierId: number | null; lastSupplierName: string | null; lastPurchaseAt: string | null; lastPurchaseQty: number | null;
 }
-export interface ToolStats { toolsCount: number; consumablesCount: number; monthPurchases: Piastres; runningLow: number; totalPieces: number; totalValue: Piastres }
+export interface ToolStats { toolsCount: number; consumablesCount: number; monthPurchases: Piastres; runningLow: number; finished: number; totalPieces: number; totalValue: Piastres }
 export interface CashPurchaseInput {
   name: string; kind: ItemKind; categoryId?: number; quantity: number; unitCost: Piastres;
   boughtFrom?: string | null; purchasedAt?: string; note?: string | null; minQuantity?: number;
