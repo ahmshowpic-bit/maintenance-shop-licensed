@@ -204,7 +204,7 @@ export async function publishPending(
   // other: while the queue is in waiting-recovery mode they must still publish, and they must travel as the FULL row with
   // every parent, never as a changed-fields partial — a partial says «only these fields moved», which is the opposite of
   // what a repair means, and it is why a re-sent row could reach the peer and change nothing there.
-  const recoveryActor = (actor: string): boolean =>
+  const recoveryActor = (actor: string | null): boolean =>
     actor === 'sync-recovery' || actor === 'sync-repair' || actor === 'sync-compare';
   const entries = (await pendingChanges(db, 200)).filter((e) => isSynced(e.tbl)
     && (!waitingRecovery || recoveryActor(e.actor)));
