@@ -24,7 +24,7 @@ export function SyncHeadlineMismatch() {
   return (
     <section role="alert" className="rounded-xl border border-warning/60 bg-warning-soft/50 p-4">
       <h2 className="font-bold text-warning">أرقام الجهازين مختلفة</h2>
-      <p className="mt-1 text-sm">لا توجد تغييرات معلّقة. الأرقام دي مختلفة بين الجهازين. لو فضلت مختلفة بعد ما تفتح الاتنين مع بعض، ابعت تشخيص المزامنة للدعم:</p>
+      <p className="mt-1 text-sm">لا توجد تغييرات معلّقة. الأرقام دي مختلفة بين الجهازين، والمزامنة بتصلّحها لوحدها في الخلفية:</p>
       <ul className="mt-2 space-y-1 text-sm">
         {mismatches.map((m) => <li key={m.key}><strong>{m.label}:</strong> {formatEgp(m.own)} هنا، {formatEgp(m.peer)} على الجهاز الآخر</li>)}
       </ul>
