@@ -266,5 +266,5 @@ export function shouldTouchFirebase(g: IdleGate): boolean {
   // ever: the peer's rows sat in its journal, our exchanges said recv=0, and the pass kept
   // re-sending the same rows into a journal nobody read. The listener is a fast path, not the
   // only path: read the journal on our own clock whatever the listener claims.
-  return g.peerKnown !== false && g.listenerDeadCatchupDue !== false;
+  return g.peerKnown !== false && g.listenerDeadCatchupDue === true;
 }

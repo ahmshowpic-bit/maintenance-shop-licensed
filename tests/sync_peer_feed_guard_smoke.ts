@@ -5,7 +5,8 @@ const idle = {
   verified: true, listenerLive: true, pending: 0, peerPending: 0, waiting: 0,
   conflicts: 0, duplicates: 0, reconcileNeeded: false, backupDue: false, pairingOrTransfer: false,
 };
-assert.equal(shouldTouchFirebase(idle), false);
+assert.equal(shouldTouchFirebase({ ...idle, listenerDeadCatchupDue: false }), false, 'a live listener with the catch-up not due makes zero calls');
+assert.equal(shouldTouchFirebase({ ...idle, listenerDeadCatchupDue: true }), true, 'the catch-up read is due on its own clock, whatever the listener claims');
 assert.equal(shouldTouchFirebase({ ...idle, peerHasWork: true }), true, 'peer work opens the gate with a live listener');
 assert.equal(shouldTouchFirebase({ ...idle, peerHasWork: true, visible: false }), false, 'hidden still makes zero calls');
 assert.equal(shouldTouchFirebase({ ...idle, peerHasWork: true, paired: false }), false, 'unpaired still makes zero calls');
