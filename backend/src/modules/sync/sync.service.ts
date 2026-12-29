@@ -389,6 +389,9 @@ export class SyncService {
     // backed off must never be the reason the pass stops running. The pass keeps its own five-minute gate, so this only
     // decides when to ask — and it asks whether or not the exchange touched anything.
     this.reconcileTimer ??= setInterval(() => { void this.autoReconcile().catch(() => undefined); }, 60_000);
+    // Never let the pass's clock hold a Node process open: every smoke suite that builds this service would hang for ever
+    // after its last check instead of exiting. In Electron the app's own windows keep the process alive anyway.
+    (this.reconcileTimer as unknown as { unref?: () => void }).unref?.();
     this.autoRun = setInterval(() => {
       if (this.autoTickInFlight) return; // ticks never stack behind a slow exchange
       if (Date.now() < this.autoNextAt) return; // failure backoff (below)
