@@ -265,6 +265,12 @@ export async function adoptVerifiedBootstrap(db: ADb, pcClient: FirestoreClient)
   if (!control || control.phoneState !== 'verified') return false;
   if (Number(control.generation) !== Number(local.generation)) return false;
   await setLocal(db, { state: 'verified', detail: null });
+  // No transfer is running any more, so the per-section bar must go with it: it was the phone's download progress mirrored
+  // onto this device, and left behind it says «الرئيسية والدرج والأرباح — جارٍ الآن» for ever while the phone's own screen
+  // says every section finished. Two screens disagreeing about reality is worse than one bar that is simply absent.
+  await dropSetting(db, SECTIONS_KEY).catch(() => undefined);
+  await putSetting(db, CHUNKS_DONE_KEY, '0').catch(() => undefined);
+  await dropSetting(db, 'sync_bootstrap_chunks_total').catch(() => undefined);
   return true;
 }
 
