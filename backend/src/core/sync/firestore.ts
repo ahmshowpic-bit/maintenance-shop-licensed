@@ -200,8 +200,14 @@ export async function publishPending(
     && /^waiting-(phone|local)-changes$/.test(local.detail ?? '');
   if (ctx.role === 'android' && local.state !== 'verified' && !waitingRecovery) return 0;
   if (ctx.role === 'pc' && local.state === 'fenced') return 0;
+  // «المصالحة التلقائية» re-journals the rows the peer lacks with actor 'sync-compare'. They are recovery work like any
+  // other: while the queue is in waiting-recovery mode they must still publish, and they must travel as the FULL row with
+  // every parent, never as a changed-fields partial — a partial says «only these fields moved», which is the opposite of
+  // what a repair means, and it is why a re-sent row could reach the peer and change nothing there.
+  const recoveryActor = (actor: string): boolean =>
+    actor === 'sync-recovery' || actor === 'sync-repair' || actor === 'sync-compare';
   const entries = (await pendingChanges(db, 200)).filter((e) => isSynced(e.tbl)
-    && (!waitingRecovery || e.actor === 'sync-recovery' || e.actor === 'sync-repair'));
+    && (!waitingRecovery || recoveryActor(e.actor)));
   if (!entries.length) return 0;
   const instance = await ensureInstance(db);
   // Batch/partial wire forms only to a peer that announced it understands
@@ -239,7 +245,7 @@ export async function publishPending(
     // own change travels in this same journal prefix, needs no second copy.
     const parents = row ? await parentsFor(db, e.tbl, row) : [];
     const keptParents: typeof parents = [];
-    const recovery = e.actor === 'sync-recovery' || e.actor === 'sync-repair';
+    const recovery = recoveryActor(e.actor);
     for (const p of parents) {
       const pid = Number(p.row.id);
       // Recovery republishes a row the peer may never have landed despite a
