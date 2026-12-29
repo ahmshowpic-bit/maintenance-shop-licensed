@@ -14,7 +14,6 @@ import type { ADb } from '../database/adb';
 import type { FirestoreClient } from './firestoreClient';
 import type { DeviceRole } from './protocol';
 import { reJournalOwnedRows } from './compareResend';
-import { storedPeerPresence } from './presence';
 import { ownPendingCount, PEER_OWING_KEYS } from './compare';
 
 export const RECONCILE_TABLES = ['capital_transactions', 'profit_transactions', 'repair_payments', 'stock_movements',
@@ -287,6 +286,9 @@ export async function autoReconcile(
   const stop = async (gate: PassStatus['gate'], extra: Partial<PassStatus> = {}): Promise<ReconcileResult> => {
     await writeStatus({ gate, ownGeneration: generation, peerGeneration: null, peerDigestAgeMs: null,
       ownPending: null, peerPending: null, differingBuckets: null, bucketsOpened: null, repairs: null, incoming: null, ...extra });
+    // An attempt that stopped counts as an attempt: without this the caller would try again on every tick, and each try
+    // is a Firestore read of the peer's digest. One attempt per interval, whatever the outcome.
+    await putSetting(db, `${STATUS_KEY}_at`, String(nowMs)).catch(() => undefined);
     return { repaired: 0, incoming: 0, unresolved: await unresolvedFromStore(db), skipped: gate === 'ran' ? undefined : gate };
   };
 
@@ -305,21 +307,24 @@ export async function autoReconcile(
   const last = Number((await setting(db, `${STATUS_KEY}_at`)) ?? 0);
   if (last && nowMs - last < PASS_INTERVAL_MS) return await stop('throttled');
 
-  const presence = await storedPeerPresence(db, nowMs);
-  if (presence.peerOnline !== true) return await stop('peer-offline');
+  // Liveness is the peer's own digest document, not the stored presence setting. Presence is written by the peer's
+  // exchange tick, and that tick is skipped entirely while a device is idle (shouldTouchFirebase) — so on a quiet shop
+  // the setting expired, this pass stopped at «peer-offline» for ever, and the very rows that needed healing never moved.
+  // The digest's server-stamped updateTime says the same thing without depending on the other device being busy.
+  const peerDoc = await client.getDoc(digestPath(peerRole)).catch(() => null);
+  const peer = parseDigests(peerDoc);
+  const peerGeneration = peerDoc && peerDoc.fields.generation !== undefined ? Number(peerDoc.fields.generation) : null;
+  const serverStamp = peerDoc?.updateTime ? Date.parse(peerDoc.updateTime) : Number.NaN;
+  const writtenStamp = peerDoc ? Date.parse(String(peerDoc.fields.at ?? '')) : Number.NaN;
+  const peerStamp = Number.isFinite(serverStamp) ? serverStamp : writtenStamp;
+  const peerDigestAgeMs = Number.isFinite(peerStamp) ? nowMs - peerStamp : null;
+  if (!peer || peerGeneration !== generation || peerDigestAgeMs === null || peerDigestAgeMs > PEER_DIGEST_FRESH_MS) {
+    return await stop('peer-digest-stale', { peerGeneration, peerDigestAgeMs });
+  }
 
   const ownPending = await ownPendingCount(db);
   const peerPending = Number((await setting(db, PEER_OWING_KEYS.pending)) ?? 0);
-  if (ownPending !== 0 || peerPending !== 0) return await stop('queue-busy', { ownPending, peerPending });
-
-  const peerDoc = await client.getDoc(digestPath(peerRole)).catch(() => null);
-  const peer = parseDigests(peerDoc);
-  const peerAt = peerDoc ? Date.parse(String(peerDoc.fields.at ?? '')) : Number.NaN;
-  const peerGeneration = peerDoc && peerDoc.fields.generation !== undefined ? Number(peerDoc.fields.generation) : null;
-  const peerDigestAgeMs = Number.isFinite(peerAt) ? nowMs - peerAt : null;
-  if (!peer || peerGeneration !== generation || !Number.isFinite(peerAt) || nowMs - peerAt > PEER_DIGEST_FRESH_MS) {
-    return await stop('peer-digest-stale', { ownPending, peerPending, peerGeneration, peerDigestAgeMs });
-  }
+  if (ownPending !== 0 || peerPending !== 0) return await stop('queue-busy', { ownPending, peerPending, peerGeneration, peerDigestAgeMs });
 
   // A peer whose data moved deserves a fresh set of attempts: rows given up on earlier are retried once it changes.
   const peerSig = signature(peer);

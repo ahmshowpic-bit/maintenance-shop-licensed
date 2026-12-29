@@ -128,13 +128,17 @@ assert.equal(second.skipped, 'throttled');
 assert.equal(journalCount(pc), 3);
 console.log('PASS the pass interval stops a second pass a second later');
 
-// ---- a pass with the peer offline does nothing at all --------------------------------------------------------------
-put(pc, 'sync_presence_peer_at', new Date(Date.now() - 10 * 60_000).toISOString());
+// ---- a peer that stopped publishing its digest is a closed device, whatever its presence setting says -------------
+// Presence is written by the peer's own exchange tick, and an idle device never runs one — so the pass must judge the
+// digest, not the setting. Here the setting says «online» while the digest is ten minutes old.
+put(pc, 'sync_presence_peer_at', new Date(Date.now() + 6 * 60_000).toISOString());
 clearThrottle(adb(pc)); drainQueue(pc);
+const closedDoc = cloud.docs.get('ledgerDigest/android')!;
+cloud.docs.set('ledgerDigest/android', { ...closedDoc, fields: { ...closedDoc.fields, at: new Date(Date.now() - 10 * 60_000).toISOString() } });
 const offline = await autoReconcile(adb(pc), client, 'pc', generation, Date.now() + 6 * 60_000);
-assert.equal(offline.skipped, 'peer-offline');
+assert.equal(offline.skipped, 'peer-digest-stale', `a stale digest means a closed device: ${JSON.stringify(offline)}`);
 assert.equal(journalCount(pc), 3, 'nothing was re-sent while the phone was closed');
-console.log('PASS with the phone closed nothing happens and nothing is lost');
+console.log('PASS a peer whose digest went stale is treated as closed, even with a fresh presence setting');
 
 // ---- a stale peer digest is refused the same way -----------------------------------------------------------------
 const staleAt = Date.now() + 12 * 60_000;
