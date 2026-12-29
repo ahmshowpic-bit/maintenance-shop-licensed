@@ -70,11 +70,8 @@ export function createPeerFeedHealthGuard(): (probe: PeerFeedProbe) => boolean {
     const peerMs = p.peerAt ? Date.parse(p.peerAt) : NaN;
     const exchangeMs = p.lastExchangeAt ? Date.parse(p.lastExchangeAt) : NaN;
     const listenerMs = p.listenerLastAt ? Date.parse(p.listenerLastAt) : 0;
-    // «Feed quiet» must mean the peer has rows waiting for us and our feed delivered none of them. It used to require
-    // peerPending === 0, so a shop where nothing moved at all — the normal state — looked like a dead feed every time the
-    // peer's heartbeat advanced past our last real exchange, and the app rebuilt a healthy listener over and over.
     const condition = Number.isFinite(peerMs) && Number.isFinite(exchangeMs) && peerMs > exchangeMs
-      && listenerMs < peerMs && p.peerPending > 0;
+      && listenerMs < peerMs && p.peerPending === 0;
     const reset = (): void => { quietSince = 0; quietDelivered = -1; lastPeerAt = ''; probes = 0; heartbeatAdvances = 0; };
     if (!condition) { reset(); return false; }
     const now = p.now ?? Date.now();
