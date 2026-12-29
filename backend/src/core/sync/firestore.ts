@@ -36,7 +36,7 @@ import { maybeReconcileOwing } from './reconcile';
 import { owingDigest, syncDigest, PEER_OWING_KEYS } from './compare';
 import { captureWaitingCloseCandidates, closeAlreadyPresentWaiting, type WaitingCloseCandidate, type WaitingCloseResult } from './waitingClose';
 import {
-  advanceBaselinesFromAck, approvePairingIfAny, checkBootstrapAck, downloadBootstrap, localBootstrap, queueDigestRecovery, resendTrapped, recordLastExchange,
+  adoptVerifiedBootstrap, advanceBaselinesFromAck, approvePairingIfAny, checkBootstrapAck, downloadBootstrap, localBootstrap, queueDigestRecovery, resendTrapped, recordLastExchange,
   pollPairingApproval, pruneQueue, publishBootstrap, readControl, readManifest, refreshPhoneProgress, writeAck, writeControl, handleBootstrapRetryRequest,
   type AckRow, type BootstrapState, type ControlState, type DeviceRole,
   withCoalescedSyncOperation,
@@ -829,6 +829,9 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
         await contain('bootstrap-ack-check', () => checkBootstrapAck(db, ctx.client), undefined);
       }
       await contain('bootstrap-progress', () => refreshPhoneProgress(db, ctx.client, control!.generation), undefined);
+      // A phone that has already marked this pairing verified is not waiting for anything: adopt it rather than sit in
+      // «bootstrapping» for ever on an ack the prune may have removed.
+      await contain('bootstrap-adopt', () => adoptVerifiedBootstrap(db, ctx.client), false);
       const fresh = await contain('bootstrap-read-control', () => readControl(ctx.client), null);
       if (fresh) control = fresh;
       if (!reopened && reconciling && drained > 0 && !held) {

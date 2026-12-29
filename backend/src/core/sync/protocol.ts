@@ -249,6 +249,25 @@ export async function bootstrapStatus(db: ADb, role: DeviceRole): Promise<Bootst
   };
 }
 
+/**
+ * A transfer the phone has already finished must not pin the computer in «bootstrapping» for ever.
+ *
+ * The phone marks the pairing verified in the control record the moment it applies the snapshot, and the computer's ack
+ * document may be swept by its own prune before the computer reads it. When the control record says the phone is verified
+ * at this generation, the transfer is done from the phone's side: the computer adopts it instead of waiting for an ack that
+ * will never be written again. Without this, a stranded «bootstrapping» also stops the reconcile pass (it only runs on a
+ * verified device) and makes every exchange take the transfer path, which moves nothing.
+ */
+export async function adoptVerifiedBootstrap(db: ADb, pcClient: FirestoreClient): Promise<boolean> {
+  const local = await localBootstrap(db);
+  if (local.state !== 'bootstrapping' && local.state !== 'verifying') return false;
+  const control = await readControl(pcClient).catch(() => null);
+  if (!control || control.phoneState !== 'verified') return false;
+  if (Number(control.generation) !== Number(local.generation)) return false;
+  await setLocal(db, { state: 'verified', detail: null });
+  return true;
+}
+
 /** The owner wrote the recovery code down: stop showing it. */
 
 /** Phone clean-retry request: discard was phone-side; PC increments generation and

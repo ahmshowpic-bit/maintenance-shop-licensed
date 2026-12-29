@@ -32,7 +32,7 @@ import { pruneQueue } from '../../core/sync/prune';
 import { firestoreExchange, PASS_BUDGET_MS, quotaSupervisorState } from '../../core/sync/firestore';
 import { pruneRecent, recentChanges, type RecentChange } from '../../core/sync/recent';
 import { createCompareSession, publishCompareResponse, readCompareSession, reJournalOwnedRows } from '../../core/sync/compareResend';
-import { autoReconcile, unresolvedFromStore, type ReconcileResult } from '../../core/sync/autoReconcile';
+import { autoReconcile, recordPassGate, unresolvedFromStore, type ReconcileResult } from '../../core/sync/autoReconcile';
 import type { CompareSessionView } from '../../core/sync/compareResend';
 import { detectDuplicates, openDuplicates, type DuplicatePair } from '../../core/sync/duplicates';
 import {
@@ -355,6 +355,8 @@ export class SyncService {
 
   /** One exchange. Safe to call on every open: a second run in the same moment joins the first instead of stacking. */
   private autoRun: ReturnType<typeof setInterval> | null = null;
+  /** the reconcile pass's own clock, never the exchange tick's */
+  private reconcileTimer: ReturnType<typeof setInterval> | null = null;
   private autoTickInFlight = false;
   private autoFailures = 0;
   private autoNextAt = 0;
@@ -383,6 +385,10 @@ export class SyncService {
     if (!this.allowed) return;
     registerInstantSync(this.instant);
     if (this.autoRun || this.explicitDisconnect || (!this.session && !this.o.restoreSession)) return; // explicit disconnect/no grant: never arm; a dead session restores on tick
+    // The pass gets its own timer, independent of the exchange tick: a tick that is gated, in flight for ten seconds or
+    // backed off must never be the reason the pass stops running. The pass keeps its own five-minute gate, so this only
+    // decides when to ask — and it asks whether or not the exchange touched anything.
+    this.reconcileTimer ??= setInterval(() => { void this.autoReconcile().catch(() => undefined); }, 60_000);
     this.autoRun = setInterval(() => {
       if (this.autoTickInFlight) return; // ticks never stack behind a slow exchange
       if (Date.now() < this.autoNextAt) return; // failure backoff (below)
@@ -799,9 +805,18 @@ export class SyncService {
     if (last && Date.now() - last < 5 * 60_000) return { repaired: 0, incoming: 0, unresolved: await unresolvedFromStore(db), skipped: 'throttled' };
     const cfg = this.o.firebase?.();
     const local = await localBootstrap(db).catch(() => null);
-    if (!cfg || !local || local.state !== 'verified') return { repaired: 0, incoming: 0, unresolved: [], skipped: 'peer-offline' };
+    // A pass that cannot run still says why in its record. It used to return in silence, so the diagnostics showed the last
+    // pass that DID run and nothing about the ones that stopped happening — a stranded «bootstrapping» looked like a pass
+    // that simply never fired again.
+    if (!cfg || !local || local.state !== 'verified') {
+      await recordPassGate(db, 'peer-offline', local?.generation ?? 0).catch(() => undefined);
+      return { repaired: 0, incoming: 0, unresolved: [], skipped: 'peer-offline' };
+    }
     const shopId = await linkedShopId(db).catch(() => null) ?? local.shop_id;
-    if (!shopId) return { repaired: 0, incoming: 0, unresolved: [], skipped: 'peer-offline' };
+    if (!shopId) {
+      await recordPassGate(db, 'peer-offline', local.generation).catch(() => undefined);
+      return { repaired: 0, incoming: 0, unresolved: [], skipped: 'peer-offline' };
+    }
     return withDeviceClient(db, cfg, shopId, (client) => autoReconcile(db, client, this.o.device as 'pc' | 'android', local.generation));
   }
 

@@ -411,5 +411,18 @@ export async function unresolvedFromStore(db: ADb): Promise<UnresolvedRow[]> {
   return [...counts.entries()].map(([tbl, count]) => ({ tbl, count }));
 }
 
+/**
+ * Record a pass that never reached the store — the caller refused to build a client because the device is not verified or
+ * has no config. Without this the record froze at the last pass that did run, and the diagnostics could not say why the
+ * pass stopped happening at all.
+ */
+export async function recordPassGate(db: ADb, gate: 'peer-offline' | 'throttled' | 'queue-busy' | 'peer-digest-stale',
+  generation: number): Promise<void> {
+  const record: PassStatus = { at: new Date().toISOString(), gate, ownGeneration: generation, peerGeneration: null,
+    peerDigestAgeMs: null, ownPending: null, peerPending: null, differingBuckets: null, bucketsOpened: null,
+    repairs: null, incoming: null };
+  await putSetting(db, PASS_STATUS_KEY, JSON.stringify(record)).catch(() => undefined);
+}
+
 /** Forget a row's attempts: called when the peer digest changes, so a repaired shop is retried from scratch. */
 export async function clearThrottle(db: ADb): Promise<void> { await putSetting(db, THROTTLE_KEY, '{}'); }
