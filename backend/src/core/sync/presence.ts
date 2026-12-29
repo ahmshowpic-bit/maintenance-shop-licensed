@@ -215,12 +215,30 @@ const FIGURE_LABELS: Record<keyof HeadlineFigures, string> = {
   profit: 'الأرباح', drawer: 'الدرج', stockValue: 'قيمة المخزون',
   customerRemaining: 'متبقي عند العملاء', supplierDue: 'مستحقات الموردين',
 };
+const MISMATCH_PENDING_SIG_KEY = 'sync_mismatch_pending_sig';
+const MISMATCH_PENDING_SINCE_KEY = 'sync_mismatch_pending_since';
+/** The same pending state for this long is not progress, and the warning must speak again. */
+const PENDING_STUCK_MS = 10 * 60_000;
+
 export async function storedFigureMismatches(db: ADb, nowMs = Date.now()): Promise<FigureMismatch[]> {
   const presence = await storedPeerPresence(db, nowMs);
   if (presence.peerOnline !== true) return [];
   const ownPending = await ownPendingCount(db);
   const peerPending = Number(await setting(db, PEER_OWING_KEYS.pending) ?? 0);
-  if (ownPending !== 0 || peerPending !== 0) return [];
+  // Pending work explains a difference only while it is moving. The banner used to go silent for as long as anything was
+  // pending, so a pass that re-sent the same rows for six hours silenced the one warning that said the two devices
+  // disagree. When the pending state has not changed for ten minutes, the difference is not on its way anywhere: speak.
+  if (ownPending !== 0 || peerPending !== 0) {
+    const sig = `${ownPending}:${peerPending}`;
+    const seen = await setting(db, MISMATCH_PENDING_SIG_KEY);
+    const since = Number(await setting(db, MISMATCH_PENDING_SINCE_KEY) ?? 0);
+    if (seen !== sig || !since) {
+      await putSetting(db, MISMATCH_PENDING_SIG_KEY, sig).catch(() => undefined);
+      await putSetting(db, MISMATCH_PENDING_SINCE_KEY, String(nowMs)).catch(() => undefined);
+      return [];
+    }
+    if (nowMs - since < PENDING_STUCK_MS) return [];
+  }
   let own: HeadlineFigures | null = null, peer: HeadlineFigures | null = null;
   try { own = JSON.parse((await setting(db, OWN_FIGURES_KEY)) ?? '') as HeadlineFigures; } catch { /* older build or no local figures */ }
   try { peer = JSON.parse((await setting(db, PEER_FIGURES_KEY)) ?? '') as HeadlineFigures; } catch { /* older peer */ }

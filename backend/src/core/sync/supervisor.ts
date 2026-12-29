@@ -260,9 +260,11 @@ export function shouldTouchFirebase(g: IdleGate): boolean {
     return ['pairing', 'bootstrapping', 'verifying', 'verified'].includes(g.bootstrapState ?? ''); // verified+pairingOrTransfer = pairing code on screen
   }
   if (!g.verified) return g.bootstrapState === undefined;
-  // Listener dead: one catch-up read to heal, then idle again — interval
-  // gated by the caller (listenerDeadCatchupDue, 60s) so a dead listener
-  // cannot force a drain query every 5s tick. No peer journal yet = no
-  // listener to heal, so idle stays zero.
-  return !g.listenerLive && g.peerKnown !== false && g.listenerDeadCatchupDue !== false;
+  // One catch-up read, then idle again — interval gated by the caller (listenerDeadCatchupDue,
+  // 60s), so this cannot force a drain query every 5s tick. It used to require a DEAD listener,
+  // and a listener that reported itself live while delivering nothing then froze the pull for
+  // ever: the peer's rows sat in its journal, our exchanges said recv=0, and the pass kept
+  // re-sending the same rows into a journal nobody read. The listener is a fast path, not the
+  // only path: read the journal on our own clock whatever the listener claims.
+  return g.peerKnown !== false && g.listenerDeadCatchupDue !== false;
 }

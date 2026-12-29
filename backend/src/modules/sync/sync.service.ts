@@ -416,7 +416,9 @@ export class SyncService {
           }
         }
         const peerPending = Number((await db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'sync_peer_pending'").catch(() => null))?.value ?? 0);
-        const catchupDue = this.watchLive || Date.now() - Number((await db.get<{ value: string }>(
+        // One journal read a minute, whatever the listener claims: a live listener that delivers nothing must not be
+        // able to freeze the pull (see shouldTouchFirebase).
+        const catchupDue = Date.now() - Number((await db.get<{ value: string }>(
           "SELECT value FROM settings WHERE key = 'sync_listener_dead_catchup_at'").catch(() => null))?.value ?? 0) > 60_000;
         const gate = shouldTouchFirebase({
           verified: boot?.state === 'verified', listenerLive: this.watchLive,
@@ -428,7 +430,7 @@ export class SyncService {
           paired,
           bootstrapState: boot?.state, peerKnown: !!local?.peer_instance, listenerDeadCatchupDue: catchupDue,
         });
-        if (gate && !this.watchLive) await db.run(`INSERT INTO settings (key, value) VALUES ('sync_listener_dead_catchup_at', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, String(Date.now())).catch(() => undefined);
+        if (gate) await db.run(`INSERT INTO settings (key, value) VALUES ('sync_listener_dead_catchup_at', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, String(Date.now())).catch(() => undefined);
         if (gate) {
           const r = await this.run();
           if (r.failed > 0) throw new Error(r.skipped[0]?.why ?? 'exchange-incomplete');

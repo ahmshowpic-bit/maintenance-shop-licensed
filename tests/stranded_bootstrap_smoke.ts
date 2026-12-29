@@ -39,4 +39,19 @@ await writeControl(pc.client, running);
 check('a transfer the phone has not finished is left alone', (await adoptVerifiedBootstrap(pc.db, pc.client)) === false);
 check('and the computer stays bootstrapping', (await localBootstrap(pc.db)).state === 'bootstrapping');
 
+// ---------------------------------------------------------------- 3. a stuck pending state must not silence the banner
+{
+  const { storedFigureMismatches, recordPeerHeartbeat } = await import('../backend/src/core/sync/presence');
+  const now = Date.parse('2026-12-29T23:00:00.000Z');
+  await pc.db.run("INSERT INTO settings (key, value) VALUES ('sync_presence_peer_figures', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    JSON.stringify({ profit: 1843, drawer: 0, stockValue: 40432.5, customerRemaining: 3325, supplierDue: 4883 }));
+  await pc.db.run("INSERT INTO settings (key, value) VALUES ('sync_presence_own_figures', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    JSON.stringify({ profit: 3423, drawer: 920, stockValue: 38307.5, customerRemaining: 3325, supplierDue: 4815 }));
+  await recordPeerHeartbeat(pc.db, 23, new Date(now).toISOString());
+  const first = await storedFigureMismatches(pc.db, now);
+  check('a fresh pending state explains the difference and stays quiet', first.length === 0, `${first.length}`);
+  const later = await storedFigureMismatches(pc.db, now + 11 * 60_000);
+  check('the same pending state ten minutes later speaks again', later.length === 4, `${later.length} differences`);
+}
+
 done();
