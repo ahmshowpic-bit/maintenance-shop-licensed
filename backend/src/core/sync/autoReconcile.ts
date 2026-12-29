@@ -287,7 +287,7 @@ export async function autoReconcile(
   const stop = async (gate: PassStatus['gate'], extra: Partial<PassStatus> = {}): Promise<ReconcileResult> => {
     await writeStatus({ gate, ownGeneration: generation, peerGeneration: null, peerDigestAgeMs: null,
       ownPending: null, peerPending: null, differingBuckets: null, bucketsOpened: null, repairs: null, incoming: null, ...extra });
-    return { repaired: 0, incoming: 0, unresolved: await unresolvedFromStore(db), skipped: gate };
+    return { repaired: 0, incoming: 0, unresolved: await unresolvedFromStore(db), skipped: gate === 'ran' ? undefined : gate };
   };
 
   // A movement the older builds filed as «تحديثات لم تُطبق» is not an answer he can give: it is a movement waiting for
