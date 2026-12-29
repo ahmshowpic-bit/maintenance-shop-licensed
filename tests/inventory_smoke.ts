@@ -59,6 +59,12 @@ assert.equal(ok(await api('GET', '/items?q=a12')).data.length, 1);
 const browse = ok(await api('GET', '/items/search?q=&limit=5')).data;                          // nothing typed → the most used items (invoice picker)
 assert.equal(browse.length, 2); assert.equal(typeof browse[0].purchasePrice, 'number');
 t('list, filters (status, category, search), empty search browses with purchasePrice');
+// The تجهيز parts picker asks for kinds: ['part','consumable'], which axios sends as kinds[]=part&kinds[]=consumable.
+// Both wire forms must answer the same rows — the bracketed one used to be rejected as an unknown key (422 → «تعذّر تحميل القطع»).
+const bracket = ok(await api('GET', '/items/search?q=&kinds%5B%5D=part&kinds%5B%5D=consumable&limit=30')).data;
+const comma = ok(await api('GET', '/items/search?q=&kinds=part,consumable&limit=30')).data;
+assert.deepEqual(bracket.map((x: { id: number }) => x.id).sort(), comma.map((x: { id: number }) => x.id).sort());
+t('the repairs parts picker answers the axios kinds[] form and the comma form identically');
 
 const upd = ok(await api('PATCH', `/items/${created.id}`, { sellPrice: 27000, compatibleModels: ['A12'] })).data;
 assert.equal(upd.sellPrice, 27000); assert.equal(upd.compatibleModels.length, 1); assert.equal(upd.quantity, 5);

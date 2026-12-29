@@ -6,9 +6,14 @@ import { fundField } from '@/modules/treasury/lib/drawerFunding';
 import { request } from './client';
 
 const items = '/inventory/items';
+/** Axios would send an array param as `kinds[]=part&kinds[]=consumable`; the API takes the comma form `kinds=part,consumable`. */
+const searchParams = (q: ItemSearchQuery): Record<string, unknown> => {
+  const { kinds, ...rest } = q;
+  return kinds && kinds.length > 0 ? { ...rest, kinds: kinds.join(',') } : rest;
+};
 export const inventoryApi = {
   // used by the repairs part picker — keep these two signatures
-  searchItems: async (q: ItemSearchQuery) => (await request<ItemSearchResult[]>({ method: 'GET', url: `${items}/search`, params: q })).data,
+  searchItems: async (q: ItemSearchQuery) => (await request<ItemSearchResult[]>({ method: 'GET', url: `${items}/search`, params: searchParams(q) })).data,
   categories: async () => (await request<Category[]>({ method: 'GET', url: '/inventory/categories' })).data,
 
   async list(q: ItemListQuery) {

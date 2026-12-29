@@ -40,17 +40,37 @@ const itemFields = {
   compatibleModels: modelNames.optional(),
 };
 
+/** Axios and other clients serialize an array query param as `kinds[]=part&kinds[]=consumable`.
+ * Fold those bracketed keys back to their plain names before validation, so the shipped parts picker keeps working. */
+const foldBracketKeys = (raw: unknown): unknown => {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const plain = k.endsWith('[]') ? k.slice(0, -2) : k;
+    const seen = out[plain];
+    out[plain] = seen === undefined ? v : Array.isArray(seen) ? [...seen, v] : [seen, v];
+  }
+  return out;
+};
+
+/** Which kinds a picker offers: `kinds=part,consumable` on the wire, or the array form `kinds[]=part&kinds[]=consumable`. */
+const kindsParam = z.union([z.string(), z.array(z.string())]).optional().transform((v) => {
+  const raw = Array.isArray(v) ? v.join(',') : v;
+  if (!raw) return undefined;
+  return raw.split(',').map((x) => x.trim()).filter((x): x is 'part' | 'tool' | 'consumable' => x === 'part' || x === 'tool' || x === 'consumable');
+});
+
 /** Inventory validation. Money = integer piastres. Unknown keys are rejected. */
 export const S = {
   search: {
-    query: z.strictObject({
+    query: z.preprocess(foldBracketKeys, z.strictObject({
       q: z.string().trim().max(100, 'نص البحث طويل جدًا').default(''),
       categoryId: z.coerce.number({ error: 'تصنيف غير صالح' }).int().positive().optional(),
       inStockOnly: queryBool.optional(),
       /** Which kinds the picker offers: "part" (default) or "part,consumable" for the repairs picker. */
-      kinds: z.string().trim().max(40).optional().transform((v) => (v ? v.split(',').map((x) => x.trim()).filter((x): x is 'part' | 'tool' | 'consumable' => x === 'part' || x === 'tool' || x === 'consumable') : undefined)),
+      kinds: kindsParam,
       limit: z.coerce.number().int().min(1).max(50).default(20),
-    }),
+    })),
   },
   list: {
     query: z.strictObject({
