@@ -7,13 +7,17 @@
  * settled without reading a row; only a bucket that differs is opened and compared exactly. That keeps the traffic bounded
  * on a shop with tens of thousands of rows.
  *
- * Repair is one-directional: a device only ever re-sends rows it owns. The side that lacks a row does nothing and waits
- * for the journal to carry it. So two devices cannot chase each other, and a repeated repair merges into the same row.
+ * A device re-sends the rows it owns and ASKS for the rows the peer owns and it lacks. It used to only count the second
+ * kind and wait for the journal to carry them — true while the journal still held them, false once the queue is empty,
+ * and that is exactly how a row that never arrived stayed missing for ever with every figure apart. The ask is a request
+ * document (repairTransfer.ts); the answer travels through the bootstrap chunk pipeline, and applying it twice merges
+ * into the same row.
  */
 import type { ADb } from '../database/adb';
 import type { FirestoreClient } from './firestoreClient';
 import type { DeviceRole } from './protocol';
 import { reJournalOwnedRows } from './compareResend';
+import { missingFromMine, writeRepairRequests, type RepairTable } from './repairTransfer';
 import { ensureInstance } from './instance';
 import { ownPendingCount, PEER_OWING_KEYS } from './compare';
 
@@ -80,6 +84,8 @@ export interface PassStatus {
   bucketsOpened: number | null;
   repairs: number | null;
   incoming: number | null;
+  /** rows this pass asked the peer for, because the peer holds them and this device does not */
+  requested: number | null;
 }
 export const PASS_STATUS_KEY = 'sync_auto_reconcile_pass';
 
@@ -323,7 +329,7 @@ export async function autoReconcile(
   };
   const stop = async (gate: PassStatus['gate'], extra: Partial<PassStatus> = {}): Promise<ReconcileResult> => {
     await writeStatus({ gate, ownGeneration: generation, peerGeneration: null, peerDigestAgeMs: null,
-      ownPending: null, peerPending: null, differingBuckets: null, bucketsOpened: null, repairs: null, incoming: null, ...extra });
+      ownPending: null, peerPending: null, differingBuckets: null, bucketsOpened: null, repairs: null, incoming: null, requested: null, ...extra });
     // An attempt that stopped counts as an attempt: without this the caller would try again on every tick, and each try
     // is a Firestore read of the peer's digest. One attempt per interval, whatever the outcome.
     await putSetting(db, `${STATUS_KEY}_at`, String(nowMs)).catch(() => undefined);
@@ -381,6 +387,8 @@ export async function autoReconcile(
   const ownBuckets = await uidsByBucket(db);
   const throttle = await readThrottle(db);
   const repairs: Array<{ tbl: string; rowUid: string }> = [];
+  /** buckets where the peer holds rows this device does not: each becomes one request, never one request per row */
+  const asks: Array<{ tbl: RepairTable; bucket: number; uids: string[] }> = [];
   const ownValues: Partial<Record<ReconcileTable, Map<string, string>>> = {};
   let incoming = 0;
   let opened = 0;
@@ -394,8 +402,9 @@ export async function autoReconcile(
       try { peerUids = JSON.parse(String(doc?.fields.uids ?? '[]')) as string[]; } catch { peerUids = []; }
       const theirs = new Set(peerUids);
       const mine = ownBuckets[tbl][bucket]!;
-      const mineSet = new Set(mine);
-      incoming += peerUids.filter((uid) => !mineSet.has(uid)).length;
+      const missingHere = missingFromMine(peerUids, mine);
+      incoming += missingHere.length;
+      if (missingHere.length) asks.push({ tbl: tbl as RepairTable, bucket, uids: missingHere });
       for (const uid of mine) {
         if (theirs.has(uid) || repairs.length >= PASS_ROW_BUDGET) continue;
         const key = `${tbl}:${uid}`;
@@ -430,6 +439,11 @@ export async function autoReconcile(
     if (opened >= PASS_BUCKET_BUDGET || repairs.length >= PASS_ROW_BUDGET) break;
   }
 
+  // The ask, written before anything is applied: a peer that is online answers on its next exchange tick, and a device
+  // that is not online leaves the request sitting there for when it is. A request that does not validate is dropped
+  // rather than written half-formed.
+  const requested = await writeRepairRequests(client, role, asks, generation, new Date(nowMs).toISOString());
+
   const repaired = repairs.length ? await reJournalOwnedRows(db, repairs) : 0;
   if (repairs.length) await putSetting(db, THROTTLE_KEY, JSON.stringify(throttle));
 
@@ -439,7 +453,7 @@ export async function autoReconcile(
   await putSetting(db, `${STATUS_KEY}_at`, String(nowMs));
   const differing = RECONCILE_TABLES.reduce((n, tbl) => n + differingBuckets(own[tbl], peer[tbl]).length, 0);
   await writeStatus({ gate: 'ran', ownGeneration: generation, peerGeneration, peerDigestAgeMs, ownPending, peerPending,
-    differingBuckets: differing, differingSections: sectionsApart, bucketsOpened: opened, repairs: repaired, incoming });
+    differingBuckets: differing, differingSections: sectionsApart, bucketsOpened: opened, repairs: repaired, incoming, requested });
   return { repaired, incoming, unresolved };
 }
 

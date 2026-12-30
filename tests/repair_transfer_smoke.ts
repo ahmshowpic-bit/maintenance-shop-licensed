@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import {
   REPAIR_MAX_UIDS, buildRepairRequest, parseRepairRequest, repairRequestPath, repairGeneration, isRepairGeneration,
-  rowsForRepair, repairOutcome, derivedOnlyText,
+  rowsForRepair, repairOutcome, derivedOnlyText, missingFromMine, writeRepairRequests,
 } from '../backend/src/core/sync/repairTransfer';
 
 let checks = 0;
@@ -54,5 +54,25 @@ const out = repairOutcome({ requested: 5, received: 4, applied: 4, refused: 0, s
 ok(out.stillMissing.length === 1, 'still-missing uids are deduplicated');
 ok(derivedOnlyText(['items']).includes('items'), 'a derived-only difference is named in his language');
 ok(derivedOnlyText([]) === '', 'no derived difference, no sentence');
+
+// What the pass asks for: exactly the peer's rows this device does not hold, deduplicated, junk refused.
+ok(JSON.stringify(missingFromMine(['a1', 'b2', 'a1'], ['b2'])) === JSON.stringify(['a1']), 'asks only for what it lacks');
+ok(missingFromMine(['a1', 'bad uid', 'c3'], []).join(',') === 'a1,c3', 'a uid that is not a token is never asked for');
+ok(missingFromMine(['x'], ['x']).length === 0, 'nothing to ask when the peer has nothing new');
+
+// The request actually written, and the count that goes into the pass record.
+const written: Array<{ path: string; fields: Record<string, unknown> }> = [];
+const fakeClient = { patchDoc: async (p: string, f: Record<string, string | number | boolean | null>) => { written.push({ path: p, fields: f }); return {}; } };
+const asked = await writeRepairRequests(fakeClient, 'pc',
+  [{ tbl: 'repairs', bucket: 2, uids: ['a1', 'a1', 'b2'] }, { tbl: 'items', bucket: 5, uids: [] }], 7, '2026-12-30T21:00:00.000Z');
+ok(asked === 2, 'one row asked for once, and the empty ask contributes nothing');
+ok(written.length === 1, 'the empty ask is not written at all');
+ok(written[0]!.path === 'repairRequests/pc/repairs-2', 'the request is per table and bucket');
+ok(String(written[0]!.fields.uids) === JSON.stringify(['a1', 'b2']), 'the request names the rows, deduplicated');
+ok(parseRepairRequest(written[0]!.fields as never)?.uids.length === 2, 'what is written is what the peer can parse');
+
+// A device that is offline keeps the request; the same ask twice is the same document.
+const again = await writeRepairRequests(fakeClient, 'pc', [{ tbl: 'repairs', bucket: 2, uids: ['a1', 'b2'] }], 7, '2026-12-30T21:06:00.000Z');
+ok(again === 2 && written.length === 2 && written[1]!.path === written[0]!.path, 'the same ask twice is one document, refreshed');
 
 console.log(`repair_transfer_smoke: ${checks} checks passed`);

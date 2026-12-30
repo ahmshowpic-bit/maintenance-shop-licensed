@@ -65,6 +65,53 @@ export function parseRepairRequest(fields: Record<string, unknown> | undefined |
   return { tbl, bucket, uids: [...new Set(out)], generation };
 }
 
+/**
+ * What to ask the peer for: the uids it holds and this device does not.
+ *
+ * The pass used to count these and stop there — «the journal will carry them» — which is true only while the journal is
+ * still holding them. Once the queue is empty, a row that never arrived can never be asked for, and the figures stay
+ * apart with nothing left to send. This is the list the request is built from.
+ */
+export function missingFromMine(peerUids: readonly unknown[], mineUids: readonly string[]): string[] {
+  const mine = new Set(mineUids);
+  const out: string[] = [];
+  for (const raw of peerUids) {
+    const uid = String(raw);
+    if (mine.has(uid) || !UID.test(uid)) continue;
+    if (!out.includes(uid)) out.push(uid);
+    if (out.length >= REPAIR_MAX_UIDS) break;
+  }
+  return out;
+}
+
+/**
+ * Writes one request per bucket. Returns how many rows were asked for.
+ *
+ * The peer reads these on its own exchange tick; a device that is offline leaves them sitting for when it returns, which
+ * is the whole point — the ask must not depend on both devices being awake at the same moment. An ask that does not
+ * validate is dropped, never written half-formed: a peer must never be handed something it has to guess at.
+ */
+export async function writeRepairRequests(
+  client: { patchDoc(path: string, fields: Record<string, string | number | boolean | null>): Promise<unknown> },
+  requester: 'pc' | 'phone',
+  asks: ReadonlyArray<{ tbl: RepairTable; bucket: number; uids: string[] }>,
+  generation: number,
+  at: string,
+): Promise<number> {
+  let requested = 0;
+  for (const ask of asks) {
+    try {
+      const req = buildRepairRequest({ tbl: ask.tbl, bucket: ask.bucket, uids: ask.uids, generation });
+      await client.patchDoc(repairRequestPath(requester, req.tbl, req.bucket), {
+        tbl: req.tbl, bucket: req.bucket, generation: req.generation,
+        uids: JSON.stringify(req.uids), at,
+      });
+      requested += req.uids.length;
+    } catch { /* an invalid ask is not written */ }
+  }
+  return requested;
+}
+
 /** The rows the answer must carry: this device's own rows for the requested uids, and nothing else. */
 export const rowsForRepair = <T extends { uid: string }>(rows: readonly T[], uids: readonly string[]): T[] => {
   const want = new Set(uids);
