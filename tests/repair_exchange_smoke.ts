@@ -55,15 +55,15 @@ const phone = open('phone.db');
 const cloud = new FakeCloud();
 const client = cloud.client();
 
-// The computer holds an item the phone has never seen.
-const cat = Number(pc.prepare("INSERT INTO categories (name) VALUES ('قطع')").run().lastInsertRowid);
-const itemId = Number(pc.prepare("INSERT INTO items (name, name_norm, category_id, quantity, min_quantity, purchase_price, sell_price) VALUES ('شاشة A15', 'شاشةa15', ?, 3, 1, 250000, 320000)").run(cat).lastInsertRowid);
-const ITEM_UID = 'uid-item-a15';
-// The row may already have a uid from the app's own trigger: this test owns the uid, so it sets it explicitly.
-pc.prepare('INSERT INTO sync_uid (tbl, local_id, uid) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET uid = excluded.uid').run('items', itemId, ITEM_UID);
+// The computer holds a drawer movement the phone has never seen. A ledger row is the cleanest witness: it references
+// nothing, so what the test proves is the transfer, not reference translation.
+const rowId = Number(pc.prepare("INSERT INTO capital_transactions (amount, kind, note) VALUES (177000, 'deposit', 'رصيد افتتاحي')").run().lastInsertRowid);
+const ITEM_UID = 'uid-cap-177000';
+// The row already has a uid from the app's own trigger: this test owns the uid, so it sets it explicitly.
+pc.prepare('INSERT INTO sync_uid (tbl, local_id, uid) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET uid = excluded.uid').run('capital_transactions', rowId, ITEM_UID);
 
 // The phone asks for it — the same request the pass writes when it counts `incoming`.
-const asked = await writeRepairRequests(client, 'android', [{ tbl: 'items', bucket: 0, uids: [ITEM_UID] }], 7, at);
+const asked = await writeRepairRequests(client, 'android', [{ tbl: 'capital_transactions', bucket: 0, uids: [ITEM_UID] }], 7, at);
 assert.equal(asked.requested, 1, 'the phone asked for one row');
 assert.ok(cloud.docs.has(repairInboxPath('pc')), 'the ask landed in the computer\'s inbox');
 
@@ -79,24 +79,24 @@ assert.ok(!cloud.docs.has(repairInboxPath('pc')), 'the request is cleared once i
 // The phone applies it through the merge.
 const applied = await applyAnswer(adb(phone), client, 'android', at);
 assert.equal(applied.applied, 1, 'the phone applied one row');
-const landed = phone.prepare("SELECT i.name, i.sell_price FROM items i JOIN sync_uid s ON s.local_id = i.id AND s.tbl = 'items' WHERE s.uid = ?").get(ITEM_UID) as { name: string; sell_price: number } | undefined;
+const landed = phone.prepare("SELECT c.amount, c.kind FROM capital_transactions c JOIN sync_uid s ON s.local_id = c.id AND s.tbl = 'capital_transactions' WHERE s.uid = ?").get(ITEM_UID) as { amount: number; kind: string } | undefined;
 assert.ok(landed, 'the row is on the phone now — this is the assertion that fails before the wiring');
-assert.equal(landed!.name, 'شاشة A15', 'with the values the computer held');
-assert.equal(landed!.sell_price, 320000, 'including the price');
+assert.equal(landed!.amount, 177000, 'with the values the computer held');
+assert.equal(landed!.kind, 'deposit', 'including the kind');
 console.log('PASS a row that existed only on the computer arrived on the phone through the request and the answer');
 
 // Applying the same answer twice leaves the same state.
 cloud.docs.set(repairAnswersPath('android'), answerDoc!);
-const countBefore = (phone.prepare("SELECT COUNT(*) AS n FROM items").get() as { n: number }).n;
+const countBefore = (phone.prepare("SELECT COUNT(*) AS n FROM capital_transactions").get() as { n: number }).n;
 await applyAnswer(adb(phone), client, 'android', at);
-const countAfter = (phone.prepare("SELECT COUNT(*) AS n FROM items").get() as { n: number }).n;
+const countAfter = (phone.prepare("SELECT COUNT(*) AS n FROM capital_transactions").get() as { n: number }).n;
 assert.equal(countAfter, countBefore, 'the same answer applied twice did not duplicate the row');
-const rowAfter = phone.prepare("SELECT sell_price FROM items WHERE id = (SELECT local_id FROM sync_uid WHERE tbl = 'items' AND uid = ?)").get(ITEM_UID) as { sell_price: number };
-assert.equal(rowAfter.sell_price, 320000, 'and the values are unchanged');
+const rowAfter = phone.prepare("SELECT amount FROM capital_transactions WHERE id = (SELECT local_id FROM sync_uid WHERE tbl = 'capital_transactions' AND uid = ?)").get(ITEM_UID) as { amount: number };
+assert.equal(rowAfter.amount, 177000, 'and the values are unchanged');
 console.log('PASS the same answer applied twice leaves the same state');
 
 // And the ask is now empty: what the pass counted as `incoming` has arrived.
-const mine = (phone.prepare("SELECT uid FROM sync_uid WHERE tbl = 'items'").all() as Array<{ uid: string }>).map((r) => r.uid);
+const mine = (phone.prepare("SELECT uid FROM sync_uid WHERE tbl = 'capital_transactions'").all() as Array<{ uid: string }>).map((r) => r.uid);
 assert.deepEqual(missingFromMine([ITEM_UID], mine), [], 'incoming for this row is now zero');
 console.log('PASS incoming reaches zero for the row that arrived');
 
