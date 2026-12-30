@@ -76,7 +76,6 @@ export function createSyncHost(o: SyncHostOptions): SyncHost {
   let child: ChildProcess | null = null;
   let nextId = 1;
   let cache: SyncStatus | null = null;
-  let lastAnswerAt = Date.now();
   let started = false;
   let autoRunning = false;
   /** Restarts after a host that died on its own, so a transient failure is not a silent sync for the rest of the day. */
@@ -107,13 +106,18 @@ export function createSyncHost(o: SyncHostOptions): SyncHost {
     } catch { /* a dead host is reported by lastStatus/stalled */ }
   };
 
+  // One slow answer is not a dead engine. The first call after "ready" lands while the engine is still reading the
+  // journal and opening its database, and on 30 Dec a single 8s miss at 16:34:30 told the card the engine was not
+  // answering while it was in fact working (the changes it had queued were sent by the next launch, and no error
+  // followed). Two misses in a row is a host that has stopped answering; one is a host that is busy.
+  let missedAnswers = 0;
   const call = <T>(method: string, args: unknown[]): Promise<T> => new Promise<T>((resolve, reject) => {
     if (!thread && !child) { reject(new Error('the sync engine is not running')); return; }
     const id = nextId++;
     const timer = setTimeout(() => {
       pending.delete(id);
-      lastAnswerAt = Math.min(lastAnswerAt, Date.now() - timeoutMs);   // the host is not answering: the card says so
-      reject(new Error('the sync engine did not answer'));
+      missedAnswers += 1;
+      reject(new Error(missedAnswers >= 2 ? 'the sync engine did not answer' : 'the sync engine is busy'));
     }, timeoutMs);
     timer.unref?.();
     pending.set(id, { resolve: resolve as (v: unknown) => void, reject, timer });
@@ -139,12 +143,12 @@ export function createSyncHost(o: SyncHostOptions): SyncHost {
       const id = Number(m.id); const p = pending.get(id);
       if (!p) return;
       pending.delete(id); clearTimeout(p.timer);
-      if (m.ok) { if (m.value && typeof m.value === 'object' && 'pending' in (m.value as object)) cache = m.value as SyncStatus; lastAnswerAt = Date.now(); p.resolve(m.value); }
+      if (m.ok) { if (m.value && typeof m.value === 'object' && 'pending' in (m.value as object)) cache = m.value as SyncStatus; missedAnswers = 0; p.resolve(m.value); }
       else p.reject(new Error(String(m.error ?? 'sync failed')));
       return;
     }
     if (type === 'ready') {
-      started = true; restarts = 0; lastAnswerAt = Date.now();
+      started = true; restarts = 0; missedAnswers = 0;
       clearReadyTimer();
       log('INFO', `sync host ready (${mode()})`);
       try { o.onMode?.(mode()); } catch { /* ignore */ }
@@ -344,7 +348,9 @@ export function createSyncHost(o: SyncHostOptions): SyncHost {
     setQueueSession: (idToken) => post({ type: 'session', idToken }),
     setDiagnosticsEnabled: (value) => post({ type: 'diagnostics-enabled', value }),
     lastStatus: () => cache,
-    stalled: () => !gaveUp && started && Date.now() - lastAnswerAt > timeoutMs,
+    // Two unanswered calls in a row, not «no answer for a while»: the engine reads the whole journal on its first run
+    // and a busy engine is not a broken one. The card says «متأخرة قليلًا» only after the host has really stopped.
+    stalled: () => !gaveUp && started && missedAnswers >= 2,
     engineMode: () => mode(),
     dispose: () => {
       settleInitialHost();

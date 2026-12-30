@@ -25,6 +25,9 @@ contextBridge.exposeInMainWorld('shopShell', {
   },
   /** Taskbar badge (red number) + an optional Windows notification for the sidebar alerts; the main process validates everything. */
   setAttention: (state: { count: number; badge: string | null; notify: { title: string; body: string; silent: boolean } | null }): Promise<void> => ipcRenderer.invoke('shop:attention', state) as Promise<void>,
+  /** One plain line in the program's own log. The renderer has no file of its own, and a request that never reached the
+   *  local service leaves no server-side line at all — so the window reports it here and the log can name the reason. */
+  logProblem: (message: string): Promise<void> => ipcRenderer.invoke('shop:client-log', message) as Promise<void>,
   /** Plain text currently on the clipboard (for the paste button). */
   readClipboardText: (): Promise<string> => ipcRenderer.invoke('shop:clipboard-read') as Promise<string>,
   /** Report page → PDF. `saveReportPdf` asks where to save (null = cancelled); `sendReportWhatsApp` saves it in Documents and opens WhatsApp (number optional). */

@@ -808,6 +808,12 @@ if (!app.requestSingleInstanceLock()) {
       }
       await printLabelHtml(htmlArg, size, printer);
     });
+    // The window reports a request that failed to reach this machine's own service. It is the only way that failure
+    // reaches app.log: the request never arrived, so the server logs nothing, and the log used to end without a word.
+    ipcMain.handle('shop:client-log', (event, message: unknown) => {
+      if (!event.senderFrame?.url.startsWith(`${APP_ORIGIN}/`)) throw new Error('مرفوض');
+      log('WARN', String(message ?? '').slice(0, 500));
+    });
     ipcMain.handle('shop:clipboard-read', (event) => {
       if (!event.senderFrame?.url.startsWith(`${APP_ORIGIN}/`)) throw new Error('مرفوض');
       return clipboard.readText().slice(0, 500);

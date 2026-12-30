@@ -26,6 +26,9 @@ export function createQueryClient(): QueryClient {
     mutationCache: new MutationCache({
       onError: (e, _variables, _context, mutation) => {
         if (mutation.options.onError) return;
+        // The program has not answered anything yet: it is opening its own database, not refusing to serve. Nothing is
+        // shown for it — the screen keeps its loading state and the request has already waited for the service.
+        if (e instanceof ApiError && e.serviceStarting) return;
         const text = userErrorText(e);
         toast.error(text, { id: `mutation-error:${text}` });
       },

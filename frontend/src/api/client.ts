@@ -4,7 +4,15 @@ import { getRuntime } from './runtime';
 
 /** Every failure the UI sees is an ApiError: the server's {code,message,details}, or NETWORK_ERROR when it can't be reached. */
 export class ApiError extends Error {
-  constructor(public readonly code: string, message: string, public readonly status: number, public readonly details?: unknown) {
+  constructor(
+    public readonly code: string,
+    message: string,
+    public readonly status: number,
+    public readonly details?: unknown,
+    /** True when the request never reached this machine's own service while the program had not answered anything yet:
+     *  a program that is still starting, not a program that is broken. The UI must not shout «أعد تشغيل البرنامج» for it. */
+    public readonly serviceStarting?: boolean,
+  ) {
     super(message);
     this.name = 'ApiError';
   }
@@ -49,13 +57,48 @@ export function onWriteSuccess(fn: WriteListener): () => void {
  *  - only until the first answer of this session. Once the program has answered anything, a lost connection is real and
  *    is reported at once, with its own message from the server when the server is the one that answered.
  */
-const SETTLE_RETRY_DELAYS = [250, 1_000, 3_000, 8_000];
+// How long the window keeps trying before it says anything: a program that is still opening its database, running a
+// migration or waking a slow disk answers a second or two late, and the owner must never be told to restart it for that.
+let retryDelays = [250, 500, 1_000, 2_000, 4_000, 8_000, 8_000, 8_000];
+/** How long the window waits for its own service in total before it says anything (about 32 seconds). */
+export const settleBudgetMs = (): number => retryDelays.reduce((a, b) => a + b, 0);
+/** The proof shortens the wait so it can exercise the give-up path without sitting through it; nothing else calls this. */
+export const setSettleRetryDelays = (d: number[]): void => { retryDelays = d.slice(); };
 let answeredOnce = false;
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+/** A failure where the request provably never reached the local service: nothing was sent, so repeating it cannot double
+ *  a payment. A timeout is NOT in this list — the server may have committed and only the answer was lost. */
+export const neverReached = (e: unknown): boolean => {
+  if (!(e instanceof AxiosError) || e.response) return false;
+  const code = String((e as { code?: unknown }).code ?? '');
+  return code === 'ECONNREFUSED' || code === 'ERR_CONNECTION_REFUSED' || code === 'ECONNRESET'
+    || code === 'ERR_CONNECTION_RESET' || code === 'ERR_NETWORK' || code === 'EAI_AGAIN';
+};
+
+/** Should this attempt be repeated instead of shown? Exported so the proof can ask it the same question the client does. */
+export const shouldWaitAndRetry = (o: { neverReached: boolean; answeredOnce: boolean; method: string; attempt: number }): boolean => {
+  if (o.attempt >= retryDelays.length) return false;
+  // never sent: safe for a read and for a write alike
+  if (o.neverReached) return true;
+  // sent but unanswered: only a read, and only while this program has never answered anything this session
+  return !o.answeredOnce && o.method === 'GET';
+};
+
+/** One plain line in the program's own log when a request to its own service fails, so the log can name the reason. */
+const logProblem = (o: { method: string; url: string; ms: number; code: string; neverReached: boolean; answeredOnce: boolean; timeout: boolean }): void => {
+  try {
+    const shell = (window as unknown as { shopShell?: { logProblem?: (m: string) => Promise<unknown> } }).shopShell;
+    void shell?.logProblem?.(`request to the local service failed: ${o.method} ${o.url} after ${o.ms}ms `
+      + `(${o.timeout ? 'no answer in time' : o.neverReached ? 'never reached the service' : 'connection lost'}, ${o.code || 'no code'})`
+      + `${o.answeredOnce ? '' : ' — the program had not answered anything yet this session'}`);
+  } catch { /* logging must never break a request */ }
+};
 
 /** Unwraps the { success, data, meta } envelope; throws ApiError otherwise. */
 export async function request<T>(config: AxiosRequestConfig): Promise<ApiResult<T>> {
   for (let attempt = 0; ; attempt += 1) {
+    const startedAt = Date.now();
     try {
       const res = await http.request<ApiOk<T>>(config);
       answeredOnce = true;
@@ -71,11 +114,16 @@ export async function request<T>(config: AxiosRequestConfig): Promise<ApiResult<
           throw err;
         }
         const method = (config.method ?? 'GET').toUpperCase();
-        if (!answeredOnce && method === 'GET' && attempt < SETTLE_RETRY_DELAYS.length) {
-          await sleep(SETTLE_RETRY_DELAYS[attempt] ?? SETTLE_RETRY_DELAYS[SETTLE_RETRY_DELAYS.length - 1] ?? 8_000);
+        // The program answers its own window from this machine only. A request that never got there is the program
+        // still starting, not a broken program: wait for it instead of telling the owner to restart it.
+        if (shouldWaitAndRetry({ neverReached: neverReached(e), answeredOnce, method, attempt })) {
+          await sleep(retryDelays[attempt] ?? 8_000);
           continue;
         }
-        throw new ApiError('NETWORK_ERROR', 'تعذّر الاتصال بخدمة البرنامج المحلية. أعد تشغيل البرنامج.', 0);
+        const code = String((e as { code?: unknown }).code ?? '');
+        logProblem({ method, url: config.url ?? '', ms: Date.now() - startedAt, code,
+          neverReached: neverReached(e), answeredOnce, timeout: code === 'ECONNABORTED' || code === 'ETIMEDOUT' });
+        throw new ApiError('NETWORK_ERROR', 'تعذّر الاتصال بخدمة البرنامج المحلية. أعد تشغيل البرنامج.', 0, undefined, !answeredOnce);
       }
       throw e;
     }

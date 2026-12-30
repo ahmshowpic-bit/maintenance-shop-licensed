@@ -37,7 +37,10 @@ export const settingsApi = {
   staffUpdate: async (id: number, b: { name?: string; pin?: string; active?: boolean }) => (await request<TechnicianInfo>({ method: 'PUT', url: `/settings/staff/${id}`, data: b })).data,
   activity: async (actor?: string) => (await request<ActivityRow[]>({ method: 'GET', url: '/settings/staff/activity', params: { limit: 100, ...(actor ? { actor } : {}) } })).data,
   backups: async () => (await request<BackupInfo[]>({ method: 'GET', url: '/settings/backups' })).data,
-  createBackup: async (password: string) => (await request<BackupInfo>({ method: 'POST', url: '/settings/backups', data: { password } })).data,
+  // timeout 0: this is the button he presses on a 77 MB database. The 20s default cut the answer off in the middle and the
+  // window then said «تعذّر الاتصال بخدمة البرنامج المحلية» while the server was quietly writing the backup. verify and
+  // restore already wait without a limit; the copy he waits for must too.
+  createBackup: async (password: string) => (await request<BackupInfo>({ method: 'POST', url: '/settings/backups', data: { password }, timeout: 0 })).data,
   verify: async (name: string, password: string) => (await request<{ createdAt: string; dbBytes: number }>({ method: 'POST', url: `/settings/backups/${name}/verify`, data: { password }, timeout: 0 })).data,
   restore: async (name: string, password: string) => (await request<{ staged: true; name: string }>({ method: 'POST', url: `/settings/backups/${name}/restore`, data: { password, confirm: true }, timeout: 0 })).data,
   remove: async (name: string) => { await request({ method: 'DELETE', url: `/settings/backups/${name}` }); },
