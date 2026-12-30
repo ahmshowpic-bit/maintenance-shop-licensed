@@ -22,5 +22,8 @@ import { runSyncHost, type FromMain, type SyncHostStart } from './syncWorkerCore
 runSyncHost({
   send: (m) => { try { parentPort?.postMessage(m); } catch { /* the parent is gone */ } },
   onMessage: (cb) => { parentPort?.on('message', (m) => cb(m as FromMain)); },
-  onDisconnect: () => { process.exit(0); },      // a terminated thread is gone anyway; this covers the parent going away
+  // A worker thread has no 'disconnect' event to wait for: when the parent goes away the thread is terminated with it.
+  // Registering nothing is the correct answer here — calling process.exit() at registration time killed this host the
+  // moment the core wired it up, 15ms after it reported ready, and left the program with no sync engine at all.
+  onDisconnect: () => undefined,
 }, workerData as SyncHostStart);

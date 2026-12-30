@@ -24,5 +24,5 @@ try {
 runSyncHost({
   send: (m) => { try { process.send?.(m); } catch { /* the parent is gone */ } },
   onMessage: (cb) => { process.on('message', (m) => cb(m as FromMain)); },
-  onDisconnect: () => { process.exit(0); },       // the main process closed: do not keep the database open
+  onDisconnect: (cb) => { process.on('disconnect', cb); },   // the main process closed: do not keep the database open
 }, start);

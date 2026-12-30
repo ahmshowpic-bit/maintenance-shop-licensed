@@ -192,7 +192,15 @@ export function createSyncHost(o: SyncHostOptions): SyncHost {
     hostError = reason;
     try {
       child = fork(o.childFile, [], {
-        env: { ...process.env, FM_SYNC_START: JSON.stringify({ dbPath: o.dbPath, key: Array.from(o.key), allowed: o.allowed, strictDrawer: o.strictDrawer, diagEnabled: syncDiagOn() }) },
+        env: {
+          ...process.env,
+          // In a packaged Electron app `fork` runs process.execPath, which is the APP, not node: without this the child
+          // starts a second copy of FixManager — same single-instance lock, same database, its own migrations — and
+          // the owner gets an app that cannot answer its own screens. ELECTRON_RUN_AS_NODE makes it the plain Node
+          // process this host is meant to be.
+          ELECTRON_RUN_AS_NODE: '1',
+          FM_SYNC_START: JSON.stringify({ dbPath: o.dbPath, key: Array.from(o.key), allowed: o.allowed, strictDrawer: o.strictDrawer, diagEnabled: syncDiagOn() }),
+        },
         execArgv: o.childExecArgv ?? [],
         stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
       });
@@ -291,11 +299,27 @@ export function createSyncHost(o: SyncHostOptions): SyncHost {
       // The card draws the last truth it has, marked as late, instead of waiting for an engine that is not answering.
       if (gaveUp) {
         if (cache) return { ...cache, workerStalled: true, engineMode: 'off' as const };
-        throw new Error(hostError || 'the sync engine is not running');
+        // Nothing has ever answered in this session. The card needs a shape it can draw, and every number in it is
+        // explicitly unknown rather than zero: engineMode 'off' is what it shows, with the reason.
+        return {
+          pending: 0, conflicts: 0, notices: 0, dropped: 0, review: 0,
+          bootstrap: { state: 'unknown', detail: null, generation: null, progress: null } as unknown as SyncStatus['bootstrap'],
+          listener: null, listenerWhy: null, listenerError: null, last: null, reconcileUnresolved: [],
+          problem: { at: new Date().toISOString(), kind: 'error', message: 'المزامنة متوقفة في هذه الجلسة؛ كل تعديل محفوظ على هذا الجهاز وسيُرسل عند إعادة تشغيل البرنامج.', detail: hostError || null },
+          workerStalled: true, engineMode: 'off' as const,
+          signedIn: false, sessionActionNeeded: false, grantLinked: false, needsReauth: false,
+          needsReauthAt: null, needsReauthEvidence: null, tokenRenewedAt: null,
+          attempting: false, lastAttemptAt: null,
+          truth: { device: null, peer: null, agree: null, sections: [], at: null } as unknown as SyncStatus['truth'],
+        };
       }
       try { const s = await call<SyncStatus>('status', []); return { ...s, workerStalled: false, engineMode: mode() }; }
       catch (e) { if (cache) return { ...cache, workerStalled: true, engineMode: mode() }; throw e; }
     },
+    // A screen asking for a list while the engine is off gets an empty list and the reason on the card — never an error
+    // that reads to the owner as «the program is broken».
+    conflicts: async () => { if (gaveUp && !thread && !child) return []; return await call('conflicts', []); },
+    review: async () => { if (gaveUp && !thread && !child) return []; return await call('review', []); },
   };
   const service = new Proxy({}, {
     get: (_t, prop: string) => {
