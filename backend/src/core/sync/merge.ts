@@ -738,7 +738,7 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle, options: Me
                   if (ACCOUNTING_TABLES.has(tbl) && !uid && meta.__changeId) {
                     await holdRejected(db, { tbl: tbl as MergeTable, remoteId, peer: bundle.from ?? null, row: values,
                       message: 'صف حسابي وصل بلا معرّف، فما ينفعش نعرف إنه نفس الحركة لو رجع تاني.' });
-                    result.rejected.push({ tbl, remoteId, why: 'an accounting row arrived without an identity' });
+                    (result.rejected ??= []).push({ tbl, remoteId, why: 'an accounting row arrived without an identity' });
                     continue;
                   }
                   // A new row. Ledger rows are identified by uid alone: an identical amount at the same minute is a
@@ -801,6 +801,11 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle, options: Me
                 // stamp of the change that last wrote it, so a re-send of that exact change is recognisable without a
                 // new table.
                 if (acceptedAt && typeof seq === 'number' && author && current) {
+                  // Narrowed once into plain locals: the closure below loses the narrowing, and a type error here would
+                  // only be found by the gate rather than by the proof.
+                  const revAt: string = acceptedAt;
+                  const revSeq: number = seq;
+                  const revAuthor: string = author;
                   const carried = Object.keys(values).filter((k) => k !== 'deleted_at');
                   // Nothing about this arrival would change the row: it is either a duplicate or a no-op. Only then is
                   // the provenance consulted, so a change that carries a real difference is never short-circuited.
@@ -816,12 +821,12 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle, options: Me
                     const stamped = carried.filter((k) => seen.has(k));
                     const all = stamped.length > 0 && stamped.every((k) => {
                       const m = seen.get(k)!;
-                      return m.accepted_at === acceptedAt && m.author === author && Number(m.seq) === seq;
+                      return m.accepted_at === revAt && m.author === revAuthor && Number(m.seq) === revSeq;
                     });
                     if (all) {
                       const held = seen.get(stamped[0])!;
                       const verdict = compareRevision(
-                        { at: acceptedAt, seq, device: author },
+                        { at: revAt, seq: revSeq, device: revAuthor },
                         { at: held.accepted_at ?? '', seq: Number(held.seq), device: held.author });
                       if (verdict === 'same') {
                         result.deduped[tbl] = (result.deduped[tbl] ?? 0) + 1;

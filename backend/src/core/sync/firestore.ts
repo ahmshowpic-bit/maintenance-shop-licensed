@@ -390,7 +390,6 @@ export async function publishPending(
         const path = `${outer?.id ?? first.id}`;
         const line = rulesRefusalLine(path, generation, liveGeneration);
         failed.push({ tbl: first.tbl, rowId: first.rowId, why: line });
-        errors.push(line);
         break;
       }
       failed.push({ tbl: first.tbl, rowId: first.rowId, why });
