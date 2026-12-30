@@ -25,7 +25,7 @@
  */
 import type { ADb } from '../database/adb';
 import { txFor } from '../database/adb';
-import { pendingCount, withJournalPaused } from '../database/changeLog';
+import { withJournalPaused } from '../database/changeLog';
 import {
   DERIVED, MERGE_ORDER, POLYMORPHIC, canonicalRow, digestCanonical, digestDatabase, foreignKeys, referenceFailures,
   type MergeTable, type Row, type TableDigest,
@@ -999,10 +999,10 @@ export async function downloadBootstrap(
 ): Promise<BootstrapProgress> {
   const local = await localBootstrap(db);
   const generation = local.generation;
-  if ((await pendingCount(db).catch(() => 0)) > 0 && !(await isSeedOnly(db).catch(() => false))) {
-    await setLocal(db, { state: 'bootstrapping', detail: 'waiting-phone-changes' });
-    return { state: 'bootstrapping', detail: 'waiting-phone-changes', chunksDone: 0, chunksTotal: 0 };
-  }
+  // «انتظار تغييرات الهاتف» is gone. It existed because adopting used to wipe the phone first, so the phone's own unsent
+  // work had to be flushed before it could be destroyed. Nothing is wiped any more and only a seed-only device may adopt,
+  // so the phone's own rows simply survive the batch and travel to the other device afterwards as ordinary journal entries.
+  // The state could not be reached without a wipe; the wipe is gone, so the state is gone rather than better explained.
   const manifest = generation ? await readManifest(phoneClient, generation) : null;
   // A stale/other generation's manifest must never apply: identity must match exactly.
   if (manifest && (manifest.generation !== generation || !manifest.ready)) {
