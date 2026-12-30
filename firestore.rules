@@ -160,11 +160,14 @@ service cloud.firestore {
         // per-section hashes, never amounts. Gating it on the control generation or on phoneState is what made the peer
         // invisible — the phone published under its own generation, the rule refused it, the computer found no peer at
         // all and nothing could ever heal. Identity and the device's own journal instance are what it must prove; the
-        // transfer state is the bootstrap's business, not a report's.
+        // transfer state is the bootstrap's business, not a report's. A build that predates the instance field is still
+        // accepted (it simply proves less): the alternative is to switch reconciliation off for every customer who has
+        // not updated yet, which is a worse trade than a report that names its writer less precisely.
         allow create, update: if hasControl(shopId)
           && request.resource.data.protocol == 1
-          && request.resource.data.instance == (device == 'pc' ? control(shopId).pcInstance : control(shopId).phoneInstance)
-          && ((device == 'pc' && isPc()) || (device == 'android' && isPhone()));
+          && ((device == 'pc' && isPc()) || (device == 'android' && isPhone()))
+          && (!('instance' in request.resource.data)
+            || request.resource.data.instance == (device == 'pc' ? control(shopId).pcInstance : control(shopId).phoneInstance));
         allow delete: if false;
 
         match /buckets/{bucket} {
@@ -172,8 +175,9 @@ service cloud.firestore {
           allow list: if false;
           allow create, update: if hasControl(shopId)
             && request.resource.data.protocol == 1
-            && request.resource.data.instance == (device == 'pc' ? control(shopId).pcInstance : control(shopId).phoneInstance)
-            && ((device == 'pc' && isPc()) || (device == 'android' && isPhone()));
+            && ((device == 'pc' && isPc()) || (device == 'android' && isPhone()))
+            && (!('instance' in request.resource.data)
+              || request.resource.data.instance == (device == 'pc' ? control(shopId).pcInstance : control(shopId).phoneInstance));
           allow delete: if false;
         }
       }
