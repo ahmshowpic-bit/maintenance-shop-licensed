@@ -3,9 +3,11 @@
 // answer carries are the requested ones only — applied twice they are the same rows, which is what protects the
 // owner's data if a pass is interrupted mid-apply.
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import {
   REPAIR_MAX_UIDS, buildRepairRequest, parseRepairRequest, repairRequestPath, repairGeneration, isRepairGeneration,
-  rowsForRepair, repairOutcome, derivedOnlyText, missingFromMine, writeRepairRequests,
+  rowsForRepair, repairOutcome, derivedOnlyText, missingFromMine, writeRepairRequests, buildInbox, parseInbox,
+  buildAnswer, parseAnswer, repairInboxPath, repairAnswersPath, peerOf, INBOX_MAX_UIDS, ANSWER_MAX_ROWS,
 } from '../backend/src/core/sync/repairTransfer';
 
 let checks = 0;
@@ -65,14 +67,34 @@ const written: Array<{ path: string; fields: Record<string, unknown> }> = [];
 const fakeClient = { patchDoc: async (p: string, f: Record<string, string | number | boolean | null>) => { written.push({ path: p, fields: f }); return {}; } };
 const asked = await writeRepairRequests(fakeClient, 'pc',
   [{ tbl: 'repairs', bucket: 2, uids: ['a1', 'a1', 'b2'] }, { tbl: 'items', bucket: 5, uids: [] }], 7, '2026-12-30T21:00:00.000Z');
-ok(asked === 2, 'one row asked for once, and the empty ask contributes nothing');
+ok(asked.requested === 2 && asked.deferred === 0, 'one row asked for once, and the empty ask contributes nothing');
 ok(written.length === 1, 'the empty ask is not written at all');
-ok(written[0]!.path === 'repairRequests/pc/repairs-2', 'the request is per table and bucket');
-ok(String(written[0]!.fields.uids) === JSON.stringify(['a1', 'b2']), 'the request names the rows, deduplicated');
-ok(parseRepairRequest(written[0]!.fields as never)?.uids.length === 2, 'what is written is what the peer can parse');
+ok(written[0]!.path === repairInboxPath('android'), 'the ask goes to the peer inbox, one known path, no query');
+ok(peerOf('pc') === 'android' && peerOf('android') === 'pc', 'the peer is always the other device');
+const inbox = parseInbox(written[0]!.fields as never);
+ok(inbox !== null && inbox.length === 1 && inbox[0]!.uids.join(',') === 'a1,b2', 'what is written is what the peer can parse');
 
-// A device that is offline keeps the request; the same ask twice is the same document.
+// A device that is offline keeps the ask; the same ask twice is the same document.
 const again = await writeRepairRequests(fakeClient, 'pc', [{ tbl: 'repairs', bucket: 2, uids: ['a1', 'b2'] }], 7, '2026-12-30T21:06:00.000Z');
-ok(again === 2 && written.length === 2 && written[1]!.path === written[0]!.path, 'the same ask twice is one document, refreshed');
+ok(again.requested === 2 && written.length === 2 && written[1]!.path === written[0]!.path, 'the same ask twice is one document, refreshed');
+
+// A request larger than one document is capped and the rest is DEFERRED, never silently dropped.
+const many = Array.from({ length: INBOX_MAX_UIDS + 10 }, (_, i) => `u${i}`);
+const capped = await writeRepairRequests(fakeClient, 'pc', [{ tbl: 'repairs', bucket: 1, uids: many }], 7, '2026-12-30T21:07:00.000Z');
+ok(capped.requested === INBOX_MAX_UIDS && capped.deferred === 10, 'the cap defers the rest instead of losing it');
+ok(INBOX_MAX_UIDS === 256, 'one document asks for at most one bucket-worth of rows');
+ok(parseInbox({ asks: [{ tbl: 'repairs', bucket: 1, generation: 7, uids: many }] }) === null, 'an over-cap inbox is refused whole');
+
+// The answer: what was sent is what arrives, and a tampered answer is refused whole.
+const digestOf = (json: string) => crypto.createHash('sha256').update(json).digest('hex');
+const answer = buildAnswer([{ uid: 'a1', v: 1 }, { uid: 'b2', v: 2 }], digestOf);
+ok(answer.count === 2 && /^[0-9a-f]{64}$/.test(answer.digest), 'the answer carries its own digest');
+const back = parseAnswer({ rows: JSON.stringify(answer.rows), digest: answer.digest, truncated: 0 }, digestOf);
+ok(back !== null && back.rows.length === 2, 'a whole answer parses');
+ok(parseAnswer({ rows: JSON.stringify([{ uid: 'a1', v: 999 }]), digest: answer.digest }, digestOf) === null, 'a tampered answer is refused whole');
+ok(parseAnswer({ rows: JSON.stringify(answer.rows), digest: 'not-a-digest' }, digestOf) === null, 'a missing digest is refused');
+const huge = buildAnswer(Array.from({ length: ANSWER_MAX_ROWS + 5 }, (_, i) => ({ uid: `u${i}`, pad: 'x'.repeat(50) })), digestOf);
+ok(huge.count <= ANSWER_MAX_ROWS && huge.truncated >= 5, 'an answer over the row cap is truncated and says so');
+ok(repairAnswersPath('pc') === 'repairAnswers/pc', 'answers come back to the requester by name');
 
 console.log(`repair_transfer_smoke: ${checks} checks passed`);

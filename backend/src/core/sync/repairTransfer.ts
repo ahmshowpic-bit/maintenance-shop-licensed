@@ -30,7 +30,7 @@ const UID = /^[A-Za-z0-9_-]{1,64}$/;
 export interface RepairRequest { tbl: RepairTable; bucket: number; uids: string[]; generation: number }
 
 /** Where a request is written. One document per table and bucket, so two devices cannot overwrite each other's asks. */
-export const repairRequestPath = (requester: 'pc' | 'phone', tbl: RepairTable, bucket: number): string =>
+export const repairRequestPath = (requester: 'pc' | 'android', tbl: RepairTable, bucket: number): string =>
   `repairRequests/${requester}/${tbl}-${bucket}`;
 
 /** The answer's generation: a repair transfer is its own generation, so it can never be mistaken for the whole shop. */
@@ -85,31 +85,108 @@ export function missingFromMine(peerUids: readonly unknown[], mineUids: readonly
 }
 
 /**
- * Writes one request per bucket. Returns how many rows were asked for.
+ * One known path per direction, so neither side has to list a collection: the requester writes the inbox of the device
+ * it is asking, and that device writes its answers back to the requester's inbox. Two documents, no queries.
+ */
+export const repairInboxPath = (answerer: 'pc' | 'android'): string => `repairInbox/${answerer}`;
+export const repairAnswersPath = (requester: 'pc' | 'android'): string => `repairAnswers/${requester}`;
+/** The device being asked is always the other one. */
+export const peerOf = (role: 'pc' | 'android'): 'pc' | 'android' => (role === 'pc' ? 'android' : 'pc');
+
+/** How many rows one answer may carry, and the byte budget that keeps the document under Firestore's limit. */
+export const ANSWER_MAX_ROWS = 512;
+export const ANSWER_MAX_BYTES = 700_000;
+export const INBOX_MAX_UIDS = REPAIR_MAX_UIDS;
+
+export interface RepairAsk { tbl: RepairTable; bucket: number; uids: string[]; generation: number }
+
+/** The whole ask for one pass, as one document. Rows beyond the cap are left for the next pass, never silently dropped. */
+export function buildInbox(asks: ReadonlyArray<{ tbl: RepairTable; bucket: number; uids: string[] }>, generation: number, at: string):
+  { asks: RepairAsk[]; deferred: number; at: string } {
+  const out: RepairAsk[] = [];
+  let taken = 0; let deferred = 0;
+  for (const ask of asks) {
+    const room = INBOX_MAX_UIDS - taken;
+    if (room <= 0) { deferred += ask.uids.length; continue; }
+    const uids = ask.uids.slice(0, Math.min(room, REPAIR_MAX_UIDS));
+    deferred += ask.uids.length - uids.length;
+    if (!uids.length) continue;
+    out.push(buildRepairRequest({ tbl: ask.tbl, bucket: ask.bucket, uids, generation }));
+    taken += uids.length;
+  }
+  return { asks: out, deferred, at };
+}
+
+/** Read back off the wire: one bad ask refuses the whole inbox rather than half-honouring it. */
+export function parseInbox(fields: Record<string, unknown> | undefined | null): RepairAsk[] | null {
+  if (!fields) return null;
+  let raw: unknown = fields.asks;
+  if (typeof raw === 'string') { try { raw = JSON.parse(raw); } catch { return null; } }
+  if (!Array.isArray(raw) || !raw.length) return null;
+  const out: RepairAsk[] = [];
+  let total = 0;
+  for (const item of raw) {
+    const parsed = parseRepairRequest(item as Record<string, unknown>);
+    if (!parsed) return null;
+    total += parsed.uids.length;
+    if (total > INBOX_MAX_UIDS) return null;
+    out.push(parsed);
+  }
+  return out;
+}
+
+/**
+ * Writes the ask into the peer's inbox. Returns how many rows were asked for and how many were deferred to the next pass.
  *
- * The peer reads these on its own exchange tick; a device that is offline leaves them sitting for when it returns, which
- * is the whole point — the ask must not depend on both devices being awake at the same moment. An ask that does not
- * validate is dropped, never written half-formed: a peer must never be handed something it has to guess at.
+ * The peer reads it on its own tick; a device that is offline leaves it sitting for when it returns, which is the whole
+ * point — the ask must not depend on both devices being awake at the same moment. An ask that does not validate is
+ * dropped, never written half-formed: a peer must never be handed something it has to guess at.
  */
 export async function writeRepairRequests(
   client: { patchDoc(path: string, fields: Record<string, string | number | boolean | null>): Promise<unknown> },
-  requester: 'pc' | 'phone',
+  requester: 'pc' | 'android',
   asks: ReadonlyArray<{ tbl: RepairTable; bucket: number; uids: string[] }>,
   generation: number,
   at: string,
-): Promise<number> {
-  let requested = 0;
-  for (const ask of asks) {
-    try {
-      const req = buildRepairRequest({ tbl: ask.tbl, bucket: ask.bucket, uids: ask.uids, generation });
-      await client.patchDoc(repairRequestPath(requester, req.tbl, req.bucket), {
-        tbl: req.tbl, bucket: req.bucket, generation: req.generation,
-        uids: JSON.stringify(req.uids), at,
-      });
-      requested += req.uids.length;
-    } catch { /* an invalid ask is not written */ }
+): Promise<{ requested: number; deferred: number }> {
+  if (!asks.length) return { requested: 0, deferred: 0 };
+  const inbox = buildInbox(asks, generation, at);
+  if (!inbox.asks.length) return { requested: 0, deferred: inbox.deferred };
+  await client.patchDoc(repairInboxPath(peerOf(requester)), {
+    asks: JSON.stringify(inbox.asks), at, from: requester, generation,
+  });
+  return { requested: inbox.asks.reduce((n, a) => n + a.uids.length, 0), deferred: inbox.deferred };
+}
+
+/** The answer: the requested rows, and a digest over exactly what was sent so the receiver can prove it arrived whole. */
+export interface RepairAnswer { rows: Array<Record<string, unknown>>; digest: string; count: number; truncated: number }
+
+export function buildAnswer(rows: ReadonlyArray<Record<string, unknown>>, digestOf: (json: string) => string):
+  RepairAnswer {
+  const sent: Array<Record<string, unknown>> = [];
+  let bytes = 0; let truncated = 0;
+  for (const row of rows) {
+    const one = JSON.stringify(row);
+    if (sent.length >= ANSWER_MAX_ROWS || bytes + one.length > ANSWER_MAX_BYTES) { truncated++; continue; }
+    sent.push(row); bytes += one.length;
   }
-  return requested;
+  const json = JSON.stringify(sent);
+  return { rows: sent, digest: digestOf(json), count: sent.length, truncated };
+}
+
+/** Read back off the wire: rows that are not objects, or a digest that does not match, are refused whole. */
+export function parseAnswer(fields: Record<string, unknown> | undefined | null, digestOf: (json: string) => string):
+  RepairAnswer | null {
+  if (!fields) return null;
+  let raw: unknown = fields.rows;
+  if (typeof raw === 'string') { try { raw = JSON.parse(raw); } catch { return null; } }
+  if (!Array.isArray(raw) || raw.length > ANSWER_MAX_ROWS) return null;
+  for (const r of raw) if (!r || typeof r !== 'object' || Array.isArray(r)) return null;
+  const rows = raw as Array<Record<string, unknown>>;
+  const digest = String(fields.digest ?? '');
+  if (!/^[0-9a-f]{64}$/.test(digest)) return null;
+  if (digestOf(JSON.stringify(rows)) !== digest) return null;
+  return { rows, digest, count: rows.length, truncated: Number(fields.truncated ?? 0) || 0 };
 }
 
 /** The rows the answer must carry: this device's own rows for the requested uids, and nothing else. */

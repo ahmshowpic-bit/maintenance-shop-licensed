@@ -442,7 +442,8 @@ export async function autoReconcile(
   // The ask, written before anything is applied: a peer that is online answers on its next exchange tick, and a device
   // that is not online leaves the request sitting there for when it is. A request that does not validate is dropped
   // rather than written half-formed.
-  const requested = await writeRepairRequests(client, role, asks, generation, new Date(nowMs).toISOString());
+  const askOutcome = await writeRepairRequests(client, role, asks, generation, new Date(nowMs).toISOString());
+  const requested = askOutcome.requested;
 
   const repaired = repairs.length ? await reJournalOwnedRows(db, repairs) : 0;
   if (repairs.length) await putSetting(db, THROTTLE_KEY, JSON.stringify(throttle));
