@@ -824,7 +824,7 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle, options: Me
                       return m.accepted_at === revAt && m.author === revAuthor && Number(m.seq) === revSeq;
                     });
                     if (all) {
-                      const held = seen.get(stamped[0])!;
+                      const held = seen.get(String(stamped[0]))!;
                       const verdict = compareRevision(
                         { at: revAt, seq: revSeq, device: revAuthor },
                         { at: held.accepted_at ?? '', seq: Number(held.seq), device: held.author });
