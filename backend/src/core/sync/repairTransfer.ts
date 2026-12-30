@@ -12,7 +12,6 @@
  *  - A request is validated on arrival: an unknown table, a bad uid, or an oversized list is refused, not trusted.
  *  - Applying the same answer twice leaves the same state: the rows go through the merge, which is idempotent by uid.
  */
-import type { MergeTable } from './canonical';
 
 /** The tables a repair may name. Exactly the tables the reconcile pass compares. */
 export const REPAIR_TABLES = ['capital_transactions', 'profit_transactions', 'repair_payments', 'stock_movements',

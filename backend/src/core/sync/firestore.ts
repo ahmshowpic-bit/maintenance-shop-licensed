@@ -475,7 +475,7 @@ export async function applyDocuments(
   // every few rows keeps the window answering; nothing about the order or the result changes.
   let yieldEvery = 0;
   for (const d of orderedDocs) {
-    if (++yieldEvery % 25 === 0) await new Promise((r) => setImmediate(r));
+    if (++yieldEvery % 25 === 0) await new Promise<void>((r) => setTimeout(r, 0));
     const instance = d.instance || '';
     const already = await db.get<{ x: number }>('SELECT 1 AS x FROM sync_applied_change WHERE change_id = ?', d.id);
     if (already) {

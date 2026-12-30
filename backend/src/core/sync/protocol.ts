@@ -536,7 +536,12 @@ async function digestLines(lines: string[]): Promise<string> {
 }
 
 /** Lets the event loop breathe: this backend shares its only thread with the window it serves. */
-const breathe = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+/**
+ * Yields to the event loop. `setImmediate` is a Node global and does NOT exist in the Android WebView, where this code
+ * runs: the drain threw «setImmediate is not defined» on his phone and the queue it was draining stopped moving — which
+ * is what held 25 rows and blocked every reconcile pass behind them for a day. `setTimeout(…, 0)` is a macrotask in both.
+ */
+const breathe = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 /**
  * Set when the program is closing. A staging pass that is only half done is safe to abandon: staging is generation-scoped
  * and the manifest is written last, so the next publish starts clean. Without this the app could not close until a full

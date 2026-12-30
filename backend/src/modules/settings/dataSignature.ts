@@ -58,7 +58,7 @@ export async function dataSignature(db: Db): Promise<string> {
         for (let c = 1; c < row.length; c++) parts.push(row[c] === null ? '\u0001' : `\u0002${String(row[c])}`, '\u0000');
       }
       h.update(parts.join(''));
-      await new Promise((resolve) => setImmediate(resolve));
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
     }
   }
   return h.digest('hex');
