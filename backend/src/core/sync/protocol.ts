@@ -802,6 +802,23 @@ async function snapshotDerivedOnly(db: ADb): Promise<boolean> {
 }
 
 /**
+ * Re-fetch one section instead of restarting the transfer. Returns false when the section has already been re-fetched the
+ * allowed number of times, so a genuinely broken snapshot still ends in verify-failed with the section named rather than
+ * looping for ever. Nothing is deleted but the chunk records for the chunks that carry this table.
+ */
+export async function refetchSection(db: ADb, generation: number, manifest: BootstrapManifest, tbl: string): Promise<boolean> {
+  const key = `sync_bootstrap_refetch_${generation}_${tbl}`;
+  const tries = Number(await setting(db, key) ?? 0) || 0;
+  if (tries >= 2) return false;
+  await putSetting(db, key, String(tries + 1));
+  const carriers = manifest.chunks.filter((c) => !c.sections || !c.sections.length || c.sections.includes(tbl));
+  await txFor(db).run(async () => {
+    for (const c of carriers) await db.run('DELETE FROM sync_bootstrap_chunk WHERE generation = ? AND chunk_id = ?', generation, c.id);
+  });
+  return true;
+}
+
+/**
  * Verification failed on snapshot-derived data (count may match while values/references do
  * not — e.g. chunks mixed across generations): never present it as done and never ask the
  * owner to fix it. Wipe the partial snapshot and restart THIS generation cleanly, bounded
@@ -1052,8 +1069,14 @@ export async function downloadBootstrap(
     const got = mine[tbl]!;
     if (!want || want.count !== got.count || want.digest !== got.digest || want.derivedDigest !== got.derivedDigest) {
       const detail = `digest:${tbl}`;
-      const restarted = await autoRestartSnapshot(db, generation, detail);
-      if (restarted) return { state: 'bootstrapping', detail: 'auto-restart', chunksDone: 0, chunksTotal: manifest.chunks.length };
+      // CONDITION: a section that does not match is RE-FETCHED, by name. The whole transfer is not restarted and nothing
+      // is cleared: only the chunk records that carry this table are dropped, so the next pass downloads exactly those
+      // chunks again and re-applies their rows through the same merge (which is idempotent, so re-applying is safe).
+      // A snapshot that keeps disagreeing after two attempts still surfaces as verify-failed, with the section named.
+      const refetched = await refetchSection(db, generation, manifest, tbl);
+      if (refetched) {
+        return { state: 'bootstrapping', detail: `refetch:${tbl}`, chunksDone: applied.size, chunksTotal: manifest.chunks.length };
+      }
       await setLocal(db, { state: 'verify-failed', detail });
       return { state: 'verify-failed', detail, chunksDone: applied.size, chunksTotal: manifest.chunks.length };
     }
