@@ -26,6 +26,7 @@ import { rejectionDetail, deviceWord } from './syncWords';
 import { withJournalPaused } from '../database/changeLog';
 import { noteRecent } from './recent';
 import {
+import { compareRevision } from './revision';
   DERIVED, LEDGER_TABLES, LOCAL_ONLY, MERGE_ORDER, NOT_CONTENT, POLYMORPHIC, TOMBSTONE_ONLY_TABLES,
   columnsOf, foreignKeys, isContentColumn, sameValue,
   type MergeTable, type Row,
@@ -778,6 +779,37 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle, options: Me
                 if (current) await settleAgreedQuestion(db, tbl, remoteId, current, values);
                 if (!current) { result.skipped.push({ tbl, remoteId, why: 'mapped row is gone' }); continue; }
                 const localUid = uid ?? (await db.get<{ uid: string }>('SELECT uid FROM sync_uid WHERE tbl = ? AND local_id = ?', tbl, known))?.uid ?? null;
+
+                // A change this device has already applied, arriving again: the duplicate is counted and dropped here,
+                // before any tombstone or ledger reasoning can touch the row. The verdict comes from revision.ts — the
+                // same decision the standalone proof exercises — read against the provenance this device recorded when
+                // it applied the change (sync_field_state, 053): a column carries the author, sequence and acceptance
+                // stamp of the change that last wrote it, so a re-send of that exact change is recognisable without a
+                // new table, and a change that carries a genuinely new column is never mistaken for one.
+                if (acceptedAt && typeof seq === 'number' && author) {
+                  const carried = Object.keys(values).filter((k) => k !== 'deleted_at');
+                  if (carried.length) {
+                    const marks = await db.all<{ column_name: string; author: string; seq: number; accepted_at: string | null }>(
+                      `SELECT column_name, author, seq, accepted_at FROM sync_field_state
+                        WHERE tbl = ? AND local_id = ? AND column_name IN (${carried.map(() => '?').join(',')})`,
+                      tbl, known, ...carried);
+                    const seen = new Map(marks.map((m) => [m.column_name, m]));
+                    const all = carried.every((k) => {
+                      const m = seen.get(k);
+                      return !!m && m.accepted_at === acceptedAt && m.author === author && Number(m.seq) === seq;
+                    });
+                    if (all) {
+                      const held = seen.get(carried[0])!;
+                      const verdict = compareRevision(
+                        { at: acceptedAt, seq, device: author },
+                        { at: held.accepted_at ?? '', seq: Number(held.seq), device: held.author });
+                      if (verdict === 'same') {
+                        result.deduped[tbl] = (result.deduped[tbl] ?? 0) + 1;
+                        continue;
+                      }
+                    }
+                  }
+                }
                 const baseline = await baselineOf(db, tbl, known);
                 const base: Record<string, unknown> = { ...(meta.__base?.fields ?? baseline ?? {}) };
                 // Base reference values travel as the uid of the row they point at (ids are per-device); translate
