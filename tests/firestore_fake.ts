@@ -134,6 +134,18 @@ export async function fakeFirestore(opts: { enforceRules?: boolean } = {}): Prom
       return isPc;
     }
     if (/^bootstrap\/\d+\/chunks$/.test(rest)) return method === 'GET' && canRead;
+    // The ledger digest each device publishes so the other can find it (core/sync/autoReconcile). The mirror was missing,
+    // so every digest write fell to the deny below and the reconcile could not be proven against the rules at all.
+    if (rest.startsWith('ledgerDigest/')) {
+      const device = rest.split('/')[1];
+      if (method === 'GET') return canRead;
+      if (method === 'DELETE') return false;
+      if (!control || str(control, 'phoneUid') === '' || str(control, 'phoneState') !== 'verified') return false;
+      if (num(bodyFields, 'generation') !== num(control, 'generation')) return false;
+      if (num(bodyFields, 'protocol') !== 1) return false;
+      if (device === 'pc') return isPc;
+      return device === 'android' && phoneWriteOk();
+    }
     return false;
   };
 

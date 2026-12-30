@@ -26,6 +26,14 @@ export type ReconcileTable = typeof RECONCILE_TABLES[number];
  * repair is the rows that PRODUCE that number (a movement, an allocation, a return), never the cached sum itself.
  */
 export const VALUE_COLUMNS: Partial<Record<ReconcileTable, readonly string[]>> = {
+  // EVERY covered table, not just the three that started with it. A digest built from row identity alone says two devices
+  // agree whenever they hold the same rows with the same uids - so an amount edited in place, or a payment re-pointed at
+  // another repair, was invisible: the counts matched, the pass said «ran» with nothing to do, and the money stayed apart.
+  // The row count was never the truth; the content is.
+  capital_transactions: ['amount', 'kind', 'note', 'ref_type', 'ref_id', 'created_at'],
+  profit_transactions: ['amount', 'kind', 'note', 'ref_type', 'ref_id', 'created_at'],
+  repair_payments: ['repair_id', 'amount', 'paid_at', 'note'],
+  stock_movements: ['item_id', 'change_qty', 'reason', 'price_at_time', 'ref_type', 'ref_id'],
   items: ['quantity', 'purchase_price'],
   supplier_purchases: ['paid_amount', 'returned_qty'],
   repairs: ['status', 'delivered_at'],
@@ -47,6 +55,8 @@ const bucketPath = (role: DeviceRole, tbl: ReconcileTable, bucket: number): stri
 const THROTTLE_KEY = 'sync_auto_reconcile_rows';
 const STATUS_KEY = 'sync_auto_reconcile_status';
 const DIGEST_SIG_KEY = 'sync_auto_reconcile_digest_sig';
+/** This device's last published section hashes, so the pass can name the sections that differ without rescanning. */
+const HASHES_KEY = 'sync_auto_reconcile_section_hashes';
 /** One-time marker: the dead-end movement reports the older builds left are cleared once. */
 const STOCK_REPORTS_CLEARED_KEY = 'sync_stock_reports_cleared_v2';
 
@@ -64,6 +74,8 @@ export interface PassStatus {
   ownPending: number | null;
   peerPending: number | null;
   differingBuckets: number | null;
+  /** Sections whose whole-content hash differs: the readable answer to «where do the two devices disagree». */
+  differingSections?: string[] | null;
   bucketsOpened: number | null;
   repairs: number | null;
   incoming: number | null;
@@ -166,11 +178,31 @@ function parseDigests(doc: { fields: Record<string, string | number | boolean | 
   return out;
 }
 
-const digestFields = (d: Digests, generation: number): Record<string, string | number | boolean | null> => {
+const digestFields = (d: Digests, generation: number, hashes?: Record<string, string>): Record<string, string | number | boolean | null> => {
   const fields: Record<string, string | number | boolean | null> = { protocol: 1, generation, at: new Date().toISOString() };
   for (const tbl of RECONCILE_TABLES) fields[tbl] = JSON.stringify(d[tbl]);
+  if (hashes) for (const tbl of RECONCILE_TABLES) fields[`hash_${tbl}`] = hashes[tbl] ?? '';
   return fields;
 };
+
+/**
+ * One value per section (one per covered table), computed from the WHOLE content of that table: every uid and every
+ * compared column, sorted, rolled into 32 bits and written as hex. Equal hashes mean the two devices genuinely hold the
+ * same rows with the same values; a different hash names the exact section, which can then be opened bucket by bucket
+ * until the differing row is found. Row counts cannot do this: two rows can change while the count stays the same.
+ */
+export function sectionHashes(grouped: Record<ReconcileTable, string[][]>, values: Partial<Record<ReconcileTable, Map<string, string>>>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const tbl of RECONCILE_TABLES) {
+    const rows: string[] = [];
+    for (const uids of grouped[tbl]) for (const uid of uids) rows.push(`${uid}:${values[tbl]?.get(uid) ?? ''}`);
+    rows.sort();
+    let h = 2166136261;
+    for (const row of rows) for (let i = 0; i < row.length; i++) { h ^= row.charCodeAt(i); h = Math.imul(h, 16777619); }
+    out[tbl] = (h >>> 0).toString(16).padStart(8, '0');
+  }
+  return out;
+}
 
 const signature = (d: Digests): string => {
   const parts: string[] = [];
@@ -209,17 +241,19 @@ export async function publishDigest(db: ADb, client: FirestoreClient, role: Devi
     digests[tbl] = digestOf(grouped[tbl], values[tbl]);
   }
   const sig = signature(digests);
+  const hashes = sectionHashes(grouped, values);
+  await putSetting(db, HASHES_KEY, JSON.stringify(hashes)).catch(() => undefined);
   const lastWrite = Number((await setting(db, `${DIGEST_SIG_KEY}_at`)) ?? 0);
   // A device that is open must keep its digest fresh even when nothing changed: the peer refuses a digest older than ten
   // minutes, and after a day apart that would be every digest — the healing would never start. One small write per five
   // minutes is the price of being found.
   const stale = !lastWrite || Date.now() - lastWrite > 5 * 60_000;
   if (stale) {
-    await client.patchDoc(digestPath(role), digestFields(digests, generation));
+    await client.patchDoc(digestPath(role), digestFields(digests, generation, hashes));
     await putSetting(db, `${DIGEST_SIG_KEY}_at`, String(Date.now()));
   }
   if ((await setting(db, DIGEST_SIG_KEY)) !== sig) {
-    await client.patchDoc(digestPath(role), digestFields(digests, generation));
+    await client.patchDoc(digestPath(role), digestFields(digests, generation, hashes));
     await putSetting(db, DIGEST_SIG_KEY, sig);
     let published: Record<string, string> = {};
     try { published = JSON.parse((await setting(db, BUCKET_SIG_KEY)) ?? '{}') as Record<string, string>; } catch { published = {}; }
@@ -313,13 +347,20 @@ export async function autoReconcile(
   // The digest's server-stamped updateTime says the same thing without depending on the other device being busy.
   const peerDoc = await client.getDoc(digestPath(peerRole)).catch(() => null);
   const peer = parseDigests(peerDoc);
+  // Where do we disagree, in words a person can read: one hash per section, over the whole content of that section.
+  const ownHashes = await (async (): Promise<Record<string, string>> => {
+    try { return JSON.parse((await setting(db, HASHES_KEY)) ?? '{}') as Record<string, string>; } catch { return {}; }
+  })();
+  const peerHashes: Record<string, string> = {};
+  for (const tbl of RECONCILE_TABLES) peerHashes[tbl] = String(peerDoc?.fields[`hash_${tbl}`] ?? '');
+  const sectionsApart = RECONCILE_TABLES.filter((tbl) => (ownHashes[tbl] ?? '') !== (peerHashes[tbl] ?? ''));
   const peerGeneration = peerDoc && peerDoc.fields.generation !== undefined ? Number(peerDoc.fields.generation) : null;
   const serverStamp = peerDoc?.updateTime ? Date.parse(peerDoc.updateTime) : Number.NaN;
   const writtenStamp = peerDoc ? Date.parse(String(peerDoc.fields.at ?? '')) : Number.NaN;
   const peerStamp = Number.isFinite(serverStamp) ? serverStamp : writtenStamp;
   const peerDigestAgeMs = Number.isFinite(peerStamp) ? nowMs - peerStamp : null;
   if (!peer || peerGeneration !== generation || peerDigestAgeMs === null || peerDigestAgeMs > PEER_DIGEST_FRESH_MS) {
-    return await stop('peer-digest-stale', { peerGeneration, peerDigestAgeMs });
+    return await stop('peer-digest-stale', { peerGeneration, peerDigestAgeMs, differingSections: sectionsApart });
   }
 
   const ownPending = await ownPendingCount(db);
@@ -394,7 +435,7 @@ export async function autoReconcile(
   await putSetting(db, `${STATUS_KEY}_at`, String(nowMs));
   const differing = RECONCILE_TABLES.reduce((n, tbl) => n + differingBuckets(own[tbl], peer[tbl]).length, 0);
   await writeStatus({ gate: 'ran', ownGeneration: generation, peerGeneration, peerDigestAgeMs, ownPending, peerPending,
-    differingBuckets: differing, bucketsOpened: opened, repairs: repaired, incoming });
+    differingBuckets: differing, differingSections: sectionsApart, bucketsOpened: opened, repairs: repaired, incoming });
   return { repaired, incoming, unresolved };
 }
 
