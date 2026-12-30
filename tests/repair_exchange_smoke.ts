@@ -56,7 +56,7 @@ const cloud = new FakeCloud();
 const client = cloud.client();
 
 // The computer holds an item the phone has never seen.
-const cat = Number(pc.prepare("INSERT INTO categories (name, name_norm) VALUES ('قطع', 'قطع')").run().lastInsertRowid);
+const cat = Number(pc.prepare("INSERT INTO categories (name) VALUES ('قطع')").run().lastInsertRowid);
 const itemId = Number(pc.prepare("INSERT INTO items (name, name_norm, category_id, quantity, min_quantity, purchase_price, sell_price) VALUES ('شاشة A15', 'شاشةa15', ?, 3, 1, 250000, 320000)").run(cat).lastInsertRowid);
 const ITEM_UID = 'uid-item-a15';
 pc.prepare('INSERT INTO sync_uid (tbl, local_id, uid) VALUES (?, ?, ?)').run('items', itemId, ITEM_UID);
