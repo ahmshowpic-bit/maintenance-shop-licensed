@@ -26,11 +26,11 @@ import { rejectionDetail, deviceWord } from './syncWords';
 import { withJournalPaused } from '../database/changeLog';
 import { noteRecent } from './recent';
 import {
-import { compareRevision } from './revision';
   DERIVED, LEDGER_TABLES, LOCAL_ONLY, MERGE_ORDER, NOT_CONTENT, POLYMORPHIC, TOMBSTONE_ONLY_TABLES,
   columnsOf, foreignKeys, isContentColumn, sameValue,
   type MergeTable, type Row,
 } from './canonical';
+import { compareRevision } from './revision';
 
 export { DERIVED, LEDGER_TABLES, MERGE_ORDER, POLYMORPHIC, foreignKeys };
 export type { MergeTable, Row };
@@ -785,21 +785,27 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle, options: Me
                 // same decision the standalone proof exercises — read against the provenance this device recorded when
                 // it applied the change (sync_field_state, 053): a column carries the author, sequence and acceptance
                 // stamp of the change that last wrote it, so a re-send of that exact change is recognisable without a
-                // new table, and a change that carries a genuinely new column is never mistaken for one.
-                if (acceptedAt && typeof seq === 'number' && author) {
+                // new table.
+                if (acceptedAt && typeof seq === 'number' && author && current) {
                   const carried = Object.keys(values).filter((k) => k !== 'deleted_at');
-                  if (carried.length) {
+                  // Nothing about this arrival would change the row: it is either a duplicate or a no-op. Only then is
+                  // the provenance consulted, so a change that carries a real difference is never short-circuited.
+                  const noDifference = carried.every((k) => sameValue(current[k], values[k]));
+                  if (carried.length && noDifference) {
                     const marks = await db.all<{ column_name: string; author: string; seq: number; accepted_at: string | null }>(
                       `SELECT column_name, author, seq, accepted_at FROM sync_field_state
                         WHERE tbl = ? AND local_id = ? AND column_name IN (${carried.map(() => '?').join(',')})`,
                       tbl, known, ...carried);
                     const seen = new Map(marks.map((m) => [m.column_name, m]));
-                    const all = carried.every((k) => {
-                      const m = seen.get(k);
-                      return !!m && m.accepted_at === acceptedAt && m.author === author && Number(m.seq) === seq;
+                    // Every column whose provenance this device recorded must point at THIS change, and at least one
+                    // must: a column still carrying no stamp was never written by a change and cannot prove anything.
+                    const stamped = carried.filter((k) => seen.has(k));
+                    const all = stamped.length > 0 && stamped.every((k) => {
+                      const m = seen.get(k)!;
+                      return m.accepted_at === acceptedAt && m.author === author && Number(m.seq) === seq;
                     });
                     if (all) {
-                      const held = seen.get(carried[0])!;
+                      const held = seen.get(stamped[0])!;
                       const verdict = compareRevision(
                         { at: acceptedAt, seq, device: author },
                         { at: held.accepted_at ?? '', seq: Number(held.seq), device: held.author });
@@ -913,7 +919,12 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle, options: Me
                 // Field by field. Only the fields the author changed are candidates; a parent row travelling with a
                 // child carries no __changed, so its candidates are the fields that differ from the agreed base —
                 // an unchanged parent therefore changes nothing here.
-                const candidates = (meta.__changed ?? contentCols.filter((k) => !(k in base) || !sameValue(values[k], base[k])))
+                // An EMPTY list is not a claim that nothing changed: the recovery publisher (firestore.ts) sends a
+                // re-sent row as the whole row with `__changed: []`, because a re-send means «this row, all of it».
+                // Read as «no fields», it made every recovery arrival apply nothing, which is the six-hour loop: the
+                // row came back, the merge reasoned over zero candidates, wrote nothing, and the next pass sent it again.
+                const declared = meta.__changed && meta.__changed.length ? meta.__changed : null;
+                const candidates = (declared ?? contentCols.filter((k) => !(k in base) || !sameValue(values[k], base[k])))
                   .filter((k) => isContentColumn(tbl, k) && k in values);
                 const apply: Row = {};
                 const appliedCols: string[] = [];
