@@ -1000,13 +1000,15 @@ export async function downloadBootstrap(
     'SELECT chunk_id FROM sync_bootstrap_chunk WHERE generation = ?', generation)).map((r) => r.chunk_id));
 
   if (applied.size === 0) {
-    if (!(await isSeedOnly(db)) && !opts.replaceConfirmed) {
-      // The computer is the reference and this phone holds data of its own: replacing it silently would lose
-      // work. Stay read-only and say so; the owner backs up or resets, then pairs again.
+    // NEVER WIPE. This phone keeps whatever it holds until an adoption has actually succeeded end to end, and a phone
+    // that has data of its own is never adopted over — not on the first chunk, not on a restart, not because a caller
+    // passed `replaceConfirmed`. That flag used to be the door: it deleted every synced table before the first chunk, so
+    // an interrupted adoption left him with nothing instead of with his own shop. The flag no longer opens anything; the
+    // only thing that may adopt is a phone that is seed-only, and even that one is filled in place.
+    if (!(await isSeedOnly(db))) {
       await setLocal(db, { state: 'verify-failed', detail: 'phone-has-data' });
       return { state: 'verify-failed', detail: 'phone-has-data', chunksDone: 0, chunksTotal: manifest.chunks.length };
     }
-    await txFor(db).run(async () => { await wipeSyncedTables(db); });
   }
 
   let doneThisRun = 0;
