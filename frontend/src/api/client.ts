@@ -39,24 +39,46 @@ export function onWriteSuccess(fn: WriteListener): () => void {
   return () => { writeListeners.delete(fn); };
 }
 
+/**
+ * The window can ask before the program has finished settling — a launch, an update, a machine busy with its own
+ * antivirus scan. A request that got NO answer at all is retried while that is still plausible, instead of being shown
+ * to the owner as «the program cannot reach its own service».
+ *
+ * Two limits make this safe rather than optimistic:
+ *  - only reads are retried. A write may already have committed, and repeating it would double a payment.
+ *  - only until the first answer of this session. Once the program has answered anything, a lost connection is real and
+ *    is reported at once, with its own message from the server when the server is the one that answered.
+ */
+const SETTLE_RETRY_DELAYS = [250, 1_000, 3_000, 8_000];
+let answeredOnce = false;
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
 /** Unwraps the { success, data, meta } envelope; throws ApiError otherwise. */
 export async function request<T>(config: AxiosRequestConfig): Promise<ApiResult<T>> {
-  try {
-    const res = await http.request<ApiOk<T>>(config);
-    const method = (config.method ?? 'GET').toUpperCase();
-    if (method !== 'GET') for (const fn of writeListeners) { try { fn(method, config.url ?? '', config.data); } catch { /* a listener must never break a save */ } }
-    return { data: res.data.data, meta: res.data.meta ?? {} };
-  } catch (e) {
-    if (e instanceof AxiosError) {
-      const body = e.response?.data as Partial<ApiErr> | undefined;
-      if (body?.error) {
-        const err = new ApiError(body.error.code, body.error.message, e.response!.status, body.error.details);
-        if (err.status === 401 && (err.details as { reason?: string } | undefined)?.reason === 'session') { actorToken = ''; for (const fn of sessionLostListeners) fn(); }
-        throw err;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      const res = await http.request<ApiOk<T>>(config);
+      answeredOnce = true;
+      const method = (config.method ?? 'GET').toUpperCase();
+      if (method !== 'GET') for (const fn of writeListeners) { try { fn(method, config.url ?? '', config.data); } catch { /* a listener must never break a save */ } }
+      return { data: res.data.data, meta: res.data.meta ?? {} };
+    } catch (e) {
+      if (e instanceof AxiosError) {
+        const body = e.response?.data as Partial<ApiErr> | undefined;
+        if (body?.error) {
+          const err = new ApiError(body.error.code, body.error.message, e.response!.status, body.error.details);
+          if (err.status === 401 && (err.details as { reason?: string } | undefined)?.reason === 'session') { actorToken = ''; for (const fn of sessionLostListeners) fn(); }
+          throw err;
+        }
+        const method = (config.method ?? 'GET').toUpperCase();
+        if (!answeredOnce && method === 'GET' && attempt < SETTLE_RETRY_DELAYS.length) {
+          await sleep(SETTLE_RETRY_DELAYS[attempt]);
+          continue;
+        }
+        throw new ApiError('NETWORK_ERROR', 'تعذّر الاتصال بخدمة البرنامج المحلية. أعد تشغيل البرنامج.', 0);
       }
-      throw new ApiError('NETWORK_ERROR', 'تعذّر الاتصال بخدمة البرنامج المحلية. أعد تشغيل البرنامج.', 0);
+      throw e;
     }
-    throw e;
   }
 }
 

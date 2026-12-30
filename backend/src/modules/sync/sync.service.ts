@@ -91,7 +91,7 @@ export interface SyncStatus {
   workerStalled?: boolean;
   /** Which host runs the engine: its own thread (normal), or this process because that thread could not start. Set by the
    *  program, never by the engine; the card mentions it only when it is the fallback. */
-  engineMode?: 'worker' | 'in-process';
+  engineMode?: 'worker' | 'child' | 'off';
   /** a live Google session exists on this computer; false = disconnected, sync stopped until he reconnects */
   signedIn: boolean;
   sessionActionNeeded: boolean;

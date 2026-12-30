@@ -41,9 +41,10 @@ if (googleSecret) {
 fs.rmSync('out', { recursive: true, force: true });
 await build({
   // backup-worker is the packing thread and sync-worker is the sync engine: both run beside the main process so neither a
-  // copy nor an exchange can freeze a screen. worker-path is the one rule for where each of them starts from, built as its
+  // copy nor an exchange can freeze a screen. sync-child is the same engine as its own process, used when that thread
+  // cannot start — it must never fall back to running the exchange on the API's thread. worker-path is the one rule for where each of them starts from, built as its
   // own tiny file so scripts/packaged-worker-proof.cjs checks the packaged app against the app's own rule.
-  entryPoints: { main: 'electron/main.ts', preload: 'electron/preload.ts', 'activation-preload': 'electron/activation-preload.ts', 'backup-worker': 'electron/backup-worker.ts', 'sync-worker': 'electron/sync-worker.ts', 'worker-path': 'electron/workerPath.ts' },
+  entryPoints: { main: 'electron/main.ts', preload: 'electron/preload.ts', 'activation-preload': 'electron/activation-preload.ts', 'backup-worker': 'electron/backup-worker.ts', 'sync-worker': 'electron/sync-worker.ts', 'sync-child': 'electron/sync-child.ts', 'worker-path': 'electron/workerPath.ts' },
   outdir: 'out', outExtension: { '.js': '.cjs' },
   define: { __GOOGLE_OAUTH_CLIENT_SECRET__: JSON.stringify(googleSecret) },
   bundle: true, platform: 'node', format: 'cjs', target: 'node22', sourcemap: false, external, logLevel: 'info',

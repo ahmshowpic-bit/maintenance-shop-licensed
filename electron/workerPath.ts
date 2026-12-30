@@ -23,6 +23,11 @@ export function syncWorkerFile(dir: string, name: string): string {
   return path.join(dir, name);
 }
 
+/** The sync engine's process host: beside main.cjs, inside the archive, for the same reason as the worker. */
+export function syncChildFile(dir: string, name: string): string {
+  return path.join(dir, name);
+}
+
 /** The backup thread: the unpacked copy, beside the native module it needs. */
 export function backupWorkerFile(dir: string, name: string): string {
   return path.join(dir, name).replace(`${path.sep}app.asar${path.sep}`, `${path.sep}app.asar.unpacked${path.sep}`);

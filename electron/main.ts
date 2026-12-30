@@ -42,7 +42,7 @@ import { readDeviceId, readHardwareFingerprint } from './machine-id';
 import { GoogleDrive } from './gdrive';
 import { loadFirestoreConfig } from '../backend/src/core/sync/firestoreConfig';
 import { createSyncHost } from './syncHost';
-import { backupWorkerFile, syncWorkerFile } from './workerPath';
+import { backupWorkerFile, syncChildFile, syncWorkerFile } from './workerPath';
 import { registerInstantSync } from '../backend/src/core/sync/instantSync';
 import { NodeADb } from '../backend/src/core/database/adb-node';
 import { resetJournalWindow, rotateAfterRestore } from '../backend/src/core/sync/instance';
@@ -214,9 +214,10 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
    */
   const syncHost = createSyncHost({
     workerFile: syncWorkerFile(__dirname, 'sync-worker.cjs'),
+    // When the thread cannot start the engine runs in its own process, never on this one: this thread answers the
+    // window, and an exchange on it is what makes the program look disconnected.
+    childFile: syncChildFile(__dirname, 'sync-child.cjs'),
     dbPath, key,
-    // The fallback engine runs on this connection, the way the engine did before it had a thread.
-    local: { db: db.db, capabilities: db.capabilities },
     allowed: license.status().state === 'active' && license.hasFeature('sync'),
     strictDrawer: true,
     // The Google grant belongs to this process (it owns the Drive link). The engine asks for a signed-in session when it
@@ -230,7 +231,7 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
     log: (level, message, extra) => log(level, `sync worker: ${message}`, extra),
     // Which host the engine ended up in, said once in the log: a fallback that nobody can see is how 0.5.230 stayed
     // invisible until the owner sent screenshots.
-    onMode: (mode, reason) => log(mode === 'worker' ? 'INFO' : 'WARN', `sync engine host: ${mode}${reason ? ` (${reason})` : ''}`),
+    onMode: (mode, reason) => log(mode === 'off' ? 'ERROR' : 'INFO', `sync engine host: ${mode}${reason ? ` (${reason})` : ''}`),
   });
   configureSyncDiag({ onEnabledChange: (enabled) => syncHost.setDiagnosticsEnabled(enabled) });
   // Every committed sync-worthy write reaches the engine: backend/src/app.ts already calls this after a successful
@@ -372,9 +373,10 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
       server = s; resolve({ port: (s.address() as AddressInfo).port, token });
       log('INFO', `sync: ${journalState(db.db)}`);
       // Ahmed's rule: the exchange happens when the program opens — nothing after a save, no button, no timer.
-      // A short delay so it never competes with the window's first paint and first queries.
+      // It waits for the window's first paint and one idle turn, not for a fixed delay: the first thing the owner sees
+      // must be answered before any background work starts, whatever the machine's speed.
       if (!license.quarantined && license.hasFeature('sync')) {
-        setTimeout(() => {
+        const startExchange = (): void => {
           void sync.run()
             .then((r) => log('INFO', `sync: sent ${r.sent}, acked ${r.acknowledged}, received ${r.received}, questions ${r.questions}, pending ${r.pending}`))
             .catch((e) => log('WARN', `sync: ${(e as Error).message}`));   // offline is not an error the owner must see
@@ -382,11 +384,31 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
           // and reopening, and the phone's reaches this screen. `run()` never overlaps itself, and the same tick is what
           // retries a dropped connection by itself.
           sync.startAutoRun(5_000);
-        }, 1500);
+        };
+        waitForWindowIdle(startExchange, 30_000);
       }
     });
     s.on('error', reject);
   });
+}
+
+/** What is waiting for the window's first paint: the exchange starts after it, or after the fallback delay. */
+let pendingWindowIdle: (() => void) | null = null;
+/**
+ * Run `fn` once the window has painted and the event loop has gone quiet, or after `fallbackMs` if it never does.
+ * Used for the start-of-session exchange: the screen's first queries must never queue behind background work.
+ */
+function waitForWindowIdle(fn: () => void, fallbackMs: number): void {
+  let done = false;
+  const run = (): void => { if (done) return; done = true; pendingWindowIdle = null; fn(); };
+  pendingWindowIdle = run;
+  const t = setTimeout(run, fallbackMs); t.unref?.();
+}
+/** Called by the window when its page has finished loading. */
+function windowIsIdle(): void {
+  const run = pendingWindowIdle;
+  if (!run) return;
+  setTimeout(run, 250);      // one turn after the paint, so the first queries are already on their way
 }
 
 function registerProtocol(port: number): void {
@@ -843,6 +865,7 @@ if (!app.requestSingleInstanceLock()) {
       await shell.openExternal(WEBSITE_URL);
     });
     createWindow(profile, license);
+    mainWindow?.webContents.once('did-finish-load', () => windowIsIdle());
     booting = false;
     // a wrong clock marker heals itself as soon as the PC is online and its clock agrees with the internet (no code needed)
     let lastTrustedCheck = 0;
