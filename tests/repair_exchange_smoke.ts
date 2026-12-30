@@ -59,7 +59,8 @@ const client = cloud.client();
 const cat = Number(pc.prepare("INSERT INTO categories (name) VALUES ('قطع')").run().lastInsertRowid);
 const itemId = Number(pc.prepare("INSERT INTO items (name, name_norm, category_id, quantity, min_quantity, purchase_price, sell_price) VALUES ('شاشة A15', 'شاشةa15', ?, 3, 1, 250000, 320000)").run(cat).lastInsertRowid);
 const ITEM_UID = 'uid-item-a15';
-pc.prepare('INSERT INTO sync_uid (tbl, local_id, uid) VALUES (?, ?, ?)').run('items', itemId, ITEM_UID);
+// The row may already have a uid from the app's own trigger: this test owns the uid, so it sets it explicitly.
+pc.prepare('INSERT INTO sync_uid (tbl, local_id, uid) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET uid = excluded.uid').run('items', itemId, ITEM_UID);
 
 // The phone asks for it — the same request the pass writes when it counts `incoming`.
 const asked = await writeRepairRequests(client, 'android', [{ tbl: 'items', bucket: 0, uids: [ITEM_UID] }], 7, at);
