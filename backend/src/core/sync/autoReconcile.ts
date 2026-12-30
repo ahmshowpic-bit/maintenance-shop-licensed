@@ -480,7 +480,7 @@ export async function recordPassGate(db: ADb, gate: 'peer-offline' | 'throttled'
   generation: number): Promise<void> {
   const record: PassStatus = { at: new Date().toISOString(), gate, ownGeneration: generation, peerGeneration: null,
     peerDigestAgeMs: null, ownPending: null, peerPending: null, differingBuckets: null, bucketsOpened: null,
-    repairs: null, incoming: null };
+    repairs: null, incoming: null, requested: null };
   await putSetting(db, PASS_STATUS_KEY, JSON.stringify(record)).catch(() => undefined);
 }
 
