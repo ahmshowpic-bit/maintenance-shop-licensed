@@ -59,6 +59,7 @@
     "059_journal_window_since.sql": "f3f55f0deca46c82c84cef651292936b4215068e7ebf65c88336f88af1baabba",
     "060_repairs_search_fts.sql": "24e4aa7340d1241435b76837abda6949977f68fc7af086ff8278d5f2aebba76e",
     "061_sync_waiting_close.sql": "66ed0424ec5b2d2512797825c4d2bef8c36a6a9e98e7a86071ad6a1e44a597f0",
-    "062_tools_section.sql": "74f0beab0bebdeb1d9dd41af3d48788f5c50dd3345d96f7796b0350779e454dc"
+    "062_tools_section.sql": "74f0beab0bebdeb1d9dd41af3d48788f5c50dd3345d96f7796b0350779e454dc",
+    "063_accounting_identity.sql": "29517ecf983bf19bb654576e91338d40c02c670eb10f440e3130cb8c1a0e4f84"
   }
 }

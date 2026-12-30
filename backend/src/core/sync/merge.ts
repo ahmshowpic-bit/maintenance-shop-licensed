@@ -32,6 +32,10 @@ import {
 } from './canonical';
 import { compareRevision } from './revision';
 
+/** The tables whose rows are money: a repeat of one of them is a second payment unless the identity proves otherwise. */
+const ACCOUNTING_TABLES = new Set(['repair_payments', 'supplier_payments', 'supplier_payment_allocations',
+  'stock_movements', 'capital_transactions', 'profit_transactions']);
+
 export { DERIVED, LEDGER_TABLES, MERGE_ORDER, POLYMORPHIC, foreignKeys };
 export type { MergeTable, Row };
 
@@ -727,6 +731,16 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle, options: Me
                   continue;
                 }
                 if (known === undefined) {
+                  // STEP 3: an accounting row arrives only with its identity. A movement that reaches this device with
+                  // no uid has no way to be recognised on the next pass, so it would be inserted again and again and the
+                  // totals would drift — the «مدفوعة تتحسب مرتين» the owner lived through. It is refused and filed, never
+                  // invented here: the sender must say which movement this is.
+                  if (ACCOUNTING_TABLES.has(tbl) && !uid && meta.__changeId) {
+                    await holdRejected(db, { tbl: tbl as MergeTable, remoteId, peer: bundle.from ?? null, row: values,
+                      message: 'صف حسابي وصل بلا معرّف، فما ينفعش نعرف إنه نفس الحركة لو رجع تاني.' });
+                    result.rejected.push({ tbl, remoteId, why: 'an accounting row arrived without an identity' });
+                    continue;
+                  }
                   // A new row. Ledger rows are identified by uid alone: an identical amount at the same minute is a
                   // second real movement and lands as its own row.
                   if (tbl === 'repairs') {
