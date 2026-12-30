@@ -1052,8 +1052,15 @@ export async function downloadBootstrap(
         ...entry.row, __author: 'pc', __seq: manifest.cutoffSeq, __acceptedAt: manifest.createdAt,
       });
     }
+    // STAGED, NOT APPLIED. The rows go into sync_adopt_stage (065) and the chunk is recorded in the same transaction, so an
+    // adoption that stops here has changed nothing the shop can see: the live tables are still exactly as they were. The
+    // whole batch is applied in one transaction once every chunk is in (below), which is the phone's shape too.
     await txFor(db).run(async () => {
-      await applyMergeBundle(db, { from: 'pc', rows });
+      for (const entry of entries) {
+        const uid = String((entry.row as Row & { uid?: unknown }).uid ?? `${entry.tbl}:${String(entry.row.id ?? '')}`);
+        await db.run('INSERT OR IGNORE INTO sync_adopt_stage (generation, tbl, uid, row) VALUES (?, ?, ?, ?)',
+          generation, entry.tbl, uid, JSON.stringify(entry.row));
+      }
       await db.run('INSERT OR IGNORE INTO sync_bootstrap_chunk (generation, chunk_id) VALUES (?, ?)', generation, chunk.id);
     });
     applied.add(chunk.id);
@@ -1061,6 +1068,21 @@ export async function downloadBootstrap(
     await writeBootstrapProgress(phoneClient, generation, phoneUid, applied.size,
       manifest.chunks.length, sectionsForChunks(manifest, applied), 'bootstrapping');
   }
+
+  // Every chunk is in: apply the whole batch in ONE transaction, in merge order so parents land before children. Either
+  // the shop adopts the snapshot completely or it adopts nothing; there is no half-applied state to recover from.
+  await txFor(db).run(async () => {
+    for (const tbl of MERGE_ORDER) {
+      const staged = await db.all<{ row: string }>(
+        'SELECT row FROM sync_adopt_stage WHERE generation = ? AND tbl = ? ORDER BY uid', generation, tbl);
+      if (!staged.length) continue;
+      const rows: Row[] = staged.map((r) => ({
+        ...(JSON.parse(r.row) as Row), __author: 'pc', __seq: manifest.cutoffSeq, __acceptedAt: manifest.createdAt,
+      }));
+      await applyMergeBundle(db, { from: 'pc', rows: { [tbl]: rows } as Partial<Record<MergeTable, Row[]>> });
+    }
+    await db.run('DELETE FROM sync_adopt_stage WHERE generation = ?', generation);
+  });
 
   await setLocal(db, { state: 'verifying', detail: null });
   const mine = await digestDatabase(db);
