@@ -99,7 +99,7 @@ export interface ReconcileResult {
   /** rows this device still holds that the peer lacks after the attempt budget */
   unresolved: UnresolvedRow[];
   /** why the pass did nothing, when it did nothing */
-  skipped?: 'peer-offline' | 'queue-busy' | 'peer-digest-stale' | 'throttled';
+  skipped?: 'peer-offline' | 'queue-busy' | 'peer-digest-stale' | 'throttled' | 'error';
 }
 
 const hash32 = (s: string): number => {
