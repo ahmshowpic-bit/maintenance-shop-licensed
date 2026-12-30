@@ -20,13 +20,17 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createSyncHost } from '../electron/syncHost';
 import { openDatabase } from '../backend/src/core/database/connection';
 import { migrate } from '../backend/src/core/database/migrator';
 import { journalState } from '../backend/src/core/database/journalRepair';
 
-const MIG = '/workspace/build/pc/backend/src/migrations';
-const OUT = '/workspace/build/pc/out';
+// Paths come from this file's own location, not a machine: a hardcoded root made the suite ENOENT on the CI
+// runner, so the proof of the host fix never ran in the gate it was supposed to block.
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const MIG = path.join(ROOT, 'backend/src/migrations');
+const OUT = path.join(ROOT, 'out');
 const API_BUDGET_MS = 2_000;
 
 const results: Array<{ ok: boolean; msg: string }> = [];
@@ -88,13 +92,18 @@ async function main(): Promise<void> {
   const ms = Date.now() - t;
   check(answered && ms <= API_BUDGET_MS, `the API answered in ${ms}ms while the engine ran in its own process (budget ${API_BUDGET_MS}ms)`);
 
-  // the engine really is in another process, not this one
-  const pids = fs.readdirSync('/proc').filter((p) => /^\d+$/.test(p));
-  const ownPid = process.pid;
-  const children = pids.filter((p) => {
-    try { return fs.readFileSync(`/proc/${p}/stat`, 'utf8').split(') ')[1]?.split(' ')[1] === String(ownPid); } catch { return false; }
-  });
-  check(children.length > 0, `the engine is a child process of this one (${children.length} child process${children.length === 1 ? '' : 'es'})`);
+  // the engine really is in another process, not this one. /proc is Linux-only and the Windows runner has none, so
+  // the check is made where it can be made and said out loud where it cannot — a silent pass would be a fake proof.
+  if (process.platform === 'linux' && fs.existsSync('/proc')) {
+    const pids = fs.readdirSync('/proc').filter((p) => /^\d+$/.test(p));
+    const ownPid = process.pid;
+    const children = pids.filter((p) => {
+      try { return fs.readFileSync(`/proc/${p}/stat`, 'utf8').split(') ')[1]?.split(' ')[1] === String(ownPid); } catch { return false; }
+    });
+    check(children.length > 0, `the engine is a child process of this one (${children.length} child process${children.length === 1 ? '' : 'es'})`);
+  } else {
+    console.log(`SKIP  child-process listing is Linux-only; mode '${host.engineMode()}' is the evidence on ${process.platform}`);
+  }
   host.dispose();
   await sleep(300);
 
