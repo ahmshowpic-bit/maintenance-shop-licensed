@@ -180,7 +180,7 @@ export function createSyncHost(o: SyncHostOptions): SyncHost {
     hostError = reason;
     clearReadyTimer();
     rejectPending('the sync engine could not start');
-    log('ERROR', 'sync is off for this session: neither host could start; every change stays in the journal and goes out on the next launch', { reason });
+    log('ERROR', 'sync is off for this session: no host could start, so nothing is exchanging; every change stays in the journal on this device and goes out on the next launch', { reason, card: 'المزامنة متوقفة في هذه الجلسة' });
     try { o.onMode?.('off', reason); } catch { /* ignore */ }
     settleInitialHost();
   };
@@ -213,7 +213,9 @@ export function createSyncHost(o: SyncHostOptions): SyncHost {
     child.on('message', (m) => handleMessage(m as Record<string, unknown>));
     child.on('error', (e) => { hostError = String((e as Error)?.message ?? ''); log('ERROR', 'sync process host error', { detail: hostError }); });
     child.on('exit', (code) => {
-      log(code === 0 ? 'INFO' : 'WARN', 'sync process host exited', { code: code ?? -1 });
+      log(code === 0 ? 'WARN' : 'ERROR', 'sync process host exited', {
+        code: code ?? -1, wasReady: started, restarts, next: started && code !== 0 && restarts < 3 ? `restart in ${(restarts + 1) * 5_000}ms` : 'sync will be off for this session',
+      });
       clearReadyTimer();
       const wasReady = started;
       child = null; started = false;
@@ -266,7 +268,11 @@ export function createSyncHost(o: SyncHostOptions): SyncHost {
     thread.on('message', (m) => handleMessage(m as Record<string, unknown>));
     thread.on('error', (e) => { hostError = String((e as Error)?.message ?? ''); log('ERROR', 'sync worker error', { detail: hostError }); });
     thread.on('exit', (code) => {
-      log(code === 0 ? 'INFO' : 'WARN', 'sync worker exited', { code });
+      // One line that answers the question the owner's log has to answer by itself: did it leave before or after it was
+      // ready, and what does the program do about it next.
+      log(code === 0 ? 'WARN' : 'ERROR', 'sync worker exited', {
+        code: code ?? -1, wasReady: started, restarts, next: started && code !== 0 && restarts < 3 ? `restart in ${(restarts + 1) * 5_000}ms` : 'the process host will be tried',
+      });
       clearReadyTimer();
       const wasReady = started;
       thread = null; started = false;

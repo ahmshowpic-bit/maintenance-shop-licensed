@@ -6,7 +6,6 @@ import { PinCard } from '../components/PinCard';
 import { StaffCard } from '../components/StaffCard';
 import { ShopInfoCard } from '../components/ShopInfoCard';
 import { SyncCard } from '../components/SyncCard';
-import { SyncDiagnosticsCard } from '../components/SyncDiagnosticsCard';
 import { SignInCard } from '../components/SignInCard';
 import { useSettings } from '../hooks/useSettings';
 import { ErrorState } from '@/components/ErrorState';
@@ -30,7 +29,7 @@ export function SettingsPage() {
         </div>
         <div className="min-w-0 space-y-4">
           {q.data
-            ? <><ShopInfoCard key={`${q.data.shopName}|${q.data.shopPhone}|${q.data.shopAddress}`} settings={q.data} /><BackupCard settings={q.data} /><CloudBackupCard /><SignInCard /><SyncCard /><SyncDiagnosticsCard /></>
+            ? <><ShopInfoCard key={`${q.data.shopName}|${q.data.shopPhone}|${q.data.shopAddress}`} settings={q.data} /><BackupCard settings={q.data} /><CloudBackupCard /><SignInCard /><SyncCard /></>
             : loading}
         </div>
       </div>
