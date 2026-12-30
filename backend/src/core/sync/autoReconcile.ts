@@ -14,6 +14,7 @@ import type { ADb } from '../database/adb';
 import type { FirestoreClient } from './firestoreClient';
 import type { DeviceRole } from './protocol';
 import { reJournalOwnedRows } from './compareResend';
+import { ensureInstance } from './instance';
 import { ownPendingCount, PEER_OWING_KEYS } from './compare';
 
 export const RECONCILE_TABLES = ['capital_transactions', 'profit_transactions', 'repair_payments', 'stock_movements',
@@ -178,8 +179,10 @@ function parseDigests(doc: { fields: Record<string, string | number | boolean | 
   return out;
 }
 
-const digestFields = (d: Digests, generation: number, hashes?: Record<string, string>): Record<string, string | number | boolean | null> => {
-  const fields: Record<string, string | number | boolean | null> = { protocol: 1, generation, at: new Date().toISOString() };
+const digestFields = (d: Digests, generation: number, instance: string, hashes?: Record<string, string>): Record<string, string | number | boolean | null> => {
+  // `instance` is the device's own journal id: the rules accept a digest from the device the control record names, and
+  // never on the strength of a generation or a transfer state. A report says who wrote it, nothing more.
+  const fields: Record<string, string | number | boolean | null> = { protocol: 1, generation, instance, at: new Date().toISOString() };
   for (const tbl of RECONCILE_TABLES) fields[tbl] = JSON.stringify(d[tbl]);
   if (hashes) for (const tbl of RECONCILE_TABLES) fields[`hash_${tbl}`] = hashes[tbl] ?? '';
   return fields;
@@ -242,6 +245,7 @@ export async function publishDigest(db: ADb, client: FirestoreClient, role: Devi
   }
   const sig = signature(digests);
   const hashes = sectionHashes(grouped, values);
+  const instance = await ensureInstance(db);
   await putSetting(db, HASHES_KEY, JSON.stringify(hashes)).catch(() => undefined);
   const lastWrite = Number((await setting(db, `${DIGEST_SIG_KEY}_at`)) ?? 0);
   // A device that is open must keep its digest fresh even when nothing changed: the peer refuses a digest older than ten
@@ -249,11 +253,11 @@ export async function publishDigest(db: ADb, client: FirestoreClient, role: Devi
   // minutes is the price of being found.
   const stale = !lastWrite || Date.now() - lastWrite > 5 * 60_000;
   if (stale) {
-    await client.patchDoc(digestPath(role), digestFields(digests, generation, hashes));
+    await client.patchDoc(digestPath(role), digestFields(digests, generation, instance, hashes));
     await putSetting(db, `${DIGEST_SIG_KEY}_at`, String(Date.now()));
   }
   if ((await setting(db, DIGEST_SIG_KEY)) !== sig) {
-    await client.patchDoc(digestPath(role), digestFields(digests, generation, hashes));
+    await client.patchDoc(digestPath(role), digestFields(digests, generation, instance, hashes));
     await putSetting(db, DIGEST_SIG_KEY, sig);
     let published: Record<string, string> = {};
     try { published = JSON.parse((await setting(db, BUCKET_SIG_KEY)) ?? '{}') as Record<string, string>; } catch { published = {}; }

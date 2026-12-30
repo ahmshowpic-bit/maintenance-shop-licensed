@@ -768,6 +768,9 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
     return summary({ state: 'fenced', detail: 'not-authorised' });
   }
   await db.run('UPDATE sync_bootstrap SET generation = ? WHERE id = 1', control.generation);
+  // Kept where the diagnostics export can print it: the two things that used to make the peer invisible were the
+  // generation and the transfer state, and an export that shows neither cannot tell them apart.
+  await db.run("INSERT INTO settings (key, value) VALUES ('sync_control_phone_state', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", control.phoneState).catch(() => undefined);
   if (ctx.role === 'android' && (control.phoneState === 'pairing' || control.phoneState === 'none')) {
     return summary({ state: 'pairing', detail: 'awaiting-approval' });
   }
@@ -855,13 +858,16 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
       const fresh = await contain('bootstrap-read-control', () => readControl(ctx.client), null);
       if (fresh) control = fresh;
       if (!reopened && reconciling && drained > 0 && !held) {
-        const generation = control.generation + 1;
-        control = { ...control, generation, phoneState: 'bootstrapping' };
-        await contain('reconcile-republish', async () => {
+        // Rows moved, so the pass is done. They travelled as ordinary changes under the generation this pairing already
+        // has; nothing about AUTHORISATION changed, and bumping it here is what published a whole new snapshot, sent the
+        // phone back to zero on its progress bar, and — because both digests are refused while a transfer is open — made
+        // the computer lose sight of the phone, which repaired again and bumped again. Generation 101 on his machine is
+        // that loop, a hundred times over. A repair is data, not a new epoch: reopen verified at the same generation.
+        control = { ...control, phoneState: 'verified' };
+        await contain('reconcile-reopen-same-generation', async () => {
           await writeControl(ctx.client, control!);
-          await db.run("UPDATE sync_bootstrap SET state = 'bootstrapping', generation = ?, detail = 'owing-reconcile' WHERE id = 1", generation);
-          await setReconcileState(db, 'running');
-          await publishBootstrap(db, ctx.client, generation, control!.phoneInstance);
+          await db.run("UPDATE sync_bootstrap SET state = 'verified', detail = NULL, generation = ? WHERE id = 1", control!.generation);
+          await setReconcileState(db, null);
         }, undefined);
       } else if (!reopened && reconciling && held) {
         await setReconcileState(db, 'waiting');

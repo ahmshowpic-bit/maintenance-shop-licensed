@@ -214,6 +214,8 @@ export async function syncDiagFacts(db: ADb): Promise<string> {
         lines.push(`  الوقت=${show(p.at)} | البوابة=${show(p.gate)}`);
         lines.push(`  جيلي=${show(p.ownGeneration)} | جيل الطرف الآخر=${show(p.peerGeneration)} | عمر بصمة الطرف الآخر=${age}`);
         lines.push(`  طابوري=${show(p.ownPending)} | طابور الطرف الآخر=${show(p.peerPending)}`);
+        const phoneState = (await db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'sync_control_phone_state'"))?.value ?? null;
+        lines.push(`  حالة الهاتف في سجل التحكم=${show(phoneState)}`);
         lines.push(`  buckets مختلفة=${show(p.differingBuckets)} | buckets مفتوحة=${show(p.bucketsOpened)} | صفوف أُعيد إرسالها=${show(p.repairs)} | صفوف عند الطرف الآخر=${show(p.incoming)}`);
       } catch { lines.push(`  ${passRaw}`); }
     }

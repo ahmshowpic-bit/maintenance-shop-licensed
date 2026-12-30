@@ -140,11 +140,14 @@ export async function fakeFirestore(opts: { enforceRules?: boolean } = {}): Prom
       const device = rest.split('/')[1];
       if (method === 'GET') return canRead;
       if (method === 'DELETE') return false;
-      if (!control || str(control, 'phoneUid') === '' || str(control, 'phoneState') !== 'verified') return false;
-      if (num(bodyFields, 'generation') !== num(control, 'generation')) return false;
+      // A digest is a REPORT of what a device holds, not an authorisation: identity and the device's own instance, never
+      // the control generation or the transfer state. Refusing it is what made the peer invisible (firestore.rules).
+      if (!control) return false;
       if (num(bodyFields, 'protocol') !== 1) return false;
+      const instance = device === 'pc' ? str(control, 'pcInstance') : str(control, 'phoneInstance');
+      if (str(bodyFields, 'instance') === '' || str(bodyFields, 'instance') !== instance) return false;
       if (device === 'pc') return isPc;
-      return device === 'android' && phoneWriteOk();
+      return device === 'android' && isPhone;
     }
     return false;
   };

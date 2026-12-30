@@ -156,21 +156,24 @@ service cloud.firestore {
       match /ledgerDigest/{device} {
         allow get: if canRead();
         allow list: if false;
-        allow create, update: if hasControl(shopId) && control(shopId).phoneUid != ''
-          && control(shopId).phoneState == 'verified'
-          && request.resource.data.generation == control(shopId).generation
-          && ((device == 'pc' && isPc() && request.resource.data.protocol == 1)
-            || (device == 'android' && phoneWriteOk() && request.resource.data.protocol == 1));
+        // A digest is a REPORT of what a device holds, not an authorisation to write data: it carries row identities and
+        // per-section hashes, never amounts. Gating it on the control generation or on phoneState is what made the peer
+        // invisible — the phone published under its own generation, the rule refused it, the computer found no peer at
+        // all and nothing could ever heal. Identity and the device's own journal instance are what it must prove; the
+        // transfer state is the bootstrap's business, not a report's.
+        allow create, update: if hasControl(shopId)
+          && request.resource.data.protocol == 1
+          && request.resource.data.instance == (device == 'pc' ? control(shopId).pcInstance : control(shopId).phoneInstance)
+          && ((device == 'pc' && isPc()) || (device == 'android' && isPhone()));
         allow delete: if false;
 
         match /buckets/{bucket} {
           allow get: if canRead();
           allow list: if false;
-          allow create, update: if hasControl(shopId) && control(shopId).phoneUid != ''
-            && control(shopId).phoneState == 'verified'
-            && request.resource.data.generation == control(shopId).generation
+          allow create, update: if hasControl(shopId)
             && request.resource.data.protocol == 1
-            && ((device == 'pc' && isPc()) || (device == 'android' && phoneWriteOk()));
+            && request.resource.data.instance == (device == 'pc' ? control(shopId).pcInstance : control(shopId).phoneInstance)
+            && ((device == 'pc' && isPc()) || (device == 'android' && isPhone()));
           allow delete: if false;
         }
       }
