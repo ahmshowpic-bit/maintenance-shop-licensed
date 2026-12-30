@@ -65,10 +65,10 @@ export async function answerInbox(
 export async function applyAnswer(
   db: ADb, client: { getDoc(p: string): Promise<{ fields?: Record<string, unknown> } | null>; deleteDoc(p: string): Promise<unknown> },
   role: Role, at: string,
-): Promise<{ applied: number; tables: string[] }> {
+): Promise<{ applied: number; tables: string[]; merge: Record<string, unknown> }> {
   const doc = await client.getDoc(repairAnswersPath(role)).catch(() => null);
   const answer = parseAnswer(doc?.fields, sha256Hex);
-  if (!answer) return { applied: 0, tables: [] };
+  if (!answer) return { applied: 0, tables: [], merge: { why: 'no answer' } };
   const byTable = new Map<string, Row[]>();
   for (const raw of answer.rows) {
     const tbl = String((raw as { __tbl?: unknown }).__tbl ?? '');
@@ -77,15 +77,20 @@ export async function applyAnswer(
   }
   let applied = 0;
   const tables: string[] = [];
+  const merge: Record<string, unknown> = {};
   await txFor(db).run(async () => {
     for (const tbl of MERGE_ORDER) {
       const rows = byTable.get(tbl);
       if (!rows?.length) continue;
-      await applyMergeBundle(db, { from: 'peer', rows: { [tbl]: rows } as Partial<Record<MergeTable, Row[]>> });
+      const res = await applyMergeBundle(db, { from: 'peer', rows: { [tbl]: rows } as Partial<Record<MergeTable, Row[]>> });
+      // The merge's own verdict is kept: a row that did not land must say whether it was inserted, deferred for a
+      // missing parent, rejected, or a conflict — otherwise "the pull ran and nothing arrived" is unanswerable.
+      merge[tbl] = { inserted: res.inserted[tbl] ?? 0, updated: res.updated[tbl] ?? 0, unchanged: res.unchanged,
+        conflicts: res.conflicts.length, deferred: (res.deferred ?? []).length, rejected: (res.rejected ?? []).length, why: (res.rejected ?? []).map((r) => String((r as { why?: unknown }).why ?? '')).slice(0, 3), skipped: (res.skipped ?? []).length };
       applied += rows.length;
       tables.push(tbl);
     }
   });
   await client.deleteDoc(repairAnswersPath(role)).catch(() => undefined);
-  return { applied, tables };
+  return { applied, tables, merge };
 }
