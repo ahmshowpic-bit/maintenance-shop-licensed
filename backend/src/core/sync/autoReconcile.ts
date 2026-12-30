@@ -72,7 +72,7 @@ export interface UnresolvedRow { tbl: ReconcileTable; count: number }
 /** One record per run, written whether the pass worked or stopped at a gate, so a diagnostics export names the reason. */
 export interface PassStatus {
   at: string;
-  gate: 'ran' | 'throttled' | 'peer-offline' | 'queue-busy' | 'peer-digest-stale';
+  gate: 'ran' | 'throttled' | 'peer-offline' | 'queue-busy' | 'peer-digest-stale' | 'error';
   ownGeneration: number;
   peerGeneration: number | null;
   peerDigestAgeMs: number | null;
@@ -86,6 +86,8 @@ export interface PassStatus {
   incoming: number | null;
   /** rows this pass asked the peer for, because the peer holds them and this device does not */
   requested: number | null;
+  /** why the attempt threw, when it threw: a pass that failed must still leave a record behind */
+  error?: string;
 }
 export const PASS_STATUS_KEY = 'sync_auto_reconcile_pass';
 
@@ -320,6 +322,23 @@ async function producersOf(db: ADb, tbl: ReconcileTable, uid: string): Promise<A
  * fresh and the last pass is older than the interval — so it never competes with the ordinary exchange.
  */
 export async function autoReconcile(
+  db: ADb, client: FirestoreClient, role: DeviceRole, generation: number, nowMs = Date.now(),
+): Promise<ReconcileResult> {
+  try {
+    return await autoReconcilePass(db, client, role, generation, nowMs);
+  } catch (e) {
+    // A pass that THREW used to leave yesterday's record in place, so the card and the diagnostics export could not say
+    // whether the pass was running at all. Every attempt now leaves a record, including the ones that failed.
+    const record: PassStatus = { at: new Date(nowMs).toISOString(), gate: 'error', ownGeneration: generation, peerGeneration: null,
+      peerDigestAgeMs: null, ownPending: null, peerPending: null, differingBuckets: null, bucketsOpened: null,
+      repairs: null, incoming: null, requested: null, error: String((e as Error)?.message ?? e).slice(0, 300) };
+    await putSetting(db, PASS_STATUS_KEY, JSON.stringify(record)).catch(() => undefined);
+    await putSetting(db, `${STATUS_KEY}_at`, String(nowMs)).catch(() => undefined);
+    throw e;
+  }
+}
+
+async function autoReconcilePass(
   db: ADb, client: FirestoreClient, role: DeviceRole, generation: number, nowMs = Date.now(),
 ): Promise<ReconcileResult> {
   const peerRole: DeviceRole = role === 'pc' ? 'android' : 'pc';
