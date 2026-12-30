@@ -24,7 +24,7 @@ jobs:
           cache-dependency-path: package-lock.json
 
       - name: Install
-        run: npm ci --no-audit --no-fund
+        run: npm run install:all
 
       - name: Build the app the way a release builds it
         run: npm run build
