@@ -50,3 +50,11 @@ export const failureText = (e: unknown): string => {
     }
   }
 };
+
+/**
+ * A rules refusal, named. A refused write is silent from the outside — it looks exactly like «nothing happened» — so the
+ * three facts that identify it travel together: the document that was refused, the generation this device wrote under, and
+ * the generation the shop is actually on. The export carries this line; the card never does.
+ */
+export const rulesRefusalLine = (path: string, usedGeneration: number, shopGeneration: number | null): string =>
+  `rules-refused ${path} generation=${usedGeneration} shop-generation=${shopGeneration ?? 'unknown'}`;

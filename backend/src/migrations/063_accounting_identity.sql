@@ -1,4 +1,4 @@
--- 063_accounting_identity: every accounting row carries one identity that cannot repeat, and the receiver refuses a repeat.
+-- 062_accounting_identity: every accounting row carries one identity that cannot repeat, and the receiver refuses a repeat.
 --
 -- «إعادة إرسال صف ممكن تتحسب مدفوعة جديدة». A payment, a drawer movement and a stock movement each have a local number on
 -- each device, so the same movement arriving twice under two numbers is counted twice and the totals drift apart.
