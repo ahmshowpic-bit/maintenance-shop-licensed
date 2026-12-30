@@ -214,7 +214,7 @@ export function createSyncHost(o: SyncHostOptions): SyncHost {
     child.on('error', (e) => { hostError = String((e as Error)?.message ?? ''); log('ERROR', 'sync process host error', { detail: hostError }); });
     child.on('exit', (code) => {
       log(code === 0 ? 'WARN' : 'ERROR', 'sync process host exited', {
-        code: code ?? -1, wasReady: started, restarts, next: started && code !== 0 && restarts < 3 ? `restart in ${(restarts + 1) * 5_000}ms` : 'sync will be off for this session',
+        code: code ?? -1, wasReady: started ? 'yes' : 'no', restarts, next: started && code !== 0 && restarts < 3 ? `restart in ${(restarts + 1) * 5_000}ms` : 'sync will be off for this session',
       });
       clearReadyTimer();
       const wasReady = started;
@@ -271,7 +271,7 @@ export function createSyncHost(o: SyncHostOptions): SyncHost {
       // One line that answers the question the owner's log has to answer by itself: did it leave before or after it was
       // ready, and what does the program do about it next.
       log(code === 0 ? 'WARN' : 'ERROR', 'sync worker exited', {
-        code: code ?? -1, wasReady: started, restarts, next: started && code !== 0 && restarts < 3 ? `restart in ${(restarts + 1) * 5_000}ms` : 'the process host will be tried',
+        code: code ?? -1, wasReady: started ? 'yes' : 'no', restarts, next: started && code !== 0 && restarts < 3 ? `restart in ${(restarts + 1) * 5_000}ms` : 'the process host will be tried',
       });
       clearReadyTimer();
       const wasReady = started;
