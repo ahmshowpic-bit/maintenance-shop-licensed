@@ -1,0 +1,65 @@
+name: e2e-windows
+
+# The real Electron app on a real Windows session. Manual (and self-triggered when this file changes) so it can never delay or
+# block a release. It starts the app the same way a customer does, keeps a screenshot of what the window showed, and fails if
+# the window never appeared — because a test that only proves the process started proves nothing about what he sees.
+on:
+  push:
+    paths: ['.github/workflows/e2e-windows.yml']
+  workflow_dispatch:
+
+permissions: { contents: read }
+
+jobs:
+  app:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install
+        run: npm ci --no-audit --no-fund
+
+      - name: Build the app the way a release builds it
+        run: npm run build
+
+      - name: Start the real app and look at its window
+        shell: pwsh
+        run: |
+          $env:FM_E2E = '1'
+          $log = Join-Path $env:RUNNER_TEMP 'app.log'
+          $proc = Start-Process -FilePath "npx.cmd" -ArgumentList 'electron','.' -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err"
+          Start-Sleep -Seconds 40
+          $alive = -not $proc.HasExited
+          Write-Output "electron alive: $alive"
+          $windows = Get-Process | Where-Object { $_.MainWindowTitle -ne '' } | Select-Object Id, ProcessName, MainWindowTitle
+          $windows | Format-Table -AutoSize | Out-String | Write-Output
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+          $shot = Join-Path $env:RUNNER_TEMP 'windows-app.png'
+          $bmp.Save($shot, [System.Drawing.Imaging.ImageFormat]::Png)
+          if (Test-Path "$log.err") { Get-Content "$log.err" -Tail 60 | Write-Output }
+          if (-not $alive) { Write-Error "the app exited before it could be looked at"; exit 1 }
+          if (-not ($windows | Where-Object { $_.ProcessName -like '*electron*' -or $_.ProcessName -like '*AhmedPro*' })) {
+            Write-Error "no application window appeared"; exit 1
+          }
+
+      - name: Keep what the window showed
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-evidence
+          path: |
+            ${{ runner.temp }}/windows-app.png
+            ${{ runner.temp }}/app.log
+            ${{ runner.temp }}/app.log.err
+          if-no-files-found: warn
