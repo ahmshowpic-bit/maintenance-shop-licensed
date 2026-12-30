@@ -72,7 +72,7 @@ export async function request<T>(config: AxiosRequestConfig): Promise<ApiResult<
         }
         const method = (config.method ?? 'GET').toUpperCase();
         if (!answeredOnce && method === 'GET' && attempt < SETTLE_RETRY_DELAYS.length) {
-          await sleep(SETTLE_RETRY_DELAYS[attempt]);
+          await sleep(SETTLE_RETRY_DELAYS[attempt] ?? SETTLE_RETRY_DELAYS[SETTLE_RETRY_DELAYS.length - 1] ?? 8_000);
           continue;
         }
         throw new ApiError('NETWORK_ERROR', 'تعذّر الاتصال بخدمة البرنامج المحلية. أعد تشغيل البرنامج.', 0);
