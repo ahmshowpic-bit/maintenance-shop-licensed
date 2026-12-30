@@ -803,9 +803,9 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle, options: Me
                 if (acceptedAt && typeof seq === 'number' && author && current) {
                   // Narrowed once into plain locals: the closure below loses the narrowing, and a type error here would
                   // only be found by the gate rather than by the proof.
-                  const revAt: string = acceptedAt;
-                  const revSeq: number = seq;
-                  const revAuthor: string = author;
+                  const revAt: string = String(acceptedAt);
+                  const revSeq: number = Number(seq);
+                  const revAuthor: string = String(author);
                   const carried = Object.keys(values).filter((k) => k !== 'deleted_at');
                   // Nothing about this arrival would change the row: it is either a duplicate or a no-op. Only then is
                   // the provenance consulted, so a change that carries a real difference is never short-circuited.
