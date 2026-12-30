@@ -55,7 +55,7 @@ jobs:
       - name: Build the electron bundles the proofs spawn
         run: npm run build:main
       - name: Sync safety proofs (blocks the build)
-        run: npx tsx tests/sync_host_ladder_smoke.ts && npx tsx tests/sync_compare_resend_smoke.ts && npx tsx tests/headline_figures_smoke.ts && npx tsx tests/compare_rules_error_smoke.ts
+        run: npx tsx tests/startup_service_wait_smoke.ts && npx tsx tests/sync_host_ladder_smoke.ts && npx tsx tests/sync_compare_resend_smoke.ts && npx tsx tests/headline_figures_smoke.ts && npx tsx tests/compare_rules_error_smoke.ts
       - name: Firestore rules source guard
         run: npx tsx tests/firestore_rules_smoke.ts
       - run: npm test
