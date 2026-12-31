@@ -383,7 +383,7 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
           // …and again every five seconds while the program is open: a change made here reaches the phone without closing
           // and reopening, and the phone's reaches this screen. `run()` never overlaps itself, and the same tick is what
           // retries a dropped connection by itself.
-          sync.startAutoRun(5_000);
+          sync.startAutoRun(10_000);
         };
         waitForWindowIdle(startExchange, 30_000);
       }

@@ -48,8 +48,8 @@ export const VALUE_COLUMNS: Partial<Record<ReconcileTable, readonly string[]>> =
 export const BUCKET_COUNT = 256;
 /** Bounds: a pass may repair this many rows and open this many buckets, and runs at most this often. */
 export const PASS_ROW_BUDGET = 200;
-export const PASS_BUCKET_BUDGET = 64;
-export const PASS_INTERVAL_MS = 5 * 60_000;
+export const PASS_BUCKET_BUDGET = 16;
+export const PASS_INTERVAL_MS = 15 * 60_000;
 /** A row is re-sent at most once per window, and given up on after this many attempts until the peer digest changes. */
 export const ROW_THROTTLE_MS = 15 * 60_000;
 export const ROW_MAX_TRIES = 3;

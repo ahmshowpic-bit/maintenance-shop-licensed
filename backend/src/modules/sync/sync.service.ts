@@ -27,6 +27,7 @@ import { createPeerFeedRestartGuard, createSyncSupervisor, shouldTouchFirebase, 
 import { refreshPeerPresence, storedFigureMismatches } from '../../core/sync/presence';
 import type { FirebaseApp } from 'firebase/app';
 import { failureDetail, failureKind, failureText } from '../../core/sync/failureText';
+import { clearQuotaQuiet, isQuotaRefusal, noteQuotaRefusal, quotaQuiet, quotaQuietUntil } from '../../core/sync/quotaGuard';
 import { owingCustomers, tableCounts, type ComparePayload } from '../../core/sync/compare';
 import { pruneQueue } from '../../core/sync/prune';
 import { firestoreExchange, PASS_BUDGET_MS, quotaSupervisorState } from '../../core/sync/firestore';
@@ -524,6 +525,12 @@ export class SyncService {
       throw new AppError('CONFLICT', 'انتهت جلسة حساب Google على هذا الحاسوب، فتوقفت المزامنة. أعد ربط الحساب من بطاقة المزامنة لتستكمل من حيث توقفت.', 409);
     }
     if (this.running) return this.running;
+    // Google has already refused today's allowance: asking again is what turned a spent quota into a storm.
+    if (await quotaQuiet(this.adb()).catch(() => false)) {
+      const until = await quotaQuietUntil(this.adb()).catch(() => 0);
+      this.problem = { at: new Date().toISOString(), kind: 'skipped', message: failureText(new Error('429 quota exceeded')), detail: `quiet until ${new Date(until).toISOString()}` };
+      return { sent: 0, acknowledged: 0, received: 0, updated: 0, questions: 0, pending: 0, conflicts: 0, notices: 0, skipped: [], failed: 0 };
+    }
     this.lastAttemptAt = new Date().toISOString();
     const startedAt = Date.now();
     this.diag = { gate: 'start' };
@@ -535,6 +542,7 @@ export class SyncService {
           error: r.containedErrors?.join(' | ') || r.skipped[0]?.why, bootstrap: this.diag.bootstrap, detail: this.diag.detail,
           closedWaiting: r.closedWaiting, openWaiting: r.openWaiting, waitingCandidates: r.waitingCandidates, waitingResolved: r.waitingResolved,
           shopId: this.diag.shopId, session: this.session !== null, listener: this.diag.listener });
+        void clearQuotaQuiet(this.adb()).catch(() => undefined);
         if (r.skipped.length) this.problem = { at: new Date().toISOString(), kind: 'error', message: failureText(new Error(r.skipped[0]!.why)), detail: r.skipped[0]!.why };
         else { this.problem = null; try { this.o.onExchangeSuccess?.(); } catch { /* bookkeeping never blocks sync */ } }
         this.offlineStreak = 0;
@@ -561,6 +569,7 @@ export class SyncService {
         } else this.offlineStreak = 0;
         recordSyncDiag({ gate: this.diag.gate, outcome: 'blocked', ms: Date.now() - startedAt, error: failureDetail(e),
           bootstrap: this.diag.bootstrap, detail: this.diag.detail, shopId: this.diag.shopId, session: this.session !== null, listener: this.diag.listener });
+        if (isQuotaRefusal(e)) await noteQuotaRefusal(this.adb()).catch(() => 0);
         this.problem = { at: new Date().toISOString(), kind: 'error', message: failureText(e), detail: failureDetail(e) };
         throw e;
       })

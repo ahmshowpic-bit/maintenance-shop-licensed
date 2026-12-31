@@ -55,6 +55,14 @@ export function createSyncRouter(svc: SyncService, logger?: ErrorLogger): Router
   r.post('/run', h(async (_req, res) => {
     try { ok(res, await svc.run()); } catch (e) {
       if (e instanceof AppError) throw e;
+      // A screen's call gives up after eight seconds; the exchange does not. Reporting that as a failed exchange told
+      // him his sync had failed while it was working, and hid the reason. A timeout means «still working», and the card
+      // says so; a real failure carries its own raw text into the log beside the sentence.
+      if (/sync engine is busy|did not answer|still running/i.test(String((e as Error)?.message ?? ''))) {
+        ok(res, { started: true, running: true });
+        return;
+      }
+      try { logger?.error({ route: 'run', detail: failureDetail(e) }, 'sync run failed'); } catch { /* logging never blocks the response */ }
       throw new AppError('CONFLICT', failureText(e), 502);
     }
   }));

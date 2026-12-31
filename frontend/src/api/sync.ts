@@ -16,7 +16,7 @@ export interface SyncRunResult {
 export interface SyncAttention { rejected: number; filtered: number; dropped: number }
 export interface SyncHeadlineMismatch { key: 'profit' | 'drawer' | 'stockValue' | 'customerRemaining' | 'supplierDue'; label: string; own: number; peer: number }
 export interface SyncLastRun { at: string; sent: number; received: number; updated: number; questions: number; pending: number }
-export interface SyncProblem { at: string; kind: 'skipped' | 'error'; message: string }
+export interface SyncProblem { at: string; kind: 'skipped' | 'error'; message: string; /** the raw reason, shown as a second muted line and kept out of the sentence */ detail?: string }
 /** The same repair entered on both devices: two codes for one repair, and he decides what happens to them. */
 export interface SyncDuplicate {
   id: number; tbl: 'repairs'; aId: number; bId: number; aLabel: string; bLabel: string; customer: string;

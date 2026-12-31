@@ -386,6 +386,7 @@ export function SyncCard() {
             <TriangleAlert size={16} aria-hidden="true" />آخر محاولة مزامنة مافيش عليها اتفاق
           </h3>
           <p className="mt-1 text-xs leading-6">{status.data.problem.message}</p>
+          {status.data.problem.detail ? <p className="mt-1 text-[11px] leading-5 text-muted" dir="ltr">{status.data.problem.detail}</p> : null}
           <p className="mt-1 text-xs leading-6 text-muted">
             الأسطر محفوظة على الجهاز زي ما هي، وهتتبعت لوحدها أول ما المزامنة ترجع. آخر محاولة {formatDateTime(status.data.problem.at)}.
           </p>
