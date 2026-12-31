@@ -21,6 +21,7 @@ import { missingFromMine, writeRepairRequests, type RepairTable } from './repair
 import { answerInbox, applyAnswer } from './repairExchange';
 import { ensureInstance } from './instance';
 import { ownPendingCount, PEER_OWING_KEYS } from './compare';
+import { isQuotaRefusal, noteQuotaRefusal } from './quotaGuard';
 
 export const RECONCILE_TABLES = ['capital_transactions', 'profit_transactions', 'repair_payments', 'stock_movements',
   'items', 'supplier_purchases', 'repairs'] as const;
@@ -338,6 +339,9 @@ export async function autoReconcile(
       repairs: null, incoming: null, requested: null, error: String((e as Error)?.message ?? e).slice(0, 300) };
     await putSetting(db, PASS_STATUS_KEY, JSON.stringify(record)).catch(() => undefined);
     await putSetting(db, `${STATUS_KEY}_at`, String(nowMs)).catch(() => undefined);
+    // Google said the allowance is spent: arm the quiet window here, where the error is in hand, so every caller of the
+    // pass — the timer, a manual run — stops asking instead of turning a refusal into a storm.
+    if (isQuotaRefusal(e)) await noteQuotaRefusal(db).catch(() => 0);
     throw e;
   }
 }

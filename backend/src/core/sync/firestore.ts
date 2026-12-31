@@ -191,6 +191,15 @@ async function recoverFrozenCollision(
  */
 export const PASS_BUDGET_MS = 250;
 /** When the snapshot was last published and how many times in a row it failed to stand: the growing wait between tries. */
+/** One setting, read the way the rest of this file reads them: a plain row, null when it was never written. */
+const setting = async (db: ADb, key: string): Promise<string | null> =>
+  (await db.get<{ value: string }>('SELECT value FROM settings WHERE key = ?', key).catch(() => null))?.value ?? null;
+
+/** …and written the same way, so the publish clock survives a restart instead of starting over. */
+const putSetting = async (db: ADb, key: string, value: string): Promise<void> => {
+  await db.run('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', key, value);
+};
+
 export const BOOTSTRAP_PUBLISH_AT_KEY = 'sync_bootstrap_publish_at';
 export const BOOTSTRAP_PUBLISH_TRIES_KEY = 'sync_bootstrap_publish_tries';
 

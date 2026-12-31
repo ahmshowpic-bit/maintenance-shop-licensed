@@ -579,7 +579,8 @@ export class SyncService {
         } else this.offlineStreak = 0;
         recordSyncDiag({ gate: this.diag.gate, outcome: 'blocked', ms: Date.now() - startedAt, error: failureDetail(e),
           bootstrap: this.diag.bootstrap, detail: this.diag.detail, shopId: this.diag.shopId, session: this.session !== null, listener: this.diag.listener });
-        if (isQuotaRefusal(e)) await noteQuotaRefusal(this.adb()).catch(() => 0);
+        // `.catch` below is not an async function, so this cannot await: arm the window and let the write land on its own.
+        if (isQuotaRefusal(e)) void noteQuotaRefusal(this.adb()).catch(() => 0);
         this.problem = { at: new Date().toISOString(), kind: 'error', message: failureText(e), detail: failureDetail(e) };
         throw e;
       })
