@@ -46,7 +46,7 @@ export const PEER_HELD_KEY = 'sync_peer_held';
  * COALESCE keeps a change whose row has no uid yet: it must never be dropped by a NULL comparison.
  */
 export const heldByPeerSql = (alias = 'c'): string =>
-  `COALESCE((SELECT s.uid FROM sync_uid s WHERE s.tbl = ${alias}.tbl AND s.local_id = ${alias}.row_id), '')
+  `COALESCE((SELECT s.tbl || ':' || s.uid FROM sync_uid s WHERE s.tbl = ${alias}.tbl AND s.local_id = ${alias}.row_id), '')
      NOT IN (SELECT value FROM json_each(?))`;
 
 /** The held keys as written by the peer's acknowledgement. */
