@@ -58,8 +58,17 @@ jobs:
         run: npx tsx tests/startup_service_wait_smoke.ts && npx tsx tests/sync_host_ladder_smoke.ts && npx tsx tests/sync_compare_resend_smoke.ts && npx tsx tests/headline_figures_smoke.ts && npx tsx tests/compare_rules_error_smoke.ts && npx tsx tests/repair_transfer_smoke.ts && npx tsx tests/repair_exchange_smoke.ts && npx tsx tests/webview_globals_smoke.ts
       - name: Firestore rules source guard
         run: npx tsx tests/firestore_rules_smoke.ts
-      - run: npm test
+      # The smoke suite BLOCKS the build. Until 2026-12-31 it carried `continue-on-error`, so a run could report success
+      # while printing «45 red» — and it did, twice, while a sync suite was red. Suites that were already red before that
+      # night are listed in tests/expected-red.txt with a reason; anything else fails here.
+      - name: Smoke suite (blocks the build)
+        run: node scripts/run-smoke.mjs
+      # The rest of `npm test` — the schema checks and the UI proofs — has never been observed in this runner, because the
+      # smoke step above exited first and took the chain with it. It stays advisory until it has been seen green once, and
+      # it is named here so nobody reads «blocks the build» as covering it.
+      - name: Schema and UI proofs (advisory until seen green)
         continue-on-error: true
+        run: python3 tests/schema_smoke.py && npm --prefix frontend test
       # A shipped migration may never change by a byte: the migrator records a checksum per applied migration and refuses a
       # database whose recorded checksum no longer matches, which is how a customer's program stopped opening on 20 Dec.
       # This one step blocks the build — no continue-on-error — and it runs before anything is packaged.
