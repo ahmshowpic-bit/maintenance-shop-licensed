@@ -43,6 +43,13 @@ export interface SyncHostOptions {
   callTimeoutMs?: number;
   /** How long a host may take to say it is ready before the next host in the ladder is tried. */
   readyTimeoutMs?: number;
+  /**
+   * How long the engine may go without answering before it is replaced. Two unanswered calls say «busy»; this long
+   * without a single answer says stopped, and the engine that holds the loop and its locks is restarted.
+   */
+  wedgeGraceMs?: number;
+  /** How many times a session may restart a stopped engine before it leaves it to the crash ladder. */
+  wedgeRestartCap?: number;
   /** Passed to the thread (a test runs the TypeScript source through tsx; the program runs the built .cjs). */
   workerExecArgv?: string[];
   /** Passed to the process host, for the same reason. */
@@ -71,6 +78,8 @@ export interface SyncHost {
 export function createSyncHost(o: SyncHostOptions): SyncHost {
   const timeoutMs = o.callTimeoutMs ?? 8_000;
   const readyTimeoutMs = o.readyTimeoutMs ?? 20_000;
+  const wedgeGraceMs = o.wedgeGraceMs ?? 60_000;
+  const wedgeRestartCap = o.wedgeRestartCap ?? 3;
   const log = (level: string, message: string, extra?: Record<string, string | number>): void => { try { o.log?.(level, message, extra); } catch { /* logging never blocks sync */ } };
   let thread: Worker | null = null;
   let child: ChildProcess | null = null;
@@ -111,12 +120,44 @@ export function createSyncHost(o: SyncHostOptions): SyncHost {
   // answering while it was in fact working (the changes it had queued were sent by the next launch, and no error
   // followed). Two misses in a row is a host that has stopped answering; one is a host that is busy.
   let missedAnswers = 0;
+  /**
+   * When the engine last stopped answering. Two misses say «busy»; a full grace with no answer at all says stopped.
+   *
+   * Why this exists: on 31 Dec the engine wedged three times (12:15, 16:58, 16:59) and then for good at 18:11, and the
+   * only cure was closing the program from the tray. A run that never settles owns the service's single `running`
+   * promise and the global operation chain, so every later tick joined the dead run and wrote nothing at all. This is
+   * the release: the process that holds them is replaced, and the log names the call it died on.
+   */
+  let unansweringSince: number | null = null;
+  let lastCallMethod = '';
+  let wedgeRestarts = 0;
+  const restartWedged = (): void => {
+    if (gaveUp) return;
+    const forMs = unansweringSince === null ? 0 : Date.now() - unansweringSince;
+    const host = thread ? 'worker' : child ? 'child' : 'none';
+    wedgeRestarts += 1;
+    unansweringSince = null;
+    missedAnswers = 0;
+    log('WARN', 'sync engine stopped answering; restarting it', {
+      forMs, method: lastCallMethod, host, attempt: wedgeRestarts,
+      card: 'المزامنة كانت واقفة وأعادت تشغيل نفسها',
+    });
+    recordSyncDiag({ gate: 'timeout', outcome: 'blocked', ms: forMs, error: `no answer to ${lastCallMethod || 'the engine'}`, detail: 'restarted' });
+    rejectPending('the sync engine was restarted');
+    if (thread) { dropThread(); startThread(); }
+    else if (child) { dropChild(); startChild('the engine stopped answering'); }
+    else startThread();
+  };
   const call = <T>(method: string, args: unknown[]): Promise<T> => new Promise<T>((resolve, reject) => {
     if (!thread && !child) { reject(new Error('the sync engine is not running')); return; }
+    lastCallMethod = method;
     const id = nextId++;
     const timer = setTimeout(() => {
       pending.delete(id);
       missedAnswers += 1;
+      if (unansweringSince === null) unansweringSince = Date.now();
+      const silentFor = Date.now() - unansweringSince;
+      if (silentFor >= wedgeGraceMs && wedgeRestarts < wedgeRestartCap) { reject(new Error('the sync engine was restarted')); restartWedged(); return; }
       reject(new Error(missedAnswers >= 2 ? 'the sync engine did not answer' : 'the sync engine is busy'));
     }, timeoutMs);
     timer.unref?.();
@@ -143,12 +184,12 @@ export function createSyncHost(o: SyncHostOptions): SyncHost {
       const id = Number(m.id); const p = pending.get(id);
       if (!p) return;
       pending.delete(id); clearTimeout(p.timer);
-      if (m.ok) { if (m.value && typeof m.value === 'object' && 'pending' in (m.value as object)) cache = m.value as SyncStatus; missedAnswers = 0; p.resolve(m.value); }
+      if (m.ok) { if (m.value && typeof m.value === 'object' && 'pending' in (m.value as object)) cache = m.value as SyncStatus; missedAnswers = 0; unansweringSince = null; p.resolve(m.value); }
       else p.reject(new Error(String(m.error ?? 'sync failed')));
       return;
     }
     if (type === 'ready') {
-      started = true; restarts = 0; missedAnswers = 0;
+      started = true; restarts = 0; missedAnswers = 0; unansweringSince = null;
       clearReadyTimer();
       log('INFO', `sync host ready (${mode()})`);
       try { o.onMode?.(mode()); } catch { /* ignore */ }
