@@ -73,7 +73,7 @@ await db.run('UPDATE settings SET value = ? WHERE key = ?', JSON.stringify(['rep
 check('clearing the hold returns the row to the queue', (await pendingChanges(db)).length === 2 && (await ownPendingCount(db)) === 2);
 await db.run('DELETE FROM settings WHERE key = ?', PEER_HELD_KEY);
 check('no hold recorded at all means no exclusion', (await pendingChanges(db)).length === 3 && (await ownPendingCount(db)) === 3);
-check('the exclusion is a condition on the change, not on the table', heldByPeerSql('c').includes('sync_uid'));
+check('the exclusion is a condition on the change (by uid), not on the table', heldByPeerSql('c').includes('sync_uid') && heldByPeerSql('c').includes('json_each'));
 
 // ---------------------------------------------------------------- the watermark
 const landed = new Set([1]);
