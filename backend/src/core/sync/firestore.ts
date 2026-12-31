@@ -878,8 +878,20 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
           await contain('ack', () => writeAck(ctx.client, 'pc', control!.generation, control!.phoneInstance, throughSeq, ackRows, heldRows), undefined);
         }
       }
-      const manifest = await contain('bootstrap-manifest', () => readManifest(ctx.client, control!.generation), null);
-      if (!manifest) {
+      // «No manifest» and «could not read the manifest» are not the same fact, and treating them as one is what kept his
+      // computer in «bootstrapping» for two hours on 1 Jan: a 429 on this read fell back to null, the code concluded no
+      // snapshot stood, republished the whole thing (the expensive path, once a minute), and never reached the ack check
+      // below — which is the only door out of bootstrapping. A failed read now says so, skips the republish, and still
+      // looks for the ack: an unread manifest is not evidence that the phone has not acknowledged one.
+      const manifestRead = await (async (): Promise<{ ok: boolean; value: Awaited<ReturnType<typeof readManifest>> | null }> => {
+        try { return { ok: true, value: await readManifest(ctx.client, control!.generation) }; }
+        catch (e) { errors.push(`bootstrap-manifest: ${e instanceof Error ? e.message : String(e)}`); return { ok: false, value: null }; }
+      })();
+      const manifest = manifestRead.value;
+      if (!manifestRead.ok) {
+        // The ack is still worth looking for: the phone writes it whether or not this read succeeded.
+        await contain('bootstrap-ack-check', () => checkBootstrapAck(db, ctx.client, control), undefined);
+      } else if (!manifest) {
         // A publish that does not stand used to be retried on every tick, and each retry rewrites the whole snapshot —
         // the one thing here that can spend a day's write allowance in an hour. One a minute, then doubling.
         const due = Number(await setting(db, BOOTSTRAP_PUBLISH_AT_KEY).catch(() => null) ?? 0);
@@ -891,7 +903,7 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
           await contain('bootstrap-publish', () => publishBootstrap(db, ctx.client, control!.generation, control!.phoneInstance), null);
         }
       } else {
-        await contain('bootstrap-ack-check', () => checkBootstrapAck(db, ctx.client), undefined);
+        await contain('bootstrap-ack-check', () => checkBootstrapAck(db, ctx.client, control), undefined);
       }
       await contain('bootstrap-progress', () => refreshPhoneProgress(db, ctx.client, control!.generation), undefined);
       // A phone that has already marked this pairing verified is not waiting for anything: adopt it rather than sit in

@@ -1265,8 +1265,12 @@ async function planBootstrapSweep(
  * The phone may already write — the rules accept its ack — so this is
  * bookkeeping and economy, not a gate the phone waits on.
  */
-export async function checkBootstrapAck(db: ADb, pcClient: FirestoreClient): Promise<boolean> {
-  const control = await readControl(pcClient);
+export async function checkBootstrapAck(db: ADb, pcClient: FirestoreClient, known?: ControlState | null): Promise<boolean> {
+  // The caller may already hold the control record. On 1 Jan the control READ was the call being refused with 429, and
+  // re-reading it here threw away the one door out of bootstrapping: the ack was on the server the whole time. A caller
+  // that already knows the generation and the phone takes the door with what it knows.
+  let control: ControlState | null = known ?? null;
+  if (!control) { try { control = await readControl(pcClient); } catch { return false; } }
   if (!control || control.phoneState !== 'bootstrapping') return false;
   const ack = await pcClient.getDoc(`bootstrap/${control.generation}/meta/ack`).catch(() => null);
   if (!ack || Number(ack.fields.generation ?? 0) !== control.generation
