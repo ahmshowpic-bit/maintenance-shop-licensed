@@ -19,7 +19,8 @@ import {
 } from '../../core/sync/protocol';
 import { markReviewSeen, openReview, resolveReviewChoice, reviewCount, type ReviewEntry } from '../../core/sync/merge';
 import { listenQueue, type QueueListener } from '../../core/sync/firestoreListen';
-import { recordSyncDiag, syncDiagFacts } from '../../core/sync/diagnostics';
+import { diagHeaderText, recordSyncDiag, syncDiagFacts } from '../../core/sync/diagnostics';
+import { ensureInstance } from '../../core/sync/instance';
 import { sessionActionNeeded, syncTruth, visibleSessionProblem } from '../../core/sync/sessionState';
 import type { SyncTruth } from '../../core/sync/sessionState';
 import { createInstantSync, registerInstantSync } from '../../core/sync/instantSync';
@@ -138,6 +139,10 @@ const labelOf = (tbl: string, row: Record<string, unknown> | null): string => {
   return '';
 };
 
+/** How often the exchange tick asks. Ten seconds: a change still reaches the other side while both are open, and a burst
+ *  ceiling stops being fed by a five-second rhythm. */
+export const SYNC_TICK_MS = 10_000;
+
 export class SyncService {
   private running: Promise<SyncRunResult> | null = null;
   /** The queue pushed while the program is open, so a change from the phone lands in seconds. Null on the Drive path. */
@@ -221,7 +226,7 @@ export class SyncService {
       finally { this.restoring = null; }
     })();
     const ok = await this.restoring;
-    if (ok && this.session) this.startAutoRun(5_000);
+    if (ok && this.session) this.startAutoRun(SYNC_TICK_MS);
     return ok && this.session !== null;
   }
 
@@ -382,7 +387,12 @@ export class SyncService {
   private lastAttemptAt: string | null = null;
   /** what the diagnostic line needs to name the gate the attempt reached (see core/sync/diagnostics) */
   private diag: { gate: string; bootstrap?: string; detail?: string | null; shopId?: boolean; listener?: string } = { gate: 'start' };
-  startAutoRun(intervalMs = 5_000): void {
+  /**
+   * The one number the tick uses. It was written twice (5s here, 10s in the window's start) and the second call never
+   * took effect once the first had armed, so the app's real rhythm was whichever call won the race — five seconds, the
+   * rhythm that fed the burst ceiling. One constant, both call sites, and the line it logs says which one is running.
+   */
+  startAutoRun(intervalMs = SYNC_TICK_MS): void {
     if (!this.allowed) return;
     registerInstantSync(this.instant);
     if (this.autoRun || this.explicitDisconnect || (!this.session && !this.o.restoreSession)) return; // explicit disconnect/no grant: never arm; a dead session restores on tick
@@ -855,6 +865,23 @@ export class SyncService {
   /** Read-only local queue facts for the diagnostics export, queried inside the open SQLCipher connection. */
   async diagnosticsFacts(): Promise<string> {
     return syncDiagFacts(this.adb());
+  }
+
+  /**
+   * What the export is: which program, which build, which side of the pair, which sync instance, and when it was taken.
+   * Read from this device, so a file that reaches someone else can be traced back to the build it came from.
+   */
+  async diagnosticsHeader(): Promise<string> {
+    const db = this.adb();
+    const instance = await ensureInstance(db).catch(() => 'غير معروف');
+    return diagHeaderText({
+      app: 'Fix Manager',
+      version: process.env.APP_VERSION ?? 'غير معروف',
+      role: 'الكمبيوتر',
+      instance,
+      system: `${process.platform} ${process.version}`,
+      takenAt: new Date().toISOString(),
+    });
   }
 
   /**

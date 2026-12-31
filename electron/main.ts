@@ -17,6 +17,7 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createApp } from '../backend/src/app';
+import { SYNC_TICK_MS } from '../backend/src/modules/sync/sync.service';
 import { configureSyncDiag } from '../backend/src/core/sync/diagnostics';
 import { serializeLogExtra } from './logSerializer';
 import { buildContainer } from '../backend/src/container';
@@ -383,7 +384,10 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
           // …and again every five seconds while the program is open: a change made here reaches the phone without closing
           // and reopening, and the phone's reaches this screen. `run()` never overlaps itself, and the same tick is what
           // retries a dropped connection by itself.
-          sync.startAutoRun(10_000);
+          sync.startAutoRun(SYNC_TICK_MS);
+          // So his own app.log answers "how often does it ask?" without reading a constant: one line, at the moment the
+          // tick is armed, naming the interval that is actually running.
+          log('INFO', `sync: tick every ${Math.round(SYNC_TICK_MS / 1000)}s while the program is open`);
         };
         waitForWindowIdle(startExchange, 30_000);
       }
@@ -707,6 +711,8 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.whenReady().then(async () => {
+    // The diagnostics export names the build it came from, so a file he hands to someone else can be traced back.
+    process.env.APP_VERSION = app.getVersion();
     logFile = path.join(app.getPath('userData'), 'app.log');
     Menu.setApplicationMenu(null);
     session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));

@@ -6,7 +6,7 @@ import { valid, validate } from '../../core/middleware/validate';
 import { AppError } from '../../core/errors';
 import { failureDetail, failureText } from '../../core/sync/failureText';
 import { compareRulesRefusal } from '../../core/sync/firestoreClient';
-import { clearSyncDiagBuffer, maskDiag, recordSyncDiag, setSyncDiagEnabled, syncDiagOn, syncDiagTail, syncDiagText, syncDiagFacts } from '../../core/sync/diagnostics';
+import { clearSyncDiagBuffer, diagLegendText, maskDiag, recordSyncDiag, setSyncDiagEnabled, syncDiagOn, syncDiagTail, syncDiagText, syncDiagFacts } from '../../core/sync/diagnostics';
 import type { ErrorLogger } from '../../core/errors/errorHandler';
 import { SyncService } from './sync.service';
 
@@ -44,7 +44,7 @@ export function createSyncRouter(svc: SyncService, logger?: ErrorLogger): Router
     recordSyncDiag({ gate: 'renderer-unhandled', outcome: 'failed', error: valid<typeof S.rendererRejection>(res).body.message });
     ok(res, { recorded: true });
   }));
-  r.get('/diag/export', h(async (_req, res) => { res.type('text/plain; charset=utf-8'); res.setHeader('Content-Disposition', 'attachment; filename="sync-diagnostics.txt"'); res.send(`${syncDiagText(200)}\n\n${await svc.diagnosticsFacts()}`); }));
+  r.get('/diag/export', h(async (_req, res) => { res.type('text/plain; charset=utf-8'); res.setHeader('Content-Disposition', 'attachment; filename="sync-diagnostics.txt"'); res.send(`${await svc.diagnosticsHeader()}\n${diagLegendText()}\n\n=== البيانات ===\n${syncDiagText(200)}\n\n${await svc.diagnosticsFacts()}`); }));
   // «مقارنة الجهازين»: what this device holds, table by table, and the five figures the home screen shows
   r.get('/attention', h(async (_req, res) => ok(res, await svc.attention())));
   r.get('/headline-mismatches', h(async (_req, res) => ok(res, await svc.headlineMismatches())));

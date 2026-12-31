@@ -271,3 +271,88 @@ export async function syncDiagFacts(db: ADb): Promise<string> {
 
 /** The whole buffer as text, for the export button. */
 export const syncDiagText = (n = MAX_LINES): string => lines.slice(-n).map(format).join('\n');
+
+/**
+ * The export has to explain itself. He asked for it in his words: make the log explain the app, so that next time it
+ * fails he can hand the file to someone who was not there. So: a header that says what this file is and where it came
+ * from, a legend that says what each step name and each number means, and then the raw data untouched.
+ *
+ * The legend is written from this file's own vocabulary — the gate names the recorder can emit and the tokens format()
+ * prints — not from memory, and the smoke test reads it back against those lists so a counter can never appear in the
+ * file without a line here, and a line can never describe a counter that does not exist.
+ */
+export const DIAG_GATE_LEGEND: ReadonlyArray<readonly [string, string]> = [
+  ['start', 'بداية محاولة مزامنة'],
+  ['config', 'إعدادات جوجل على الجهاز'],
+  ['pairing', 'الترابط بين الكمبيوتر والهاتف'],
+  ['identity', 'التأكد من هوية الجهاز عند جوجل'],
+  ['exchange', 'تبادل التغييرات مع السحابة'],
+  ['ran', 'دورة المصالحة التلقائية اشتغلت'],
+  ['throttled', 'دورة المصالحة مؤجلة لحد ميعادها'],
+  ['queue-busy', 'دورة المصالحة لقت الطابور مشغول'],
+  ['peer-offline', 'الجهاز التاني مش ظاهر في السجل'],
+  ['peer-digest-stale', 'بصمة الجهاز التاني قديمة'],
+  ['error', 'دورة المصالحة وقفت بخطأ'],
+  ['diagnostics', 'السجل نفسه اتفتح أو اتقفل'],
+  ['listener', 'قناة التغييرات المباشرة'],
+  ['renderer-unhandled', 'خطأ في واجهة البرنامج'],
+  ['request METHOD /path', 'طلب داخلي: نوعه ومساره وزمنه وحالته'],
+] as const;
+
+export const DIAG_COUNTER_LEGEND: ReadonlyArray<readonly [string, string]> = [
+  ['at', 'وقت السطر'],
+  ['gate', 'الخطوة اللي وقف عندها'],
+  ['outcome', 'نتيجة المحاولة: ok / ok-with-errors / blocked / failed / idle'],
+  ['ms', 'الزمن بالمللي ثانية'],
+  ['sent', 'صفوف اتبعتت في المحاولة دي'],
+  ['recv', 'صفوف وصلت في المحاولة دي'],
+  ['bytes', 'حجم البيانات المتبادلة'],
+  ['waiting-closed', 'صفوف الطابور اللي اتقفلت'],
+  ['waiting-open', 'صفوف لسه مستنية'],
+  ['waiting-resolved', 'اتحل كام من كام مرشح'],
+  ['boot', 'حالة التهيئة، وبعد الشرطة تفصيلها'],
+  ['detail', 'تفصيل الحالة اللي منعتها'],
+  ['shop', 'المحل مربوط على الجهاز ده: yes / no / ؟'],
+  ['session', 'الجلسة مع جوجل شغالة: yes / no / ؟'],
+  ['listener', 'حالة قناة التغييرات: live أو none'],
+  ['err', 'نص الخطأ كما رجع من المصدر'],
+] as const;
+
+export interface DiagHeader {
+  /** what this program is, in his words */
+  app: string;
+  version: string;
+  /** which side of the pair produced the file */
+  role: string;
+  /** this device's sync instance: the name the other side sees */
+  instance: string;
+  /** platform and OS build */
+  system: string;
+  /** when the file was taken */
+  takenAt: string;
+}
+
+/** The header: what this file is, from which build, which side, and when. Plain text, no markup. */
+export const diagHeaderText = (h: DiagHeader): string => [
+  `=== تقرير تشخيص المزامنة — ${h.app} ===`,
+  `البرنامج: ${h.app}`,
+  `النسخة: ${h.version}`,
+  `الدور: ${h.role}`,
+  `هوية المزامنة لهذا الجهاز: ${h.instance}`,
+  `النظام: ${h.system}`,
+  `وقت أخذ التقرير: ${h.takenAt}`,
+  '',
+  'المزامنة بتربط الكمبيوتر والهاتف: كل تغيير بيتحفظ على الجهاز الأول، وبعدين بيتبعت للسحابة، والسحابة بتوصله للجهاز التاني. كل سطر تحت بيقول محاولة واحدة وقفت عند أنهي خطوة، والخطوة اللي وقفت هي اللي بتقول السبب.',
+].join('\n');
+
+/** The legend: every step name and every number that can appear below, in the file's own vocabulary. */
+export const diagLegendText = (): string => [
+  '',
+  '=== شرح أسماء الخطوات ===',
+  ...DIAG_GATE_LEGEND.map(([name, text]) => `  • ${name} — ${text}`),
+  '',
+  '=== شرح الأرقام والرموز ===',
+  ...DIAG_COUNTER_LEGEND.map(([name, text]) => `  • ${name} — ${text}`),
+  '',
+  'الطابور = الصفوف اللي لسه ما وصلتش للجهاز التاني. المؤكد (acked) = الجهاز التاني قال إنه استلمها. المعلّق (held) = صف مستني صف تاني يتزامن قبله. bucket = مجموعة صفوف بتتبعت مع بعض.',
+].join('\n');
