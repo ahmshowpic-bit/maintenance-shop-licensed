@@ -83,7 +83,10 @@ for (let i = 0; i < 60 && !answered; i += 1) {
   try { answered = await host.service.status() as { pending?: number }; } catch { await sleep(50); }
 }
 check('the restarted engine answers the next call', answered?.pending === 0, JSON.stringify(answered));
-const instances = Number(fs.readFileSync(counterFile, 'utf8'));
+// The counter is written by the worker itself, so it can land a moment after the call is answered: give it the same
+// grace the restart path gives, instead of reading the file once and calling a start that happened a miss.
+let instances = Number(fs.readFileSync(counterFile, 'utf8'));
+for (let i = 0; i < 60 && instances < 2; i += 1) { await sleep(50); instances = Number(fs.readFileSync(counterFile, 'utf8')); }
 check('a second engine was actually started', instances === 2, String(instances));
 
 // 4) bounded: a session cannot restart the engine for ever

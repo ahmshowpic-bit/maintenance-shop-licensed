@@ -54,8 +54,14 @@ export const PASS_INTERVAL_MS = 15 * 60_000;
 /** A row is re-sent at most once per window, and given up on after this many attempts until the peer digest changes. */
 export const ROW_THROTTLE_MS = 15 * 60_000;
 export const ROW_MAX_TRIES = 3;
-/** The peer's digest must be this fresh: an old one describes a device that may not be there. */
-export const PEER_DIGEST_FRESH_MS = 10 * 60_000;
+/**
+ * The peer's digest must be this fresh: an old one describes a device that may not be there.
+ *
+ * It has to be strictly LONGER than the pass interval, because a peer publishes its digest on its own pass. With the
+ * interval at fifteen minutes and this at ten, every pass found a digest older than the bound and skipped as
+ * «peer-digest-stale» — the pass could never run at all. The window is the interval plus five minutes of slack.
+ */
+export const PEER_DIGEST_FRESH_MS = PASS_INTERVAL_MS + 5 * 60_000;
 
 const digestPath = (role: DeviceRole): string => `ledgerDigest/${role}`;
 const bucketPath = (role: DeviceRole, tbl: ReconcileTable, bucket: number): string => `ledgerDigest/${role}/buckets/${tbl}-${bucket}`;
