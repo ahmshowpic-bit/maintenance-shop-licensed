@@ -25,7 +25,7 @@
  */
 import type { ADb } from '../database/adb';
 import { txFor } from '../database/adb';
-import { withJournalPaused } from '../database/changeLog';
+import { PEER_HELD_KEY, withJournalPaused } from '../database/changeLog';
 import {
   DERIVED, MERGE_ORDER, POLYMORPHIC, canonicalRow, digestCanonical, digestDatabase, foreignKeys, referenceFailures,
   type MergeTable, type Row, type TableDigest,
@@ -1288,20 +1288,28 @@ export interface AckRow { tbl: string; uid: string; seq: number }
 
 export async function writeAck(
   client: FirestoreClient, role: DeviceRole, generation: number, peerInstance: string,
-  throughSeq: number, rows: AckRow[],
+  throughSeq: number, rows: AckRow[], held: Array<{ tbl: string; uid: string }> = [],
 ): Promise<void> {
   await client.patchDoc(`acks/${role}`, {
     device: role, generation, peerInstance, throughSeq,
-    rows: JSON.stringify(rows.slice(-1000)), at: nowIso(),
+    rows: JSON.stringify(rows.slice(-1000)),
+    // Rows received and deliberately parked waiting for a parent that has not arrived. The sender keeps them (they are
+    // not lost) and stops counting them as work: re-sending cannot make them apply.
+    held: JSON.stringify(held.slice(-1000)), at: nowIso(),
   });
 }
 
-export async function readAck(client: FirestoreClient, peer: DeviceRole, timeoutMs = 30_000): Promise<{ throughSeq: number; rows: AckRow[]; generation: number } | null> {
+export async function readAck(client: FirestoreClient, peer: DeviceRole, timeoutMs = 30_000): Promise<{ throughSeq: number; rows: AckRow[]; generation: number; held: Array<{ tbl: string; uid: string }> } | null> {
   const doc = await client.getDoc(`acks/${peer}`, timeoutMs).catch(() => null);
   if (!doc) return null;
   let rows: AckRow[] = [];
   try { rows = JSON.parse(String(doc.fields.rows ?? '[]')) as AckRow[]; } catch { rows = []; }
-  return { throughSeq: Number(doc.fields.throughSeq ?? 0), rows, generation: Number(doc.fields.generation ?? 0) };
+  let held: Array<{ tbl: string; uid: string }> = [];
+  try {
+    const parsed = JSON.parse(String(doc.fields.held ?? '[]')) as Array<{ tbl?: unknown; uid?: unknown }>;
+    held = parsed.filter((h) => typeof h?.tbl === 'string' && typeof h?.uid === 'string').map((h) => ({ tbl: String(h.tbl), uid: String(h.uid) }));
+  } catch { held = []; }
+  return { throughSeq: Number(doc.fields.throughSeq ?? 0), rows, generation: Number(doc.fields.generation ?? 0), held };
 }
 
 /** Advance agreed baselines for rows the peer confirmed. Idempotent; safe to run on every exchange. */
@@ -1319,6 +1327,9 @@ export async function advanceBaselinesFromAck(db: ADb, client: FirestoreClient, 
   if (unacked === 0 && seenEarly > 0) return 0;
   const ack = await readAck(client, peer);
   if (!ack) return 0;
+  // The peer says, every time it acknowledges, which of this device's rows it is holding. Written here so the gate and
+  // the send queue read one answer, from one place.
+  await putSetting(db, PEER_HELD_KEY, JSON.stringify((ack.held ?? []).map((h) => `${h.tbl}:${h.uid}`))).catch(() => undefined);
   const seenKey = `sync_ack_seen:${peer}`;
   const seen = Number(await setting(db, seenKey) ?? 0) || 0;
   let advanced = 0;

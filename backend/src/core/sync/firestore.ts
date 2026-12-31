@@ -458,12 +458,27 @@ function mergeInto(total: MergeResult, one: MergeResult): void {
  * a cut after save and before ack re-delivers the document, the marker recognises it, and nothing applies twice.
  * Returns the rows that landed, for the acknowledgement.
  */
+/**
+ * The ack/prune watermark: the last sequence the peer can safely be told about, moved over a contiguous run of rows
+ * that either landed or were parked waiting for a parent. A gap stops it — that is what keeps a rejected row from
+ * being acked as if it had applied.
+ */
+export const advanceThrough = (from: number, landed: ReadonlySet<number>, parked: ReadonlySet<number> = new Set()): number => {
+  let t = from;
+  while (landed.has(t + 1) || parked.has(t + 1)) t += 1;
+  return t;
+};
+
 export async function applyDocuments(
   db: ADb, peer: DeviceRole, docs: ChangeDocument[],
-): Promise<{ result: MergeResult; ackRows: AckRow[]; throughSeq: number }> {
+): Promise<{ result: MergeResult; ackRows: AckRow[]; throughSeq: number; held: Array<{ tbl: string; uid: string }> }> {
   const total: MergeResult = { inserted: {}, updated: {}, deduped: {}, unchanged: 0, conflicts: [], skipped: [], deferred: [], rejected: [], reviewed: 0 };
   const ackRows: AckRow[] = [];
   const landedSeqs = new Set<number>();
+  // Rows processed and deliberately parked waiting for a parent that has not arrived: not failures, and they must not
+  // hold the watermark. One of them at the head kept every later change unacked on the phone for ever.
+  const parkedSeqs = new Set<number>();
+  const heldRows: Array<{ tbl: string; uid: string }> = [];
   const startSeq = docs.length ? ((await readCursor(db, peer, docs[0]!.instance || '')) ?? 0) : 0;
   let throughSeq = startSeq;
   const orderedDocs = [...docs].sort((a, b) => {
@@ -567,6 +582,11 @@ export async function applyDocuments(
         await writeCursor(db, peer, instance, d.seq);
       });
     }
+    if (!landed && d.uid) {
+      const waiting = await db.get<{ x: number }>(
+        'SELECT 1 AS x FROM sync_waiting WHERE tbl = ? AND remote_id = ? LIMIT 1', d.tbl, d.rowId).catch(() => undefined);
+      if (waiting) { parkedSeqs.add(d.seq); heldRows.push({ tbl: d.tbl, uid: d.uid }); }
+    }
     // A value that lost a conflict was processed, but it did not become the agreed state: acking it would move
     // the sender's baseline onto the losing value and turn the next sequential edit into a false conflict.
     if (landed && (total.reviewed ?? 0) === reviewedBefore) {
@@ -574,25 +594,25 @@ export async function applyDocuments(
       if (d.uid) ackRows.push({ tbl: d.tbl, uid: d.uid, seq: d.seq });
     }
   }
-  // Ack/prune watermark advances only over a contiguous run of landed seqs.
-  // A held/rejected/reviewed row in the middle must never be acked or pruned
-  // just because a later row landed.
-  while (landedSeqs.has(throughSeq + 1)) throughSeq += 1;
-  return { result: total, ackRows, throughSeq };
+  // Ack/prune watermark advances only over a contiguous run of landed seqs — or of rows the merge parked waiting for a
+  // parent, which are named in `held` so the sender keeps them and stops counting them. A rejected or conflict-reviewed
+  // row in the middle must never be acked or pruned just because a later row landed.
+  throughSeq = advanceThrough(throughSeq, landedSeqs, parkedSeqs);
+  return { result: total, ackRows, throughSeq, held: heldRows };
 }
 
 /** Read and apply the authorised peer journal after our cursor. Old journals are never read. */
 export async function applyRemote(
   db: ADb, ctx: ExchangeContext, peer: DeviceRole, peerInstance: string, generation: number, peerUid: string, limit = 200,
-): Promise<{ read: number; applied: MergeResult | null; ackRows: AckRow[]; throughSeq: number }> {
-  if (!peerInstance) return { read: 0, applied: null, ackRows: [], throughSeq: 0 };
+): Promise<{ read: number; applied: MergeResult | null; ackRows: AckRow[]; throughSeq: number; held: Array<{ tbl: string; uid: string }> }> {
+  if (!peerInstance) return { read: 0, applied: null, ackRows: [], throughSeq: 0, held: [] };
   const cursor = await readCursor(db, peer, peerInstance);
   const fetched = await ctx.client.changes(peer, peerInstance, cursor, limit);
   const docs = fetched.filter((d) => d.protocol === 2 && d.generation <= generation && (!peerUid || d.authorUid === peerUid));
   await reportFilteredChanges(db, peer, fetched, generation, peerUid);
-  const { result, ackRows, throughSeq } = await applyDocuments(db, peer, docs);
+  const { result, ackRows, throughSeq, held } = await applyDocuments(db, peer, docs);
   await retryRejected(db, peer);
-  return { read: docs.length, applied: docs.length ? result : null, ackRows, throughSeq };
+  return { read: docs.length, applied: docs.length ? result : null, ackRows, throughSeq, held };
 }
 
 
@@ -831,18 +851,19 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
       let drained = 0; let held = false;
       if (control.phoneUid && control.phoneInstance) {
         const ackRows: AckRow[] = [];
+        const heldRows: Array<{ tbl: string; uid: string }> = [];
         let throughSeq = 0;
         for (;;) {
           const one = await contain('drain', () => applyRemote(db, ctx, 'android', control!.phoneInstance, control!.generation, control!.phoneUid), null);
           if (!one) break;
-          drained += one.read; ackRows.push(...one.ackRows);
+          drained += one.read; ackRows.push(...one.ackRows); heldRows.push(...one.held);
           throughSeq = Math.max(throughSeq, one.throughSeq);
           const a = one.applied;
           if (a && ((a.waiting?.length ?? 0) || (a.rejected?.length ?? 0) || a.deferred.length || a.conflicts.length)) held = true;
           if (one.read === 0 || held) break;
         }
         if (drained > 0 || throughSeq > 0) {
-          await contain('ack', () => writeAck(ctx.client, 'pc', control!.generation, control!.phoneInstance, throughSeq, ackRows), undefined);
+          await contain('ack', () => writeAck(ctx.client, 'pc', control!.generation, control!.phoneInstance, throughSeq, ackRows, heldRows), undefined);
         }
       }
       const manifest = await contain('bootstrap-manifest', () => readManifest(ctx.client, control!.generation), null);

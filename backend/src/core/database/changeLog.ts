@@ -33,9 +33,34 @@ export async function journalWindow(db: ADb): Promise<{ applying: boolean; since
   return { applying: row?.applying === 1, since: row?.since ?? null };
 }
 
+/**
+ * Rows the other device has said, in its own acknowledgement, that it is holding: it received the change and parked it
+ * waiting for a parent row it does not have yet. They are not outstanding work — re-sending them cannot make them
+ * apply, and counting them keeps this device's queue from ever reading zero.
+ */
+export const PEER_HELD_KEY = 'sync_peer_held';
+
+/** SQL condition on an alias of change_log: true when the peer is holding this row, so it is not this device's work. */
+export const heldByPeerSql = (alias = 'c'): string =>
+  `EXISTS (SELECT 1 FROM sync_uid s WHERE s.tbl = ${alias}.tbl AND s.local_id = ${alias}.row_id
+             AND (${alias}.tbl || ':' || s.uid) IN
+                 (SELECT value FROM json_each(COALESCE((SELECT value FROM settings WHERE key = '${PEER_HELD_KEY}'), '[]'))))`;
+
+/** The held keys as written by the peer's acknowledgement. */
+export async function peerHeldKeys(db: ADb): Promise<string[]> {
+  try {
+    const raw = (await db.get<{ value: string }>('SELECT value FROM settings WHERE key = ?', PEER_HELD_KEY))?.value;
+    const list = raw ? JSON.parse(raw) : [];
+    return Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : [];
+  } catch { return []; }
+}
+
 export async function pendingChanges(db: ADb, limit = 500): Promise<ChangeEntry[]> {
   const rows = await db.all<{ seq: number; at: string; tbl: string; row_id: number; op: ChangeEntry['op']; actor: string | null; doc_id: string | null; row_json: string | null; base_json: string | null; wire_json: string | null; frozen_at: string | null }>(
-    'SELECT seq, at, tbl, row_id, op, actor, doc_id, row_json, base_json, wire_json, frozen_at FROM change_log WHERE sent_at IS NULL AND superseded_at IS NULL ORDER BY seq LIMIT ?', limit);
+    `SELECT c.seq, c.at, c.tbl, c.row_id, c.op, c.actor, c.doc_id, c.row_json, c.base_json, c.wire_json, c.frozen_at
+       FROM change_log c
+      WHERE c.sent_at IS NULL AND c.superseded_at IS NULL AND NOT ${heldByPeerSql('c')}
+      ORDER BY c.seq LIMIT ?`, limit);
   return rows.map((r) => ({ seq: r.seq, at: r.at, tbl: r.tbl, rowId: r.row_id, op: r.op, actor: r.actor, docId: r.doc_id, rowJson: r.row_json, baseJson: r.base_json, wireJson: r.wire_json, frozenAt: r.frozen_at }));
 }
 
