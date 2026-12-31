@@ -218,7 +218,10 @@ async function fieldState(db: ADb, tbl: string, localId: number, column: string)
 }
 
 export async function holdRejected(db: ADb, a: { tbl: MergeTable; remoteId: number; peer?: string | null; row: Row; message: string }): Promise<string> {
-  const detail = rejectionDetail({ tbl: a.tbl, peer: a.peer ?? null, row: a.row, message: a.message });
+  // The friendly sentence is what the owner reads; the database's own words are kept beside it, because «a required field
+  // is empty» without the column name is what made a whole night of guessing possible.
+  const friendly = rejectionDetail({ tbl: a.tbl, peer: a.peer ?? null, row: a.row, message: a.message });
+  const detail = a.message && !friendly.includes(a.message) ? `${friendly} [${a.message}]` : friendly;
   await db.run(
     `INSERT INTO sync_conflict (tbl, remote_id, local_id, reason, peer, detail, local_row, remote_row)
      VALUES (?, ?, 0, 'rejected', ?, ?, NULL, ?)

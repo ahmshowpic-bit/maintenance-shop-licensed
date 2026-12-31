@@ -63,11 +63,13 @@ const ITEM_UID = 'uid-cap-177000';
 pc.prepare('INSERT INTO sync_uid (tbl, local_id, uid) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET uid = excluded.uid').run('capital_transactions', rowId, ITEM_UID);
 
 // The phone asks for it — the same request the pass writes when it counts `incoming`.
+console.log('stage 1: asking');
 const asked = await writeRepairRequests(client, 'android', [{ tbl: 'capital_transactions', bucket: 0, uids: [ITEM_UID] }], 7, at);
 assert.equal(asked.requested, 1, 'the phone asked for one row');
 assert.ok(cloud.docs.has(repairInboxPath('pc')), 'the ask landed in the computer\'s inbox');
 
 // The computer answers, through the same code the pass calls.
+console.log('stage 2: answering');
 const answered = await answerInbox(adb(pc), client, 'pc', at);
 assert.equal(answered.answered, 1, 'the computer answered with the one row it holds');
 const answerDoc = cloud.docs.get(repairAnswersPath('android'));
@@ -77,10 +79,13 @@ assert.ok(parsed && parsed.count === 1, 'the answer is whole and carries its dig
 assert.ok(!cloud.docs.has(repairInboxPath('pc')), 'the request is cleared once it is answered');
 
 // The phone applies it through the merge.
+console.log('stage 3: applying');
 const applied = await applyAnswer(adb(phone), client, 'android', at);
 assert.equal(applied.applied, 1, 'the phone applied one row');
+const rejectedRow = (phone.prepare("SELECT detail, remote_row FROM sync_conflict WHERE reason = 'rejected' LIMIT 1").get() as { detail: string; remote_row: string } | undefined);
 assert.deepEqual(applied.merge, { capital_transactions: { inserted: 1, updated: 0, unchanged: 0, conflicts: 0, deferred: 0, rejected: 0, skipped: 0 } },
-  `the merge must have INSERTED the row — what it actually did: ${JSON.stringify(applied.merge)}`);
+  `the merge must have INSERTED the row — what it actually did: ${JSON.stringify(applied.merge)} | the row it was given: ${rejectedRow?.remote_row ?? '(none)'} | the merge's own detail: ${rejectedRow?.detail ?? '(none)'}`);
+console.log('stage 4: reading the phone', JSON.stringify(applied));
 const landed = phone.prepare("SELECT c.amount, c.kind FROM capital_transactions c JOIN sync_uid s ON s.local_id = c.id AND s.tbl = 'capital_transactions' WHERE s.uid = ?").get(ITEM_UID) as { amount: number; kind: string } | undefined;
 assert.ok(landed, 'the row is on the phone now — this is the assertion that fails before the wiring');
 assert.equal(landed!.amount, 177000, 'with the values the computer held');
