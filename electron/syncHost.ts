@@ -41,6 +41,14 @@ export interface SyncHostOptions {
   onMode?: (mode: SyncEngineMode, reason?: string) => void;
   /** How long a screen's question may wait for the engine before it is answered with the cached value. */
   callTimeoutMs?: number;
+  /**
+   * How long a RUN may wait. A run is not a screen's question: it stages the journal, publishes and drains, and on the
+   * owner's own machine the first one after a start took longer than the eight seconds a screen gets. Refusing it at
+   * eight seconds wrote «busy» into the log and threw the result away — the run carried on in the engine and the line
+   * that would have said «sent 3, pending 0» belonged to the call that had already been rejected. Nothing else gets this
+   * window: every other call still answers from the cached truth in eight seconds.
+   */
+  runTimeoutMs?: number;
   /** How long a host may take to say it is ready before the next host in the ladder is tried. */
   readyTimeoutMs?: number;
   /**
@@ -77,6 +85,7 @@ export interface SyncHost {
 
 export function createSyncHost(o: SyncHostOptions): SyncHost {
   const timeoutMs = o.callTimeoutMs ?? 8_000;
+  const runTimeoutMs = o.runTimeoutMs ?? 180_000;
   const readyTimeoutMs = o.readyTimeoutMs ?? 20_000;
   const wedgeGraceMs = o.wedgeGraceMs ?? 60_000;
   const wedgeRestartCap = o.wedgeRestartCap ?? 3;
@@ -130,6 +139,13 @@ export function createSyncHost(o: SyncHostOptions): SyncHost {
    */
   let unansweringSince: number | null = null;
   let lastCallMethod = '';
+  /**
+   * When the engine last said anything at all. The wedge grace is measured from this, not from a call timing out: with a
+   * run allowed 180 seconds, a call that times out can no longer be the clock that notices a dead engine, and the
+   * protection we built on 31 Dec would have drifted out to minutes. Silence is the signal; a working engine that keeps
+   * talking is never restarted for being slow.
+   */
+  let lastHeardAt = Date.now();
   let wedgeRestarts = 0;
   const restartWedged = (): void => {
     if (gaveUp) return;
@@ -152,6 +168,7 @@ export function createSyncHost(o: SyncHostOptions): SyncHost {
     if (!thread && !child) { reject(new Error('the sync engine is not running')); return; }
     lastCallMethod = method;
     const id = nextId++;
+    const budget = method === 'run' ? runTimeoutMs : timeoutMs;
     const timer = setTimeout(() => {
       pending.delete(id);
       missedAnswers += 1;
@@ -159,9 +176,27 @@ export function createSyncHost(o: SyncHostOptions): SyncHost {
       const silentFor = Date.now() - unansweringSince;
       if (silentFor >= wedgeGraceMs && wedgeRestarts < wedgeRestartCap) { reject(new Error('the sync engine was restarted')); restartWedged(); return; }
       reject(new Error(missedAnswers >= 2 ? 'the sync engine did not answer' : 'the sync engine is busy'));
-    }, timeoutMs);
+    }, budget);
     timer.unref?.();
     pending.set(id, { resolve: resolve as (v: unknown) => void, reject, timer });
+    // The grace, on its own clock: a call still outstanding after the grace, with the engine saying nothing at all in
+    // that time, is a wedge — whatever budget that call was given. A slow run that keeps talking reschedules the check
+    // instead of being killed for being slow.
+    const graceCheck = (): void => {
+      if (!pending.has(id)) return;                                   // answered: nothing to do
+      const silentFor = Date.now() - lastHeardAt;
+      if (silentFor < wedgeGraceMs) { const t = setTimeout(graceCheck, Math.max(20, wedgeGraceMs - silentFor)); t.unref?.(); return; }
+      if (wedgeRestarts >= wedgeRestartCap) return;
+      pending.delete(id);
+      reject(new Error('the sync engine was restarted'));
+      restartWedged();
+    };
+    const graceTimer = setTimeout(graceCheck, wedgeGraceMs);
+    graceTimer.unref?.();
+    const settle = pending.get(id)!;
+    const innerResolve = settle.resolve, innerReject = settle.reject;
+    settle.resolve = (v: unknown): void => { clearTimeout(graceTimer); innerResolve(v); };
+    settle.reject = (e: Error): void => { clearTimeout(graceTimer); innerReject(e); };
     post({ type: 'call', id, method, args });
   });
 
@@ -174,6 +209,7 @@ export function createSyncHost(o: SyncHostOptions): SyncHost {
 
   /** One message loop for both kinds of host: the protocol is the same because the engine is the same. */
   const handleMessage = (m: Record<string, unknown>): void => {
+    lastHeardAt = Date.now();
     const type = String(m.type ?? '');
     if (type === 'diagnostic') {
       const line = m.line as SyncDiagLine | undefined;
