@@ -8,7 +8,7 @@
  *
  * Run from the repo root: npx tsx tests/sync_diag_legend_smoke.ts
  */
-import { DIAG_COUNTER_LEGEND, DIAG_GATE_LEGEND, diagHeaderText, diagLegendText } from '../backend/src/core/sync/diagnostics';
+import { DIAG_COUNTER_LEGEND, DIAG_FACTS_LEGEND, DIAG_GATE_LEGEND, diagHeaderText, diagLegendText } from '../backend/src/core/sync/diagnostics';
 
 let pass = 0, fail = 0;
 const check = (n: string, c: boolean, x = ''): void => { console.log(`${c ? 'PASS' : 'FAIL'} ${n}${x ? ' — ' + x : ''}`); c ? pass++ : fail++; };
@@ -26,9 +26,9 @@ const lines = legend.split('\n').filter((l) => l.trim().startsWith('•'));
 const named = lines.map((l) => l.replace(/^\s*•\s*/, '').split(' — ')[0].trim());
 for (const [gate] of DIAG_GATE_LEGEND) check(`every step name has a line: ${gate}`, named.includes(gate));
 for (const [counter] of DIAG_COUNTER_LEGEND) check(`every number has a line: ${counter}`, named.includes(counter));
-check('no line describes something that is not in the vocabulary',
-  named.every((n) => DIAG_GATE_LEGEND.some(([g]) => g === n) || DIAG_COUNTER_LEGEND.some(([c]) => c === n)),
-  named.filter((n) => !DIAG_GATE_LEGEND.some(([g]) => g === n) && !DIAG_COUNTER_LEGEND.some(([c]) => c === n)).join(','));
+for (const [fact] of DIAG_FACTS_LEGEND) check(`every fact in the data section has a line: ${fact}`, named.includes(fact));
+const known = (n: string): boolean => DIAG_GATE_LEGEND.some(([g]) => g === n) || DIAG_COUNTER_LEGEND.some(([c]) => c === n) || DIAG_FACTS_LEGEND.some(([f]) => f === n);
+check('no line describes something that is not in the vocabulary', named.every(known), named.filter((n) => !known(n)).join(','));
 
 // ---------------------------------------------------------------- a real export line is fully explained
 // The first line of his own file, from 2026-12-31 19:31.
