@@ -25,7 +25,12 @@ const open = (name: string) => {
 const adb = (db: ReturnType<typeof open>): ADb => ({
   all: async (sql: string, ...args: unknown[]) => db.prepare(sql).all(...args) as never,
   get: async (sql: string, ...args: unknown[]) => db.prepare(sql).get(...args) as never,
-  run: async (sql: string, ...args: unknown[]) => db.prepare(sql).run(...args) as never,
+  // ADb.run answers {lastId, changes}; better-sqlite3 answers {lastInsertRowid, changes}. Without this mapping the merge
+  // read lastId as undefined and id_map.local_id went in NULL — the NOT NULL rejection that cost a night of guessing.
+  run: async (sql: string, ...args: unknown[]) => {
+    const r = db.prepare(sql).run(...args);
+    return { lastId: Number(r.lastInsertRowid), changes: r.changes } as never;
+  },
   exec: async (sql: string) => { db.exec(sql); },
   pragma: async () => undefined,
 } as unknown as ADb);
@@ -83,7 +88,7 @@ console.log('stage 3: applying');
 const applied = await applyAnswer(adb(phone), client, 'android', at);
 assert.equal(applied.applied, 1, 'the phone applied one row');
 const rejectedRow = (phone.prepare("SELECT detail, remote_row FROM sync_conflict WHERE reason = 'rejected' LIMIT 1").get() as { detail: string; remote_row: string } | undefined);
-assert.deepEqual(applied.merge, { capital_transactions: { inserted: 1, updated: 0, unchanged: 0, conflicts: 0, deferred: 0, rejected: 0, skipped: 0 } },
+assert.deepEqual(applied.merge, { capital_transactions: { inserted: 1, updated: 0, unchanged: 0, conflicts: 0, deferred: 0, rejected: 0, why: [], skipped: 0 } },
   `the merge must have INSERTED the row — what it actually did: ${JSON.stringify(applied.merge)} | the row it was given: ${rejectedRow?.remote_row ?? '(none)'} | the merge's own detail: ${rejectedRow?.detail ?? '(none)'}`);
 console.log('stage 4: reading the phone', JSON.stringify(applied));
 const landed = phone.prepare("SELECT c.amount, c.kind FROM capital_transactions c JOIN sync_uid s ON s.local_id = c.id AND s.tbl = 'capital_transactions' WHERE s.uid = ?").get(ITEM_UID) as { amount: number; kind: string } | undefined;

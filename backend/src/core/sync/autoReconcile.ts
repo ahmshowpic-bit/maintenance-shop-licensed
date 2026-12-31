@@ -18,6 +18,7 @@ import type { FirestoreClient } from './firestoreClient';
 import type { DeviceRole } from './protocol';
 import { reJournalOwnedRows } from './compareResend';
 import { missingFromMine, writeRepairRequests, type RepairTable } from './repairTransfer';
+import { answerInbox, applyAnswer } from './repairExchange';
 import { ensureInstance } from './instance';
 import { ownPendingCount, PEER_OWING_KEYS } from './compare';
 
@@ -467,6 +468,14 @@ async function autoReconcilePass(
   const askOutcome = await writeRepairRequests(client, role, asks, generation, new Date(nowMs).toISOString());
   const requested = askOutcome.requested;
 
+  // The other half of the pull: answer what the peer asked for, then apply what it answered. Best-effort by design — a
+  // transfer that fails must not fail the pass, and the request stays in place for the next one. The apply runs through
+  // the same merge as the bootstrap, so a row that arrives twice lands the same way and a locally-changed row is kept.
+  let answered = 0; let appliedRows = 0;
+  const stamp = new Date(nowMs).toISOString();
+  try { answered = (await answerInbox(db, client, role, stamp)).answered; } catch { /* the next pass asks again */ }
+  try { appliedRows = (await applyAnswer(db, client, role, stamp)).applied; } catch { /* the answer stays for the next pass */ }
+
   const repaired = repairs.length ? await reJournalOwnedRows(db, repairs) : 0;
   if (repairs.length) await putSetting(db, THROTTLE_KEY, JSON.stringify(throttle));
 
@@ -476,7 +485,8 @@ async function autoReconcilePass(
   await putSetting(db, `${STATUS_KEY}_at`, String(nowMs));
   const differing = RECONCILE_TABLES.reduce((n, tbl) => n + differingBuckets(own[tbl], peer[tbl]).length, 0);
   await writeStatus({ gate: 'ran', ownGeneration: generation, peerGeneration, peerDigestAgeMs, ownPending, peerPending,
-    differingBuckets: differing, differingSections: sectionsApart, bucketsOpened: opened, repairs: repaired, incoming, requested });
+    differingBuckets: differing, differingSections: sectionsApart, bucketsOpened: opened, repairs: repaired, incoming, requested,
+    answered, applied: appliedRows });
   return { repaired, incoming, unresolved };
 }
 
