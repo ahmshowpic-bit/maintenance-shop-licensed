@@ -12,7 +12,7 @@ import type { ADb } from '../backend/src/core/database/adb';
 import type { FirestoreClient, FsDoc } from '../backend/src/core/sync/firestoreClient';
 import {
   autoReconcile, clearThrottle, localDigests, publishDigest, RECONCILE_TABLES, PASS_ROW_BUDGET, ROW_MAX_TRIES, PASS_STATUS_KEY,
-  PASS_INTERVAL_MS, PEER_DIGEST_FRESH_MS,
+  PASS_INTERVAL_MS, PEER_DIGEST_FRESH_MS, PASS_BUCKET_BUDGET,
 } from '../backend/src/core/sync/autoReconcile';
 import { applyMergeBundle } from '../backend/src/core/sync/merge';
 
@@ -172,7 +172,9 @@ drainQueue(many);
 const bounded = await autoReconcile(adb(many), client, 'pc', generation, Date.now());
 // two budgets apply: at most 64 buckets opened and at most 200 rows re-sent. With these uids the bucket budget binds first.
 assert.ok(bounded.repaired > 0 && bounded.repaired <= PASS_ROW_BUDGET, `a pass is bounded, got ${bounded.repaired}`);
-assert.ok(bounded.repaired >= 64, `every opened bucket contributed at least one row, got ${bounded.repaired}`);
+// One row per opened bucket is the floor. It used to be written as a literal 64, from when the bucket budget was 64;
+// the budget is 16 now, so the number has to come from the constant or the test measures an old build.
+assert.ok(bounded.repaired >= PASS_BUCKET_BUDGET, `every opened bucket contributed at least one row, got ${bounded.repaired}`);
 console.log(`PASS a pass is bounded: ${bounded.repaired} rows in one pass, never above ${PASS_ROW_BUDGET}`);
 
 // the same rows are not attempted again inside the throttle window, and stop after ROW_MAX_TRIES
