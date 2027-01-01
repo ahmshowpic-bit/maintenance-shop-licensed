@@ -1265,7 +1265,7 @@ async function planBootstrapSweep(
  * The phone may already write — the rules accept its ack — so this is
  * bookkeeping and economy, not a gate the phone waits on.
  */
-export async function checkBootstrapAck(db: ADb, pcClient: FirestoreClient, known?: ControlState | null): Promise<boolean> {
+export async function checkBootstrapAck(db: ADb, pcClient: FirestoreClient, known?: ControlState | null, writeBack = true): Promise<boolean> {
   // The caller may already hold the control record. On 1 Jan the control READ was the call being refused with 429, and
   // re-reading it here threw away the one door out of bootstrapping: the ack was on the server the whole time. A caller
   // that already knows the generation and the phone takes the door with what it knows.
@@ -1275,7 +1275,10 @@ export async function checkBootstrapAck(db: ADb, pcClient: FirestoreClient, know
   const ack = await pcClient.getDoc(`bootstrap/${control.generation}/meta/ack`).catch(() => null);
   if (!ack || Number(ack.fields.generation ?? 0) !== control.generation
     || String(ack.fields.phoneUid ?? '') !== control.phoneUid) return false;
-  await writeControl(pcClient, { ...control, phoneState: 'verified' });
+  // Only write the control record back when this is the record that was READ. A control rebuilt from local state is
+  // enough to open the local door, but writing it would put invented values on the server: empty pairing and recovery
+  // hashes, and whatever phone uid this device happens to hold. That is an authorisation change nobody asked for.
+  if (writeBack) await writeControl(pcClient, { ...control, phoneState: 'verified' });
   await setLocal(db, { state: 'verified', detail: null });
   // Snapshot cleanup is queued by the PC's bounded post-exchange prune pass;
   // never hold this exchange promise open for housekeeping deletes.

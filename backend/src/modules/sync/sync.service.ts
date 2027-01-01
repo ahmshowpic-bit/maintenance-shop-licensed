@@ -14,7 +14,7 @@ import { loadFirestoreConfig, type FirestoreConfig } from '../../core/sync/fires
 import { type FirestoreClient } from '../../core/sync/firestoreClient';
 import { deviceIdentity, withDeviceClient } from '../../core/sync/deviceAuth';
 import {
-  bootstrapStatus, claimShop, confirmRecoverySaved, linkShop, linkedShopId, localBootstrap, recoverShop, startPairing,
+  bootstrapStatus, claimShop, confirmRecoverySaved, linkShop, linkedShopId, localBootstrap, readControl, recoverShop, startPairing,
   type BootstrapStatus,
 } from '../../core/sync/protocol';
 import { markReviewSeen, openReview, resolveReviewChoice, reviewCount, type ReviewEntry } from '../../core/sync/merge';
@@ -875,6 +875,27 @@ export class SyncService {
   async diagnosticsHeader(): Promise<string> {
     const db = this.adb();
     const instance = await ensureInstance(db).catch(() => 'غير معروف');
+    // The comparison the 403 on 1 Jan needed and this file did not carry: the generation and the instance the SERVER
+    // holds, beside the ones this device holds. A mismatch is now visible in the export itself instead of needing his
+    // console and a second round of questions.
+    const local = await localBootstrap(db).catch(() => null);
+    let controlGeneration: number | null = null;
+    let controlPcInstance: string | null = null;
+    let controlRead = 'لم تُقرأ';
+    try {
+      const cfg = this.o.firebase?.() ?? null;
+      const shopId = (await linkedShopId(db).catch(() => null)) ?? local?.shop_id ?? null;
+      if (cfg && shopId) {
+        const control = await withDeviceClient(db, cfg, shopId, (client) => readControl(client));
+        if (control) {
+          controlGeneration = control.generation;
+          controlPcInstance = control.pcInstance;
+          controlRead = 'تمت';
+        } else controlRead = 'السجل غير موجود';
+      } else controlRead = 'لا يوجد إعداد أو محل مربوط';
+    } catch (e) {
+      controlRead = `فشلت: ${failureDetail(e).slice(0, 120)}`;
+    }
     return diagHeaderText({
       app: 'Fix Manager',
       version: process.env.APP_VERSION ?? 'غير معروف',
@@ -882,6 +903,11 @@ export class SyncService {
       instance,
       system: `${process.platform} ${process.version}`,
       takenAt: new Date().toISOString(),
+      localGeneration: local?.generation ?? null,
+      localInstance: instance,
+      controlGeneration,
+      controlPcInstance,
+      controlRead,
     });
   }
 

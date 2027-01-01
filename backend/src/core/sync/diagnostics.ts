@@ -352,6 +352,13 @@ export interface DiagHeader {
   system: string;
   /** when the file was taken */
   takenAt: string;
+  /** this device's own sync generation and instance, as stored locally */
+  localGeneration?: number | null;
+  localInstance?: string | null;
+  /** what the server's control record says, and whether it could be read at all — the comparison the 403 needed */
+  controlGeneration?: number | null;
+  controlPcInstance?: string | null;
+  controlRead?: string;
 }
 
 /** The header: what this file is, from which build, which side, and when. Plain text, no markup. */
@@ -363,6 +370,11 @@ export const diagHeaderText = (h: DiagHeader): string => [
   `هوية المزامنة لهذا الجهاز: ${h.instance}`,
   `النظام: ${h.system}`,
   `وقت أخذ التقرير: ${h.takenAt}`,
+  ...(h.localGeneration !== undefined ? [`جيل هذا الجهاز محليًا: ${h.localGeneration ?? 'غير معروف'}`] : []),
+  ...(h.localInstance !== undefined ? [`بصمة هذا الجهاز محليًا: ${h.localInstance ?? 'غير معروف'}`] : []),
+  ...(h.controlGeneration !== undefined ? [`جيل سجل التحكم على السيرفر: ${h.controlGeneration ?? 'غير معروف'}`] : []),
+  ...(h.controlPcInstance !== undefined ? [`بصمة الكمبيوتر في سجل التحكم: ${h.controlPcInstance ?? 'غير معروف'}`] : []),
+  ...(h.controlRead ? [`قراءة سجل التحكم: ${h.controlRead}`] : []),
   '',
   'المزامنة بتربط الكمبيوتر والهاتف: كل تغيير بيتحفظ على الجهاز الأول، وبعدين بيتبعت للسحابة، والسحابة بتوصله للجهاز التاني. كل سطر تحت بيقول محاولة واحدة وقفت عند أنهي خطوة، والخطوة اللي وقفت هي اللي بتقول السبب.',
 ].join('\n');

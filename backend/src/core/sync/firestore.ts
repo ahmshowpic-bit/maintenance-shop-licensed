@@ -764,6 +764,9 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
   }
 
   let control: ControlState | null = null;
+  // Whether `control` is the record read from the server, or one rebuilt from local state after a refused read. Only a
+  // real one may be written back.
+  let controlIsReal = true;
   try {
     control = await readControl(ctx.client);
   } catch (e) {
@@ -777,6 +780,7 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
     // generation and peer journal; the rules still fence a wrong writer and
     // that denial surfaces in `failed`. No evidence = nothing to publish to.
     errors.push(`read-control: ${e instanceof Error ? e.message : String(e)}`);
+    controlIsReal = false;
     const here = await localBootstrap(db).catch(() => local);
     if (!here.generation || !here.peer_instance
         || !['verified', 'bootstrapping', 'verifying'].includes(here.state)) {
@@ -890,7 +894,7 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
       const manifest = manifestRead.value;
       if (!manifestRead.ok) {
         // The ack is still worth looking for: the phone writes it whether or not this read succeeded.
-        await contain('bootstrap-ack-check', () => checkBootstrapAck(db, ctx.client, control), undefined);
+        await contain('bootstrap-ack-check', () => checkBootstrapAck(db, ctx.client, control, controlIsReal), undefined);
       } else if (!manifest) {
         // A publish that does not stand used to be retried on every tick, and each retry rewrites the whole snapshot —
         // the one thing here that can spend a day's write allowance in an hour. One a minute, then doubling.
@@ -903,7 +907,7 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
           await contain('bootstrap-publish', () => publishBootstrap(db, ctx.client, control!.generation, control!.phoneInstance), null);
         }
       } else {
-        await contain('bootstrap-ack-check', () => checkBootstrapAck(db, ctx.client, control), undefined);
+        await contain('bootstrap-ack-check', () => checkBootstrapAck(db, ctx.client, control, controlIsReal), undefined);
       }
       await contain('bootstrap-progress', () => refreshPhoneProgress(db, ctx.client, control!.generation), undefined);
       // A phone that has already marked this pairing verified is not waiting for anything: adopt it rather than sit in

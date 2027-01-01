@@ -41,13 +41,14 @@ const control: ControlState = {
 const ackDoc = (generation: number, phoneUid: string): { fields: Record<string, unknown> } => ({ fields: { generation, phoneUid } });
 
 /** A client whose control read is refused with the same 429 his export shows, and whose ack is whatever we say. */
+const written: string[] = [];
 const client = (ack: { fields: Record<string, unknown> } | null): FirestoreClient => ({
   getDoc: async (p: string) => {
     if (p === 'control/state') throw new Error('read-control: firestore GET 429: {"error":{"code":429,"status":"RESOURCE_EXHAUSTED"}}');
     if (p === `bootstrap/${GEN}/meta/ack`) return ack;
     return null;
   },
-  patchDoc: async () => ({ fields: {} }),
+  patchDoc: async (p: string) => { written.push(p); return { fields: {} }; },
 }) as unknown as FirestoreClient;
 
 // 1) control known + matching ack → the door opens despite the refused read
@@ -60,6 +61,14 @@ await db.run("UPDATE sync_bootstrap SET state = 'bootstrapping', detail = 'waiti
 const opened2 = await checkBootstrapAck(db, client(ackDoc(GEN, PHONE)));
 check('without a known control a refused read keeps the door shut', opened2 === false, String(opened2));
 check('and the computer stays in bootstrapping', (await localBootstrap(db)).state === 'bootstrapping');
+
+// 2b) a control rebuilt from local state opens the door but is NEVER written back: it carries invented hashes and
+// whichever phone uid this device happens to hold, and writing it is an authorisation change nobody asked for.
+await db.run("UPDATE sync_bootstrap SET state = 'bootstrapping', detail = 'waiting-phone-changes' WHERE id = 1");
+written.length = 0;
+const opened2b = await checkBootstrapAck(db, client(ackDoc(GEN, PHONE)), control, false);
+check('a rebuilt control still opens the door', opened2b === true, String(opened2b));
+check('but it is not written back to the server', !written.includes('control/state'), written.join(',') || 'nothing written');
 
 // 3) the wrong ack is never accepted, known control or not
 const wrongGen = await checkBootstrapAck(db, client(ackDoc(GEN + 1, PHONE)), control);
