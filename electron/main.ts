@@ -379,7 +379,17 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
       if (!license.quarantined && license.hasFeature('sync')) {
         const startExchange = (): void => {
           void sync.run()
-            .then((r) => log('INFO', `sync: sent ${r.sent}, acked ${r.acknowledged}, received ${r.received}, questions ${r.questions}, pending ${r.pending}`))
+            .then((r) => {
+              log('INFO', `sync: sent ${r.sent}, acked ${r.acknowledged}, received ${r.received}, questions ${r.questions}, pending ${r.pending}`);
+              // One line per pass: who the server thinks this device is, and the two numbers the change rule compares.
+              // Without it a log file cannot tell an identity refusal from a generation one, which cost two hours tonight.
+              if (r.identity) {
+                const i = r.identity;
+                log('INFO', `sync: identity ${i.branch} | control gen=${i.controlGeneration ?? '?'} inst=${i.controlInstance} uid=${i.controlUid} | this gen=${i.deviceGeneration} inst=${i.deviceInstance} uid=${i.deviceUid} | phone=${i.phoneState} | fails=${i.failing.length ? i.failing.join(',') : 'none'}`);
+              }
+              // One line per refused document, naming every condition of the rule that refused it, in the rule's order.
+              for (const f of r.refusals ?? []) log('WARN', `sync: refused ${f.tbl}#${f.rowId} — ${f.conditions.length ? f.conditions.join(', ') : 'no condition in this list explains it'}`);
+            })
             .catch((e) => log('WARN', `sync: ${(e as Error).message}`));   // offline is not an error the owner must see
           // …and again every five seconds while the program is open: a change made here reaches the phone without closing
           // and reopening, and the phone's reaches this screen. `run()` never overlaps itself, and the same tick is what

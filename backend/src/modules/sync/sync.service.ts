@@ -55,6 +55,10 @@ export interface SyncRunResult {
   /** contained steps that failed while the exchange continued, with step names */
   containedErrors?: string[];
   publishFailed?: number;
+  /** one line for the log: identity branch, control vs device generation and instance, and the conditions that fail */
+  identity?: { branch: string; controlGeneration: number | null; controlInstance: string; deviceGeneration: number; deviceInstance: string; controlUid: string; deviceUid: string; phoneState: string; failing: string[] };
+  /** every refused publish this run, with the rule conditions that refused it */
+  refusals?: { tbl: string; rowId: number; conditions: string[] }[];
   closedWaiting?: number;
   openWaiting?: number;
   waitingCandidates?: number;
@@ -749,6 +753,8 @@ export class SyncService {
       failed,
       containedErrors: summary.errors,
       publishFailed: summary.failed.length,
+      ...(summary.identity ? { identity: { ...summary.identity, failing: [...summary.identity.failing] } } : {}),
+      ...(summary.failed.length ? { refusals: summary.failed.map((f) => ({ tbl: f.tbl, rowId: f.rowId, conditions: [...(f.conditions ?? [])] })) } : {}),
       ...(summary.waitingClose ? {
         closedWaiting: summary.waitingClose.closed,
         openWaiting: summary.waitingClose.openCandidates,

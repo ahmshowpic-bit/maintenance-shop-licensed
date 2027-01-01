@@ -20,6 +20,7 @@
 import { fork, type ChildProcess } from 'node:child_process';
 import { Worker } from 'node:worker_threads';
 import { recordSyncDiag, syncDiagOn, type SyncDiagLine } from '../backend/src/core/sync/diagnostics';
+import { callExceededGrace, restartAllowed } from '../backend/src/core/sync/wedge';
 import type { SyncService, SyncStatus } from '../backend/src/modules/sync/sync.service';
 
 /** Which host runs the engine: its own thread, its own process, or nothing this session. */
@@ -88,7 +89,7 @@ export function createSyncHost(o: SyncHostOptions): SyncHost {
   const runTimeoutMs = o.runTimeoutMs ?? 180_000;
   const readyTimeoutMs = o.readyTimeoutMs ?? 20_000;
   const wedgeGraceMs = o.wedgeGraceMs ?? 60_000;
-  const wedgeRestartCap = o.wedgeRestartCap ?? 3;
+  const wedgeRestartCap = o.wedgeRestartCap ?? 8;
   const log = (level: string, message: string, extra?: Record<string, string | number>): void => { try { o.log?.(level, message, extra); } catch { /* logging never blocks sync */ } };
   let thread: Worker | null = null;
   let child: ChildProcess | null = null;
@@ -182,11 +183,24 @@ export function createSyncHost(o: SyncHostOptions): SyncHost {
     // The grace, on its own clock: a call still outstanding after the grace, with the engine saying nothing at all in
     // that time, is a wedge — whatever budget that call was given. A slow run that keeps talking reschedules the check
     // instead of being killed for being slow.
+    const startedAt = Date.now();
     const graceCheck = (): void => {
       if (!pending.has(id)) return;                                   // answered: nothing to do
-      const silentFor = Date.now() - lastHeardAt;
-      if (silentFor < wedgeGraceMs) { const t = setTimeout(graceCheck, Math.max(20, wedgeGraceMs - silentFor)); t.unref?.(); return; }
-      if (wedgeRestarts >= wedgeRestartCap) return;
+      // The clock is this call's own, not the engine's last word anywhere. On 1 Jan the engine kept talking while one
+      // call never settled, so the silence clock never ran out and the wedge was never replaced: the screens waited
+      // for ten minutes and the export route behind them returned nothing at all.
+      const now = Date.now();
+      if (!callExceededGrace(startedAt, now, wedgeGraceMs)) {
+        const t = setTimeout(graceCheck, Math.max(20, wedgeGraceMs - (now - startedAt))); t.unref?.();
+        return;
+      }
+      if (!restartAllowed(wedgeRestarts, wedgeRestartCap)) {
+        if (wedgeRestarts === wedgeRestartCap) {
+          wedgeRestarts += 1;
+          log('ERROR', 'sync engine stopped answering; no restarts left this session', { method: lastCallMethod, cap: wedgeRestartCap, card: 'المزامنة واقفة، اقفل البرنامج وافتحه' });
+        }
+        return;
+      }
       pending.delete(id);
       reject(new Error('the sync engine was restarted'));
       restartWedged();

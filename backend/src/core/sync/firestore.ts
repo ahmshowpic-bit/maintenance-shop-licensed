@@ -28,6 +28,8 @@ import {
   LEDGER_TABLES, MERGE_ORDER, POLYMORPHIC, TOMBSTONE_ONLY_TABLES, columnsOf, foreignKeys, isContentColumn, sameValue,
 } from './canonical';
 import type { ChangeDocument, FirestoreClient, HeadlineFigures } from './firestoreClient';
+import { identityBranch, type IdentityBranch } from './identityVerdict';
+import { refusalConditions, refusalLine, shortId, type RuleCondition } from './refusal';
 import { changeName } from './firestoreClient';
 import { retryRejected } from './conflicts';
 import { peerSyncVersion, recordHeartbeat, refreshPeerPresence, setReconcileState, storedPeerPresence } from './presence';
@@ -43,7 +45,38 @@ import {
   withCoalescedSyncOperation,
 } from './protocol';
 
-export interface PublishFailure { tbl: string; rowId: number; why: string }
+/** The phone's bootstrap ack for a generation, as the rule reads it. Missing or unreadable = the write would be refused. */
+async function ackFacts(client: FirestoreClient, generation: number): Promise<{ ackGeneration: number | null; ackPhoneUid: string | null }> {
+  try {
+    const doc = await client.getDoc(`bootstrap/${generation}/meta/ack`);
+    if (!doc) return { ackGeneration: null, ackPhoneUid: null };
+    const gen = Number(doc.fields.generation ?? NaN);
+    return { ackGeneration: Number.isFinite(gen) ? gen : null, ackPhoneUid: String(doc.fields.phoneUid ?? '') || null };
+  } catch { return { ackGeneration: null, ackPhoneUid: null }; }
+}
+
+export interface PublishFailure {
+  tbl: string; rowId: number; why: string;
+  /** which conditions of the change rule failed, in the rule's order; empty when none of them explains it */
+  conditions?: RuleCondition[];
+}
+
+/**
+ * One line per pass, in the log file: who the server thinks this device is, and the two numbers the rules compare.
+ * It prints six-character prefixes of the ids, never a whole uid, and it is what makes a log decisive on its own.
+ */
+export interface IdentityLine {
+  branch: IdentityBranch;
+  controlGeneration: number | null;
+  controlInstance: string;
+  deviceGeneration: number;
+  deviceInstance: string;
+  controlUid: string;
+  deviceUid: string;
+  phoneState: string;
+  /** how many of the change rule's conditions fail right now, from the control we hold - 0 means a write should land */
+  failing: RuleCondition[];
+}
 
 export interface FirestoreRunSummary {
   sent: number;
@@ -57,6 +90,8 @@ export interface FirestoreRunSummary {
   state: BootstrapState;
   detail: string | null;
   waitingClose?: WaitingCloseResult;
+  /** printed by the app's log once per pass; absent when the pass never read the control record */
+  identity?: IdentityLine;
 }
 
 export interface ExchangeContext {
@@ -397,11 +432,26 @@ export async function publishPending(
       // the generation the shop is actually on. `errors` reaches the diagnostics export; the card keeps its Arabic
       // sentence and never shows this text.
       if (/403|PERMISSION_DENIED|permission-denied/i.test(why)) {
-        let liveGeneration: number | null = null;
-        try { liveGeneration = (await readControl(ctx.client))?.generation ?? null; } catch { liveGeneration = null; }
+        let live: ControlState | null = null;
+        try { live = await readControl(ctx.client); } catch { live = null; }
+        const liveGeneration: number | null = live?.generation ?? null;
         const path = `${outer?.id ?? first.id}`;
-        const line = rulesRefusalLine(path, generation, liveGeneration);
-        failed.push({ tbl: first.tbl, rowId: first.rowId, why: line });
+        // The rule says only PERMISSION_DENIED. Which of its conditions failed is decidable from the document we just
+        // sent and the control record we just read - so it is decided, and every failing condition is named, in the
+        // order the rule evaluates them. A refusal we cannot explain says exactly that instead of guessing.
+        const conditions = live
+          ? refusalConditions(
+            { protocol: first.protocol, generation: first.generation, authorUid: first.authorUid, device: first.device === 'android' ? 'android' : 'pc', instance: first.instance },
+            {
+              protocol: 2, generation: live.generation, pcUid: live.pcUid, phoneUid: live.phoneUid,
+              pcInstance: live.pcInstance, phoneInstance: live.phoneInstance, phoneState: live.phoneState,
+              ...(ctx.role === 'android' ? await ackFacts(ctx.client, live.generation) : { ackGeneration: null, ackPhoneUid: null }),
+            },
+            ctx.deviceUid,
+          )
+          : [];
+        const line = `${rulesRefusalLine(path, generation, liveGeneration)} | ${refusalLine(first.tbl, first.rowId, conditions)}`;
+        failed.push({ tbl: first.tbl, rowId: first.rowId, why: line, conditions });
         break;
       }
       failed.push({ tbl: first.tbl, rowId: first.rowId, why });
@@ -675,6 +725,8 @@ export async function firestoreExchange(db: ADb, ctx: ExchangeContext): Promise<
 async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<FirestoreRunSummary> {
   const failed: PublishFailure[] = [];
   const errors: string[] = [];
+  /** filled once the control record has been read: the line the log prints for this pass */
+  let identity: IdentityLine | undefined;
   const local = await localBootstrap(db);
   let waitingCloseCandidates: WaitingCloseCandidate[] | null = null;
   if (ctx.role === 'pc') {
@@ -687,7 +739,7 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
   let closeEligible = false;
   const summary = (partial: Partial<FirestoreRunSummary>): FirestoreRunSummary => ({
     sent: 0, received: 0, acknowledged: 0, applied: null, read: 0, failed, errors,
-    state: local.state, detail: local.detail, ...partial,
+    state: local.state, detail: local.detail, ...(identity ? { identity } : {}), ...partial,
   });
   // Steady publish/drain/ack is decoupled from every bootstrap/reconcile step:
   // a step that throws is contained, named in `errors` (local log + backoff)
@@ -804,6 +856,29 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
     return summary({ state: 'fenced', detail: 'not-authorised' });
   }
   await db.run('UPDATE sync_bootstrap SET generation = ? WHERE id = 1', control.generation);
+  // One line per pass, printed by the app's log: who the server thinks this device is, and the two numbers the change
+  // rule compares. It is built from the control we just read and the identity we actually hold, and it evaluates the
+  // rule's conditions against a document exactly like the one the pass is about to send - so a log file alone says
+  // whether a write should land, and if not, which condition refuses it. Six-character prefixes only, never a uid.
+  try {
+    const deviceInstance = await ensureInstance(db);
+    const prevUid = (await db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'sync_device_uid_prev'").catch(() => null))?.value ?? null;
+    const shopUid = local.shop_id ?? (await db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'sync_shop_id'").catch(() => null))?.value ?? null;
+    const ack = ctx.role === 'android' ? await ackFacts(ctx.client, control.generation) : { ackGeneration: null, ackPhoneUid: null };
+    identity = {
+      branch: identityBranch({ controlPcUid: control.pcUid, deviceUid: ctx.deviceUid, previousUid: prevUid ?? local.device_uid, shopUid }),
+      controlGeneration: control.generation, controlInstance: shortId(control.pcInstance ?? control.phoneInstance),
+      deviceGeneration: local.generation, deviceInstance: shortId(deviceInstance),
+      controlUid: shortId(ctx.role === 'pc' ? control.pcUid : control.phoneUid), deviceUid: shortId(ctx.deviceUid),
+      phoneState: control.phoneState,
+      failing: refusalConditions(
+        { protocol: 2, generation: control.generation, authorUid: ctx.deviceUid, device: ctx.role, instance: deviceInstance },
+        { protocol: 2, generation: control.generation, pcUid: control.pcUid, phoneUid: control.phoneUid,
+          pcInstance: control.pcInstance, phoneInstance: control.phoneInstance, phoneState: control.phoneState, ...ack },
+        ctx.deviceUid,
+      ),
+    };
+  } catch { /* the pass continues: a line we could not build must never stop a write */ }
   // Kept where the diagnostics export can print it: the two things that used to make the peer invisible were the
   // generation and the transfer state, and an export that shows neither cannot tell them apart.
   await db.run("INSERT INTO settings (key, value) VALUES ('sync_control_phone_state', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", control.phoneState).catch(() => undefined);
