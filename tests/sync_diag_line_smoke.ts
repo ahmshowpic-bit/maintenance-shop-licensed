@@ -82,7 +82,11 @@ const firestore = read('backend/src/core/sync/firestore.ts');
 const main = read('electron/main.ts');
 const host = read('electron/syncHost.ts');
 const service = read('backend/src/modules/sync/sync.service.ts');
-check('the pass summary carries the identity line', /identity\?: IdentityLine/.test(firestore) && /identity = \{/.test(firestore));
+// the line must be on the return every pass takes, not only on the helper that early returns use: the hand-built
+// summary at the end of the pass is the one his computer returns on, and it dropped the line for three builds
+check('the pass summary carries the identity line', /identity\?: IdentityLine/.test(firestore)
+  && /identity = await buildIdentityLine\(control\)/.test(firestore)
+  && /state: after\.state, detail: after\.detail, \.\.\.\(identity \? \{ identity \} : \{\}\)/.test(firestore));
 check('the refusal branch judges the conditions from the control it just read', /refusalConditions\(/.test(firestore) && /readControl\(ctx\.client\)/.test(firestore));
 check('the app log prints the pass line', /sync: identity \$\{i\.branch\}/.test(main));
 check('the app log prints one line per refusal', /sync: refused \$\{f\.tbl\}#\$\{f\.rowId\}/.test(main));
@@ -100,7 +104,8 @@ check('the pass line names the branch, both generations, both instances and the 
 check('a failing condition appears on the pass line', /fails=instance/.test(identityLogLine({ ...{ branch: 'match', controlGeneration: 1, controlInstance: 'a', deviceGeneration: 1, deviceInstance: 'b', controlUid: 'c', deviceUid: 'c', phoneState: 'verified' }, failing: ['instance'] })));
 check('the pass line never carries a whole uid', !line.includes(ME) && !line.includes(SHOP));
 check('the pass line is built before the fence check, so a fenced device still prints it',
-  firestore.indexOf('identity = {') > 0 && firestore.indexOf('identity = {') < firestore.indexOf("const mine = ctx.role"));
+  firestore.indexOf('identity = await buildIdentityLine(control)') > 0
+  && firestore.indexOf('identity = await buildIdentityLine(control)') < firestore.indexOf("const mine = ctx.role"));
 const core = read('electron/syncWorkerCore.ts');
 check('every pass reports its line from the engine thread', /setPassReporter\(/.test(service) && /passReporter\?\.\(identityLogLine/.test(service));
 check('the engine thread hands the line to the host', /setPassReporter\(/.test(core) && /type: 'log'/.test(core));
