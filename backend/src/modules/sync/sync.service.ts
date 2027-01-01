@@ -21,6 +21,7 @@ import { markReviewSeen, openReview, resolveReviewChoice, reviewCount, type Revi
 import { listenQueue, type QueueListener } from '../../core/sync/firestoreListen';
 import { diagHeaderText, recordSyncDiag, syncDiagFacts } from '../../core/sync/diagnostics';
 import { ensureInstance } from '../../core/sync/instance';
+import { identityBranch, identitySentence, type IdentityBranch } from '../../core/sync/identityVerdict';
 import { sessionActionNeeded, syncTruth, visibleSessionProblem } from '../../core/sync/sessionState';
 import type { SyncTruth } from '../../core/sync/sessionState';
 import { createInstantSync, registerInstantSync } from '../../core/sync/instantSync';
@@ -581,7 +582,21 @@ export class SyncService {
           bootstrap: this.diag.bootstrap, detail: this.diag.detail, shopId: this.diag.shopId, session: this.session !== null, listener: this.diag.listener });
         // `.catch` below is not an async function, so this cannot await: arm the window and let the write land on its own.
         if (isQuotaRefusal(e)) void noteQuotaRefusal(this.adb()).catch(() => 0);
-        this.problem = { at: new Date().toISOString(), kind: 'error', message: failureText(e), detail: failureDetail(e) };
+        // A refused WRITE while reads still work is an identity refusal, not a network one: the rules allow only the uid
+        // the control record names as this computer. Say which situation it is in his words, and stop retrying every ten
+        // seconds — retrying with the same identity can never succeed, and a 403 storm is what hid this for two hours.
+        if (/403|PERMISSION_DENIED|insufficient permissions/i.test(failureDetail(e))) {
+          this.problem = { at: new Date().toISOString(), kind: 'error', message: 'الكتابة على السحابة مرفوضة من صلاحيات الحساب — بحدد السبب.', detail: `permission refused: ${failureDetail(e).slice(0, 200)}` };
+          void this.identityState().then(({ branch, sentence }) => {
+            this.problem = { at: new Date().toISOString(), kind: 'error', message: sentence, detail: `identity ${branch}` };
+            // The verdict goes to the diagnostic recorder, which is what the log file and the export both read — the
+            // export route has not been trustworthy tonight, so this line is the one that definitely ships.
+            recordSyncDiag({ gate: 'identity', outcome: 'blocked', error: `${branch}: ${sentence}` });
+          }).catch(() => undefined);
+          this.autoNextAt = Date.now() + 5 * 60_000;
+        } else {
+          this.problem = { at: new Date().toISOString(), kind: 'error', message: failureText(e), detail: failureDetail(e) };
+        }
         throw e;
       })
       .finally(() => { this.running = null; });
@@ -861,6 +876,34 @@ export class SyncService {
     const shopId = await linkedShopId(db).catch(() => null) ?? local.shop_id;
     if (!shopId || local.state !== 'verified') throw new AppError('CONFLICT', 'المقارنة تحتاج جهازين مربوطين ومكتملين.', 409);
     return withDeviceClient(db, cfg, shopId, (client) => work(db, client));
+  }
+
+  /**
+   * Which identity situation this computer is in, decided from what it holds locally and the control record it can still
+   * read. Reads keep working when writes are refused, which is exactly the state that made 1 Jan unreadable for two
+   * hours: every attempt was a 403 and nothing said whose identity the server expected.
+   */
+  async identityState(): Promise<{ branch: IdentityBranch; sentence: string }> {
+    const db = this.adb();
+    const setting = async (k: string): Promise<string | null> =>
+      (await db.get<{ value: string }>('SELECT value FROM settings WHERE key = ?', k).catch(() => null))?.value ?? null;
+    const local = await localBootstrap(db).catch(() => null);
+    let controlPcUid: string | null = null;
+    try {
+      const cfg = this.o.firebase?.() ?? null;
+      const shopId = (await linkedShopId(db).catch(() => null)) ?? local?.shop_id ?? null;
+      if (cfg && shopId) {
+        const control = await withDeviceClient(db, cfg, shopId, (client) => readControl(client));
+        controlPcUid = control ? control.pcUid : null;
+      }
+    } catch { controlPcUid = null; }
+    const branch = identityBranch({
+      controlPcUid,
+      deviceUid: await setting('sync_device_uid'),
+      previousUid: (await setting('sync_device_uid_prev')) ?? local?.device_uid ?? null,
+      shopUid: local?.shop_id ?? (await linkedShopId(db).catch(() => null)),
+    });
+    return { branch, sentence: identitySentence(branch) };
   }
 
   /** Read-only local queue facts for the diagnostics export, queried inside the open SQLCipher connection. */

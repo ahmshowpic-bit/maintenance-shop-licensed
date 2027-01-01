@@ -21,7 +21,7 @@ import type { ChangeDocument } from './firestoreClient';
 import { changeName, expandChangeDocument } from './firestoreClient';
 import { applyDocuments, queueAckOutbox, readCursor } from './firestore';
 import { isRowRejection } from './merge';
-import { localBootstrap, recordLastExchange, withSyncOperationLock } from './protocol';
+import { localBootstrap, recordLastDelivery, withSyncOperationLock } from './protocol';
 import { failureDetail, failureText } from './failureText';
 import { recordPeerHeartbeat } from './presence';
 import { reportFilteredChanges } from './filterReports';
@@ -179,7 +179,7 @@ export async function listenQueue(a: {
           .then((o) => {
             const r = o.result;
             const n = Object.values(r.inserted).reduce((s, x) => s + x, 0) + Object.values(r.updated).reduce((s, x) => s + x, 0);
-            if (n) { health.delivered += n; health.lastAt = new Date().toISOString(); void recordLastExchange(a.db, health.lastAt).catch(() => undefined); }
+            if (n) { health.delivered += n; health.lastAt = new Date().toISOString(); void recordLastDelivery(a.db, health.lastAt).catch(() => undefined); }
             if (n || o.ackRows.length || o.throughSeq) { if (a.onApplied) a.onApplied(n); }
           })
           .catch((e: unknown) => {

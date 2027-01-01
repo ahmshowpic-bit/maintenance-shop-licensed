@@ -64,6 +64,10 @@ export async function deviceIdentity(db: ADb, target: FirestoreTarget, force = f
       // A revoked refresh token means this installation's identity is gone. Minting a new one silently would
       // present as a new device that must pair again — which is the truth, and the pairing flow says so.
       if (/TOKEN_EXPIRED|INVALID_REFRESH_TOKEN|USER_DISABLED|USER_NOT_FOUND/.test(e instanceof Error ? e.message : '')) {
+        // A new anonymous identity. Keep the one we had: the server's control record still names it, and knowing our own
+        // previous uid is what lets the app tell «this is still me, rotated» from «that is another computer» instead of
+        // guessing — and it is the only proof available, because a token for the old uid can no longer be minted.
+        if (storedUid) await putSetting(db, 'sync_device_uid_prev', storedUid).catch(() => undefined);
         out = await signUp(target);
       } else throw e;
     }

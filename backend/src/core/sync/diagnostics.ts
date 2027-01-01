@@ -295,6 +295,7 @@ export const DIAG_GATE_LEGEND: ReadonlyArray<readonly [string, string]> = [
   ['error', 'دورة المصالحة وقفت بخطأ'],
   ['diagnostics', 'السجل نفسه اتفتح أو اتقفل'],
   ['listener', 'قناة التغييرات المباشرة'],
+  ['identity', 'هوية الجهاز عند جوجل: هل هي نفس الهوية المسجلة في سجل التحكم'],
   ['renderer-unhandled', 'خطأ في واجهة البرنامج'],
   ['request METHOD /path', 'طلب داخلي: نوعه ومساره وزمنه وحالته'],
 ] as const;

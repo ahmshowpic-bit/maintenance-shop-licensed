@@ -108,6 +108,14 @@ const dropSetting = async (db: ADb, key: string): Promise<void> => { await db.ru
 
 export const LAST_EXCHANGE_KEY = 'sync_last_exchange_at';
 export async function recordLastExchange(db: ADb, at: string = nowIso()): Promise<void> { await putSetting(db, LAST_EXCHANGE_KEY, at); }
+
+/**
+ * A delivery is not an exchange. The live listener applies the peer's documents without this device writing anything,
+ * and until now it stamped the same «last successful sync» mark an exchange does — so a computer whose every write was
+ * being refused still showed a green, recent sync time (1 Jan, 15:16). Kept apart, so the card can say which happened.
+ */
+export const LAST_DELIVERY_KEY = 'sync_last_delivery_at';
+export async function recordLastDelivery(db: ADb, at: string = nowIso()): Promise<void> { await putSetting(db, LAST_DELIVERY_KEY, at); }
 export async function lastExchangeAt(db: ADb): Promise<string | null> { return setting(db, LAST_EXCHANGE_KEY); }
 export async function linkedShopId(db: ADb): Promise<string | null> {
   return await setting(db, 'sync_shop_id');
