@@ -359,6 +359,8 @@ export interface DiagHeader {
   controlGeneration?: number | null;
   controlPcInstance?: string | null;
   controlRead?: string;
+  /** yes/no only: whether the server's control record names THIS device as the computer. Never the ids themselves. */
+  controlIdentityMatches?: boolean | null;
 }
 
 /** The header: what this file is, from which build, which side, and when. Plain text, no markup. */
@@ -375,6 +377,8 @@ export const diagHeaderText = (h: DiagHeader): string => [
   ...(h.controlGeneration !== undefined ? [`جيل سجل التحكم على السيرفر: ${h.controlGeneration ?? 'غير معروف'}`] : []),
   ...(h.controlPcInstance !== undefined ? [`بصمة الكمبيوتر في سجل التحكم: ${h.controlPcInstance ?? 'غير معروف'}`] : []),
   ...(h.controlRead ? [`قراءة سجل التحكم: ${h.controlRead}`] : []),
+  ...(h.controlIdentityMatches === undefined ? []
+    : [`هوية هذا الجهاز مطابقة لهوية الكمبيوتر في سجل التحكم: ${h.controlIdentityMatches === null ? 'غير معروف' : h.controlIdentityMatches ? 'نعم' : 'لا — كل كتابة هتُرفض'}`]),
   '',
   'المزامنة بتربط الكمبيوتر والهاتف: كل تغيير بيتحفظ على الجهاز الأول، وبعدين بيتبعت للسحابة، والسحابة بتوصله للجهاز التاني. كل سطر تحت بيقول محاولة واحدة وقفت عند أنهي خطوة، والخطوة اللي وقفت هي اللي بتقول السبب.',
 ].join('\n');

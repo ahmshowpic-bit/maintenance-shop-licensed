@@ -882,6 +882,7 @@ export class SyncService {
     let controlGeneration: number | null = null;
     let controlPcInstance: string | null = null;
     let controlRead = 'لم تُقرأ';
+    let controlIdentityMatches: boolean | null = null;
     try {
       const cfg = this.o.firebase?.() ?? null;
       const shopId = (await linkedShopId(db).catch(() => null)) ?? local?.shop_id ?? null;
@@ -891,6 +892,10 @@ export class SyncService {
           controlGeneration = control.generation;
           controlPcInstance = control.pcInstance;
           controlRead = 'تمت';
+          // The one comparison that decides a 403 on every write: the rules allow the computer to write only when the
+          // token's uid IS the uid in the control record. A verdict, never the ids.
+          const me = await deviceIdentity(db, cfg);
+          controlIdentityMatches = !!control.pcUid && control.pcUid === me.uid;
         } else controlRead = 'السجل غير موجود';
       } else controlRead = 'لا يوجد إعداد أو محل مربوط';
     } catch (e) {
@@ -908,6 +913,7 @@ export class SyncService {
       controlGeneration,
       controlPcInstance,
       controlRead,
+      controlIdentityMatches,
     });
   }
 
