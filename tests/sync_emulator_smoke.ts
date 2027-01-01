@@ -104,10 +104,46 @@ async function forcedMismatch(): Promise<void> {
 
   const phoneHeal = await firestoreExchange(phone.db, phone.ctx);
   check('the phone verifies on the fresh snapshot', phoneHeal.state === 'verified', `${phoneHeal.state}/${String(phoneHeal.detail)}`);
+  // the phone has acked; the computer adopts the ack on its next pass, which is the last link in the loop
+  await firestoreExchange(pc.db, pc.ctx);
   const finalControl = await readControl(pc.client);
   check('and the control leaves bootstrapping', finalControl?.phoneState === 'verified', String(finalControl?.phoneState));
   check('the pairing was never cleared', finalControl?.phoneUid === phone.uid, String(finalControl?.phoneUid));
   check('the repair left no refusal it could not name', !pcHeal.failed.some((f) => (f.conditions ?? []).length === 0));
+}
+
+/**
+ * His fault of 19:54, reproduced: the computer republishes while the phone is mid-transfer, so the control moves a
+ * generation ahead of the phone's local copy. The phone publishes before it reads the control, and the rule refuses
+ * every document on the generation. The fix is that the transfer adopts the control's generation first.
+ */
+async function staleGeneration(): Promise<void> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'emulator-stale-'));
+  const SHOP3 = 'shop-uid-stale';
+  const pc = make(dir, 'pc', 'pc-uid-stale', SHOP3);
+  const phone = make(dir, 'android', 'phone-uid-stale', SHOP3);
+  await linkShop(pc.db, SHOP3);
+  await claimShop(pc.db, pc.shopClient, pc.uid);
+  await linkShop(phone.db, SHOP3);
+  const { code } = await startPairing(pc.db, pc.client);
+  await submitPairingRequest(phone.db, phone.client, phone.uid, code);
+  await firestoreExchange(pc.db, pc.ctx);
+  await firestoreExchange(phone.db, phone.ctx);
+  await firestoreExchange(pc.db, pc.ctx);
+  const before = (await readControl(pc.client))!.generation;
+
+  // the computer republishes a fresh generation while the phone is waiting to send its own work
+  const ctl = (await readControl(pc.client))!;
+  await pc.client.patchDoc('control/state', { ...ctl, generation: before + 1, phoneState: 'bootstrapping' });
+  await phone.db.run("UPDATE sync_bootstrap SET state = 'bootstrapping', detail = 'waiting-phone-changes' WHERE id = 1");
+  const stale = (await phone.db.get<{ generation: number }>('SELECT generation FROM sync_bootstrap WHERE id = 1'))?.generation;
+
+  const run = await firestoreExchange(phone.db, phone.ctx);
+  const after = (await phone.db.get<{ generation: number }>('SELECT generation FROM sync_bootstrap WHERE id = 1'))?.generation;
+  check('a phone behind the control adopts the control generation, not its own',
+    after === before + 1, `was ${stale}, control ${before + 1}, now ${after}`);
+  check('and its publish is accepted instead of refused on the generation',
+    run.failed.length === 0, JSON.stringify(run.failed.slice(0, 1)));
 }
 
 (async () => {
@@ -165,6 +201,7 @@ async function forcedMismatch(): Promise<void> {
     !pcAgain.failed.some((f) => (f.conditions ?? []).length === 0), JSON.stringify(pcAgain.failed.slice(0, 2)));
 
   await forcedMismatch();
+  await staleGeneration();
 
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);

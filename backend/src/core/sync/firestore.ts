@@ -831,7 +831,19 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
       const approved = await contain('bootstrap-pairing-approval', () => pollPairingApproval(db, ctx.client, ctx.deviceUid), false);
       if (!approved) return summary({ state: 'pairing' });
     }
-    const afterPairing = await localBootstrap(db);
+    let afterPairing = await localBootstrap(db);
+    // The computer answers a retry by moving to a new generation, and the transfer below reads the manifest of THIS
+    // device's generation - so a phone that has not adopted the new one cannot see the snapshot it just asked for and
+    // asks again for ever. Adopt the control's generation first, but only forwards and only for the phone the control
+    // names: a stale or foreign generation must never be adopted.
+    const ctl = await contain('bootstrap-generation', () => readControl(ctx.client), null);
+    if (ctl && ctl.phoneUid === ctx.deviceUid && ctl.generation > afterPairing.generation) {
+      await db.run("UPDATE sync_bootstrap SET state = 'bootstrapping', detail = NULL, generation = ? WHERE id = 1", ctl.generation);
+      await db.run('DELETE FROM sync_bootstrap_chunk WHERE generation <> ?', ctl.generation).catch(() => undefined);
+      await putSetting(db, 'sync_bootstrap_chunks_done', '0').catch(() => undefined);
+      // the publish below reads the local row, so it must read the adopted generation, not the one we arrived with
+      afterPairing = await localBootstrap(db).catch(() => afterPairing);
+    }
     if (afterPairing.state === 'bootstrapping' && /^waiting-(phone|local)-changes$/.test(afterPairing.detail ?? '')) {
       // Recovery work publishes full rows first; a reconcile snapshot must
       // never overtake or wipe it while waiting for the computer to reopen.
