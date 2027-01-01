@@ -92,3 +92,21 @@ export function shortId(id: string | null | undefined): string {
   const s = (id ?? '').trim();
   return s ? s.slice(0, 6) : '—';
 }
+
+/** The pass line, formatted once here so the log and the screen cannot drift apart. */
+export interface IdentityFacts {
+  branch: string;
+  controlGeneration: number | null;
+  controlInstance: string;
+  deviceGeneration: number;
+  deviceInstance: string;
+  controlUid: string;
+  deviceUid: string;
+  phoneState: string;
+  failing: string[];
+}
+
+export function identityLogLine(i: IdentityFacts): string {
+  const fails = i.failing.length ? i.failing.join(',') : 'none';
+  return `identity ${i.branch} | control gen=${i.controlGeneration ?? '?'} inst=${i.controlInstance} uid=${i.controlUid} | this gen=${i.deviceGeneration} inst=${i.deviceInstance} uid=${i.deviceUid} | phone=${i.phoneState} | fails=${fails}`;
+}

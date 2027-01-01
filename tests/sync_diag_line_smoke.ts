@@ -19,7 +19,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { refusalConditions, refusalLine, shortId, type ControlFacts, type SentDocFacts } from '../backend/src/core/sync/refusal';
+import { identityLogLine, refusalConditions, refusalLine, shortId, type ControlFacts, type SentDocFacts } from '../backend/src/core/sync/refusal';
 import { callExceededGrace, restartAllowed } from '../backend/src/core/sync/wedge';
 
 let pass = 0, fail = 0;
@@ -90,6 +90,20 @@ check('the run result carries the identity and the refusals', /identity\?: \{/.t
 check('the watchdog measures the call, not the engine\'s last word', /callExceededGrace\(startedAt, now, wedgeGraceMs\)/.test(host));
 check('the watchdog says so when it has no restarts left', /no restarts left this session/.test(host));
 check('the identity line prints prefixes only', /controlUid: shortId\(/.test(firestore) && /deviceUid: shortId\(/.test(firestore));
+
+// the pass line itself, and the two placements that made it invisible on 1 Jan
+const line = identityLogLine({
+  branch: 'match', controlGeneration: 176, controlInstance: 'abc123', deviceGeneration: 176, deviceInstance: 'abc123',
+  controlUid: 'def456', deviceUid: 'def456', phoneState: 'verified', failing: [],
+});
+check('the pass line names the branch, both generations, both instances and the verdict', /identity match/.test(line) && /control gen=176 inst=abc123/.test(line) && /this gen=176 inst=abc123/.test(line) && /fails=none/.test(line), line);
+check('a failing condition appears on the pass line', /fails=instance/.test(identityLogLine({ ...{ branch: 'match', controlGeneration: 1, controlInstance: 'a', deviceGeneration: 1, deviceInstance: 'b', controlUid: 'c', deviceUid: 'c', phoneState: 'verified' }, failing: ['instance'] })));
+check('the pass line never carries a whole uid', !line.includes(ME) && !line.includes(SHOP));
+check('the pass line is built before the fence check, so a fenced device still prints it',
+  firestore.indexOf('identity = {') > 0 && firestore.indexOf('identity = {') < firestore.indexOf("const mine = ctx.role"));
+check('the app prints the pass line for every pass, not only at launch', /identityLine\(\)/.test(main) && /identityTimer/.test(main) && /sync: \$\{line\}/.test(main));
+check('the startup line carries the state and the gate', /state=\$\{r\.state/.test(main) && /gate=\$\{r\.gate/.test(main));
+check('a run that returned early says which gate it stopped at', /gate: 'not-allowed'/.test(service) && /gate: 'quota-quiet'/.test(service));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

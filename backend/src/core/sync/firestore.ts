@@ -850,12 +850,6 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
   }
   if (!control) return summary({ state: 'unpaired', detail: 'no-control' });
 
-  const mine = ctx.role === 'pc' ? control.pcUid : control.phoneUid;
-  if (mine !== ctx.deviceUid) {
-    await db.run("UPDATE sync_bootstrap SET state = 'fenced', detail = 'not-authorised', generation = ? WHERE id = 1", control.generation);
-    return summary({ state: 'fenced', detail: 'not-authorised' });
-  }
-  await db.run('UPDATE sync_bootstrap SET generation = ? WHERE id = 1', control.generation);
   // One line per pass, printed by the app's log: who the server thinks this device is, and the two numbers the change
   // rule compares. It is built from the control we just read and the identity we actually hold, and it evaluates the
   // rule's conditions against a document exactly like the one the pass is about to send - so a log file alone says
@@ -879,6 +873,12 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
       ),
     };
   } catch { /* the pass continues: a line we could not build must never stop a write */ }
+  const mine = ctx.role === 'pc' ? control.pcUid : control.phoneUid;
+  if (mine !== ctx.deviceUid) {
+    await db.run("UPDATE sync_bootstrap SET state = 'fenced', detail = 'not-authorised', generation = ? WHERE id = 1", control.generation);
+    return summary({ state: 'fenced', detail: 'not-authorised' });
+  }
+  await db.run('UPDATE sync_bootstrap SET generation = ? WHERE id = 1', control.generation);
   // Kept where the diagnostics export can print it: the two things that used to make the peer invisible were the
   // generation and the transfer state, and an export that shows neither cannot tell them apart.
   await db.run("INSERT INTO settings (key, value) VALUES ('sync_control_phone_state', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", control.phoneState).catch(() => undefined);

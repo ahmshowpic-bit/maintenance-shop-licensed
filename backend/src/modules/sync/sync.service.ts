@@ -22,6 +22,7 @@ import { listenQueue, type QueueListener } from '../../core/sync/firestoreListen
 import { diagHeaderText, recordSyncDiag, syncDiagFacts } from '../../core/sync/diagnostics';
 import { ensureInstance } from '../../core/sync/instance';
 import { identityBranch, identitySentence, type IdentityBranch } from '../../core/sync/identityVerdict';
+import { identityLogLine } from '../../core/sync/refusal';
 import { sessionActionNeeded, syncTruth, visibleSessionProblem } from '../../core/sync/sessionState';
 import type { SyncTruth } from '../../core/sync/sessionState';
 import { createInstantSync, registerInstantSync } from '../../core/sync/instantSync';
@@ -59,6 +60,11 @@ export interface SyncRunResult {
   identity?: { branch: string; controlGeneration: number | null; controlInstance: string; deviceGeneration: number; deviceInstance: string; controlUid: string; deviceUid: string; phoneState: string; failing: string[] };
   /** every refused publish this run, with the rule conditions that refused it */
   refusals?: { tbl: string; rowId: number; conditions: string[] }[];
+  /** where the run stopped: 'exchange' when it really exchanged, otherwise the gate that returned early */
+  gate?: string;
+  /** the exchange's own state and detail, so a quiet run cannot look like a healthy one */
+  state?: string;
+  detail?: string | null;
   closedWaiting?: number;
   openWaiting?: number;
   waitingCandidates?: number;
@@ -532,7 +538,7 @@ export class SyncService {
       this.stopWatch();
       if (this.autoRun) { clearInterval(this.autoRun); this.autoRun = null; }
       this.supervisor?.stop(); this.supervisor = null;
-      return { sent: 0, acknowledged: 0, received: 0, updated: 0, questions: 0, pending: 0, conflicts: 0, notices: 0, skipped: [], failed: 0 };
+      return { sent: 0, acknowledged: 0, received: 0, updated: 0, questions: 0, pending: 0, conflicts: 0, notices: 0, skipped: [], failed: 0, gate: 'not-allowed' };
     }
     if (this.explicitDisconnect) {
       // Owner disconnected (or sessions were wiped): refuse without exchanging and without
@@ -544,7 +550,7 @@ export class SyncService {
     if (await quotaQuiet(this.adb()).catch(() => false)) {
       const until = await quotaQuietUntil(this.adb()).catch(() => 0);
       this.problem = { at: new Date().toISOString(), kind: 'skipped', message: failureText(new Error('429 quota exceeded')), detail: `quiet until ${new Date(until).toISOString()}` };
-      return { sent: 0, acknowledged: 0, received: 0, updated: 0, questions: 0, pending: 0, conflicts: 0, notices: 0, skipped: [], failed: 0 };
+      return { sent: 0, acknowledged: 0, received: 0, updated: 0, questions: 0, pending: 0, conflicts: 0, notices: 0, skipped: [], failed: 0, gate: 'quota-quiet' };
     }
     this.lastAttemptAt = new Date().toISOString();
     const startedAt = Date.now();
@@ -552,6 +558,7 @@ export class SyncService {
     this.running = this.exchange()
       .then((r) => {
         this.last = { at: new Date().toISOString(), sent: r.sent, received: r.received, updated: r.updated, questions: r.questions, pending: r.pending };
+        if (r.identity) this.lastIdentityText = identityLogLine(r.identity);
         const outcome = r.containedErrors?.length && !r.publishFailed ? 'ok-with-errors' : r.failed > 0 ? 'failed' : 'ok';
         recordSyncDiag({ gate: this.diag.gate, outcome, sent: r.sent, received: r.received, ms: Date.now() - startedAt,
           error: r.containedErrors?.join(' | ') || r.skipped[0]?.why, bootstrap: this.diag.bootstrap, detail: this.diag.detail,
@@ -715,6 +722,10 @@ export class SyncService {
     this.watchLive = false;
   }
 
+  /** The last pass's identity line, kept so the app's log can print it once per change. */
+  private lastIdentityText: string | null = null;
+  identityLine(): string | null { return this.lastIdentityText; }
+
   private async queueResult(db: NodeADb, summary: Awaited<ReturnType<typeof firestoreExchange>>): Promise<SyncRunResult> {
     const applied = summary.applied;
     // summary.failed (head publish denial etc.) and contained step errors
@@ -754,6 +765,7 @@ export class SyncService {
       containedErrors: summary.errors,
       publishFailed: summary.failed.length,
       ...(summary.identity ? { identity: { ...summary.identity, failing: [...summary.identity.failing] } } : {}),
+      gate: 'exchange', state: summary.state, detail: summary.detail,
       ...(summary.failed.length ? { refusals: summary.failed.map((f) => ({ tbl: f.tbl, rowId: f.rowId, conditions: [...(f.conditions ?? [])] })) } : {}),
       ...(summary.waitingClose ? {
         closedWaiting: summary.waitingClose.closed,
