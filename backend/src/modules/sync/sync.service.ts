@@ -558,7 +558,10 @@ export class SyncService {
     this.running = this.exchange()
       .then((r) => {
         this.last = { at: new Date().toISOString(), sent: r.sent, received: r.received, updated: r.updated, questions: r.questions, pending: r.pending };
-        if (r.identity) this.lastIdentityText = identityLogLine(r.identity);
+        if (r.identity) { try { this.passReporter?.(identityLogLine(r.identity)); } catch { /* a log line never blocks a pass */ } }
+        for (const f of r.refusals ?? []) {
+          try { this.passReporter?.(`refused ${f.tbl}#${f.rowId} — ${f.conditions.length ? f.conditions.join(', ') : 'no condition in this list explains it'}`); } catch { /* same */ }
+        }
         const outcome = r.containedErrors?.length && !r.publishFailed ? 'ok-with-errors' : r.failed > 0 ? 'failed' : 'ok';
         recordSyncDiag({ gate: this.diag.gate, outcome, sent: r.sent, received: r.received, ms: Date.now() - startedAt,
           error: r.containedErrors?.join(' | ') || r.skipped[0]?.why, bootstrap: this.diag.bootstrap, detail: this.diag.detail,
@@ -722,9 +725,13 @@ export class SyncService {
     this.watchLive = false;
   }
 
-  /** The last pass's identity line, kept so the app's log can print it once per change. */
-  private lastIdentityText: string | null = null;
-  identityLine(): string | null { return this.lastIdentityText; }
+  /**
+   * Where a pass line goes. The engine runs on its own thread, so its words cannot be written by the process that owns
+   * the log file: the worker hands this to its transport, which posts it to the host, which writes it. A callback rather
+   * than a polled getter, because polling a proxied method every five seconds is itself a call on the worker.
+   */
+  private passReporter: ((text: string) => void) | null = null;
+  setPassReporter(fn: ((text: string) => void) | null): void { this.passReporter = fn; }
 
   private async queueResult(db: NodeADb, summary: Awaited<ReturnType<typeof firestoreExchange>>): Promise<SyncRunResult> {
     const applied = summary.applied;

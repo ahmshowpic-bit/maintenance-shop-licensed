@@ -397,19 +397,7 @@ async function startBackend(profile: Profile, license: LicenseService): Promise<
           // and reopening, and the phone's reaches this screen. `run()` never overlaps itself, and the same tick is what
           // retries a dropped connection by itself.
           sync.startAutoRun(SYNC_TICK_MS);
-          // Every pass now says who it thinks it is - not just the one at launch. The engine runs in the worker, whose
-          // words never reach this file, so the service keeps the line and this reads it: printed when it changes, not
-          // every ten seconds, so a log stays readable and a change is still the first thing you see.
-          let lastIdentity = '';
-          const identityTimer = setInterval(() => {
-            try {
-              const line = sync.identityLine();
-              if (!line || line === lastIdentity) return;
-              lastIdentity = line;
-              log('INFO', `sync: ${line}`);
-            } catch { /* the card and the exchange do not depend on a log line */ }
-          }, 5_000);
-          identityTimer.unref?.();
+
           // So his own app.log answers "how often does it ask?" without reading a constant: one line, at the moment the
           // tick is armed, naming the interval that is actually running.
           log('INFO', `sync: tick every ${Math.round(SYNC_TICK_MS / 1000)}s while the program is open`);

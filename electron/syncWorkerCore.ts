@@ -67,6 +67,9 @@ export function runSyncHost(peer: SyncHostPeer, start: SyncHostStart): void {
       idToken: () => sessionFromMain(),
       onExchangeSuccess: () => send({ type: 'clear-reauth' }),
     });
+    // Every pass reports its identity line here, and the host writes it to the log file. This is the only path from the
+    // engine's thread to app.log, and without it the line existed but nobody could read it.
+    try { engine.service.setPassReporter((text) => send({ type: 'log', level: 'INFO', text: `sync: ${text}` })); } catch { /* the engine still runs */ }
     send({ type: 'ready' });
   } catch (e) {
     // The main process hears this and starts the other kind of host instead (electron/syncHost.ts), so a host that

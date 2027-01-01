@@ -101,7 +101,10 @@ check('a failing condition appears on the pass line', /fails=instance/.test(iden
 check('the pass line never carries a whole uid', !line.includes(ME) && !line.includes(SHOP));
 check('the pass line is built before the fence check, so a fenced device still prints it',
   firestore.indexOf('identity = {') > 0 && firestore.indexOf('identity = {') < firestore.indexOf("const mine = ctx.role"));
-check('the app prints the pass line for every pass, not only at launch', /identityLine\(\)/.test(main) && /identityTimer/.test(main) && /sync: \$\{line\}/.test(main));
+const core = read('electron/syncWorkerCore.ts');
+check('every pass reports its line from the engine thread', /setPassReporter\(/.test(service) && /passReporter\?\.\(identityLogLine/.test(service));
+check('the engine thread hands the line to the host', /setPassReporter\(/.test(core) && /type: 'log'/.test(core));
+check('the host writes it to the log file', /type === 'log'/.test(host) && /log\(level, String\(m\.text/.test(host));
 check('the startup line carries the state and the gate', /state=\$\{r\.state/.test(main) && /gate=\$\{r\.gate/.test(main));
 check('a run that returned early says which gate it stopped at', /gate: 'not-allowed'/.test(service) && /gate: 'quota-quiet'/.test(service));
 

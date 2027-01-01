@@ -225,6 +225,12 @@ export function createSyncHost(o: SyncHostOptions): SyncHost {
   const handleMessage = (m: Record<string, unknown>): void => {
     lastHeardAt = Date.now();
     const type = String(m.type ?? '');
+    if (type === 'log') {
+      // A line the engine asked for: written here because this process owns the log file.
+      const level = String(m.level ?? 'INFO') === 'WARN' ? 'WARN' : String(m.level ?? 'INFO') === 'ERROR' ? 'ERROR' : 'INFO';
+      log(level, String(m.text ?? ''));
+      return;
+    }
     if (type === 'diagnostic') {
       const line = m.line as SyncDiagLine | undefined;
       if (line && typeof line.gate === 'string' && typeof line.outcome === 'string') recordSyncDiag(line);
