@@ -741,6 +741,41 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
     sent: 0, received: 0, acknowledged: 0, applied: null, read: 0, failed, errors,
     state: local.state, detail: local.detail, ...(identity ? { identity } : {}), ...partial,
   });
+
+  // The line the log prints for this pass: who the server thinks this device is, and the conditions of the change rule
+  // evaluated against a document exactly like the one the pass is about to send. Six-character prefixes only, never a
+  // uid. It never throws: a line that could not be built must never stop a write.
+  const buildIdentityLine = async (control: ControlState): Promise<IdentityLine | undefined> => {
+    try {
+      const deviceInstance = await ensureInstance(db);
+      const prevUid = (await db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'sync_device_uid_prev'").catch(() => null))?.value ?? null;
+      const shopUid = local.shop_id ?? (await db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'sync_shop_id'").catch(() => null))?.value ?? null;
+      const ack = ctx.role === 'android' ? await ackFacts(ctx.client, control.generation) : { ackGeneration: null, ackPhoneUid: null };
+      return {
+        branch: identityBranch({ controlPcUid: control.pcUid, deviceUid: ctx.deviceUid, previousUid: prevUid ?? local.device_uid, shopUid }),
+        controlGeneration: control.generation, controlInstance: shortId(control.pcInstance ?? control.phoneInstance),
+        deviceGeneration: local.generation, deviceInstance: shortId(deviceInstance),
+        controlUid: shortId(ctx.role === 'pc' ? control.pcUid : control.phoneUid), deviceUid: shortId(ctx.deviceUid),
+        phoneState: control.phoneState,
+        failing: refusalConditions(
+          // the document the pass actually sends, not the one we wish it sent: the generation is the local one the
+          // publish uses, so a control that moved on is named here instead of being hidden behind its own value
+          { protocol: 2, generation: local.generation, authorUid: ctx.deviceUid, device: ctx.role, instance: deviceInstance },
+          { protocol: 2, generation: control.generation, pcUid: control.pcUid, phoneUid: control.phoneUid,
+            pcInstance: control.pcInstance, phoneInstance: control.phoneInstance, phoneState: control.phoneState, ...ack },
+          ctx.deviceUid,
+        ),
+      };
+    } catch { return undefined; }
+  };
+
+  // A pass that leaves before the control is read still has to say what it saw. One read, for the line only: nothing
+  // else in the pass changes, so a diagnosis never turns into a repair.
+  const lineBeforeLeaving = async (): Promise<void> => {
+    if (identity) return;
+    const early = await readControl(ctx.client).catch(() => null);
+    if (early) identity = await buildIdentityLine(early);
+  };
   // Steady publish/drain/ack is decoupled from every bootstrap/reconcile step:
   // a step that throws is contained, named in `errors` (local log + backoff)
   // and marked on the reconcile state, and the exchange still reaches the
@@ -803,14 +838,24 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
       const sent = await contain('publish', () => publishPending(db, ctx, afterPairing.generation, 8000, failed), 0);
       steadyPublishDone = true; preSent = sent;
       if (sent > 0) await recordHeartbeat(db, ctx.client, ctx.role, Date.now(), ctx.headlineFigures).catch(() => undefined);
-      if (!verifiedBefore) return summary({ sent, state: afterPairing.state, detail: afterPairing.detail });
+      if (!verifiedBefore) {
+        // A pass that leaves here used to say nothing: it published without ever reading the control, so a refused
+        // write had no name in the log and a control that had moved on (generation, instance) was never seen. The
+        // read below is for the line only - nothing else in this pass changes - so the cure is still a decision.
+        await lineBeforeLeaving();
+        return summary({ sent, state: afterPairing.state, detail: afterPairing.detail });
+      }
     } else if (afterPairing.state === 'bootstrapping' || afterPairing.state === 'verifying' || afterPairing.state === 'verify-failed') {
       const progress = await contain('bootstrap-download', () => downloadBootstrap(db, ctx.client, ctx.deviceUid), null);
       if (!progress && !verifiedBefore) {
         const fresh = await localBootstrap(db).catch(() => afterPairing);
+        await lineBeforeLeaving();
         return summary({ state: fresh.state, detail: fresh.detail });
       }
-      if (progress && progress.state !== 'verified' && !verifiedBefore) return summary({ state: progress.state, detail: progress.detail });
+      if (progress && progress.state !== 'verified' && !verifiedBefore) {
+        await lineBeforeLeaving();
+        return summary({ state: progress.state, detail: progress.detail });
+      }
       // previously verified + wedged/waiting snapshot: steady drain/ack below
     }
   }
@@ -850,29 +895,7 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
   }
   if (!control) return summary({ state: 'unpaired', detail: 'no-control' });
 
-  // One line per pass, printed by the app's log: who the server thinks this device is, and the two numbers the change
-  // rule compares. It is built from the control we just read and the identity we actually hold, and it evaluates the
-  // rule's conditions against a document exactly like the one the pass is about to send - so a log file alone says
-  // whether a write should land, and if not, which condition refuses it. Six-character prefixes only, never a uid.
-  try {
-    const deviceInstance = await ensureInstance(db);
-    const prevUid = (await db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'sync_device_uid_prev'").catch(() => null))?.value ?? null;
-    const shopUid = local.shop_id ?? (await db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'sync_shop_id'").catch(() => null))?.value ?? null;
-    const ack = ctx.role === 'android' ? await ackFacts(ctx.client, control.generation) : { ackGeneration: null, ackPhoneUid: null };
-    identity = {
-      branch: identityBranch({ controlPcUid: control.pcUid, deviceUid: ctx.deviceUid, previousUid: prevUid ?? local.device_uid, shopUid }),
-      controlGeneration: control.generation, controlInstance: shortId(control.pcInstance ?? control.phoneInstance),
-      deviceGeneration: local.generation, deviceInstance: shortId(deviceInstance),
-      controlUid: shortId(ctx.role === 'pc' ? control.pcUid : control.phoneUid), deviceUid: shortId(ctx.deviceUid),
-      phoneState: control.phoneState,
-      failing: refusalConditions(
-        { protocol: 2, generation: control.generation, authorUid: ctx.deviceUid, device: ctx.role, instance: deviceInstance },
-        { protocol: 2, generation: control.generation, pcUid: control.pcUid, phoneUid: control.phoneUid,
-          pcInstance: control.pcInstance, phoneInstance: control.phoneInstance, phoneState: control.phoneState, ...ack },
-        ctx.deviceUid,
-      ),
-    };
-  } catch { /* the pass continues: a line we could not build must never stop a write */ }
+  identity = await buildIdentityLine(control);
   const mine = ctx.role === 'pc' ? control.pcUid : control.phoneUid;
   if (mine !== ctx.deviceUid) {
     await db.run("UPDATE sync_bootstrap SET state = 'fenced', detail = 'not-authorised', generation = ? WHERE id = 1", control.generation);
@@ -1186,7 +1209,8 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
   if (ctx.role === 'pc' && control.phoneState === 'verified') schedulePcPrune(db, ctx.client, control);
   return {
     sent, received, acknowledged: ackAdvanced + ackedPeer, applied, read, failed, errors,
-    state: after.state, detail: after.detail, ...(waitingClose ? { waitingClose } : {}),
+    state: after.state, detail: after.detail, ...(identity ? { identity } : {}),
+    ...(waitingClose ? { waitingClose } : {}),
   };
 }
 
