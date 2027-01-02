@@ -23,6 +23,7 @@
  *
  * No Cloud Functions anywhere: identities + rules only, sized for the Spark plan (chunked snapshot, pruned queue).
  */
+import crypto from 'node:crypto';
 import type { ADb } from '../database/adb';
 import { txFor } from '../database/adb';
 import { PEER_HELD_KEY, withJournalPaused } from '../database/changeLog';
@@ -286,6 +287,38 @@ export async function adoptVerifiedBootstrap(db: ADb, pcClient: FirestoreClient)
 
 /** Phone clean-retry request: discard was phone-side; PC increments generation and
  *  republishes a fresh snapshot for the same authorised phone (no code). Idempotent by nonce. */
+/**
+ * The phone asks for a fresh snapshot: "my copy of what you published does not reproduce your own digest".
+ *
+ * The computer already had the handler (handleBootstrapRetryRequest) and the rule already lets the phone write this
+ * document - `bootstrap/{generation}/meta/{docId}` is `isPhone() && generation == control.generation && phoneUid ==
+ * request.auth.uid`. What was missing was the line that asks: a phone stuck in verify-failed kept re-fetching the same
+ * section in its own database, invisible to the computer, which went on waiting for an ack that could never come. One
+ * request per generation, so a section that is genuinely broken cannot spin the generation forward every pass.
+ */
+export async function requestBootstrapRetry(
+  db: ADb, client: FirestoreClient, generation: number, phoneUid: string,
+): Promise<boolean> {
+  if (process.env.FM_RETRY_DEBUG) console.log('RETRY-ENTER', generation, JSON.stringify(phoneUid));
+  if (!generation || !phoneUid) return false;
+  const key = 'sync_bootstrap_retry_requested_generation';
+  const asked = (await setting(db, key).catch(() => null)) ?? '';
+  if (asked === String(generation)) return false;
+  // A bound per TRANSFER, not per generation: the computer answers by moving to a new generation, so a per-generation
+  // guard does not stop a section that will never reproduce - it only paces it, one ask per generation, for ever.
+  // Two asks is enough for a genuinely broken transfer to be republished once; after that the phone stops asking and
+  // the state stays visible in its own log instead of walking the generation forward all night.
+  const asks = Number((await setting(db, 'sync_bootstrap_retry_asks').catch(() => null)) ?? '0') || 0;
+  if (asks >= 2) return false;
+  const nonce = crypto.randomBytes(12).toString('hex');
+  await client.patchDoc(`bootstrap/${generation}/meta/retry-request`, {
+    generation, phoneUid, nonce, at: nowIso(),
+  });
+  await putSetting(db, key, String(generation));
+  await putSetting(db, 'sync_bootstrap_retry_asks', String(asks + 1));
+  return true;
+}
+
 export async function handleBootstrapRetryRequest(db: ADb, pcClient: FirestoreClient): Promise<boolean> {
   const control = await readControl(pcClient);
   if (!control || control.phoneState !== 'bootstrapping' || !control.phoneUid) return false;
@@ -1056,6 +1089,7 @@ export async function downloadBootstrap(
     const body = String(doc.fields.body ?? '');
     if (sha256Hex(body) !== chunk.digest) {
       await setLocal(db, { state: 'verify-failed', detail: `chunk-digest:${chunk.id}` });
+      await requestBootstrapRetry(db, phoneClient, generation, phoneUid).catch(() => false);
       return { state: 'verify-failed', detail: `chunk-digest:${chunk.id}`, chunksDone: applied.size, chunksTotal: manifest.chunks.length };
     }
     const entries = JSON.parse(await decodeChunkBody(body, String(doc.fields.encoding ?? chunk.encoding ?? ''))) as Array<{ tbl: MergeTable; row: Row }>;
@@ -1098,6 +1132,7 @@ export async function downloadBootstrap(
   });
 
   await setLocal(db, { state: 'verifying', detail: null });
+  await putSetting(db, 'sync_bootstrap_retry_asks', '0').catch(() => undefined);
   const mine = await digestDatabase(db);
   for (const tbl of MERGE_ORDER) {
     const want = manifest.tables[tbl];
@@ -1109,10 +1144,15 @@ export async function downloadBootstrap(
       // chunks again and re-applies their rows through the same merge (which is idempotent, so re-applying is safe).
       // A snapshot that keeps disagreeing after two attempts still surfaces as verify-failed, with the section named.
       const refetched = await refetchSection(db, generation, manifest, tbl);
+      if (process.env.FM_RETRY_DEBUG) console.log('SECTION-MISMATCH', tbl, 'refetched=', refetched);
       if (refetched) {
         return { state: 'bootstrapping', detail: `refetch:${tbl}`, chunksDone: applied.size, chunksTotal: manifest.chunks.length };
       }
       await setLocal(db, { state: 'verify-failed', detail });
+      // The phone asks for a fresh snapshot: the computer has the handler and the rule allows the write; the ask was
+      // the missing line. Once per generation, and twice per transfer at most, so a section that will never reproduce
+      // cannot walk the generation forward all night.
+      await requestBootstrapRetry(db, phoneClient, generation, phoneUid).catch(() => false);
       return { state: 'verify-failed', detail, chunksDone: applied.size, chunksTotal: manifest.chunks.length };
     }
   }
