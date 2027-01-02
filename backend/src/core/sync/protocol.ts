@@ -26,7 +26,7 @@
 import crypto from 'node:crypto';
 import type { ADb } from '../database/adb';
 import { txFor } from '../database/adb';
-import { PEER_HELD_KEY, withJournalPaused } from '../database/changeLog';
+import { PEER_HELD_KEY, withJournalPaused, TRAPPED_MAX_TRIES, TRAPPED_TRIES_PREFIX } from '../database/changeLog';
 import {
   DERIVED, MERGE_ORDER, POLYMORPHIC, canonicalRow, digestCanonical, digestDatabase, foreignKeys, referenceFailures,
   type MergeTable, type Row, type TableDigest,
@@ -990,8 +990,11 @@ export async function queueDigestRecovery(db: ADb, nowMs: number = Date.now()): 
  * minutes apart, so a row the other device genuinely refuses cannot turn into a publish loop.
  */
 export const TRAPPED_GRACE_MS = 180_000;
-export const TRAPPED_MAX_TRIES = 3;
+export { TRAPPED_MAX_TRIES, TRAPPED_TRIES_PREFIX, exhaustedRowKeys } from '../database/changeLog';
 export const TRAPPED_SPACING_MS = 300_000;
+/** Once its quick attempts are used up a row is retried on this cadence, not dropped: an unacknowledged row keeps the
+ *  reconcile gate shut, and the reconcile is the only thing that can name it and send it again. */
+export const TRAPPED_SLOW_MS = 30 * 60_000;
 
 export async function resendTrapped(db: ADb, nowMs: number = Date.now()): Promise<number> {
   // Delivered-never-confirmed AND frozen-never-sent (sent_at NULL, doc_id
@@ -1005,15 +1008,17 @@ export async function resendTrapped(db: ADb, nowMs: number = Date.now()): Promis
   if (!rows.length) return 0;
   let resent = 0;
   for (const r of rows) {
-    const key = `sync_repair_tries:${r.tbl}:${r.row_id}`;
+    const key = `${TRAPPED_TRIES_PREFIX}${r.tbl}:${r.row_id}`;
     const tries = Number(await setting(db, key) ?? 0) || 0;
-    if (tries >= TRAPPED_MAX_TRIES) continue;
     const sentAt = Date.parse(r.sent_at);
     if (!Number.isFinite(sentAt) || nowMs - sentAt < TRAPPED_GRACE_MS) continue;
     if (tries > 0) {
+      // Three quick attempts, then the same retry on a long cadence. Never abandoned: giving up left the row sent,
+      // unacked and counted for ever, which is what kept the reconcile gate shut on both machines.
       const lastKey = `sync_repair_at:${r.tbl}:${r.row_id}`;
       const lastAt = Date.parse(await setting(db, lastKey) ?? '');
-      if (Number.isFinite(lastAt) && nowMs - lastAt < TRAPPED_SPACING_MS) continue;
+      const gap = tries >= TRAPPED_MAX_TRIES ? TRAPPED_SLOW_MS : TRAPPED_SPACING_MS;
+      if (Number.isFinite(lastAt) && nowMs - lastAt < gap) continue;
     }
     const exists = await db.get<{ x: number }>(`SELECT 1 AS x FROM ${quote(r.tbl)} WHERE id = ?`, r.row_id).catch(() => undefined);
     await txFor(db).run(async () => {
@@ -1416,6 +1421,9 @@ export async function advanceBaselinesFromAck(db: ADb, client: FirestoreClient, 
       ack.throughSeq);
     if (ack.throughSeq > seen) await putSetting(db, seenKey, String(ack.throughSeq));
   });
+  // The peer's watermark moved: rows that used up their quick attempts get a fresh set, the same way a moving peer
+  // resets the reconcile throttle. Without this a row abandoned once stays abandoned across a perfectly healthy peer.
+  if (ack.throughSeq > seen) await db.run("DELETE FROM settings WHERE key LIKE 'sync_repair_tries:%'").catch(() => undefined);
   await clearSettledRepairTries(db);
   return advanced;
 }
