@@ -14,7 +14,14 @@ class SettingsDb {
     if (sql.includes('FROM change_log')) return { n: this.pending } as T;
     return undefined;
   }
-  async all<T = unknown>(): Promise<T[]> { return []; }
+  // The gate now reads the pending rows themselves (a row that used up its re-sends is not work in flight), so the
+  // fake has to answer that query with one row per pending change instead of a count.
+  async all<T = unknown>(sql: string): Promise<T[]> {
+    if (sql.includes('FROM change_log')) {
+      return Array.from({ length: this.pending }, (_, i) => ({ tbl: 'profit_transactions', row_id: i + 1 })) as T[];
+    }
+    return [];
+  }
   async run(): Promise<{ changes: number; lastId: number }> { return { changes: 0, lastId: 0 }; }
   async exec(): Promise<void> {}
   async pragma(): Promise<void> {}
