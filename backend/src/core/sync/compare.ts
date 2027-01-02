@@ -10,7 +10,7 @@
  * two apps, are what makes a difference visible.
  */
 import type { ADb } from '../database/adb';
-import { heldByPeerSql, peerHeldKeys } from '../database/changeLog';
+import { heldByPeerSql, peerHeldKeys, exhaustedRowKeys } from '../database/changeLog';
 import { LEDGER_IDENTITY, MERGE_ORDER } from './merge';
 import { sha256Hex } from './sha256';
 
@@ -162,7 +162,12 @@ export async function ownPendingCount(db: ADb): Promise<number> {
   // arrived. Counting it kept the gate at queue-busy for as long as the parent stayed missing — exactly when the pass
   // is needed most. The row stays in the journal and goes out the moment it is no longer held.
   const held = JSON.stringify(await peerHeldKeys(db));
-  return ((await db.get<{ n: number }>(
-    `SELECT COUNT(*) AS n FROM change_log c
-      WHERE c.acked_at IS NULL AND c.superseded_at IS NULL AND ${heldByPeerSql('c')}`, held).catch(() => null))?.n ?? 0);
+  const rows = await db.all<{ tbl: string; row_id: number }>(
+    `SELECT c.tbl AS tbl, c.row_id AS row_id FROM change_log c
+      WHERE c.acked_at IS NULL AND c.superseded_at IS NULL AND ${heldByPeerSql('c')}`, held).catch(() => []);
+  // A row that used up its quick re-sends is not work in flight. Counting it kept this gate at queue-busy for ever, and
+  // the pass is the only thing that can name it and send it again — so waiting on it stopped the shop healing at all.
+  // It stays in the journal, so nothing is lost by letting the pass see it.
+  const exhausted = await exhaustedRowKeys(db);
+  return rows.filter((row) => !exhausted.has(`${row.tbl}:${row.row_id}`)).length;
 }

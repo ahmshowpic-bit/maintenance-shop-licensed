@@ -99,8 +99,95 @@ export interface PassStatus {
   /** rows this pass answered for the peer, and rows it applied from the peer's answer */
   answered?: number | null;
   applied?: number | null;
+  /** How many rows differ per table, as this pass counted them: `here` = this device holds it and the peer does not,
+   *  `there` = the peer holds it and this device does not. Capped by the pass budgets, so a large shop reads "at least". */
+  differingByTable?: Array<{ tbl: string; here: number; there: number }> | null;
+  /** A bounded sample of those rows with a readable name, so an export names the row instead of a UID. */
+  differingRows?: Array<{ tbl: string; uid: string; name: string | null; side: 'here' | 'there' }> | null;
+  /** One sentence a person can read. A clean pass says «مفيش صفوف مختلفة» — it does not stay silent. */
+  summary?: string | null;
 }
 export const PASS_STATUS_KEY = 'sync_auto_reconcile_pass';
+
+/** How many differing rows a pass names per direction: enough to recognise the gap, never a dump. */
+export const DIFFERING_SAMPLE_PER_SIDE = 10;
+
+/** The rows behind the counts: capped per side, both directions kept, so a diagnostics line can name them. */
+export function differingRowSample(
+  repairs: Array<{ tbl: string; rowUid: string }>,
+  asks: Array<{ tbl: string; uids: string[] }>,
+  perSide = DIFFERING_SAMPLE_PER_SIDE,
+): Array<{ tbl: string; uid: string; side: 'here' | 'there' }> {
+  const here = repairs.slice(0, perSide).map((r) => ({ tbl: r.tbl, uid: r.rowUid, side: 'here' as const }));
+  const there: Array<{ tbl: string; uid: string; side: 'there' }> = [];
+  for (const ask of asks) {
+    for (const uid of ask.uids) {
+      if (there.length >= perSide) break;
+      there.push({ tbl: ask.tbl, uid, side: 'there' as const });
+    }
+  }
+  return [...here, ...there];
+}
+
+/** Per-table counts in both directions, biggest gap first. */
+export function differingByTableCounts(
+  repairs: Array<{ tbl: string; rowUid: string }>,
+  asks: Array<{ tbl: string; uids: string[] }>,
+): Array<{ tbl: string; here: number; there: number }> {
+  const out = new Map<string, { tbl: string; here: number; there: number }>();
+  const get = (tbl: string): { tbl: string; here: number; there: number } => {
+    const found = out.get(tbl) ?? { tbl, here: 0, there: 0 };
+    out.set(tbl, found);
+    return found;
+  };
+  for (const r of repairs) get(r.tbl).here += 1;
+  for (const a of asks) get(a.tbl).there += a.uids.length;
+  return [...out.values()].filter((r) => r.here || r.there).sort((a, b) => (b.here + b.there) - (a.here + a.there));
+}
+
+/** The sentence the export prints. A clean pass says so out loud: silence is what has cost this shop all evening. */
+export function differingRowsSummary(
+  rows: Array<{ tbl: string; uid: string; name: string | null; side: 'here' | 'there' }>,
+  counts: Array<{ tbl: string; here: number; there: number }>,
+): string {
+  if (!counts.length) return 'مفيش صفوف مختلفة بين الجهازين.';
+  const total = counts.reduce((n, c) => n + c.here + c.there, 0);
+  const tables = counts.map((c) => `${c.tbl} هنا ${c.here} / عند الكمبيوتر ${c.there}`).join('، ');
+  const named = rows.slice(0, 20).map((r) => `${r.side === 'here' ? 'هنا' : 'عند الكمبيوتر'}: ${r.name ?? `${r.tbl} ${r.uid.slice(0, 8)}`}`).join('، ');
+  return `${total} صف مختلف على الأقل — ${tables}${named ? ` | ${named}` : ''}`;
+}
+
+/** The name a person would recognise for a row, where the table has one. A uid is the fact; the name is the courtesy. */
+async function rowName(db: ADb, tbl: string, uid: string): Promise<string | null> {
+  try {
+    if (tbl === 'repairs') {
+      const r = await db.get<{ code: string | null }>(
+        "SELECT r.device_code AS code FROM repairs r JOIN sync_uid u ON u.tbl = 'repairs' AND u.local_id = r.id WHERE u.uid = ?", uid);
+      return r?.code ?? null;
+    }
+    if (tbl === 'items') {
+      const r = await db.get<{ name: string | null }>(
+        "SELECT i.name AS name FROM items i JOIN sync_uid u ON u.tbl = 'items' AND u.local_id = i.id WHERE u.uid = ?", uid);
+      return r?.name ?? null;
+    }
+    if (tbl === 'capital_transactions' || tbl === 'profit_transactions') {
+      const r = await db.get<{ amount: number; created_at: string }>(
+        `SELECT t.amount AS amount, t.created_at AS created_at FROM ${tbl} t JOIN sync_uid u ON u.tbl = ? AND u.local_id = t.id WHERE u.uid = ?`, tbl, uid);
+      return r ? `${r.amount} @ ${String(r.created_at).slice(0, 10)}` : null;
+    }
+    if (tbl === 'repair_payments') {
+      const r = await db.get<{ amount: number; paid_at: string }>(
+        "SELECT p.amount AS amount, p.paid_at AS paid_at FROM repair_payments p JOIN sync_uid u ON u.tbl = 'repair_payments' AND u.local_id = p.id WHERE u.uid = ?", uid);
+      return r ? `${r.amount} @ ${String(r.paid_at).slice(0, 10)}` : null;
+    }
+    if (tbl === 'stock_movements') {
+      const r = await db.get<{ change_qty: number; created_at: string }>(
+        "SELECT m.change_qty AS change_qty, m.created_at AS created_at FROM stock_movements m JOIN sync_uid u ON u.tbl = 'stock_movements' AND u.local_id = m.id WHERE u.uid = ?", uid);
+      return r ? `${r.change_qty} @ ${String(r.created_at).slice(0, 10)}` : null;
+    }
+  } catch { /* a name is a courtesy; the uid is the fact */ }
+  return null;
+}
 
 export interface ReconcileResult {
   /** rows re-sent by this pass */
@@ -494,9 +581,15 @@ async function autoReconcilePass(
   await putSetting(db, STATUS_KEY, JSON.stringify({ at: new Date(nowMs).toISOString(), repaired, incoming, unresolved }));
   await putSetting(db, `${STATUS_KEY}_at`, String(nowMs));
   const differing = RECONCILE_TABLES.reduce((n, tbl) => n + differingBuckets(own[tbl], peer[tbl]).length, 0);
+  // Name the rows, not only count them: the row a person can recognise turns «where is the 980» into a line he can read,
+  // and it needs no file from him. Bounded per side, both directions, and a clean pass says so in words.
+  const differingByTable = differingByTableCounts(repairs, asks);
+  const differingRows: Array<{ tbl: string; uid: string; name: string | null; side: 'here' | 'there' }> = [];
+  for (const row of differingRowSample(repairs, asks)) differingRows.push({ ...row, name: await rowName(db, row.tbl, row.uid) });
   await writeStatus({ gate: 'ran', ownGeneration: generation, peerGeneration, peerDigestAgeMs, ownPending, peerPending,
     differingBuckets: differing, differingSections: sectionsApart, bucketsOpened: opened, repairs: repaired, incoming, requested,
-    answered, applied: appliedRows });
+    answered, applied: appliedRows, differingByTable, differingRows,
+    summary: differingRowsSummary(differingRows, differingByTable) });
   return { repaired, incoming, unresolved };
 }
 

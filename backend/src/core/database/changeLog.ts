@@ -41,6 +41,25 @@ export async function journalWindow(db: ADb): Promise<{ applying: boolean; since
 export const PEER_HELD_KEY = 'sync_peer_held';
 
 /**
+ * How many quick re-sends a row gets before it is only retried on a slow cadence. It is NEVER abandoned: a row that is
+ * sent but never acknowledged counts as work in flight on this device and as owed work on the peer, so dropping it shut
+ * the reconcile gate on both machines for good — and the reconcile is the only path that names and re-sends a row the
+ * other device does not hold.
+ */
+export const TRAPPED_MAX_TRIES = 3;
+/** The per-row attempt counter's settings key prefix, shared by the retry and the gate so "given up on" has one meaning. */
+export const TRAPPED_TRIES_PREFIX = 'sync_repair_tries:';
+
+/** Rows that used up their quick attempts: still in the journal, no longer work in flight, never invisible. */
+export async function exhaustedRowKeys(db: ADb): Promise<Set<string>> {
+  const rows = await db.all<{ key: string; value: string }>(
+    "SELECT key, value FROM settings WHERE key LIKE 'sync_repair_tries:%'").catch(() => []);
+  const out = new Set<string>();
+  for (const row of rows) if (Number(row.value) >= TRAPPED_MAX_TRIES) out.add(row.key.slice(TRAPPED_TRIES_PREFIX.length));
+  return out;
+}
+
+/**
  * SQL condition on an alias of change_log: true when the peer is holding this row, so it is not this device's work.
  * The held keys arrive as a JSON parameter (peerHeldKeys), so this condition never reads settings itself.
  * COALESCE keeps a change whose row has no uid yet: it must never be dropped by a NULL comparison.
