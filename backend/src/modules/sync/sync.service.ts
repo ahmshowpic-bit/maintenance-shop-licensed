@@ -9,7 +9,7 @@ import { AppError } from '../../core/errors';
 import type { Db } from '../../core/database/connection';
 import type { ADb } from '../../core/database/adb';
 import { NodeADb } from '../../core/database/adb-node';
-import { pendingCount } from '../../core/database/changeLog';
+import { pendingCount, pendingRowsForDisplay, type PendingRowLine } from '../../core/database/changeLog';
 import { loadFirestoreConfig, type FirestoreConfig } from '../../core/sync/firestoreConfig';
 import { type FirestoreClient } from '../../core/sync/firestoreClient';
 import { deviceIdentity, withDeviceClient } from '../../core/sync/deviceAuth';
@@ -82,6 +82,8 @@ export interface SyncProblem {
 }
 export interface SyncStatus {
   pending: number; conflicts: number; notices: number; dropped: number;
+  /** The unacknowledged rows themselves, named: what the other device has not confirmed, not just how many. */
+  pendingRows?: PendingRowLine[];
   /** pairing/bootstrap state, progress, the code on screen and the one-time recovery code */
   bootstrap: BootstrapStatus;
   /** values that lost a same-field conflict or a delete-vs-edit, kept in the clear review log */
@@ -319,6 +321,7 @@ export class SyncService {
     if (this.session || (bootstrap.state === 'verified' && bootstrap.lastExchangeAt && Date.now() - Date.parse(bootstrap.lastExchangeAt) <= 30 * 60_000)) { try { this.o.onExchangeSuccess?.(); } catch { /* ignore */ } }
     return {
       bootstrap, review, pending, conflicts, notices, waiting,
+      pendingRows: await pendingRowsForDisplay(db).catch(() => []),
       reconcileUnresolved: await unresolvedFromStore(this.adb()).catch(() => []),
       dropped: dropped + suspects,
       listener: this.watch?.health() ?? null,

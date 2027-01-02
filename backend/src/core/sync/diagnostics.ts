@@ -11,6 +11,7 @@
  */
 import fs from 'node:fs';
 import type { ADb } from '../database/adb';
+import { pendingRowsForDisplay } from '../database/changeLog';
 import { tableCounts } from './compare';
 
 export type SyncDiagOutcome = 'ok' | 'ok-with-errors' | 'blocked' | 'failed' | 'idle';
@@ -193,6 +194,14 @@ export async function syncDiagFacts(db: ADb): Promise<string> {
        GROUP BY 1,2,3 ORDER BY 4 DESC`);
     lines.push('المراجع الأب المفقودة:');
     lines.push(...(parents.length ? parents.map((r) => `  ${show(r.tbl)} | ${show(r.column_name)}=${show(r.parent_id)} | ${Number(r.n)}`) : ['  لا يوجد']));
+
+    // The unacknowledged rows themselves, with the ack timestamp: the one field that separates "never sent" from
+    // "sent, acknowledged by the watermark, and never stored on the other device".
+    const outbox = await pendingRowsForDisplay(db, 50);
+    lines.push(`الصفوف غير المؤكدة في الطابور: ${outbox.length}`);
+    lines.push(...(outbox.length
+      ? outbox.map((r) => `  ${r.tbl} | ${r.uid ?? `#${r.seq}`} | seq ${r.seq} | ${r.sentAt ? 'أُرسل' : 'لم يُرسل'} | ack ${r.ackedAt ?? 'لا يوجد'}${r.label ? ` | ${r.label}` : ''}`)
+      : ['  لا يوجد']));
 
     const rejectedCount = Number((await db.get<{ n: number }>(
       "SELECT COUNT(*) AS n FROM sync_conflict WHERE reason = 'rejected' AND resolved_at IS NULL"))?.n ?? 0);
