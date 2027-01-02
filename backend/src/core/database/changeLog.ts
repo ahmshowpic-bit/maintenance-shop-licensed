@@ -46,6 +46,30 @@ export const PEER_HELD_KEY = 'sync_peer_held';
  * the reconcile gate on both machines for good — and the reconcile is the only path that names and re-sends a row the
  * other device does not hold.
  */
+/** One unacknowledged journal row, as a person reads it: what it is, and whether it has been sent or acknowledged. */
+export interface PendingRowLine { tbl: string; uid: string | null; seq: number; sentAt: string | null; ackedAt: string | null; label: string | null }
+
+/**
+ * The rows the other device has not acknowledged, named. A count alone cost this shop an evening: five rows the phone
+ * never confirmed, with nothing on any screen saying which five. The label comes from the row's own JSON, so a person
+ * reads an amount and a date instead of a uid.
+ */
+export async function pendingRowsForDisplay(db: ADb, limit = 20): Promise<PendingRowLine[]> {
+  const rows = await db.all<{ tbl: string; row_id: number; seq: number; sent_at: string | null; acked_at: string | null; row_json: string | null; uid: string | null }>(
+    `SELECT c.tbl AS tbl, c.row_id AS row_id, c.seq AS seq, c.sent_at AS sent_at, c.acked_at AS acked_at, c.row_json AS row_json, u.uid AS uid
+       FROM change_log c LEFT JOIN sync_uid u ON u.tbl = c.tbl AND u.local_id = c.row_id
+      WHERE c.acked_at IS NULL AND c.superseded_at IS NULL ORDER BY c.seq LIMIT ?`, limit).catch(() => []);
+  return rows.map((r) => {
+    let row: Record<string, unknown> = {};
+    try { row = JSON.parse(r.row_json ?? '{}') as Record<string, unknown>; } catch { row = {}; }
+    const amount = row.amount ?? row.paid_amount ?? row.change_qty ?? row.total ?? null;
+    const day = String(row.created_at ?? row.paid_at ?? row.delivered_at ?? row.paid_at ?? '').slice(0, 10);
+    const name = row.device_code ?? row.name ?? row.code ?? null;
+    const parts = [amount === null ? null : String(amount), name === null ? null : String(name), day || null].filter((v): v is string => !!v);
+    return { tbl: r.tbl, uid: r.uid, seq: r.seq, sentAt: r.sent_at, ackedAt: r.acked_at, label: parts.length ? parts.join(' — ') : null };
+  });
+}
+
 export const TRAPPED_MAX_TRIES = 3;
 /** The per-row attempt counter's settings key prefix, shared by the retry and the gate so "given up on" has one meaning. */
 export const TRAPPED_TRIES_PREFIX = 'sync_repair_tries:';

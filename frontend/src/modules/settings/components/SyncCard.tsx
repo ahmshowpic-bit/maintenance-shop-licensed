@@ -22,6 +22,15 @@ const key = ['sync', 'conflicts'] as const;
  * deleted something, or a payment was recognised as a repeat of one already counted. Nothing is overwritten or thrown
  * away behind his back; every one of them is a question with an answer.
  */
+/** The table names in the words he uses, so a pending row reads as «حركة أرباح» and not «profit_transactions». */
+const PENDING_TABLE_AR: Record<string, string> = {
+  capital_transactions: 'حركة الخزنة', profit_transactions: 'حركة أرباح', repair_payments: 'دفعة على جهاز',
+  stock_movements: 'حركة مخزون', items: 'صنف', suppliers: 'مورد', supplier_purchases: 'فاتورة مورد',
+  supplier_returns: 'مرتجع مورد', supplier_payments: 'دفعة لمورد', supplier_payment_allocations: 'توزيع دفعة',
+  repairs: 'جهاز', repair_items: 'قطعة في جهاز', customers: 'عميل', categories: 'تصنيف',
+  device_models: 'موديل', technicians: 'فني', shop_profile: 'بيانات المحل',
+};
+
 export function SyncCard() {
   const qc = useQueryClient();
   const syncAllowed = useFeature('sync');
@@ -369,6 +378,22 @@ export function SyncCard() {
       {line ? <p className={`mt-2 text-xs leading-6 ${line.tone === 'warning' ? 'text-warning' : 'text-muted'}`}>{line.text}</p> : null}
 
       {syncLine ? <p className={`mt-2 text-xs leading-6 ${syncLine.tone === 'warn' ? 'text-warning' : 'text-muted'}`}>{syncLine.text}</p> : null}
+      {/* The rows the other device has not confirmed, named. A count alone left him and me guessing for two hours about
+          five rows nothing on any screen could identify. */}
+      {(status.data?.pendingRows?.length ?? 0) > 0 ? (
+        <div className="mt-2 rounded-lg border border-warning/40 bg-warning-soft/40 p-2 text-[11px] leading-6">
+          <p className="font-bold">صفوف لسه مستنية تأكيد من الجهاز التاني ({status.data?.pendingRows?.length}):</p>
+          <ul className="mt-1 space-y-0.5">
+            {(status.data?.pendingRows ?? []).map((r) => (
+              <li key={`${r.tbl}:${r.seq}`}>
+                {PENDING_TABLE_AR[r.tbl] ?? r.tbl}
+                {r.label ? ` — ${r.label}` : ''}
+                {r.sentAt ? ' — اتبعت' : ' — لسه ما اتبعتش'}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
       {/* No status at all is not "idle": the engine could not be reached on this computer. Saying nothing here would leave
           him believing sync is fine while nothing is leaving the shop. */}
       {status.isError && !status.data ? <p role="alert" className="mt-2 text-xs leading-6 text-danger">تعذّرت قراءة حالة المزامنة. البرنامج يعمل والبيانات تُحفظ على هذا الحاسوب؛ أعد تشغيل البرنامج، وإن تكرر أرسل ملف السجل.</p> : null}

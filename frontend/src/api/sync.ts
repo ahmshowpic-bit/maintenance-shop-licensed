@@ -58,8 +58,11 @@ export interface BootstrapStatus {
   stalled?: boolean;
 }
 export interface SyncReviewEntry { id: number; at: string; tbl: string; uid: string | null; localId: number | null; column: string | null; reason: string; kept: string | null; lost: string | null; keptAuthor: string | null; lostAuthor: string | null }
+export interface SyncPendingRow { tbl: string; uid: string | null; seq: number; sentAt: string | null; ackedAt: string | null; label: string | null }
 export interface SyncStatus {
   pending: number; conflicts: number; notices: number; dropped: number;
+  /** The unacknowledged rows themselves, named, so the card says which rows and not only how many. */
+  pendingRows?: SyncPendingRow[];
   /** pairing/transfer state; optional so an older backend answer still renders */
   bootstrap?: BootstrapStatus | null;
   /** rows held here because the row they point at has not arrived: they apply by themselves, nothing to answer */
