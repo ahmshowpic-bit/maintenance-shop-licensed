@@ -194,17 +194,6 @@ export async function syncDiagFacts(db: ADb): Promise<string> {
     lines.push('المراجع الأب المفقودة:');
     lines.push(...(parents.length ? parents.map((r) => `  ${show(r.tbl)} | ${show(r.column_name)}=${show(r.parent_id)} | ${Number(r.n)}`) : ['  لا يوجد']));
 
-    // What is actually in the outbox, row by row. This is the question that cost this shop an evening: five rows the
-    // other device never acknowledged, named only as a number. One line per row, table then uid, count at the top.
-    const outbox = await db.all<{ tbl: string; row_id: number; seq: number; sent_at: string | null; uid: string | null }>(
-      `SELECT c.tbl AS tbl, c.row_id AS row_id, c.seq AS seq, c.sent_at AS sent_at, u.uid AS uid
-         FROM change_log c LEFT JOIN sync_uid u ON u.tbl = c.tbl AND u.local_id = c.row_id
-        WHERE c.acked_at IS NULL AND c.superseded_at IS NULL ORDER BY c.seq LIMIT 50`);
-    lines.push(`الصفوف غير المؤكدة في الطابور: ${outbox.length}`);
-    lines.push(...(outbox.length
-      ? outbox.map((r) => `  ${r.tbl} | ${r.uid ?? `#${r.row_id}`} | seq ${r.seq} | ${r.sent_at ? 'أُرسل' : 'لم يُرسل'}`)
-      : ['  لا يوجد']));
-
     const rejectedCount = Number((await db.get<{ n: number }>(
       "SELECT COUNT(*) AS n FROM sync_conflict WHERE reason = 'rejected' AND resolved_at IS NULL"))?.n ?? 0);
     const rejected = await db.all<{ tbl: string; remote_id: number; detail: string | null }>(
