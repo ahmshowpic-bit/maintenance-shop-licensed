@@ -54,6 +54,9 @@ const OWN_FIGURES_KEY = 'sync_presence_own_figures';
 const PEER_FIGURES_KEY = 'sync_presence_peer_figures';
 export const RECONCILE_REASON_KEY = 'sync_reconcile_reason';
 const RECONCILE_STATE_KEY = 'sync_reconcile_state';
+const RECONCILE_AT_KEY = 'sync_reconcile_state_at';
+/** The last stale flag this device cleared, so the diag can say it happened instead of it being invisible. */
+const RECONCILE_HEALED_KEY = 'sync_reconcile_healed';
 /** shared with protocol.ts stall detection: peer return grants a fresh stall window */
 const PROGRESS_AT_KEY = 'sync_bootstrap_progress_at';
 /** Daily-backup coordination rides the heartbeat: own claim/done published, peer's stored. */
@@ -132,10 +135,33 @@ export async function peerSyncVersion(db: ADb): Promise<number> {
   return Number(await setting(db, PEER_SYNC_VERSION_KEY) ?? 0) || 0;
 }
 
-export async function setReconcileState(db: ADb, state: string | null, reason: string | null = null): Promise<void> {
+export async function setReconcileState(db: ADb, state: string | null, reason: string | null = null, nowMs: number = Date.now()): Promise<void> {
   await putSetting(db, RECONCILE_STATE_KEY, state ?? '');
+  // WHEN it entered that state. Without this the flag was a bare string: a pass that died mid-flight left
+  // «جارٍ مطابقة البيانات» on screen for ever, because nothing could tell a running pass from a dead one.
+  await putSetting(db, RECONCILE_AT_KEY, state ? new Date(nowMs).toISOString() : '').catch(() => undefined);
   // WHY it is in that state, so the card can say it instead of a spinner with no sentence behind it.
   await putSetting(db, RECONCILE_REASON_KEY, reason ?? '').catch(() => undefined);
+}
+
+/** How long a reconcile may stay in a non-final state before it is treated as abandoned. */
+export const RECONCILE_STALE_MS = 10 * 60_000;
+
+/**
+ * A reconcile flag that has outlived any possible pass is cleared, and the work it was standing for is NOT
+ * assumed finished: clearing only removes the flag, so the next exchange re-reads the digests and starts the
+ * reconcile again if the two devices still disagree. Returns the state that was cleared, or null.
+ */
+export async function healStaleReconcile(db: ADb, nowMs: number = Date.now()): Promise<string | null> {
+  const state = (await setting(db, RECONCILE_STATE_KEY)) || '';
+  if (!state) return null;
+  if (state === 'error') return null;              // a recorded failure is a sentence for the card, not a spinner
+  const at = Date.parse((await setting(db, RECONCILE_AT_KEY)) || '');
+  const age = Number.isNaN(at) ? Number.POSITIVE_INFINITY : nowMs - at;
+  if (age < RECONCILE_STALE_MS) return null;
+  await setReconcileState(db, null, null, nowMs);
+  await putSetting(db, RECONCILE_HEALED_KEY, JSON.stringify({ state, ageMs: Number.isFinite(age) ? Math.round(age) : null, at: new Date(nowMs).toISOString() })).catch(() => undefined);
+  return state;
 }
 
 /** Visible reconcile state: own on the computer, the computer's heartbeat state on the phone. */
