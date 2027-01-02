@@ -32,4 +32,6 @@ check('an unnamed row still reads as something', sentence.includes('profit_trans
 check('a clean pass says so, it is not silent', differingRowsSummary([], []) === 'مفيش صفوف مختلفة بين الجهازين.');
 
 console.log(`\n${pass}/${pass + fail} passed`);
-if (fail) process.exitCode = 1;
+// Exit explicitly: the harness leaves a database handle and a fake client open, and on Windows an open handle keeps
+// the process alive — which hangs `scripts/run-smoke.mjs` for ever instead of reporting a red suite.
+process.exit(fail ? 1 : 0);
