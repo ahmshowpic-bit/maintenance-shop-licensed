@@ -42,4 +42,6 @@ check('inside the slow window it waits', (await resendTrapped(pc.db, justNow + 6
 check('after the slow window it is re-sent again, never abandoned', (await resendTrapped(pc.db, justNow + TRAPPED_SLOW_MS + 60_000)) === 1);
 
 console.log(`\n${pass}/${pass + fail} passed`);
-if (fail) process.exitCode = 1;
+// Exit explicitly: the harness leaves a database handle and a fake client open, and on Windows an open handle keeps
+// the process alive — which hangs `scripts/run-smoke.mjs` for ever instead of reporting a red suite.
+process.exit(fail ? 1 : 0);
