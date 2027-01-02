@@ -168,6 +168,10 @@ export async function ownPendingCount(db: ADb): Promise<number> {
   // A row that used up its quick re-sends is not work in flight. Counting it kept this gate at queue-busy for ever, and
   // the pass is the only thing that can name it and send it again — so waiting on it stopped the shop healing at all.
   // It stays in the journal, so nothing is lost by letting the pass see it.
+  // Only tables the merge can apply are work in flight. `technicians` is journaled by migration 021 but is not in
+  // MERGE_ORDER, so the peer skips it on apply and can never acknowledge it: counting it kept this gate shut for ever,
+  // and the retry list never looked at it either. The rows stay in the journal; they simply cannot travel.
+  const sendable = rows.filter((row) => (MERGE_ORDER as readonly string[]).includes(row.tbl));
   const exhausted = await exhaustedRowKeys(db);
-  return rows.filter((row) => !exhausted.has(`${row.tbl}:${row.row_id}`)).length;
+  return sendable.filter((row) => !exhausted.has(`${row.tbl}:${row.row_id}`)).length;
 }
