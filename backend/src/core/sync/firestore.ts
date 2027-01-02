@@ -32,7 +32,7 @@ import { identityBranch, type IdentityBranch } from './identityVerdict';
 import { refusalConditions, refusalLine, shortId, type RuleCondition } from './refusal';
 import { changeName } from './firestoreClient';
 import { retryRejected } from './conflicts';
-import { peerSyncVersion, recordHeartbeat, refreshPeerPresence, setReconcileState, storedPeerPresence } from './presence';
+import { healStaleReconcile, peerSyncVersion, recordHeartbeat, refreshPeerPresence, setReconcileState, storedPeerPresence } from './presence';
 import { BATCH_MAX_BYTES, BATCH_MAX_CHANGES, SYNC_WIRE_VERSION, utf8Bytes } from './quota';
 import { reportFilteredChanges } from './filterReports';
 import { maybeReconcileOwing } from './reconcile';
@@ -716,6 +716,11 @@ export async function clearAckOutbox(db: ADb, peer: string, throughSeq: number):
  * authorised peer's, acks, advances baselines and prunes. Safe to run as often as the apps like.
  */
 export async function firestoreExchange(db: ADb, ctx: ExchangeContext): Promise<FirestoreRunSummary> {
+  // A reconcile flag left behind by a pass that died (or by a process that stopped mid-flight) is cleared before
+  // anything else this pass does. Clearing does not mark the work done: the digest comparison below re-runs and
+  // starts the reconcile again if the two devices still disagree.
+  await healStaleReconcile(db).catch(() => null);
+
   // Single-flight coalescing scheduler for every caller (auto-run, REST
   // feed, supervisor, instant nudge, card): one exchange in flight and at
   // most one shared rerun queued, never an unbounded FIFO of stale ticks.
