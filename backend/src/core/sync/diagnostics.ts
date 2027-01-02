@@ -234,20 +234,24 @@ export async function syncDiagFacts(db: ADb): Promise<string> {
     lines.push(`حركات الدرج=${Number(money?.capital_rows ?? 0)} | مجموع الدرج=${Number(money?.drawer ?? 0)}`);
     lines.push(`حركات الأرباح=${Number(money?.profit_rows ?? 0)} | مجموع الأرباح=${Number(money?.profit ?? 0)}`);
 
+    // The same rows, in the same order as the phone's export, so the two files can be compared line for line.
+    // It used to sort by absolute amount here and plainly by amount on the phone: two correct lists that could
+    // never be diffed, which is exactly what we needed them for.
+    lines.push('قوائم هوية الصفوف (مرتبة، صف لكل حركة):');
     const capitalRows = await db.all<{ amount: number; kind: string; created_at: string }>(
-      'SELECT amount, kind, created_at FROM capital_transactions ORDER BY ABS(amount) DESC, amount DESC, kind, created_at');
+      'SELECT amount, kind, created_at FROM capital_transactions ORDER BY amount, kind, created_at');
     lines.push('capital_transactions (amount | kind | created_at):');
     lines.push(...(capitalRows.length ? capitalRows.map((r) => `  ${Number(r.amount)} | ${show(r.kind)} | ${show(r.created_at)}`) : ['  لا يوجد']));
 
     const profitRows = await db.all<{ amount: number; kind: string; created_at: string }>(
-      'SELECT amount, kind, created_at FROM profit_transactions ORDER BY ABS(amount) DESC, amount DESC, kind, created_at');
+      'SELECT amount, kind, created_at FROM profit_transactions ORDER BY amount, kind, created_at');
     lines.push('profit_transactions (amount | kind | created_at):');
     lines.push(...(profitRows.length ? profitRows.map((r) => `  ${Number(r.amount)} | ${show(r.kind)} | ${show(r.created_at)}`) : ['  لا يوجد']));
 
     const paymentRows = await db.all<{ repair_uid: string | null; amount: number; paid_at: string; deleted_at: string | null }>(
       `SELECT (SELECT u.uid FROM sync_uid u WHERE u.tbl = 'repairs' AND u.local_id = p.repair_id) AS repair_uid,
               p.amount, p.paid_at, p.deleted_at FROM repair_payments p
-        ORDER BY repair_uid, p.amount, p.paid_at, p.deleted_at`);
+        ORDER BY repair_uid, p.amount, p.paid_at, p.deleted_at`);   // same key as the phone: repair uid first
     lines.push('repair_payments (repair uid | amount | paid_at | deleted_at):');
     lines.push(...(paymentRows.length ? paymentRows.map((r) => `  ${show(r.repair_uid)} | ${Number(r.amount)} | ${show(r.paid_at)} | ${show(r.deleted_at)}`) : ['  لا يوجد']));
 
